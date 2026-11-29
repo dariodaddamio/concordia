@@ -25,10 +25,12 @@ pub fn matching(input: &str) -> Vec<Entry> {
     matching_with(input, &[])
 }
 
+#[cfg(test)]
 pub fn matching_with(input: &str, user: &[UserCommand]) -> Vec<Entry> {
     matching_for_provider(input, user, None)
 }
 
+#[cfg(test)]
 pub fn matching_for_provider(
     input: &str,
     user: &[UserCommand],

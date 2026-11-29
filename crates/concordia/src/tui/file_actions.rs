@@ -84,13 +84,10 @@ impl App {
         } else {
             None
         };
-        let exe = match std::env::current_exe() {
-            Ok(exe) => exe,
-            Err(error) => {
-                self.flash(error.to_string());
-                return false;
-            }
-        };
+        if let Err(error) = std::env::current_exe() {
+            self.flash(error.to_string());
+            return false;
+        }
         let resolved = match file_open::resolve_action(
             action,
             &file,

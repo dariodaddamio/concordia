@@ -580,21 +580,6 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn show_unfinished_request(&mut self) {
-        if let Some(prompt) = self.continuation.pending_text() {
-            let text = format!("Unfinished request (not sent):\n{prompt}");
-            if !self
-                .messages
-                .last()
-                .is_some_and(|message| message.role == MsgRole::System && message.text == text)
-            {
-                self.push_system(text);
-            }
-            self.open_continuation_picker();
-        } else {
-            self.flash("no unfinished request to continue");
-        }
-    }
     pub(in crate::tui) fn open_continuation_picker(&mut self) {
         let mut accounts = accounts_with_auth(&self.state_root)
             .into_iter()

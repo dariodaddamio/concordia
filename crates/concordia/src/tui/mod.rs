@@ -148,10 +148,6 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     draw::draw_ui(f, app);
 }
 
-fn spinner(tick: u64) -> &'static str {
-    draw::spinner(tick)
-}
-
 fn provider_color(p: ProviderKind) -> Color {
     draw::provider_color(p)
 }

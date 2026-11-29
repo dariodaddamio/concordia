@@ -2,8 +2,8 @@ use super::text::char_width;
 use super::{contains, provider_color, App, Phase};
 use crate::accounts::{get_account, is_logged_in, normalize_account_id};
 use crate::delegate::{
-    build_worker_context, extract_delegate_blocks, fmt_elapsed, result_block, use_prompt,
-    worker_trust, Delegates, Job, JobSpec, Origin, Submit, WorkerState, MAX_PENDING_CONFIRMS,
+    build_worker_context, fmt_elapsed, result_block, worker_trust, Delegates, Job, JobSpec, Origin,
+    Submit, WorkerState, MAX_PENDING_CONFIRMS,
 };
 use crate::provider::stream_cards::format_card_line;
 use crate::store::{get_settings, ChildTrust, TrustMode};
@@ -302,7 +302,7 @@ pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
 }
 
 fn draw_confirm(f: &mut Frame, over: Rect, app: &App, c: &Confirm) {
-    if let Some(goal) = &c.goal {
+    if c.goal.is_some() {
         c.goal_visible.set(false);
         if app.picker.is_some()
             || app.workspace.focused.is_some()
@@ -1056,13 +1056,6 @@ impl App {
         }
     }
 
-    pub(super) fn scan_delegation(&mut self, reply: &str) {
-        if !crate::store::delegation_protocol_on(&self.state_root) || reply.is_empty() {
-            return;
-        }
-        self.queue_proposals(extract_delegate_blocks(reply));
-    }
-
     pub(super) fn poll_proposals(&mut self) -> bool {
         if self.picker.is_some()
             || self.workspace.focused.is_some()
@@ -1129,38 +1122,6 @@ impl App {
         changed
     }
 
-    fn queue_proposals(&mut self, blocks: Vec<crate::delegate::DelegateBlock>) {
-        let orch = normalize_account_id(&self.account);
-        for b in blocks {
-            let is_connected = crate::accounts::get_account(&self.state_root, &b.to).is_some();
-            if !is_connected || b.to == orch {
-                self.push_system(format!(
-                    "delegation to {} ignored: account is not connected or is the parent account",
-                    b.to
-                ));
-                continue;
-            }
-            if self.deleg.confirms.len() >= MAX_PENDING_CONFIRMS {
-                self.push_system("too many delegation proposals pending - ignored the rest");
-                break;
-            }
-            crate::logging::info(&format!(
-                "delegate-proposed to={} task_chars={}",
-                b.to,
-                b.task.chars().count()
-            ));
-            self.deleg.confirms.push_back(Confirm {
-                to: b.to,
-                task: b.task,
-                since: Instant::now(),
-                goal: None,
-                goal_armed: std::cell::Cell::new(false),
-                goal_visible: std::cell::Cell::new(false),
-                goal_draft_revision: std::cell::Cell::new(0),
-            });
-        }
-    }
-
     fn answer_confirm(&mut self, yes: bool) {
         let Some(c) = self.deleg.confirms.pop_front() else {
             return;
@@ -1218,47 +1179,6 @@ impl App {
             proposal.model.as_deref(),
             proposal.effort.as_deref(),
             Some((&proposal.agent_id, parent_run)),
-        )
-    }
-
-    fn start_delegate_after(
-        &mut self,
-        target: &str,
-        task: &str,
-        origin: Origin,
-        after: &[u32],
-    ) -> Result<String, String> {
-        self.start_delegate_scoped_model(target, task, origin, after, &[], None)
-    }
-
-    fn start_delegate_scoped(
-        &mut self,
-        target: &str,
-        task: &str,
-        origin: Origin,
-        after: &[u32],
-        declarations: &[crate::workspaces::Declaration],
-    ) -> Result<String, String> {
-        self.start_delegate_scoped_model(target, task, origin, after, declarations, None)
-    }
-
-    fn start_delegate_scoped_model(
-        &mut self,
-        target: &str,
-        task: &str,
-        origin: Origin,
-        after: &[u32],
-        declarations: &[crate::workspaces::Declaration],
-        model: Option<&str>,
-    ) -> Result<String, String> {
-        self.start_delegate_scoped_model_effort(
-            target,
-            task,
-            origin,
-            after,
-            declarations,
-            model,
-            None,
         )
     }
 
@@ -1434,114 +1354,6 @@ impl App {
                 String::new()
             },
         ))
-    }
-
-    fn delegate_stop(&mut self, acct: Option<&str>) {
-        let now = Instant::now();
-        let n = match acct {
-            Some(a) => self.deleg.d.cancel_account(&normalize_account_id(a), now),
-            None => match self.deleg.selected {
-                Some(id) => usize::from(self.deleg.d.cancel(id, now)),
-                None => {
-                    let active: Vec<u32> = self
-                        .deleg
-                        .d
-                        .jobs
-                        .iter()
-                        .filter(|j| !j.state.is_finished())
-                        .map(|j| j.id)
-                        .collect();
-                    if active.len() == 1 {
-                        usize::from(self.deleg.d.cancel(active[0], now))
-                    } else {
-                        self.push_system("select a worker row in Ctrl+G to cancel it");
-                        return;
-                    }
-                }
-            },
-        };
-        crate::logging::info(&format!("delegate-stop jobs={n}"));
-        self.push_system(if n == 0 {
-            "nothing to stop".to_string()
-        } else {
-            format!("stopping {n} worker task{}", if n == 1 { "" } else { "s" })
-        });
-    }
-
-    fn delegate_use(&mut self, acct: Option<&str>) {
-        if self.update_running() {
-            self.push_system("Worker results cannot be sent while Concordia updates. Try again after it restarts.");
-            return;
-        }
-        if self.session_ui.loading() {
-            self.push_system("history is loading; use the worker result after it finishes");
-            return;
-        }
-        if self.busy {
-            self.push_system(
-                "the orchestrator is busy - wait for it (or Esc), then select Return in Ctrl+G",
-            );
-            return;
-        }
-        let want = acct.map(normalize_account_id);
-        let pick = |j: &&Job| {
-            j.state == WorkerState::Done
-                && !j.final_text().is_empty()
-                && want.as_deref().is_none_or(|w| j.account == w)
-        };
-        let jobs = &self.deleg.d.jobs;
-        let chosen = self
-            .deleg
-            .selected
-            .and_then(|id| jobs.iter().find(|j| j.id == id))
-            .filter(|j| want.is_none() && pick(j))
-            .or_else(|| jobs.iter().rev().find(pick));
-        match chosen {
-            Some(j) => {
-                crate::logging::info(&format!(
-                    "delegate-use id={} chars={}",
-                    j.id,
-                    j.final_text().chars().count()
-                ));
-                self.deleg.outbox = Some((use_prompt(j), vec![j.id]));
-            }
-            None => {
-                self.push_system("no finished worker result to send - Ctrl+G shows the last ones")
-            }
-        }
-    }
-
-    fn worker_model(&self, account: &str, model: Option<&str>) -> String {
-        let account = normalize_account_id(account);
-        if account.is_empty() {
-            return "/delegate model ACCOUNT [MODEL|default]".into();
-        }
-        let Some(acct) = get_account(&self.state_root, &account) else {
-            return "worker account is unavailable".into();
-        };
-        let models = acct
-            .home_path
-            .as_deref()
-            .map(|h| crate::models::ids_at(&self.state_root, acct.provider, &account, h))
-            .unwrap_or_default();
-        let Some(model) = model else {
-            return format!("{account}: {}\nNative models: {}\n/delegate model {account} MODEL | default (applies to new jobs)",
-                "provider default",
-                if models.is_empty() { "catalog unavailable".into() } else { models.join(", ") });
-        };
-        if model != "default" && !models.iter().any(|m| m == model) {
-            return format!("model is not in {account}'s local catalog; /delegate model {account} lists available ids");
-        }
-        format!("{account} model {model} is available for this request; worker model selection is not persisted")
-    }
-
-    fn delegate_collect(&mut self) {
-        if self.busy || self.update_running() || self.session_ui.loading() {
-            self.push_system("wait for the current operation, then select Return in Ctrl+G");
-            return;
-        }
-        self.deleg.auto_return_paused = false;
-        self.collect_results(true);
     }
 
     fn collect_results(&mut self, report_empty: bool) {

@@ -430,15 +430,6 @@ impl TranscriptView {
         self.height
     }
 
-    pub fn scroll_thumb(&self, track: u16) -> (u16, u16) {
-        let track = usize::from(track);
-        let total = self.rows.len().max(1);
-        let size = (track * self.height / total).clamp(1, track.max(1));
-        let max = total.saturating_sub(self.height);
-        let offset = (track.saturating_sub(size) * max.saturating_sub(self.scroll)) / max.max(1);
-        (offset as u16, size as u16)
-    }
-
     pub fn scroll_thumb_eighths(&self, track: u16) -> (usize, usize) {
         let track = usize::from(track) * 8;
         let total = self.rows.len().max(1);

@@ -237,7 +237,7 @@ impl State {
         let (tx, rx) = channel::channel();
         self.load = Some(rx);
         std::thread::spawn(move || {
-            let mut loaded = load_references(&root);
+            let loaded = load_references(&root);
             let _ = tx.send(loaded);
         });
     }
@@ -246,7 +246,7 @@ impl State {
         self.poll_started();
         let mut notice = None;
         let omitted = std::mem::take(&mut self.omission_notice);
-        if let Some(mut result) = self.load.as_ref().and_then(|rx| match rx.try_recv() {
+        if let Some(result) = self.load.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(loaded) => Some(loaded),
             Err(channel::TryRecvError::Disconnected) => Some(Loaded {
                 unavailable: 1,
