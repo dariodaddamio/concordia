@@ -172,7 +172,13 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_key_sheet(f, sheet[1], app);
         raster::begin_frame(app);
     }
-    if app.picker.is_some() || app.activity.detail.is_some() {
+    let dropdown = app
+        .areas
+        .header_dropdown
+        .filter(|_| app.header_dropdown.is_some() && app.activity.detail.is_none());
+    if let Some(dropdown) = dropdown {
+        raster::keep_clear_of(app, dropdown);
+    } else if app.picker.is_some() || app.activity.detail.is_some() {
         raster::begin_frame(app);
     }
     for cell in &mut f.buffer_mut().content {
@@ -596,9 +602,18 @@ fn settings_value_style(mode: Option<Color>, value: &str) -> Style {
     Style::default().fg(color).add_modifier(Modifier::BOLD)
 }
 
+fn tab_prefix(index: usize, chip: &TabChip, tick: u64) -> String {
+    let provider = icons::provider(chip.provider);
+    match chip.status.glyph(tick) {
+        Some(status) => format!(" {} {provider} {status} ", index + 1),
+        None => format!(" {} {provider} ", index + 1),
+    }
+}
+
 fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
     app.tab_hits.clear();
     app.tab_close_hits.clear();
+    app.tab_rename_hit = None;
     let area = f.area();
     if app.tab_strip.len() < 2 && app.rename_editor.is_none() || area.height < 4 {
         return (area, None);
@@ -619,18 +634,13 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         .iter()
         .enumerate()
         .map(|(index, chip)| {
-            let prefix = format!(
-                " {} {} {} ",
-                index + 1,
-                icons::provider(chip.provider),
-                chip.status.icon(app.tick_count)
-            );
+            let prefix = tab_prefix(index, chip, app.tick_count);
             let title = if app.rename_editor.is_some() && index == app.tab_index {
                 24
             } else {
                 cell_width(&ellipsis(&chip.title, 24))
             };
-            Line::raw(prefix.as_str()).width() + title + 7
+            Line::raw(prefix.as_str()).width() + title + 6
         })
         .collect();
     let active = app.tab_index.min(chips.len().saturating_sub(1));
@@ -650,12 +660,7 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
     }
     let mut hidden_right = false;
     for (index, chip) in chips.iter().enumerate().skip(first) {
-        let prefix = format!(
-            " {} {} {} ",
-            index + 1,
-            icons::provider(chip.provider),
-            chip.status.icon(app.tick_count)
-        );
+        let prefix = tab_prefix(index, chip, app.tick_count);
         let prefix_width = Line::raw(prefix.as_str()).width();
         let editor = app
             .rename_editor
@@ -669,7 +674,7 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         } else {
             ellipsis(&chip.title, remaining.saturating_sub(chrome).min(24))
         };
-        let text_width = prefix_width + 1 + cell_width(&title) + 5;
+        let text_width = prefix_width + cell_width(&title) + 5;
         let width = text_width.min(remaining) as u16;
         if width == 0 {
             hidden_right = true;
@@ -732,17 +737,15 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
                 style.fg(color)
             }
         };
-        let mark = if index == app.tab_index { '>' } else { ' ' };
-        spans.push(Span::styled(format!("{mark}{} ", index + 1), style));
+        spans.push(Span::styled(format!(" {} ", index + 1), style));
         spans.push(Span::styled(
             icons::provider(chip.provider),
             icon_style(provider_color(chip.provider)),
         ));
-        spans.push(Span::styled(" ", style));
-        spans.push(Span::styled(
-            chip.status.icon(app.tick_count),
-            icon_style(chip.status.color()),
-        ));
+        if let Some(status) = chip.status.glyph(app.tick_count) {
+            spans.push(Span::styled(" ", style));
+            spans.push(Span::styled(status, icon_style(chip.status.color())));
+        }
         spans.push(Span::styled(format!(" {title}  ×  "), style));
         spans.push(Span::raw(" "));
         x = x.saturating_add(width + 1);
@@ -776,8 +779,10 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         }
     }
     let cursor = rename.map(|(rect, title, col)| {
+        app.tab_rename_hit = Some(rect);
         f.render_widget(
-            Paragraph::new(Line::from(title)).style(Style::default().bg(Color::White)),
+            Paragraph::new(Line::from(title))
+                .style(Style::default().fg(Color::Black).bg(Color::White)),
             rect,
         );
         Position::new(
@@ -1205,6 +1210,25 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
                 Line::from(text).width() as u16,
                 1,
             ));
+        }
+    }
+    if let Some(email) = app.account_email.as_deref() {
+        let used = left.iter().map(Span::width).sum::<usize>();
+        let label = if app.header_email_revealed {
+            format!("  {email}")
+        } else {
+            "  view email".to_owned()
+        };
+        let label = if used + Line::from(label.as_str()).width() <= available {
+            Some(label)
+        } else {
+            Some("  email".to_owned()).filter(|short| used + short.len() <= available)
+        };
+        if let Some(label) = label {
+            let width = Line::from(label.as_str()).width() as u16;
+            app.areas.header_email =
+                Some(Rect::new(area.x + used as u16 + 2, area.y, width - 2, 1));
+            left.push(Span::styled(label, bar.fg(theme::muted())));
         }
     }
     let agent_count = app.native_agents.count() + app.deleg.d.jobs.len();

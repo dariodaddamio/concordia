@@ -1959,8 +1959,25 @@ fn active_email_and_nickname_are_visible_in_header_without_a_picker() {
         let header = screen.lines().next().unwrap();
         assert!(header.contains("Codex · Work"), "{header}");
         assert!(!header.contains("member@example.invalid"), "{header}");
-        assert!(!header.contains("view email"), "{header}");
-        assert!(h.app.areas.header_email.is_none());
+        let email = h.app.areas.header_email.expect("email preview control");
+        assert!(header.contains("email"), "{header}");
+        h.click(email.x, email.y);
+        let header = h.screen().lines().next().unwrap().to_owned();
+        if width >= 100 {
+            assert!(header.contains("member@example.invalid"), "{header}");
+        }
+        let email = h
+            .app
+            .areas
+            .header_email
+            .expect("revealed email stays clickable");
+        h.click(email.x, email.y);
+        assert!(!h
+            .screen()
+            .lines()
+            .next()
+            .unwrap()
+            .contains("member@example.invalid"));
         let usage = screen.lines().nth(1).unwrap();
         assert!(usage.contains("Credits: 12.5 balance"), "{usage}");
         assert!(usage.contains("Subscription: 5h 80% left"), "{usage}");

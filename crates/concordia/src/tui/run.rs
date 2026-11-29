@@ -737,6 +737,9 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             }
                         }
                         if let Event::Mouse(m) = &event {
+                            if use_window {
+                                window_mouse = Some((m.column, m.row));
+                            }
                             if let Some(drag) = strip_drag.as_mut() {
                                 match m.kind {
                                     MouseEventKind::Drag(MouseButton::Left) => {
@@ -762,7 +765,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                     _ => strip_drag = None,
                                 }
                             }
-                            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+                            let in_rename = app.tab_rename_hit.is_some_and(|r| {
+                                r.contains(ratatui::layout::Position::new(m.column, m.row))
+                            });
+                            if m.kind == MouseEventKind::Down(MouseButton::Left) && !in_rename {
                                 if let Some(index) = app.tab_hits.iter().position(|r| {
                                     r.contains(ratatui::layout::Position::new(m.column, m.row))
                                 }) {

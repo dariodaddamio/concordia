@@ -1433,11 +1433,14 @@ fn two_tabs_draw_a_clickable_strip_on_the_top_row_above_the_header() {
     let screen = h.screen();
     let top = screen.lines().next().unwrap();
     assert!(
-        top.contains("1 ⬡   Home")
-            && top.contains("2 ✻ ✗ Fix the images")
-            && top.contains("3 ➤ ● Docs"),
+        top.starts_with(" 1 ⬡ Home")
+            && top.contains(" 2 ✻ ✗ Fix the images")
+            && top.contains(" 3 ➤ ● Docs")
+            && !top.contains('>'),
         "{top}"
     );
+    let active = h.app.tab_hits[1];
+    assert_eq!(h.term.backend().buffer()[(active.x, 0)].bg, Color::Cyan);
     assert_eq!(h.app.tab_hits.len(), 3);
     assert!(h.app.tab_hits.iter().all(|r| r.y == 0 && r.width > 0));
     assert_eq!(screen.lines().nth(1), single.lines().next());

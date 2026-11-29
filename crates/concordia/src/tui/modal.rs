@@ -100,7 +100,7 @@ pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App) -> bool {
         .border_style(Style::default().fg(Color::DarkGray));
     let inner = block.inner(area);
     if inner.width > 0 && inner.height > 0 {
-        f.set_cursor_position((inner.x, inner.y));
+        f.set_cursor_position((area.x + 1, inner.y));
     }
     let width = inner.width as usize;
     let hint = if width < 46 {

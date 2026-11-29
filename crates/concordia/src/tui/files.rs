@@ -19,7 +19,8 @@ impl App {
         }
         #[cfg(not(test))]
         {
-            if std::env::var_os("CONCORDIA_TEST_CONTROL").is_some() {
+            let opener = std::env::var_os("CONCORDIA_OPENER");
+            if opener.is_none() && std::env::var_os("CONCORDIA_TEST_CONTROL").is_some() {
                 self.flash(format!("opened {label} {target}"));
                 return;
             }
@@ -30,9 +31,14 @@ impl App {
             let (tx, rx) = mpsc::unbounded_channel();
             self.file_jobs.push(rx);
             tokio::spawn(async move {
-                let mut command = if label == "link" {
+                let mut command = if let Some(opener) = opener {
+                    let mut command = crate::process_ui::visible_tokio_command(opener);
+                    command.args(["start", label, &target]);
+                    command
+                } else if label == "link" {
                     let mut command = crate::process_ui::visible_tokio_command("cmd.exe");
                     command.args(["/C", "start", "", &target]);
+                    crate::process_ui::background(&mut command);
                     command
                 } else {
                     let mut command = crate::process_ui::visible_tokio_command("explorer.exe");
