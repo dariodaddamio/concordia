@@ -1,0 +1,18 @@
+# Decision register
+
+Settled owner decisions, newest first. Read this before asking the owner a product, architecture or
+UI question. Reopen an entry only when new evidence or a later owner answer conflicts with it.
+Full decision briefs live in the plan that needed them; this file records the outcome.
+
+| Date | Decision | Detail |
+| --- | --- | --- |
+| 2026-11-29 | Decisions arrive as briefs | Material questions come with current state, history, explored options, a comparison and next steps. A recommendation is included only when the owner asks in that turn. |
+| 2026-11-29 | Plugin model under audit | Proposed: a plugin is MCP servers, skills and a settings schema, with no custom connect scripts. Pending an audit of what the Habena harness connect step does per provider. |
+| 2026-11-29 | Concordia is a provider augmentor | Concordia sits on top of the providers and connects plugins (Habena, brain, a user's browser) to every provider the same way. It ships no browser of its own; the user connects theirs. |
+| 2026-11-29 | No goals feature | Goals stay removed (first removed in `192944e`, 2026-11-11). Adoption comes before new features. |
+| 2026-11-29 | iced UI at full parity | The UI is rewritten in iced. The grid renderer is replaced only once every current screen is ported. Order: split the core out of `tui/`, build iced screens, then delete the grid renderer. |
+| 2026-11-29 | Design work happens in iced | Colour system, settings explanations, tips and onboarding, and component reuse are designed for the iced UI, with options shown before building. |
+| 2026-11-29 | Usable before publicity | The repository is public. Promotion (X and other social campaigns) waits until the app is solid for daily use. |
+| 2026-11-29 | Concordia's own code is Rust | Tooling moves to `cargo xtask`. The documentation site moves from Astro to Zola. Provider CLIs written in other languages are outside this rule. |
+| 2026-11-29 | Windows first | Linux and macOS support is deferred. |
+| 2026-11-29 | Memory stays with the provider | Concordia keeps no memory store and overrides no provider memory setting. |
