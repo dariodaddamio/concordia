@@ -32,3 +32,4 @@ asking. Ask only when they do not separate the options.
 | 2026-11-29 | Concordia's own code is Rust | Tooling moves to `cargo xtask`. The documentation site moves from Astro to Zola. Provider CLIs written in other languages are outside this rule. |
 | 2026-11-29 | Windows first | Linux and macOS support is deferred. |
 | 2026-11-29 | Memory stays with the provider | Concordia keeps no memory store and overrides no provider memory setting. |
+| 2026-11-29 | No remote lock check for now | An agent can push locked-text changes inside one shell command before Lock's post-command check runs; Lock undoes the local commit but not the push. This needs a deliberate bypass, lands only on a branch, shows in the PR diff and reverts with one commit, so a required CI check (self-hosted runner or paid Actions) is not worth its cost today. Lock's own bugs (shell writes to `.git/lock`, unguarded user-config hook files) are fixed in Lock because they break its published promise. |
