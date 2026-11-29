@@ -493,7 +493,7 @@ cargo check --locked -p concordia
 habena run check:docs --changed
 powershell -NoProfile -File scripts/verify-oss-gates.ps1
 powershell -NoProfile -File scripts/check-hidden-process-spawns.ps1
-powershell -NoProfile -File scripts/check-module-cycles.ps1
+cargo xtask module-cycles
 ```
 
 For the explicitly qualified baseline/final campaign, inspect test inventory first, then use the
