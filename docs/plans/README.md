@@ -3,6 +3,7 @@
 The owner paused feature implementation on 2026-11-09. Documentation consolidation and the
 product-purpose interview are active in [PLAN.md](../../PLAN.md). Cleanup and current verification
 are recorded in [verification status](../e2e-status.md). This backlog is not a shipped capability list.
+Settled owner decisions are in the [decision register](decisions.md).
 
 ## Remaining work
 

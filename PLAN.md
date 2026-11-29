@@ -10,6 +10,9 @@ provider does natively must stay reachable from Concordia. Work the plan below i
 per task, each proven in the running app and with a live turn where a provider is involved.
 Publication remains on hold.
 
+Settled owner decisions, including the iced rewrite (2026-11-29), are in the
+[decision register](docs/plans/decisions.md). Read it before asking the owner a material question.
+
 ## Completion-depth audit and Claude resume - 2026-11-17
 
 Owner instruction: inspect how thoroughly existing capabilities work, benchmark current
