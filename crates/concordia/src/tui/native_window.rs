@@ -1146,6 +1146,7 @@ impl Window {
                 }
             }
         }
+        let caret_fill = caret_color(&screen);
         surface.columns = screen.size.width;
         surface.rows = screen.size.height;
         if !preserve_seed {
@@ -1236,7 +1237,7 @@ impl Window {
                 ))
             });
             if !over_attachment {
-                SetDCBrushColor(dc, color(Color::Reset, true));
+                SetDCBrushColor(dc, caret_fill);
                 FillRect(dc, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
             }
         }
@@ -1504,6 +1505,7 @@ fn test_response(shared: &Shared, request: &serde_json::Value) -> serde_json::Va
         "overlays": state.overlays,
         "status_dot": shared.requested_status.lock().unwrap_or_else(|e| e.into_inner()).as_str(),
         "pointer": match shared.pointer.load(Ordering::Relaxed) { 1 => "pointer", 2 => "text", 3 => "ew-resize", 4 => "ns-resize", _ => "default" },
+        "caret": screen.cursor_visible.then(|| serde_json::json!({"x": screen.cursor.x, "y": screen.cursor.y})),
         "notification_count": state.notification_count,
         "notification_texts": state.notification_texts,
         "columns": screen.size.width,
@@ -1739,6 +1741,12 @@ unsafe fn pixel_check(window: &mut Window, request: &serde_json::Value) -> serde
     window.blink = false;
     let cached = window.surface.take();
     window.paint(hwnd, Some(fresh.dc));
+    let lit = PixelBuffer::new(client.right.max(1), client.bottom.max(1));
+    if let Some(lit) = &lit {
+        window.blink = true;
+        window.surface = None;
+        window.paint(hwnd, Some(lit.dc));
+    }
     window.surface = cached;
     window.blink = blink;
     let caret = {
@@ -1757,6 +1765,24 @@ unsafe fn pixel_check(window: &mut Window, request: &serde_json::Value) -> serde
                 top + window.cell_height,
             )
         })
+    };
+    let saved = match (&lit, request.get("png").and_then(|value| value.as_str())) {
+        (Some(lit), Some(path)) => {
+            image::RgbImage::from_fn(lit.width as u32, lit.height as u32, |x, y| {
+                let pixel = lit.pixel(x as i32, y as i32);
+                image::Rgb([(pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8])
+            })
+            .save(path)
+            .is_ok()
+        }
+        _ => false,
+    };
+    let caret_lit = match (&lit, caret) {
+        (Some(lit), Some((left, top, right, bottom))) => (top..bottom.min(lit.height))
+            .flat_map(|y| (left..right.min(lit.width)).map(move |x| (x, y)))
+            .filter(|&(x, y)| lit.pixel(x, y) != fresh.pixel(x, y))
+            .count(),
+        _ => 0,
     };
     let mut differ = 0usize;
     let mut first_difference = None;
@@ -1831,6 +1857,10 @@ unsafe fn pixel_check(window: &mut Window, request: &serde_json::Value) -> serde
         "first_difference": first_difference,
         "images": images,
         "color_count": probe_count,
+        "focused": window.focused,
+        "caret": caret.map(|(left, top, _, _)| [left / window.cell_width.max(1), top / window.cell_height.max(1)]),
+        "caret_lit": caret_lit,
+        "saved": saved,
     })
 }
 
@@ -3079,6 +3109,22 @@ fn wide(text: &str) -> Vec<u16> {
 }
 fn rgb(r: u8, g: u8, b: u8) -> u32 {
     u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)
+}
+fn caret_color(screen: &Screen) -> u32 {
+    let index = usize::from(screen.cursor.y) * usize::from(screen.size.width)
+        + usize::from(screen.cursor.x);
+    let Some(cell) = screen.cells.get(index) else {
+        return color(Color::Reset, true);
+    };
+    let (mut fg, mut bg) = (color(cell.fg, true), color(cell.bg, false));
+    if cell.modifier.contains(Modifier::REVERSED) {
+        mem::swap(&mut fg, &mut bg);
+    }
+    if fg == bg {
+        !bg & 0x00ff_ffff
+    } else {
+        fg
+    }
 }
 fn dim(foreground: u32, background: u32) -> u32 {
     let blend =

@@ -188,6 +188,10 @@ impl Session {
     }
 
     fn launch_mode(root: &Path, workspace: &Path, args: &[&str]) -> Self {
+        Self::launch_env(root, workspace, args, &[])
+    }
+
+    fn launch_env(root: &Path, workspace: &Path, args: &[&str], envs: &[(&str, &str)]) -> Self {
         let binary = std::env::var_os("CONCORDIA_JOURNEY_EXE")
             .unwrap_or_else(|| std::ffi::OsString::from(BIN));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -195,6 +199,9 @@ impl Session {
         drop(listener);
         let token = format!("journey-{}", uuid::Uuid::new_v4());
         let mut cmd = Command::new(binary);
+        for (key, value) in envs {
+            cmd.env(key, value);
+        }
         for arg in args {
             cmd.arg(arg);
         }
@@ -3867,5 +3874,462 @@ fn update_mode_is_visible_in_config_and_does_not_open_a_modal_notice() {
                 || screen.contains("Install at next launch"))
     });
     assert!(!s.screen().contains("Restart now"));
+    s.exit();
+}
+
+const SIZES: [(u16, u16); 3] = [(160, 45), (120, 36), (80, 24)];
+
+fn ui_batch_session(dir: &Path, envs: &[(&str, &str)]) -> Session {
+    setup(dir, ProviderKind::Codex);
+    std::fs::write(
+        dir.join("profile/.codex/models_cache.json"),
+        r#"{"models":[{"slug":"synthetic-model","display_name":"Synthetic Model","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},{"slug":"fixture-model","display_name":"Fixture model","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}]}"#,
+    )
+    .unwrap();
+    let s = Session::launch_env(dir, &dir.join("workspace"), &[], envs);
+    s.request(serde_json::json!({"op":"activate"}));
+    s
+}
+
+impl Session {
+    fn snapshot(&self) -> Value {
+        self.clone_request(serde_json::json!({"op":"snapshot"}))
+    }
+
+    fn grid(&self) -> Vec<String> {
+        self.snapshot()["grid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn find(&self, needle: &str) -> Option<(u16, u16)> {
+        self.grid().iter().enumerate().find_map(|(y, row)| {
+            row.find(needle)
+                .map(|byte| (row[..byte].chars().count() as u16, y as u16))
+        })
+    }
+
+    fn locate(&self, needle: &str) -> (u16, u16) {
+        self.find(needle)
+            .unwrap_or_else(|| panic!("{needle} not on screen:\n{}", self.screen()))
+    }
+
+    fn locate_any(&self, needles: &[&str]) -> (u16, u16) {
+        needles
+            .iter()
+            .find_map(|needle| self.find(needle))
+            .unwrap_or_else(|| panic!("none of {needles:?} on screen:\n{}", self.screen()))
+    }
+
+    fn mouse_at(&self, kind: &str, (x, y): (u16, u16)) {
+        self.request(serde_json::json!({"op":"mouse","kind":kind,"x":x,"y":y}));
+    }
+
+    fn click_at(&self, at: (u16, u16)) {
+        self.mouse_at("down", at);
+        self.mouse_at("up", at);
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    fn pointer(&self) -> String {
+        self.snapshot()["pointer"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn overlays(&self) -> String {
+        self.snapshot()["overlays"].to_string()
+    }
+
+    fn caret(&self) -> Option<(u16, u16)> {
+        let caret = &self.snapshot()["caret"];
+        Some((caret["x"].as_u64()? as u16, caret["y"].as_u64()? as u16))
+    }
+
+    fn resize_to(&self, (columns, rows): (u16, u16)) {
+        self.request(serde_json::json!({"op":"resize","columns":columns,"rows":rows}));
+        self.until("grid resized and drawn", |s| {
+            let frame = s.snapshot();
+            frame["columns"] == columns
+                && frame["rows"] == rows
+                && frame["grid"][rows as usize - 1]
+                    .as_str()
+                    .is_some_and(|row| !row.trim().is_empty())
+        });
+    }
+
+    fn open_home(&mut self) {
+        self.send("\x1b[D");
+        self.until("Home is open", |s| {
+            s.grid().iter().any(|row| row.contains("\u{2192} Chat"))
+        });
+    }
+
+    fn save_ui_batch(&self, name: &str) {
+        let folder = artifact_root().join("preview/ui-batch-7");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{name}.txt")), self.screen()).unwrap();
+        let png = folder.join(format!("{name}.png"));
+        let check = self.request(serde_json::json!({"op":"pixels","png":png}));
+        assert_eq!(
+            check["saved"], true,
+            "{name}: screenshot not saved: {check}"
+        );
+    }
+}
+
+#[test]
+fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    for place in ["chat", "home", "two tabs"] {
+        if place == "home" {
+            s.open_home();
+        }
+        if place == "two tabs" {
+            s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+            s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+        }
+        for size in SIZES {
+            s.resize_to(size);
+            let chip = s.locate(" Codex ");
+            s.click_at(chip);
+            s.until("account dropdown open", |s| {
+                s.overlays().contains("providers and accounts")
+            });
+            let grid = s.grid();
+            let top = &grid[usize::from(chip.1) + 1];
+            let corner = top.chars().position(|c| c == '\u{250c}');
+            assert!(
+                corner.is_some_and(|x| x <= usize::from(chip.0) + 1),
+                "{place} {size:?}: dropdown is not anchored under the chip:\n{}",
+                grid.join("\n")
+            );
+            let current = grid
+                .iter()
+                .position(|row| row.contains("Codex \u{b7} current"))
+                .unwrap();
+            assert!(
+                current > usize::from(chip.1) && current <= usize::from(chip.1) + 4,
+                "{place} {size:?}: account list opened away from the header:\n{}",
+                grid.join("\n")
+            );
+            if place != "chat" {
+                assert!(
+                    grid.iter().any(|row| row.contains("\u{2502}\u{2502}")),
+                    "{place} {size:?}: Home was replaced while the dropdown is open:\n{}",
+                    grid.join("\n")
+                );
+            }
+            s.save_ui_batch(&format!(
+                "1-account-{}-{}x{}",
+                place.replace(' ', "-"),
+                size.0,
+                size.1
+            ));
+            s.send("\x1b");
+            s.until("dropdown closed", |s| !s.overlays().contains("providers"));
+        }
+    }
+    s.exit();
+}
+
+#[test]
+fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.open_home();
+    for size in SIZES {
+        s.resize_to(size);
+        s.click_at(s.locate("Synthetic Model"));
+        s.until("paused composer", |s| {
+            s.find("message \u{b7} paused").is_some()
+        });
+        let (border, row) = s.locate("message \u{b7} paused");
+        assert_eq!(
+            s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+            (border.saturating_sub(2) + 1, row + 1),
+            "{size:?}: paused composer must start with the composer chevron"
+        );
+        let check = s.pixels("paused composer", "");
+        if size != (80, 24) {
+            assert!(
+                !check["images"].as_array().unwrap().is_empty(),
+                "{size:?}: Home logo should stay on screen: {check}"
+            );
+        }
+        s.save_ui_batch(&format!("2-paused-caret-{}x{}", size.0, size.1));
+        s.send("\x1b");
+        s.until("dropdown closed", |s| !s.overlays().contains("model"));
+    }
+    s.send("\x1b[C");
+    s.submit("/usage");
+    s.until("usage paused composer", |s| {
+        s.find("message \u{b7} paused").is_some()
+    });
+    let (border, row) = s.locate("message \u{b7} paused");
+    assert_eq!(
+        s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+        (border.saturating_sub(2) + 1, row + 1)
+    );
+    s.send("\x1b");
+    s.exit();
+}
+
+#[test]
+fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.open_home();
+    for size in SIZES {
+        s.resize_to(size);
+        for (chip, overlay) in [("Synthetic Model", "model"), ("Effort low", "effort")] {
+            let at = s.locate(chip);
+            s.mouse_at("move", at);
+            s.until("hand over the chip", |s| s.pointer() == "pointer");
+            s.click_at(at);
+            s.until("dropdown open", |s| {
+                s.overlays().to_lowercase().contains(overlay)
+            });
+            let grid = s.grid();
+            assert!(
+                grid.iter().any(|row| row.contains("\u{2192} Chat"))
+                    && grid.iter().any(|row| row.contains("\u{2502}\u{2502}")),
+                "{size:?} {chip}: Home was replaced by a blank chat:\n{}",
+                grid.join("\n")
+            );
+            assert!(
+                grid[usize::from(at.1) + 1].contains('\u{250c}'),
+                "{size:?} {chip}: dropdown is not under its chip:\n{}",
+                grid.join("\n")
+            );
+            assert_eq!(
+                s.pointer(),
+                "pointer",
+                "{size:?} {chip}: pointer after click"
+            );
+            s.save_ui_batch(&format!("3-home-{overlay}-{}x{}", size.0, size.1));
+            let composer = s.locate("message \u{b7} paused");
+            s.click_at((composer.0 + 4, composer.1 + 1));
+            s.until("click outside closes the dropdown", |s| {
+                !s.overlays().to_lowercase().contains(overlay)
+            });
+            s.until("pointer follows the closed dropdown without a move", |s| {
+                s.pointer() == "text"
+            });
+        }
+    }
+    s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+    let composer = s.locate("Message Concordia");
+    s.mouse_at("move", composer);
+    s.until("I-beam over the composer", |s| s.pointer() == "text");
+    let tab = s.locate(" 1 ");
+    s.click_at((tab.0 + 1, tab.1));
+    s.until("first tab selected", |s| s.focused_tab().contains("Home"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        s.pointer(),
+        "pointer",
+        "pointer must follow the tab click without a mouse move"
+    );
+    s.exit();
+}
+
+#[test]
+fn account_email_preview_is_in_the_header_and_reveals_on_click() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    std::fs::write(
+        dir.path().join("profile/.codex/auth.json"),
+        serde_json::json!({"tokens":{"id_token":"e30.eyJlbWFpbCI6ICJtZW1iZXJAZXhhbXBsZS5pbnZhbGlkIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9wbGFuX3R5cGUiOiAicGx1cyJ9fQ.fixture"}}).to_string(),
+    )
+    .unwrap();
+    let s = Session::launch(dir.path());
+    s.request(serde_json::json!({"op":"activate"}));
+    for size in [(160, 45), (120, 36)] {
+        s.resize_to(size);
+        s.until("email preview control in the header", |s| {
+            s.grid()[0].contains("view email")
+        });
+        assert!(!s.screen().contains("member@example.invalid"));
+        let control = s.locate("view email");
+        s.mouse_at("move", control);
+        s.until("hand over the email preview", |s| s.pointer() == "pointer");
+        s.click_at(control);
+        s.until("email revealed in the header", |s| {
+            s.grid()[0].contains("member@example.invalid")
+        });
+        s.save_ui_batch(&format!("4-email-{}x{}", size.0, size.1));
+        s.click_at(s.locate("member@example.invalid"));
+        s.until("email hidden again", |s| s.grid()[0].contains("view email"));
+    }
+    s.resize_to((80, 24));
+    s.until("narrow header keeps an email control", |s| {
+        s.grid()[0].contains("email")
+    });
+    s.save_ui_batch("4-email-80x24");
+}
+
+#[test]
+fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("file-launch.json");
+    let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
+    s.open_home();
+    for size in [(160, 45), (120, 36)] {
+        let _ = std::fs::remove_file(&journal);
+        s.resize_to(size);
+        let link = s.locate("Documentation");
+        s.mouse_at("move", (link.0 + 3, link.1));
+        s.until("hand over Documentation", |s| s.pointer() == "pointer");
+        s.click_at((link.0 + 3, link.1));
+        s.until("opener launched with the documentation URL", |_| {
+            std::fs::read_to_string(&journal).is_ok_and(|text| {
+                serde_json::from_str::<Vec<String>>(&text).is_ok_and(|args| {
+                    args == [
+                        "start",
+                        "link",
+                        "https://dariodaddamio.github.io/concordia/",
+                    ]
+                })
+            })
+        });
+        assert_eq!(s.pointer(), "pointer", "{size:?}: pointer after the click");
+        s.save_ui_batch(&format!("5-documentation-{}x{}", size.0, size.1));
+    }
+    s.exit();
+}
+
+#[test]
+fn tab_strip_has_no_marker_glyph_and_no_gap_before_the_title() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.open_home();
+    s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+    for size in SIZES {
+        s.resize_to(size);
+        let strip = s.grid()[0].clone();
+        assert!(
+            !strip.contains('>') && !strip.contains('\u{25b8}'),
+            "{size:?}: tab strip shows a marker: {strip}"
+        );
+        assert!(
+            strip.starts_with(" 1 \u{2b21} Home") && strip.contains(" 2 \u{2b21} Home"),
+            "{size:?}: blank status slot before the title: {strip}"
+        );
+        s.save_ui_batch(&format!("6-tabs-{}x{}", size.0, size.1));
+    }
+    s.exit();
+}
+
+#[test]
+fn double_clicked_tab_renames_inline_with_ibeam_and_a_visible_caret() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+    for size in SIZES {
+        s.resize_to(size);
+        let label = s.locate("2 \u{2b21}");
+        let title = (label.0 + 5, label.1);
+        for _ in 0..2 {
+            s.mouse_at("down", title);
+            s.mouse_at("up", title);
+        }
+        s.until("inline title editor", |s| {
+            s.screen().contains("Enter save title")
+        });
+        let caret = s.caret().expect("caret while renaming");
+        assert_eq!(caret.1, 0, "{size:?}: caret is not in the tab field");
+        s.mouse_at("move", (caret.0, 0));
+        s.until("I-beam over the title field", |s| s.pointer() == "text");
+        let check = s.pixels("rename caret", "");
+        assert!(
+            check["caret_lit"].as_u64().unwrap_or(0) > 0,
+            "{size:?}: rename caret is invisible: {check}"
+        );
+        s.paste("Renamed");
+        s.until("typed title in the tab", |s| {
+            s.grid()[0].contains("Renamed")
+        });
+        let typed = s.caret().unwrap();
+        assert_eq!(typed.1, 0, "{size:?}: caret left the tab field");
+        let text = s.grid()[0].clone();
+        let end = text[..text.find("Renamed").unwrap()].chars().count() as u16 + 7;
+        assert_eq!(
+            typed.0, end,
+            "{size:?}: caret is not at the typing position: {text}"
+        );
+        s.save_ui_batch(&format!("7-rename-{}x{}", size.0, size.1));
+        s.enter();
+        s.until("Enter saves the title", |s| {
+            !s.screen().contains("Enter save title") && s.grid()[0].contains("Renamed")
+        });
+        let label = s.locate("2 \u{2b21}");
+        let title = (label.0 + 5, label.1);
+        for _ in 0..2 {
+            s.mouse_at("down", title);
+            s.mouse_at("up", title);
+        }
+        s.until("editor reopened", |s| {
+            s.screen().contains("Enter save title")
+        });
+        s.paste("Discarded");
+        s.send("\x1b");
+        s.until("Esc cancels", |s| {
+            let strip = s.grid()[0].clone();
+            strip.contains("Renamed") && !strip.contains("Discarded")
+        });
+    }
+    s.exit();
+}
+
+#[test]
+fn settings_tabs_have_no_marker_or_caret_at_every_size() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+    s.submit("/config");
+    s.until("settings open", |s| s.find("General").is_some());
+    for size in SIZES {
+        s.resize_to(size);
+        for _ in 0..2 {
+            let (_, row) = s.locate("General");
+            let grid = s.grid();
+            for line in [&grid[0], &grid[usize::from(row)]] {
+                assert!(
+                    !line.contains('>') && !line.contains('\u{25b8}') && !line.contains('\u{203a}'),
+                    "{size:?}: settings top section shows a marker: {line}"
+                );
+            }
+            assert_eq!(
+                s.caret(),
+                None,
+                "{size:?}: caret shown on the settings tab bar"
+            );
+            assert_eq!(s.pixels("settings", "")["caret_lit"], 0);
+            s.save_ui_batch(&format!("8-settings-{}x{}", size.0, size.1));
+            s.request(serde_json::json!({"op":"key","code":"Right"}));
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        s.request(serde_json::json!({"op":"key","code":"Left"}));
+        s.request(serde_json::json!({"op":"key","code":"Left"}));
+    }
+    s.send("\x1b");
     s.exit();
 }

@@ -41,14 +41,14 @@ impl TabStatus {
         TabStatus::Failed,
     ];
 
-    pub(super) fn icon(self, tick: u64) -> &'static str {
-        match self {
-            Self::Idle => " ",
+    pub(super) fn glyph(self, tick: u64) -> Option<&'static str> {
+        Some(match self {
+            Self::Idle => return None,
             Self::Running => SPINNER[(tick % SPINNER.len() as u64) as usize],
             Self::Waiting => "●",
             Self::Done => "✓",
             Self::Failed => "✗",
-        }
+        })
     }
 
     pub(super) fn color(self) -> Color {
@@ -95,11 +95,10 @@ pub(super) fn legend() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
                     let glyph = if status == TabStatus::Running {
                         SPINNER.concat()
                     } else {
-                        status.icon(0).to_owned()
+                        status.glyph(0).unwrap_or_default().to_owned()
                     };
                     (glyph, status.name())
                 })
-                .chain([(">".to_owned(), "the current tab")])
                 .collect(),
         ),
         (

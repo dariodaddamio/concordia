@@ -315,6 +315,10 @@ pub(super) fn handle_key(
             return false;
         }
     }
+    if app.rename_editor.is_some() && app.picker.is_none() {
+        rename_key(app, key);
+        return false;
+    }
     if landing::navigation_key(app, key) {
         return false;
     }

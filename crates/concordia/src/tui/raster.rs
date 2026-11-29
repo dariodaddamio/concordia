@@ -628,6 +628,13 @@ pub(super) fn begin_frame(app: &App) {
     app.raster.native_draws.borrow_mut().clear();
 }
 
+pub(super) fn keep_clear_of(app: &App, overlay: Rect) {
+    app.raster
+        .native_draws
+        .borrow_mut()
+        .retain(|(area, _)| !area.intersects(overlay));
+}
+
 #[cfg(windows)]
 pub(super) fn native_images(f: &mut Frame, app: &App) -> Vec<super::native_window::RasterImage> {
     app.raster

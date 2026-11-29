@@ -782,7 +782,7 @@ pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
 
 pub(super) fn visible(app: &App) -> bool {
     app.landing.is_some()
-        && app.picker.is_none()
+        && (app.picker.is_none() || app.header_dropdown.is_some())
         && (app
             .landing
             .as_ref()

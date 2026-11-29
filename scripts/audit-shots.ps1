@@ -122,7 +122,7 @@ function New-Fixture($Name, $Provider, [switch]$Question) {
     Write-Utf8 (Join-Path $state 'config.toml') "[threads]`nlogging = 'on'`n[ui]`ntips = false`n[updates]`ninstall_on_launch = false`n[turn]`nidle_timeout_minutes = 1`n"
     if ($Provider) {
         $markers = @{
-            codex = @('auth.json', '{}')
+            codex = @('auth.json', '{"tokens":{"id_token":"e30.eyJlbWFpbCI6ICJtZW1iZXJAZXhhbXBsZS5pbnZhbGlkIiwgImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6IHsiY2hhdGdwdF9wbGFuX3R5cGUiOiAicGx1cyJ9fQ.fixture"}}')
             claude = @('.credentials.json', 'synthetic-login-existence-marker')
             cursor = @('cli-config.json', '{"authInfo":{"email":"fake@example.invalid"}}')
             grok = @('auth.json', 'synthetic-login-existence-marker')
@@ -400,12 +400,16 @@ try {
         Click-Grid 'concordia-test-scratch'
         Press Enter
     }
+    Capture 'home-model-dropdown' 'On Home, click the GPT-5.6 Luna model chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: model)' { Click-Grid 'GPT-5\.6 Luna' } { Press Esc }
+    Capture 'home-effort-dropdown' 'On Home, click the Effort chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: .*Choose effort)' { Click-Grid 'Effort low' } { Press Esc }
+    Capture 'home-account-dropdown' 'On Home, click the Codex account chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: providers and accounts)' { Click-Grid '\bCodex\b' } { Press Esc }
     Press Right
     Capture 'chat-transcript' 'Press Right from Home. Type `Audit the parser sample` and press Enter.' '(?s)(?=.*Audit the parser sample)(?=.*Checking empty input)(?=.*Ran command)(?=.*Edit File parser\.rs)(?=.*Parser review)(?=.*parser guide)(?=.*let tokens)' {
         Submit 'Audit the parser sample'
         Wait-Grid 'Parser review' | Out-Null
     }
 
+    Capture 'header-email' 'Click `view email` in the header.' 'member@example\.invalid' { Click-Grid 'view email' } { Click-Grid 'member@example\.invalid' }
     Capture 'header-account' 'Click the Codex account chip.' '(?m)^Overlay: providers and accounts$' { Click-Grid '\bCodex\b' } { Press Esc }
     Capture 'header-model' 'Click the GPT-5.6 Luna model chip.' 'Fixture model' { Click-Grid 'GPT-5\.6 Luna' } { Press Esc }
     Capture 'header-effort' 'Click the Effort chip.' '(?m)^Overlay: .*Choose effort$' { Click-Grid 'Effort low' } { Press Esc }
@@ -475,6 +479,13 @@ try {
         Press Enter
         Type-Text 'Parser follow-up'
     } { Press Esc }
+    Capture 'tab-double-click-rename' 'Double-click the second tab label, then type `Parser notes`.' '(?s)(?=.*Enter save title)(?=.*Parser notes)' {
+        $hit = [regex]::Match((Snapshot).grid[0], '\b2 ')
+        Click ($hit.Index + 5) 0
+        Click ($hit.Index + 5) 0
+        Type-Text 'Parser notes'
+    } { Press Esc }
+    Capture 'config-with-tabs' 'With three tabs open, type `/config` and press Enter.' 'Response usage line' { Submit '/config' } { Press Esc }
 
     Capture 'window-restored' 'Minimize the Concordia window; verify it is minimized; restore it and capture its client area.' 'concordia' {
         Window-State $true

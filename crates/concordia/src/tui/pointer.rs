@@ -44,12 +44,7 @@ pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {
 }
 
 pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
-    if app
-        .tab_hits
-        .get(app.tab_index)
-        .is_some_and(|rect| contains(*rect, x, y))
-        && !app.tab_close_hits.iter().any(|rect| contains(*rect, x, y))
-    {
+    if app.tab_rename_hit.is_some_and(|rect| contains(rect, x, y)) {
         return "text";
     }
     if app.tab_hits.iter().any(|rect| contains(*rect, x, y)) {
@@ -131,6 +126,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         app.areas.header_model,
         app.areas.header_effort,
         app.areas.header_credits,
+        app.areas.header_email,
     ]
     .into_iter()
     .flatten()

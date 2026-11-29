@@ -96,23 +96,26 @@ pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App) -> bool {
             " message · paused ",
             Style::default().fg(Color::Yellow),
         ))
-        .padding(ratatui::widgets::Padding::new(2, 1, 0, 0))
+        .padding(ratatui::widgets::Padding::new(0, 1, 0, 0))
         .border_style(Style::default().fg(Color::DarkGray));
     let inner = block.inner(area);
-    if inner.width > 0 && inner.height > 0 {
-        f.set_cursor_position((inner.x, inner.y));
-    }
     let width = inner.width as usize;
-    let hint = if width < 46 {
+    let hint = if width < 48 {
         "Chat input is paused."
     } else {
         hint
     };
+    let prompt = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(ratatui::style::Modifier::BOLD);
     f.render_widget(
-        Paragraph::new(hint)
-            .block(block)
-            .wrap(ratatui::widgets::Wrap { trim: true })
-            .style(Style::default().fg(Color::Cyan)),
+        Paragraph::new(ratatui::text::Line::from(vec![
+            Span::styled("> ", prompt),
+            Span::raw(hint),
+        ]))
+        .block(block)
+        .wrap(ratatui::widgets::Wrap { trim: true })
+        .style(Style::default().fg(Color::Cyan)),
         area,
     );
     true

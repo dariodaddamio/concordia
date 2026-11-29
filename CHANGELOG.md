@@ -1,5 +1,12 @@
 # Changelog
 
+### Fixed (2026-11-28a, local source)
+
+- Header dropdowns open in place on Home, and the pointer updates after a click without moving the mouse.
+- The header shows a private email preview again; click it to show or hide the address.
+- The Documentation link on Home opens the site. The paused composer and the tab title editor show a visible caret.
+- Tabs drop the current-tab marker and the blank status gap. Double-click a tab to edit its title in place; Enter saves and Esc cancels.
+
 ### Fixed (2026-11-25f, local source)
 
 - Doctor names Grok correctly and uses lowercase severity tags. Long paths use the available picker width, and account removal shows the same login state as Doctor.
