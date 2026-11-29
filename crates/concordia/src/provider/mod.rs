@@ -433,13 +433,6 @@ pub use turn::{
     RunningTurn, TurnOutcome, TurnProgress,
 };
 
-pub fn bin_override(var: &str) -> Option<String> {
-    std::env::var(var)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

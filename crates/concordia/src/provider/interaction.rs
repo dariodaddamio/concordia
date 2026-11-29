@@ -1,9 +1,9 @@
-use crate::store::ProviderKind;
+pub use crate::interaction::InteractionOwner;
+use crate::provider_kind::ProviderKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::oneshot;
@@ -30,58 +30,6 @@ pub(crate) fn append_reply(reply: &mut String, value: &str) -> bool {
     true
 }
 type ResponseChannel = Mutex<Option<oneshot::Sender<Value>>>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InteractionOwner {
-    pub conversation_id: String,
-    pub workspace: PathBuf,
-    pub execution_cwd: PathBuf,
-    pub run_id: String,
-    pub attempt_id: String,
-    pub provider: ProviderKind,
-    pub account: String,
-    pub home: Option<PathBuf>,
-}
-
-impl InteractionOwner {
-    pub fn validate_for(
-        &self,
-        provider: ProviderKind,
-        cwd: &Path,
-        home: Option<&Path>,
-    ) -> Result<Self, String> {
-        for id in [&self.conversation_id, &self.run_id, &self.attempt_id] {
-            uuid::Uuid::parse_str(id)
-                .map_err(|_| "native interaction owner needs UUID identities")?;
-        }
-        if self.provider != provider || self.account.trim().is_empty() || self.account.len() > 256 {
-            return Err("native interaction provider/account mismatch".into());
-        }
-        let canonical = |path: &Path| {
-            if !path.is_dir() {
-                return Err("native interaction owner path is not a directory".to_owned());
-            }
-            std::fs::canonicalize(path)
-                .map_err(|_| "native interaction owner path is unavailable".to_owned())
-        };
-        let owner_home = self
-            .home
-            .as_deref()
-            .ok_or("native interaction home is missing")?;
-        let requested_home = home.ok_or("native interaction launch home is missing")?;
-        let execution_cwd = canonical(&self.execution_cwd)?;
-        let owner_home = canonical(owner_home)?;
-        if execution_cwd != canonical(cwd)? || owner_home != canonical(requested_home)? {
-            return Err("native interaction workspace/home mismatch".into());
-        }
-        Ok(Self {
-            workspace: canonical(&self.workspace)?,
-            execution_cwd,
-            home: Some(owner_home),
-            ..self.clone()
-        })
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1230,6 +1178,7 @@ fn observed_at() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn retransmission_preserves_original_answer_and_rejects_changed_content() {

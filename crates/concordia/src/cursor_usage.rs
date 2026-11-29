@@ -55,7 +55,7 @@ pub fn interactive_launch(bin: &str) -> (String, Vec<String>, Vec<(String, Strin
 }
 
 pub fn fetch_cursor_usage_text(home: &Path) -> Result<String, String> {
-    if crate::provider::bin_override("CONCORDIA_AGENT_BIN").is_some() {
+    if crate::process_lifetime::bin_override("CONCORDIA_AGENT_BIN").is_some() {
         return Err("agent binary is overridden".into());
     }
     let bin = crate::provider::cursor::find_agent_bin()?;

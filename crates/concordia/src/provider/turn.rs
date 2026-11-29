@@ -1,9 +1,9 @@
+use crate::interaction::{DeferredQuestion, InteractionOwner};
 use crate::provider::claude::{plan_claude_turn, ClaudeTurnRequest};
 use crate::provider::codex::{self, apply_stream_parts, plan_turn_argv, TurnRequest as CodexReq};
 use crate::provider::cursor::{plan_cursor_turn, CursorTurnRequest};
 use crate::provider::enforcement;
 use crate::provider::grok::{plan_grok_turn, GrokTurnRequest};
-use crate::provider::interaction::InteractionOwner;
 pub use crate::provider::interaction::NativeRequest;
 use crate::provider::launch::prepare;
 use crate::provider::standing_context;
@@ -246,7 +246,7 @@ pub fn attach_images(
 pub enum TurnProgress {
     Artifact(Box<crate::artifacts::Record>),
     Interaction(Box<NativeRequest>),
-    Question(crate::ask_bridge::DeferredQuestion),
+    Question(DeferredQuestion),
     Session(String),
     Commands {
         owner: InteractionOwner,
@@ -983,7 +983,7 @@ async fn run_provider_turn_inner(
     let (question_tx, mut question_rx) = mpsc::unbounded_channel();
     let _question_plugin =
         if plan.provider == ProviderKind::Cursor && owner.is_some() && on_progress.is_some() {
-            let plugin = crate::ask_bridge::SessionPlugin::start(
+            let plugin = crate::interaction::SessionPlugin::start(
                 ask_server_executable
                     .as_deref()
                     .context("Concordia question executable is unavailable")?,
@@ -1152,7 +1152,7 @@ async fn run_provider_turn_inner(
             }
             Some(request) = question_rx.recv(), if _question_plugin.is_some() => {
                 if let (Some(owner), Some(session)) = (&owner, req.native_session_id.or(plan.new_session_id.as_deref())) {
-                    let event = crate::ask_bridge::DeferredQuestion::new(owner.clone(), session.into(), request);
+                    let event = DeferredQuestion::new(owner.clone(), session.into(), request);
                     if !send_progress(&on_progress, TurnProgress::Question(event.clone()), &handle).await {
                         event.acknowledge(Err("the owning task is unavailable".into()));
                     }
