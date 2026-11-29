@@ -3,8 +3,7 @@
 This is an execution brief for a future campaign, not evidence that one has started. The user
 requested Claude Opus as coordinator, smart use of Luna/Cursor workers, Firstmate, recoverable
 overnight execution and cleanup of the campaign's worktrees. Product rules remain in
-[AGENTS.md](../../AGENTS.md), [PLAN.md](../../PLAN.md) and the
-[shared orchestration procedure](crew-orchestration.md).
+[AGENTS.md](../../AGENTS.md) and [PLAN.md](../../PLAN.md).
 
 No prompt guarantees uninterrupted provider, network or machine availability. The objective is
 useful, reviewable progress that survives interruptions, with an honest final disposition.
@@ -33,8 +32,7 @@ You are the designated coordinator for an overnight Concordia UI and logic
 audit-and-repair campaign. Prefer Claude Opus for coordination. Use verified
 Firstmate provider adapters and available Luna/Composer workers intelligently.
 
-Read AGENTS.md, PLAN.md, .cursor/rules/workflow.mdc,
-docs/agent/crew-orchestration.md, this entire handoff file and
+Read AGENTS.md, PLAN.md, this entire handoff file and
 docs/e2e-status.md. Read relevant architecture, UI and testing guidance.
 This file is the execution contract. Its preparation and earlier test results
 are not proof that this campaign has started or passed.

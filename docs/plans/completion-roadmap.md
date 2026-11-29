@@ -17,14 +17,11 @@ audits. It does not mark these features implemented or authorize provider usage 
 Progress: [wave one](../archive/quality/completion-wave1.md) implements D1/P0/search W1;
 [wave two](../archive/quality/completion-wave2.md) connects approved shared-workspace dependencies to
 normal dispatch and paused recovery. Other phases below remain planned unless evidence says otherwise.
-The [goal/source slice](../quality/goal-source-associations.md) records M0 implementation separately.
 The [accounting slice](../quality/worker-accounting.md) records U1 and bounded main/worker views;
 [native source observations](../quality/native-usage-coverage.md) add separate U2 coverage and U3
 attempt/outcome/workspace distinctions without double-counting overlapping snapshots.
-The [file facts and ranking slice](../quality/memory-ranking.md) implements opt-in M1;
-[related-chat groups](../quality/related-chat-groups.md) add M2 explicit membership and discovery.
-[Synthetic retrieval evaluation](../quality/memory-evaluation.md) defines M3 corpus and contract
-measurements. Controlled model-retention experiments remain unrun and separately budgeted.
+The M0 goal/source, M1 file facts and ranking, M2 related-chat groups and M3 synthetic retrieval
+evaluation slices were implemented and later removed; see the [changelog](../../CHANGELOG.md).
 The [routing slice](../quality/routing-policies.md) connects local eligibility, ordered overrides,
 approval-bound sequences and worker/main inspection; workspace isolation remains separate.
 
@@ -33,8 +30,8 @@ approval-bound sequences and worker/main inspection; workspace isolation remains
 [file actions](../quality/file-actions.md), [text documents and pasted paths](../images-and-diagrams.md)
 and [integration discovery](../quality/integrations-catalog.md) record later engineering progress.
 [Cross-worktree dependency delivery](../quality/dependency-delivery.md) adds reviewed receipts and
-retirement references. [Goal proposals](../quality/goal-proposals.md) add exact revision-bound
-local review and attribution. [Inline cell rasters](../images-and-diagrams.md) add bounded decoding
+retirement references. Goal proposals were implemented and later removed with goals.
+[Inline cell rasters](../images-and-diagrams.md) add bounded decoding
 and explicit viewer fallback. [Typed file outputs](../quality/file-output-artifacts.md) add bounded
 native-event records and current-file actions. Verified binary transports and
 native/physical-host parity retain their separate contracts below.
