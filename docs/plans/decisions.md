@@ -4,10 +4,26 @@ Settled owner decisions, newest first. Read this before asking the owner a produ
 UI question. Reopen an entry only when new evidence or a later owner answer conflicts with it.
 Full decision briefs live in the plan that needed them; this file records the outcome.
 
+## Decision criteria
+
+The owner's standing test for every option (2026-11-29). Settle a choice against these before
+asking. Ask only when they do not separate the options.
+
+- Table stakes work fully. No feature exists only on paper.
+- No fake functionality, placeholder attachments or controls that cannot do what they show.
+- No workarounds and no code strapped together across mismatched contracts.
+- Every claim is verifiable and provable by an automated check or a live proof.
+- It works at scale and is efficient in time, tokens and machine resources.
+- Do not stay loyal to an idea, including one already built. Remove what fails these criteria.
+
+## Decisions
+
 | Date | Decision | Detail |
 | --- | --- | --- |
+| 2026-11-29 | Provider hooks are a plugin part | A plugin may declare provider hooks. Concordia installs them into the provider homes it owns and proves that each one fires there. Habena's enforcement hooks must work inside Concordia sessions, not only in the user's own provider homes. |
+| 2026-11-29 | Locked-code gate removed | The gate could never open (`policyRevision` against `lockRevision`, a 60 s timeout against a 240 s probe), so it was fake functionality. Enforcement belongs to the provider hooks a plugin installs. The harness connect and verify scripts are dropped. See the [brief](plugin-model-brief.md). |
+| 2026-11-29 | Plugins are standard parts | A plugin is MCP servers, skills, provider hooks and a settings schema. Plugins run no custom connect scripts. Tools move to MCP so models can call them. |
 | 2026-11-29 | Decisions arrive as briefs | Material questions come with current state, history, explored options, a comparison and next steps. A recommendation is included only when the owner asks in that turn. |
-| 2026-11-29 | Plugin model under audit | Proposed: a plugin is MCP servers, skills and a settings schema, with no custom connect scripts. The audit found the locked-code gate depends on harness verify; see the [brief](plugin-model-brief.md). |
 | 2026-11-29 | Concordia is a provider augmentor | Concordia sits on top of the providers and connects plugins (Habena, brain, a user's browser) to every provider the same way. It ships no browser of its own; the user connects theirs. |
 | 2026-11-29 | No goals feature | Goals stay removed (first removed in `192944e`, 2026-11-11). Adoption comes before new features. |
 | 2026-11-29 | iced UI at full parity | The UI is rewritten in iced. The grid renderer is replaced only once every current screen is ported. Order: split the core out of `tui/`, build iced screens, then delete the grid renderer. |

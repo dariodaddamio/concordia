@@ -1,7 +1,7 @@
 # Decision brief: plugin model and the locked-code gate
 
-Status: awaiting owner decision (2026-11-29). Settled outcomes go to the
-[decision register](decisions.md).
+Status: decided on 2026-11-29 against the owner's decision criteria: option 1 (drop the gate),
+with provider hooks as a plugin part. Outcomes are in the [decision register](decisions.md).
 
 ## Question
 
