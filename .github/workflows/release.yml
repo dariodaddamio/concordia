@@ -38,14 +38,14 @@ jobs:
       - name: Check hidden child-process constructors
         shell: pwsh
         run: ./scripts/check-hidden-process-spawns.ps1
-      - name: Check module dependency cycles
-        shell: pwsh
-        run: ./scripts/check-module-cycles.ps1
       - name: OSS gates
         shell: pwsh
         run: ./scripts/verify-oss-gates.ps1
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Check module dependency cycles
+        run: cargo xtask module-cycles
 
       - name: Tag matches the crate version
         if: startsWith(github.ref, 'refs/tags/')

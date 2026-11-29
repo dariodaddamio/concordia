@@ -12,13 +12,13 @@ The visible data, provider limit and replies are synthetic; dispatch goes to an 
 channel. No model turn or real account change is performed. These are draft demonstrations, not recordings
 of live provider success and not proof of whole-history memory or proactive rollover.
 
-Rebuild from the repository root, using the local Rust toolchain and Python/Pillow:
+Rebuild from the repository root with the local Rust toolchain:
 
 ```
 cargo test -p concordia --lib write_gif_frames -- --ignored
-python scripts/render-demo-gifs.py
+cargo xtask render-demo-gifs
 ```
 
-Intermediate frame JSON and review sheets stay under ignored `target/gif-frames/`. The Python
+Intermediate frame JSON and review sheets stay under ignored `target/gif-frames/`. The `xtask`
 renderer checks looping animation, frame counts and the 5 MB export target. Fonts come from the
 standard Windows font directory; no paid service or inference is used. Nothing is published.

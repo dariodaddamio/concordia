@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/concordia"]
+members = ["crates/concordia", "crates/xtask"]
+default-members = ["crates/concordia"]
 resolver = "2"
 exclude = ["vendor/crossterm"]
 
@@ -8,6 +9,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[profile.dev.package.xtask]
+opt-level = 3
 
 [profile.release]
 # Keep the owner-facing install and /update rebuilds fast. Distribution builds opt into

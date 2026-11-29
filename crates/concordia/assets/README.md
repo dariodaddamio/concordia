@@ -15,8 +15,8 @@ The warm terminal treatment was informed by the
 [Hermes CLI banner](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/banner.py).
 No Hermes image, caduceus, wordmark or source code is included in these assets.
 
-Maintainers can regenerate the size exports with `python crates/concordia/assets/render_icon.py`
-after installing Pillow. These tools are not runtime or end-user dependencies.
+Maintainers can regenerate the size exports with `cargo xtask render-icon`. The `xtask` crate is a
+workspace build tool, not a runtime or end-user dependency.
 
 `build.rs` generates the Windows resource source with the icon, manifest and Cargo version;
 there is no separate static resource file to maintain.
