@@ -463,15 +463,6 @@ impl super::App {
         self.keep.warning.as_deref()
     }
 
-    pub(super) fn retry_recovery_now(&mut self) {
-        self.keep.retries = 0;
-        self.keep.retry_at = self.tick_count;
-        self.persist_tick();
-        if self.keep.lease.is_some() {
-            self.persist_draft_now();
-        }
-    }
-
     fn retry_failed(&mut self, error: io::Error) {
         self.keep.warning = Some(format!(
             "Recovery save failed; unsaved changes are kept in memory: {error}"
@@ -496,67 +487,6 @@ impl super::App {
         self.queue.focused = true;
         self.queue.paused = true;
         self.queue.dispatch.clear_automatic();
-    }
-
-    pub(super) fn recovery_choices(&self) -> &[super::recovery::RecoveryChoice] {
-        &self.keep.recovery_choices
-    }
-
-    pub(super) fn claim_recovery(&mut self, id: &str) -> io::Result<()> {
-        if self.deleg.d.any_active() {
-            return Err(io::Error::other(
-                "finish or cancel workers before changing recovery ownership",
-            ));
-        }
-        if self.workspace.has_unsaved() {
-            return Err(io::Error::other(
-                "save or close current file edits before switching recovery",
-            ));
-        }
-        self.persist_draft_now();
-        if let Some(warning) = self.keep.warning.as_deref() {
-            return Err(io::Error::other(warning.to_owned()));
-        }
-        let root =
-            self.keep.recovery_root.as_ref().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "recovery root unavailable")
-            })?;
-        let lease = super::recovery::claim(root, id)?;
-        let data = lease.data()?;
-        let questions = data.questions.clone();
-        let lease = Arc::new(lease);
-        self.workspace
-            .set_file_recovery(lease.clone(), &self.cwd)
-            .map_err(io::Error::other)?;
-        self.clear_queue_editor();
-        self.hist_pos = None;
-        self.hist_draft.clear();
-        self.parked_draft = None;
-        self.fresh_draft = false;
-        self.keep.lease.take();
-        self.restore_composer(&data.draft);
-        self.fresh_draft = data.fresh_prompt && data.alternate_draft.is_some();
-        self.parked_draft = data.alternate_draft;
-        self.queue.paused = !data.queue.is_empty();
-        self.queue.items = data.queue;
-        self.restore_pending_edit(data.pending_edit);
-        self.keep.lease = Some(lease);
-        self.keep.recovery_choices.clear();
-        self.restore_turn_checkpoint();
-        self.restore_questions(Some(questions));
-        self.restore_workers();
-        self.persist_draft_now();
-        self.push_system("restored selected unsent draft and queued prompts");
-        Ok(())
-    }
-
-    fn clear_queue_editor(&mut self) {
-        self.close_queue_edit();
-        self.queue.focused = false;
-        self.queue.dispatch.clear_automatic();
-        self.queue.sel = 0;
-        self.queue.edit_scroll = 0;
-        self.queue.edit_rect = None;
     }
 
     pub(super) fn push_history(&mut self, line: &str) {

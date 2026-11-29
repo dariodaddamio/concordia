@@ -1,4 +1,4 @@
-use crate::accounts::{display_account_name, get_account, normalize_account_id, AccountDef};
+use crate::accounts::{display_account_name, get_account, AccountDef};
 use crate::context::{plan_continuity_capped, ContinuityRequest, PackMessage};
 use crate::provider::stream_cards::{format_card_line, upsert_card, CardStatus, StreamCard};
 use crate::provider::turn::{
@@ -10,22 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-
-trait TerminalOutcomeLabel {
-    fn terminal_outcome_label(&self) -> &'static str;
-}
-
-impl TerminalOutcomeLabel for TurnOutcome {
-    fn terminal_outcome_label(&self) -> &'static str {
-        if self.cancelled {
-            "cancelled"
-        } else if !self.failed && self.exit_code == Some(0) {
-            "success"
-        } else {
-            "unknown"
-        }
-    }
-}
 
 #[path = "delegate_accounting.rs"]
 mod accounting;
@@ -1247,7 +1231,7 @@ impl Delegates {
                                         .iter()
                                         .any(|card| card.status == CardStatus::Running)
                                 })));
-                    let released = self.finish_workspace(id, confirmed, false);
+                    self.finish_workspace(id, confirmed, false);
                     let retry = false;
                     if retry {
                         continue;
@@ -1746,10 +1730,6 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn use_prompt(j: &Job) -> String {
-    use_prompt_capped(j, RESULT_SEND_CHARS)
-}
-
 pub fn use_prompt_capped(j: &Job, max: usize) -> String {
     let text = j.final_text();
     let shown = cap_chars(&text, max.min(RESULT_SEND_CHARS));
@@ -1768,60 +1748,6 @@ pub fn use_prompt_capped(j: &Job, max: usize) -> String {
         cap_chars(&one_line(&j.task), 160),
         fence_untrusted(&shown)
     )
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DelegateBlock {
-    pub to: String,
-    pub task: String,
-}
-
-pub const PROTOCOL_FENCE: &str = "concordia-delegate";
-
-pub fn extract_delegate_blocks(reply: &str) -> Vec<DelegateBlock> {
-    let mut out = Vec::new();
-    let mut body: Option<String> = None;
-    for line in reply.lines() {
-        let t = line.trim();
-        match body.as_mut() {
-            None => {
-                if t.strip_prefix("```").map(str::trim) == Some(PROTOCOL_FENCE) {
-                    body = Some(String::new());
-                }
-            }
-            Some(b) => {
-                if t.starts_with("```") {
-                    if let Some(blk) = parse_block(b) {
-                        out.push(blk);
-                        if out.len() >= MAX_PENDING_CONFIRMS {
-                            break;
-                        }
-                    }
-                    body = None;
-                } else {
-                    b.push_str(line);
-                    b.push('\n');
-                }
-            }
-        }
-    }
-    out
-}
-
-fn parse_block(json: &str) -> Option<DelegateBlock> {
-    let v: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
-    block_from(v.get("to")?.as_str()?, v.get("task")?.as_str()?)
-}
-
-pub fn block_from(to: &str, task: &str) -> Option<DelegateBlock> {
-    let (to, task) = (to.trim(), task.trim());
-    if to.is_empty() || task.is_empty() {
-        return None;
-    }
-    Some(DelegateBlock {
-        to: normalize_account_id(&to.to_lowercase()),
-        task: cap_chars(task, TASK_MAX_CHARS),
-    })
 }
 
 pub fn protocol_snippet() -> String {

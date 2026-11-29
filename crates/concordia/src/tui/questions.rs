@@ -71,6 +71,7 @@ pub(super) struct State {
     revision: u64,
 }
 
+#[cfg(test)]
 fn native_attention_identity(native_session_id: &str, request_id: &serde_json::Value) -> String {
     format!("native:{native_session_id}:{request_id}")
 }
@@ -343,23 +344,6 @@ impl State {
             .map(|request| request.envelope().native_session_id.clone())
     }
 
-    pub(super) fn attention_identity(&self) -> Option<String> {
-        if let Some(request) = self.native.as_ref().filter(|request| request.is_active()) {
-            let envelope = request.envelope();
-            return Some(native_attention_identity(
-                &envelope.native_session_id,
-                &envelope.request_id,
-            ));
-        }
-        if self.waiting() {
-            use sha2::{Digest, Sha256};
-            return Some(format!(
-                "question:{:x}",
-                Sha256::digest(self.last_source.as_bytes())
-            ));
-        }
-        None
-    }
     pub fn refresh_native(&mut self) -> bool {
         if self
             .native

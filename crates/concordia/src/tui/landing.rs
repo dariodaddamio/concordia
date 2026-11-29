@@ -250,8 +250,6 @@ pub enum Pane {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
     Browse,
-    AddGoal(String),
-    ConfirmDone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,20 +270,14 @@ pub struct Landing {
     show_all: bool,
     pub(crate) hidden_temp_root: Option<PathBuf>,
     groups: Vec<ChatGroup>,
-    goals: Vec<String>,
     pane: Pane,
     mode: Mode,
     chat_sel: usize,
-    goal_sel: usize,
     chat_top: usize,
-    goal_top: usize,
-    goal_follow: bool,
-    goal_hits: Vec<Option<usize>>,
     pub(crate) work: Vec<ProjectWork>,
     work_rx: Option<mpsc::Receiver<ProjectWork>>,
     chats_area: Rect,
     work_area: Rect,
-    goals_area: Rect,
     last_click: Option<(usize, Instant)>,
     tokens_24h: u64,
     tokens_all_time: u64,
@@ -730,20 +722,14 @@ fn open_with_mode(
         show_all: false,
         hidden_temp_root,
         groups,
-        goals: Vec::new(),
         pane: Pane::Chats,
         mode: Mode::Browse,
         chat_sel: 0,
-        goal_sel: 0,
         chat_top: 0,
-        goal_top: 0,
-        goal_follow: true,
-        goal_hits: Vec::new(),
         work: Vec::new(),
         work_rx,
         chats_area: Rect::default(),
         work_area: Rect::default(),
-        goals_area: Rect::default(),
         last_click: None,
         tokens_24h: 0,
         tokens_all_time: 0,
@@ -1109,33 +1095,6 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) -> bool {
     true
 }
 
-fn goal_rows(landing: &Landing, width: usize) -> usize {
-    let work: usize = landing
-        .work
-        .iter()
-        .map(|p| match &p.items {
-            Some(items) if items.is_empty() => 0,
-            Some(items) => {
-                1 + items
-                    .iter()
-                    .map(|item| wrapped_rows(&format!("  ○ {}", item.text), width))
-                    .sum::<usize>()
-            }
-            None => 2,
-        })
-        .sum();
-    let usage = if landing.meters.is_empty() {
-        0
-    } else {
-        meter_rows(&landing.meters, width) + 2
-    };
-    if work == 0 {
-        work.max(3).max(usage + 5)
-    } else {
-        work.max(3).max(usage + 5)
-    }
-}
-
 fn clipped(text: String, width: usize) -> String {
     if text.chars().count() <= width {
         return text;
@@ -1212,26 +1171,6 @@ fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<String> {
 
 fn meter_rows(meters: &[LandingMeter], width: usize) -> usize {
     meters.iter().map(|m| meter_lines(m, width).len()).sum()
-}
-
-fn goal_label(_goal: &str) -> String {
-    let proposed = false;
-    format!(
-        "{} {}{}",
-        if proposed { "◇" } else { "○" },
-        "",
-        if proposed {
-            " [MCP proposal · approved locally]"
-        } else {
-            ""
-        }
-    )
-}
-
-fn wrapped_rows(text: &str, width: usize) -> usize {
-    wrap_goal_line(Line::from(text.to_string()), width)
-        .len()
-        .max(1)
 }
 
 pub(super) fn usage_generation(app: &App) -> Option<u64> {
@@ -1455,7 +1394,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 Rect::default()
             };
             f.render_widget(Paragraph::new(lines), inner);
-            landing.goals_area = Rect::default();
             return;
         }
         let list_area = inner;
@@ -1556,8 +1494,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         panes.get(1).copied()
     };
     let Some(right) = right else {
-        landing.goals_area = Rect::default();
-        landing.goal_hits.clear();
         return;
     };
     let (usage_area, right) = if landing.meters.is_empty() && usage_status.is_none() {
@@ -1611,8 +1547,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         f.render_widget(Paragraph::new(lines), inner);
     }
     if right.width == 0 || right.height == 0 {
-        landing.goals_area = Rect::default();
-        landing.goal_hits.clear();
         return;
     }
     let block = Block::default()
@@ -1622,8 +1556,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let inner = block.inner(right);
     f.render_widget(block, right);
     let mut lines: Vec<Line> = Vec::new();
-    let mut hits: Vec<Option<usize>> = Vec::new();
-    let mut focus = None;
     if lines.is_empty() && landing.work.is_empty() {
         for (text, style) in [
             (
@@ -1640,7 +1572,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             ("Open a chat to continue.", Style::default()),
         ] {
             lines.push(Line::styled(text, style));
-            hits.push(None);
         }
     }
     if !landing.work.is_empty() {
@@ -1676,44 +1607,13 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             }
         }
     }
-    let mut visual = Vec::new();
-    let mut visual_hits = Vec::new();
-    let mut focused_rows = 0..0;
-    for (i, line) in lines.into_iter().enumerate() {
-        let first = visual.len();
-        let wrapped = wrap_goal_line(line, inner.width as usize);
-        visual_hits.extend(std::iter::repeat_n(
-            hits.get(i).copied().flatten(),
-            wrapped.len(),
-        ));
-        visual.extend(wrapped);
-        if focus == Some(i) {
-            focused_rows = first..visual.len();
-        }
-    }
+    let visual: Vec<Line> = lines
+        .into_iter()
+        .flat_map(|line| wrap_goal_line(line, inner.width as usize))
+        .collect();
     let height = inner.height as usize;
-    if landing.goal_follow && !focused_rows.is_empty() {
-        let target = if matches!(landing.mode, Mode::AddGoal(_) | Mode::ConfirmDone) {
-            focused_rows.end.saturating_sub(1)
-        } else {
-            focused_rows.start
-        };
-        if target < landing.goal_top {
-            landing.goal_top = target;
-        } else if target >= landing.goal_top + height {
-            landing.goal_top = target.saturating_add(1).saturating_sub(height);
-        }
-    }
-    landing.goal_top = landing.goal_top.min(visual.len().saturating_sub(height));
-    landing.goal_hits.clear();
     f.render_widget(
-        Paragraph::new(
-            visual
-                .into_iter()
-                .skip(landing.goal_top)
-                .take(height)
-                .collect::<Vec<_>>(),
-        ),
+        Paragraph::new(visual.into_iter().take(height).collect::<Vec<_>>()),
         inner,
     );
 }

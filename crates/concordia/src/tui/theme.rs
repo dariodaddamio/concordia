@@ -317,11 +317,6 @@ pub(super) fn export_current(ui: &Ui) -> Result<crate::theme_library::ThemeFile,
     Ok(theme)
 }
 
-#[cfg(windows)]
-pub(super) fn image_marker() -> Color {
-    color(current().background)
-}
-
 pub(super) fn image_background() -> Rgb {
     current().background
 }

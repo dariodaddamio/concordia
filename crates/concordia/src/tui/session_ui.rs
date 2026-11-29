@@ -100,7 +100,6 @@ struct OlderJob {
     account: String,
     home: PathBuf,
     session: String,
-    before: crate::native_history::Anchor,
     rx: std::sync::mpsc::Receiver<Result<crate::chat_cli::History, String>>,
 }
 
@@ -124,37 +123,6 @@ impl State {
     pub fn reading(&self) -> bool {
         !self.jobs.is_empty()
     }
-}
-
-fn file_facts_memory(value: serde_json::Value) -> String {
-    let source = value["source"]["id"].as_str().unwrap_or_default();
-    let mut rows = vec![format!("Historical file facts · source {source}{}\nPaths in verified native tool requests; current disk state is unverified.", if value["incomplete"] == true { " · incomplete scope" } else { "" })];
-    if let Some(facts) = value["facts"].as_array() {
-        for fact in facts {
-            rows.push(format!(
-                "{} · message {}\n/memory excerpt {source} --message {}",
-                fact["path"].as_str().unwrap_or_default(),
-                fact["message"],
-                fact["message"]
-            ));
-        }
-    }
-    if let Some(next) = value["next_offset"].as_u64() {
-        rows.push(format!(
-            "Next: /memory file-facts {source} {next} {}",
-            value["revision"].as_str().unwrap_or_default()
-        ));
-    }
-    for key in ["limits", "unavailable"] {
-        if let Some(values) = value[key].as_array() {
-            rows.extend(
-                values
-                    .iter()
-                    .filter_map(|value| value.as_str().map(str::to_owned)),
-            );
-        }
-    }
-    rows.join("\n\n")
 }
 
 impl App {
@@ -210,7 +178,6 @@ impl App {
             account,
             home: self.home_path.clone().unwrap(),
             session,
-            before,
             rx,
         });
     }
@@ -254,129 +221,6 @@ impl App {
             restoring: true,
             rx,
         });
-    }
-
-    pub(super) fn memory_command(&mut self, argument: &str) {
-        if argument.is_empty() {
-            self.push_system("Files: /memory file-facts INDEX [OFFSET REVISION] reads historical paths from verified native tool records; it does not open referenced project files.");
-            self.push_system("Memory: /memory recall TEXT · /memory recall-account ACCOUNT TEXT · /memory recall-source INDEX TEXT · /memory sources INDEX · /memory next INDEX · /memory excerpt INDEX --message N · /memory index SESSION --account ID --scope whole starts a whole-history scan.");
-            return;
-        }
-        if self.session_ui.memory_jobs.len() >= 2 {
-            self.flash("memory reads are finishing; try again shortly");
-            return;
-        }
-        let root = self.state_root.clone();
-        let workspace = self.cwd.clone();
-        let screen = argument.starts_with("file-facts") || argument.starts_with("sources");
-        let argument = argument.to_owned();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let result = std::thread::Builder::new()
-            .name("concordia-memory-read".into())
-            .spawn(move || {
-                let search = argument
-                    .strip_prefix("recall ")
-                    .map(|q| (None, None, q))
-                    .or_else(|| {
-                        argument
-                            .strip_prefix("recall-account ")
-                            .and_then(|rest| rest.split_once(char::is_whitespace))
-                            .map(|(a, q)| (Some(a), None, q))
-                    })
-                    .or_else(|| {
-                        argument
-                            .strip_prefix("recall-source ")
-                            .and_then(|rest| rest.split_once(char::is_whitespace))
-                            .map(|(s, q)| (None, Some(s), q))
-                    });
-                let output = if let Some((account, source, query)) = search {
-                    crate::native_memory::retrieval::recall(
-                        &root,
-                        query,
-                        source,
-                        account,
-                        if source.is_none() {
-                            Some(&workspace)
-                        } else {
-                            None
-                        },
-                    )
-                    .map(|r| {
-                        let mut lines = vec![format!(
-                            "Memory search: {} matches in {} bounded source windows{}",
-                            r.hits.len(),
-                            r.pages.len(),
-                            if r.incomplete {
-                                "; incomplete scan"
-                            } else {
-                                ""
-                            }
-                        )];
-                        for hit in r.hits {
-                            lines.push(format!(
-                                "{} / {} · {} · message {}\n{}\nSource: {}",
-                                hit.source.account,
-                                hit.source.session_id,
-                                hit.role,
-                                hit.message,
-                                hit.preview,
-                                hit.source.id
-                            ));
-                        }
-                        for page in r.pages {
-                            lines.push(format!(
-                                "Scanned source: {} / {} · {}",
-                                page.account, page.session_id, page.id
-                            ));
-                        }
-                        lines.extend(r.unavailable);
-                        lines.join("\n\n")
-                    })
-                } else {
-                    let args: Vec<String> =
-                        argument.split_whitespace().map(str::to_owned).collect();
-                    if args
-                        .first()
-                        .is_some_and(|operation| operation == "file-facts")
-                    {
-                        crate::native_memory::files::command(&root, &args).map(file_facts_memory)
-                    } else if args.first().is_some_and(|s| s == "next") && args.len() == 2 {
-                        crate::native_memory::history_from_pointer(&root, &args[1]).and_then(|s| {
-                            serde_json::to_string_pretty(&s).map_err(|e| e.to_string())
-                        })
-                    } else {
-                        crate::chat_cli::run(&root, &args).map_err(|(e, _)| e)
-                    }
-                };
-                let _ = tx.send(output);
-            });
-        if let Err(e) = result {
-            self.push_system(format!("memory reader could not start: {e}"));
-            return;
-        }
-        self.session_ui.next = self.session_ui.next.wrapping_add(1);
-        let generation = self.session_ui.next;
-        self.session_ui.memory_pending = Some(generation);
-        self.session_ui.memory_screen = screen.then_some(generation);
-        self.session_ui.memory_jobs.push((generation, rx));
-        if screen {
-            self.update_preview = Some(crate::update::UpdatePreview {
-                history: Vec::new(),
-                history_expanded: false,
-                lines: vec![crate::update::PreviewLine::Text(
-                    "Loading related work…".into(),
-                )],
-                install_available: false,
-                release_url: None,
-            });
-            self.show_picker(
-                PickerKind::Related,
-                "related work".into(),
-                Vec::new(),
-                false,
-            );
-        }
-        self.flash("reading native memory…");
     }
 
     pub(super) fn poll_memory(&mut self) -> bool {

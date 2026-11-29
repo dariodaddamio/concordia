@@ -220,6 +220,7 @@ pub fn probe_bound(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn read_history_file(path: &Path, provider: ProviderKind) -> Result<History, String> {
     read_history_file_page(path, provider, HISTORY_MESSAGES, HISTORY_TEXT_BYTES)
 }
@@ -404,6 +405,7 @@ pub(crate) struct HistoryBuffer {
 }
 
 impl HistoryBuffer {
+    #[cfg(test)]
     pub(crate) fn new(truncated: bool) -> Self {
         Self::with_limits(truncated, HISTORY_MESSAGES, HISTORY_TEXT_BYTES)
     }

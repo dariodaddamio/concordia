@@ -259,6 +259,7 @@ pub fn is_dismissed(root: &Path, choice: &RecoveryChoice) -> bool {
         == Some(choice.updated_unix_ms)
 }
 
+#[cfg(test)]
 pub fn dismiss(root: &Path, choices: &[RecoveryChoice]) -> io::Result<()> {
     for choice in choices {
         let lease = claim(root, &choice.id)?;
