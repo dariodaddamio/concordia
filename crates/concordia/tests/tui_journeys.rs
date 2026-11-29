@@ -3917,6 +3917,13 @@ impl Session {
             .unwrap_or_else(|| panic!("{needle} not on screen:\n{}", self.screen()))
     }
 
+    fn locate_any(&self, needles: &[&str]) -> (u16, u16) {
+        needles
+            .iter()
+            .find_map(|needle| self.find(needle))
+            .unwrap_or_else(|| panic!("none of {needles:?} on screen:\n{}", self.screen()))
+    }
+
     fn mouse_at(&self, kind: &str, (x, y): (u16, u16)) {
         self.request(serde_json::json!({"op":"mouse","kind":kind,"x":x,"y":y}));
     }
@@ -4033,7 +4040,7 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
 }
 
 #[test]
-fn paused_composer_shows_a_lit_caret_at_its_left_even_with_the_home_logo() {
+fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
@@ -4045,16 +4052,12 @@ fn paused_composer_shows_a_lit_caret_at_its_left_even_with_the_home_logo() {
             s.find("message \u{b7} paused").is_some()
         });
         let (border, row) = s.locate("message \u{b7} paused");
-        let left = border.saturating_sub(2);
-        s.until("caret sits at the left of the paused composer", |s| {
-            s.caret() == Some((left + 1, row + 1))
-        });
-        let check = s.pixels("paused composer", "");
-        assert_eq!(check["focused"], true, "{check}");
-        assert!(
-            check["caret_lit"].as_u64().unwrap_or(0) > 0,
-            "{size:?}: paused composer caret paints nothing: {check}"
+        assert_eq!(
+            s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+            (border.saturating_sub(2) + 1, row + 1),
+            "{size:?}: paused composer must start with the composer chevron"
         );
+        let check = s.pixels("paused composer", "");
         if size != (80, 24) {
             assert!(
                 !check["images"].as_array().unwrap().is_empty(),
@@ -4071,14 +4074,9 @@ fn paused_composer_shows_a_lit_caret_at_its_left_even_with_the_home_logo() {
         s.find("message \u{b7} paused").is_some()
     });
     let (border, row) = s.locate("message \u{b7} paused");
-    s.until("caret at the left in chat", |s| {
-        s.caret() == Some((border.saturating_sub(2) + 1, row + 1))
-    });
-    assert!(
-        s.pixels("chat paused", "")["caret_lit"]
-            .as_u64()
-            .unwrap_or(0)
-            > 0
+    assert_eq!(
+        s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+        (border.saturating_sub(2) + 1, row + 1)
     );
     s.send("\x1b");
     s.exit();
