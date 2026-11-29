@@ -58,7 +58,12 @@ fn text_target(s: &mut Shot, label: &str) -> Rect {
     for y in 0..b.area.height {
         let row: String = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
         if let Some(x) = row.find(label) {
-            return Rect::new(x as u16, y, label.len() as u16, 1);
+            return Rect::new(
+                row[..x].chars().count() as u16,
+                y,
+                label.chars().count() as u16,
+                1,
+            );
         }
     }
     panic!("demo target absent: {label}");
@@ -190,6 +195,12 @@ fn continuity() -> Value {
         let home = s._dir.path().join(id);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("auth.json"), "{}").unwrap();
+        std::fs::write(
+            home.join("models_cache.json"),
+            r#"{"models":[{"slug":"model-a","display_name":"Model A","visibility":"list"}]}"#,
+        )
+        .unwrap();
+        crate::usage::fixture_cached_usage(s._dir.path(), ProviderKind::Codex, id, &home);
         crate::store::upsert_stored_account(
             s._dir.path(),
             crate::store::StoredAccount {
@@ -256,7 +267,7 @@ fn continuity() -> Value {
         2400,
         None,
     ));
-    let account_target = text_target(&mut s, "Backup account");
+    let account_target = text_target(&mut s, "Backup account → model-a");
     frames.push(capture(
         &mut s,
         "Choose the backup account. Press Enter to continue.",
