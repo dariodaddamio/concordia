@@ -3,7 +3,7 @@ use std::path::Path;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub(crate) fn fetch(home: &Path) -> Result<String, String> {
-    if crate::provider::bin_override("CONCORDIA_CODEX_BIN").is_some() {
+    if crate::process_lifetime::bin_override("CONCORDIA_CODEX_BIN").is_some() {
         return Err("live usage disabled for overridden provider executables".into());
     }
     #[cfg(test)]

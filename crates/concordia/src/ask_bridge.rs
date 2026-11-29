@@ -59,7 +59,7 @@ pub struct BridgeRequest {
 
 #[derive(Debug, Clone)]
 pub struct DeferredQuestion {
-    pub owner: crate::provider::interaction::InteractionOwner,
+    pub owner: crate::interaction::InteractionOwner,
     pub session_id: String,
     pub questions: Value,
     acknowledgement: std::sync::Arc<std::sync::Mutex<Option<oneshot::Sender<Value>>>>,
@@ -67,7 +67,7 @@ pub struct DeferredQuestion {
 
 impl DeferredQuestion {
     pub fn new(
-        owner: crate::provider::interaction::InteractionOwner,
+        owner: crate::interaction::InteractionOwner,
         session_id: String,
         request: BridgeRequest,
     ) -> Self {

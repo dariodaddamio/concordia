@@ -1,4 +1,5 @@
 use super::*;
+use crate::interaction::{answer_text, spawn_listener, BridgeRequest, InteractionOwner};
 use crate::provider::interaction::InteractionConnection;
 use crate::provider::CardStatus;
 use serde_json::{json, Value};
@@ -22,7 +23,7 @@ struct Connection {
     owner: Option<InteractionOwner>,
     interactions: InteractionConnection,
     prompting: bool,
-    bridge_rx: tokio::sync::mpsc::UnboundedReceiver<crate::ask_bridge::BridgeRequest>,
+    bridge_rx: tokio::sync::mpsc::UnboundedReceiver<BridgeRequest>,
     available_commands: std::collections::HashMap<String, Vec<super::super::AvailableCommand>>,
     standing_context: Option<String>,
     last_compaction: Option<String>,
@@ -85,15 +86,15 @@ impl Connection {
             }
         }
     }
-    async fn bridge_request(&mut self, request: crate::ask_bridge::BridgeRequest) -> Result<()> {
+    async fn bridge_request(&mut self, request: BridgeRequest) -> Result<()> {
         let Some(session) = self.session_id.clone() else {
-            let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+            let _ = request.answer.send(json!(crate::interaction::DISMISSED));
             return Ok(());
         };
         let session = session.as_str();
         let bridge_id = format!("concordia-ask-user-{}", uuid::Uuid::new_v4());
         let Some(questions) = request.questions.as_array() else {
-            let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+            let _ = request.answer.send(json!(crate::interaction::DISMISSED));
             return Ok(());
         };
         let native = json!({"sessionId":session,"toolCallId":bridge_id,"prompt":"The agent needs a decision","questions":questions.iter().enumerate().map(|(i,q)| json!({"id":format!("question-{i}"),"prompt":q["question"],"options":q["options"].as_array().unwrap_or(&Vec::new()).iter().enumerate().map(|(j,o)| json!({"id":format!("option-{i}-{j}"),"label":o})).collect::<Vec<_>>(),"allowMultiple":q["multiple"].as_bool().unwrap_or(false)})).collect::<Vec<_>>() });
@@ -119,13 +120,13 @@ impl Connection {
         let answer = tokio::select! {
             _ = self.handle.wake.notified() => {
                 native_request.invalidate();
-                let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+                let _ = request.answer.send(json!(crate::interaction::DISMISSED));
                 anyhow::bail!("cancelled");
             }
             answer = rx => answer.unwrap_or_else(|_| json!({"outcome":{"outcome":"cancelled"}})),
         };
         native_request.invalidate();
-        let text = crate::ask_bridge::answer_text(questions, &answer);
+        let text = answer_text(questions, &answer);
         let _ = request.answer.send(json!(text));
         Ok(())
     }
@@ -539,8 +540,7 @@ pub(super) async fn run(
     let token = uuid::Uuid::new_v4().to_string();
     let bridge_token = token.clone();
     let (bridge_tx, bridge_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (endpoint, bridge_task) =
-        crate::ask_bridge::spawn_listener(token.clone(), bridge_tx).await?;
+    let (endpoint, bridge_task) = spawn_listener(token.clone(), bridge_tx).await?;
     let _question_listener = QuestionListener(bridge_task);
     let mut env = plan.env.clone();
     if !endpoint.is_empty() {

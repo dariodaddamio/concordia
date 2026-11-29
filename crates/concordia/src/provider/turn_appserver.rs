@@ -1,4 +1,5 @@
 use super::*;
+use crate::interaction::{answer_text, BridgeRequest, InteractionOwner};
 use crate::provider::{interaction::InteractionConnection, CardStatus};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,7 @@ struct Connection {
     dropped_deltas: usize,
     buffered: Vec<Value>,
     artifacts: crate::artifacts::Collector,
-    bridge_rx: tokio::sync::mpsc::UnboundedReceiver<crate::ask_bridge::BridgeRequest>,
+    bridge_rx: tokio::sync::mpsc::UnboundedReceiver<BridgeRequest>,
     steers: mpsc::Receiver<SteerRequest>,
     steering: Option<(u64, SteerRequest)>,
     next_steer_id: u64,
@@ -406,13 +407,13 @@ impl Connection {
         crate::provider::stream_cards::upsert_card(&mut self.out.cards, card.clone());
         self.emit(TurnProgress::Card(card)).await;
     }
-    async fn bridge_request(&mut self, request: crate::ask_bridge::BridgeRequest) -> Result<()> {
+    async fn bridge_request(&mut self, request: BridgeRequest) -> Result<()> {
         let (Some(session), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
-            let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+            let _ = request.answer.send(json!(crate::interaction::DISMISSED));
             return Ok(());
         };
         let Some(questions) = request.questions.as_array() else {
-            let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+            let _ = request.answer.send(json!(crate::interaction::DISMISSED));
             return Ok(());
         };
         let bridge_id = format!("concordia-ask-user-{}", uuid::Uuid::new_v4());
@@ -455,13 +456,13 @@ impl Connection {
         let answer = tokio::select! {
             _ = self.handle.wake.notified() => {
                 native_request.invalidate();
-                let _ = request.answer.send(json!(crate::ask_bridge::DISMISSED));
+                let _ = request.answer.send(json!(crate::interaction::DISMISSED));
                 anyhow::bail!("cancelled");
             }
             answer = rx => answer.unwrap_or_else(|_| json!({"outcome":{"outcome":"cancelled"}})),
         };
         native_request.invalidate();
-        let text = crate::ask_bridge::answer_text(questions, &answer);
+        let text = answer_text(questions, &answer);
         let _ = request.answer.send(json!(text));
         Ok(())
     }
@@ -602,7 +603,7 @@ pub(super) async fn run(
     let ask_token = uuid::Uuid::new_v4().to_string();
     let (ask_tx, bridge_rx) = tokio::sync::mpsc::unbounded_channel();
     let (ask_endpoint, ask_listener) =
-        crate::ask_bridge::spawn_listener(ask_token.clone(), ask_tx).await?;
+        crate::interaction::spawn_listener(ask_token.clone(), ask_tx).await?;
     let _question_listener = QuestionListener(ask_listener);
     let ask_command = std::env::current_exe()
         .context("Could not locate Concordia for the Codex ask MCP server")?

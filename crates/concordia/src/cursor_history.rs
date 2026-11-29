@@ -114,7 +114,7 @@ impl Replay {
 
 pub(super) fn open(root: &std::path::Path, binding: &Binding) -> Result<Source, String> {
     #[cfg(test)]
-    if crate::provider::bin_override("CONCORDIA_AGENT_BIN").is_none() {
+    if crate::process_lifetime::bin_override("CONCORDIA_AGENT_BIN").is_none() {
         return Err("Cursor history unit tests require an explicit fake provider".into());
     }
     let home = binding.account_home(root)?;

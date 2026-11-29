@@ -91,7 +91,7 @@ pub fn install_provider(provider: ProviderKind) -> Result<(), String> {
         )
     })?;
     let shell = std::env::var_os("CONCORDIA_TEST_CONTROL")
-        .and_then(|_| crate::provider::bin_override("CONCORDIA_INSTALLER_SHELL"))
+        .and_then(|_| crate::process_lifetime::bin_override("CONCORDIA_INSTALLER_SHELL"))
         .unwrap_or_else(|| "powershell.exe".into());
     open_console(
         console_command("Concordia installer", &shell, command),

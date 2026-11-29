@@ -427,3 +427,9 @@ pub fn kill_process_group(pid: u32, signal: i32) {
         }
     }
 }
+pub fn bin_override(var: &str) -> Option<String> {
+    std::env::var(var)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
