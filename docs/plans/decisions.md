@@ -1,4 +1,4 @@
-# Decision register
+﻿# Decision register
 
 Settled owner decisions, newest first. Read this before asking the owner a product, architecture or
 UI question. Reopen an entry only when new evidence or a later owner answer conflicts with it.
@@ -7,7 +7,7 @@ Full decision briefs live in the plan that needed them; this file records the ou
 | Date | Decision | Detail |
 | --- | --- | --- |
 | 2026-11-29 | Decisions arrive as briefs | Material questions come with current state, history, explored options, a comparison and next steps. A recommendation is included only when the owner asks in that turn. |
-| 2026-11-29 | Plugin model under audit | Proposed: a plugin is MCP servers, skills and a settings schema, with no custom connect scripts. Pending an audit of what the Habena harness connect step does per provider. |
+| 2026-11-29 | Plugin model under audit | Proposed: a plugin is MCP servers, skills and a settings schema, with no custom connect scripts. The audit found the locked-code gate depends on harness verify; see the [brief](plugin-model-brief.md). |
 | 2026-11-29 | Concordia is a provider augmentor | Concordia sits on top of the providers and connects plugins (Habena, brain, a user's browser) to every provider the same way. It ships no browser of its own; the user connects theirs. |
 | 2026-11-29 | No goals feature | Goals stay removed (first removed in `192944e`, 2026-11-11). Adoption comes before new features. |
 | 2026-11-29 | iced UI at full parity | The UI is rewritten in iced. The grid renderer is replaced only once every current screen is ported. Order: split the core out of `tui/`, build iced screens, then delete the grid renderer. |
