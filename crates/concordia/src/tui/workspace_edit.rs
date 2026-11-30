@@ -922,7 +922,7 @@ pub(super) fn paste(app: &mut App, text: &str) -> bool {
     true
 }
 
-pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) -> bool {
     let state = &mut app.workspace;
     if state.resizing.is_some() {
         if matches!(event.kind, MouseEventKind::Up(_)) {
@@ -959,7 +959,7 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
                         p.column + event.column.saturating_sub(p.area.x + 6) as usize,
                     );
                 }
-                app.drag = Drag::None;
+                hits.drag = Drag::None;
                 return true;
             }
             MouseEventKind::Drag(MouseButton::Left) if p.selecting => {

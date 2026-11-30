@@ -251,6 +251,7 @@ pub(super) fn buffer_to_svg(buf: &Buffer, title: &str) -> String {
 
 struct Shot {
     app: App,
+    hits: Hits,
     term: Terminal<TestBackend>,
     _dir: tempfile::TempDir,
     _guard: std::sync::MutexGuard<'static, ()>,
@@ -275,6 +276,7 @@ impl Shot {
         let term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut s = Shot {
             app,
+            hits: Hits::default(),
             term,
             _dir: dir,
             _guard: guard,
@@ -286,13 +288,15 @@ impl Shot {
 
     fn draw(&mut self) {
         let app = &mut self.app;
-        self.term.draw(|f| draw_ui(f, app)).unwrap();
+        let hits = &mut self.hits;
+        self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
     }
 
     fn key(&mut self, c: char) {
         let (tx, _rx) = mpsc::unbounded_channel();
         handle_key(
             &mut self.app,
+            &mut self.hits,
             KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
             &tx,
         );

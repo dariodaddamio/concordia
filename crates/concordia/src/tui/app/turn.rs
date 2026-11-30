@@ -775,7 +775,7 @@ impl App {
             })
             .collect()
     }
-    pub(in crate::tui) fn on_tick(&mut self) -> bool {
+    pub(in crate::tui) fn on_tick(&mut self, card_header_pressed: bool) -> bool {
         let mut visible_change = self.busy && self.appearance.ui.motion;
         visible_change |= self.poll_steer();
         visible_change |= self.local_terminal.poll();
@@ -856,7 +856,7 @@ impl App {
             self.update_usage_picker();
             visible_change = true;
         }
-        visible_change |= self.prune_transcript_projection();
+        visible_change |= self.prune_transcript_projection(card_header_pressed);
         visible_change
     }
 }

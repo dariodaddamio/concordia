@@ -16,6 +16,7 @@ use ratatui::backend::TestBackend;
 
 struct Harness {
     app: App,
+    hits: Hits,
     term: Terminal<TestBackend>,
     _dir: tempfile::TempDir,
 }
@@ -91,6 +92,7 @@ impl Harness {
         let term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut hn = Harness {
             app,
+            hits: Hits::default(),
             term,
             _dir: dir,
         };
@@ -100,12 +102,18 @@ impl Harness {
 
     fn draw(&mut self) {
         let app = &mut self.app;
-        self.term.draw(|f| draw_ui(f, app)).unwrap();
+        let hits = &mut self.hits;
+        self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
         let (tx, _rx) = mpsc::unbounded_channel();
-        let quit = handle_key(&mut self.app, KeyEvent::new(code, mods), &tx);
+        let quit = handle_key(
+            &mut self.app,
+            &mut self.hits,
+            KeyEvent::new(code, mods),
+            &tx,
+        );
         self.draw();
         quit
     }
@@ -119,6 +127,7 @@ impl Harness {
     fn mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
         handle_mouse(
             &mut self.app,
+            &mut self.hits,
             MouseEvent {
                 kind,
                 column: x,
@@ -156,14 +165,14 @@ impl Harness {
     }
 
     fn t_cell(&self, row: usize, idx: usize) -> (u16, u16) {
-        let t = self.app.areas.transcript;
+        let t = self.hits.areas.transcript;
         let g = self.app.view.rows[row].gutter.chars().count();
         let first = self.app.view.visible().start;
         (t.x + (g + idx) as u16, t.y + (row - first) as u16)
     }
 
     fn i_cell(&self, row: u16, col: usize) -> (u16, u16) {
-        let r = self.app.areas.input;
+        let r = self.hits.areas.input;
         (r.x + (PROMPT_W + col) as u16, r.y + row)
     }
 }
@@ -244,7 +253,7 @@ impl Harness {
 
     fn tick(&mut self, n: u32) {
         for _ in 0..n {
-            self.app.on_tick();
+            self.app.on_tick(false);
         }
     }
 }

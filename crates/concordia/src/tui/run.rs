@@ -22,6 +22,7 @@ struct RunTab {
     id: uuid::Uuid,
     home_origin: Option<uuid::Uuid>,
     app: App,
+    hits: Hits,
     turn_tx: mpsc::UnboundedSender<String>,
     turn_rx: mpsc::UnboundedReceiver<String>,
     done_tx: mpsc::UnboundedSender<TurnOutcome>,
@@ -47,6 +48,7 @@ impl RunTab {
             id: uuid::Uuid::new_v4(),
             home_origin: None,
             app,
+            hits: Hits::default(),
             turn_tx,
             turn_rx,
             done_tx,
@@ -494,7 +496,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
     let mut strip_drag: Option<tabs::DragReorder> = None;
 
     macro_rules! draw_if_needed {
-        ($app:ident, $force:expr) => {
+        ($app:ident, $hits:ident, $force:expr) => {
             if $force
                 || (dirty
                     && (!(*$app).busy || last_draw.elapsed() >= Duration::from_millis(250))
@@ -511,7 +513,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 let drawn = terminal
                     .draw(|f| {
                         raster::begin_frame(&app);
-                        draw_ui(f, &mut *app);
+                        draw_ui(f, &mut *app, $hits);
                         #[cfg(windows)]
                         {
                             image = raster::native_images(f, &app);
@@ -534,10 +536,12 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 dirty = false;
                 if use_window {
                     if let Some((x, y)) = window_mouse {
-                        terminal.backend_mut().pointer(pointer::shape(&app, x, y))?;
+                        terminal
+                            .backend_mut()
+                            .pointer(pointer::shape(&app, $hits, x, y))?;
                     }
                 } else {
-                    mouse_pointer.refresh(&app)?;
+                    mouse_pointer.refresh(&app, $hits)?;
                 }
             }
         };
@@ -595,7 +599,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         return;
                     }
                     if let Some(event) = event {
-                        workspace::handle_window_event(&mut tab.app, id, event);
+                        workspace::handle_window_event(&mut tab.app, &mut tab.hits, id, event);
                     } else {
                         tab.app.workspace.request_dock(id);
                     }
@@ -665,13 +669,15 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 .iter()
                 .any(|tab| tabs::TabState::needs_close_confirmation(&tab.app));
             {
-                let RunTab { app, turn_tx, .. } = &mut tabs.tabs[active];
+                let RunTab {
+                    app, hits, turn_tx, ..
+                } = &mut tabs.tabs[active];
                 app.tab_strip = labels;
                 app.tab_index = active;
-                app.tab_drag = strip_drag
+                hits.tab_drag = strip_drag
                     .filter(tabs::DragReorder::dragging)
-                    .map(|drag| (drag.source, drag.slot(&app.tab_hits)));
-                draw_if_needed!(app, redraw_always);
+                    .map(|drag| (drag.source, drag.slot(&hits.tab_hits)));
+                draw_if_needed!(app, hits, redraw_always);
                 let title = app.window_title();
                 if use_window {
                     let overlays = app
@@ -705,7 +711,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         let (event, captured_at, quiet_before) = terminal_input.read()?;
                         if quiet_before {
                             if let Some(burst) = key_burst.take_quiet() {
-                                if dispatch_key_burst(&mut *app, burst, turn_tx) {
+                                if dispatch_key_burst(&mut *app, hits, burst, turn_tx) {
                                     quit = true;
                                     break;
                                 }
@@ -730,7 +736,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                 action == tabs::TabAction::Close && app.workspace.focused.is_some();
                             if action != tabs::TabAction::Unhandled && !pane_close {
                                 if let Some(burst) = key_burst.take_pending() {
-                                    dispatch_key_burst(app, burst, turn_tx);
+                                    dispatch_key_burst(app, hits, burst, turn_tx);
                                 }
                                 tab_action = action;
                                 break;
@@ -753,7 +759,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                     MouseEventKind::Up(MouseButton::Left) => {
                                         drag.hover(m.column);
                                         let dragged = drag.dragging();
-                                        if let Some(to) = drag.target(&app.tab_hits) {
+                                        if let Some(to) = drag.target(&hits.tab_hits) {
                                             tab_action = tabs::TabAction::Move(drag.source, to);
                                         }
                                         strip_drag = None;
@@ -765,15 +771,15 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                     _ => strip_drag = None,
                                 }
                             }
-                            let in_rename = app.tab_rename_hit.is_some_and(|r| {
+                            let in_rename = hits.tab_rename_hit.is_some_and(|r| {
                                 r.contains(ratatui::layout::Position::new(m.column, m.row))
                             });
                             if m.kind == MouseEventKind::Down(MouseButton::Left) && !in_rename {
-                                if let Some(index) = app.tab_hits.iter().position(|r| {
+                                if let Some(index) = hits.tab_hits.iter().position(|r| {
                                     r.contains(ratatui::layout::Position::new(m.column, m.row))
                                 }) {
                                     app.end_tab_rename();
-                                    if app.tab_close_hits.get(index).is_some_and(|r| {
+                                    if hits.tab_close_hits.get(index).is_some_and(|r| {
                                         r.contains(ratatui::layout::Position::new(m.column, m.row))
                                     }) {
                                         tab_click = None;
@@ -826,7 +832,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                 break;
                             }
                             Event::Key(key) if use_window => {
-                                if handle_key(&mut *app, key, turn_tx) {
+                                if handle_key(&mut *app, hits, key, turn_tx) {
                                     quit = true;
                                     break;
                                 }
@@ -834,6 +840,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             Event::Key(key) => {
                                 if dispatch_key_event(
                                     &mut *app,
+                                    hits,
                                     key,
                                     &mut key_burst,
                                     turn_tx,
@@ -845,15 +852,15 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             }
                             Event::Mouse(m) => {
                                 if let Some(burst) = key_burst.take_pending() {
-                                    dispatch_key_burst(&mut *app, burst, turn_tx);
+                                    dispatch_key_burst(&mut *app, hits, burst, turn_tx);
                                 }
                                 if use_window {
                                     window_mouse = Some((m.column, m.row));
                                     terminal
                                         .backend_mut()
-                                        .pointer(pointer::shape(app, m.column, m.row))?;
+                                        .pointer(pointer::shape(app, hits, m.column, m.row))?;
                                 } else {
-                                    mouse_pointer.update(app, m.column, m.row)?;
+                                    mouse_pointer.update(app, hits, m.column, m.row)?;
                                 }
                                 #[cfg(windows)]
                                 if let Some((x, y)) = terminal_input.take_native_mouse_up() {
@@ -861,11 +868,11 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                         continue;
                                     }
                                 }
-                                handle_mouse(&mut *app, m);
+                                handle_mouse(&mut *app, hits, m);
                             }
                             Event::Paste(s) => {
                                 if let Some(burst) = key_burst.take_pending() {
-                                    dispatch_key_burst(&mut *app, burst, turn_tx);
+                                    dispatch_key_burst(&mut *app, hits, burst, turn_tx);
                                 }
                                 if app.local_terminal.visible() {
                                     app.local_terminal.paste(&s);
@@ -1009,10 +1016,13 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 dirty = true;
             }
             if rename_tab == Some(tabs.active) {
-                let RunTab { app, turn_tx, .. } = tabs.active_mut();
+                let RunTab {
+                    app, hits, turn_tx, ..
+                } = tabs.active_mut();
                 local_terminal::command(app, "hide");
                 handle_key(
                     app,
+                    hits,
                     KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE),
                     turn_tx,
                 );
@@ -1035,6 +1045,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 dirty |= tab.refresh_chat_ownership();
                 let RunTab {
                     app,
+                    hits,
                     turn_tx,
                     turn_rx,
                     done_tx,
@@ -1650,7 +1661,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 }
 
                 if tick_due {
-                    dirty |= app.on_tick();
+                    dirty |= app.on_tick(hits.card_header_pressed.is_some());
                 }
             }
             if tick_due {
@@ -1702,10 +1713,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
             if !redraw_always {
                 let labels = tab_labels(&tabs);
                 let active = tabs.active;
-                let app = &mut tabs.tabs[active].app;
+                let RunTab { app, hits, .. } = &mut tabs.tabs[active];
                 app.tab_strip = labels;
                 app.tab_index = active;
-                draw_if_needed!(app, false);
+                draw_if_needed!(app, hits, false);
             }
         }
         Ok(())

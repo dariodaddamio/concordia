@@ -248,11 +248,18 @@ fn activity_modal_handles_older_and_newer_cards_through_main_key_handler() {
     app.messages.push(card("two", "newer", "two full result"));
     let newest = app.messages.len() - 1;
     app.activity.open(newest);
+    let mut hits = crate::tui::Hits::default();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    handle_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::ALT), &tx);
+    handle_key(
+        &mut app,
+        &mut hits,
+        KeyEvent::new(KeyCode::Up, KeyModifiers::ALT),
+        &tx,
+    );
     assert_eq!(app.activity.detail, Some(newest - 1));
     handle_key(
         &mut app,
+        &mut hits,
         KeyEvent::new(KeyCode::Down, KeyModifiers::ALT),
         &tx,
     );
@@ -264,6 +271,7 @@ fn activity_modal_handles_older_and_newer_cards_through_main_key_handler() {
     );
     handle_key(
         &mut app,
+        &mut hits,
         KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
         &tx,
     );
@@ -286,9 +294,11 @@ fn paste_events_and_overflow_chunks_are_routed_to_activity_query_only() {
     app.begin_queue_edit(edit);
     app.messages.push(card("one", "tool", "output"));
     app.activity.open(1);
+    let mut hits = crate::tui::Hits::default();
     app.paste_text("first\r\n");
     dispatch_key_burst(
         &mut app,
+        &mut hits,
         crate::tui::input::KeyBurst {
             keys: vec![],
             text: true,
@@ -299,6 +309,7 @@ fn paste_events_and_overflow_chunks_are_routed_to_activity_query_only() {
     );
     dispatch_key_burst(
         &mut app,
+        &mut hits,
         crate::tui::input::KeyBurst {
             keys: vec![],
             text: true,
@@ -365,9 +376,14 @@ fn selected_match_in_tall_output_is_present_in_the_drawn_detail_viewport() {
     app.activity.query = "needle".into();
     app.activity.query_cursor = 6;
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    terminal.draw(|f| super::draw_ui(f, &mut app)).unwrap();
+    let mut hits = crate::tui::Hits::default();
+    terminal
+        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
+        .unwrap();
     let render_cache = app.activity.render_lines.as_ptr();
-    terminal.draw(|f| super::draw_ui(f, &mut app)).unwrap();
+    terminal
+        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
+        .unwrap();
     assert_eq!(
         app.activity.render_lines.as_ptr(),
         render_cache,

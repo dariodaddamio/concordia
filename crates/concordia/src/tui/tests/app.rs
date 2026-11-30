@@ -483,7 +483,7 @@ fn show_all_toggles_with_h_and_with_a_footer_click() {
     assert!(h.app.footer_left.contains("h hide"));
     let footer = h.app.footer_left.clone();
     let marker = footer.find("h hide").unwrap();
-    h.click(marker as u16, h.app.areas.footer.y);
+    h.click(marker as u16, h.hits.areas.footer.y);
     assert!(!h.screen().contains("chat (1)"));
 }
 
@@ -495,7 +495,7 @@ fn the_tokens_screen_shows_the_log_and_closes_with_esc() {
     tokens::open(&mut h.app);
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
-        h.app.on_tick();
+        h.app.on_tick(false);
         h.draw();
         if h.screen().contains("24 hours   50.3k tokens") {
             break;
@@ -516,7 +516,7 @@ fn the_tokens_screen_shows_the_log_and_closes_with_esc() {
     tokens::open(&mut h.app);
     h.key(KeyCode::Esc, KeyModifiers::NONE);
     for _ in 0..20 {
-        h.app.on_tick();
+        h.app.on_tick(false);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(h.app.picker.is_none() && h.app.update_preview.is_none());
@@ -609,7 +609,7 @@ fn the_landing_page_shows_the_last_24_hours_of_tokens() {
     );
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
-        h.app.on_tick();
+        h.app.on_tick(false);
         h.draw();
         if h.screen().contains("3.3k tokens logged in the last 24h") {
             break;
@@ -633,10 +633,11 @@ fn message_wheel_scrolls_the_draft_without_moving_caret_or_transcript() {
     h.draw();
     let before = h.app.input_scroll;
     let transcript = h.app.view.scroll;
-    let caret = h.app.editor.cursor_pos(h.app.areas.input_text_w);
-    let inner = h.app.areas.input;
+    let caret = h.app.editor.cursor_pos(h.hits.areas.input_text_w);
+    let inner = h.hits.areas.input;
     handle_mouse(
         &mut h.app,
+        &mut h.hits,
         MouseEvent {
             kind: MouseEventKind::ScrollUp,
             column: inner.x + 2,
@@ -648,7 +649,7 @@ fn message_wheel_scrolls_the_draft_without_moving_caret_or_transcript() {
     assert_eq!(h.app.input_scroll, before.saturating_sub(3));
     assert_eq!(h.app.view.scroll, transcript);
     assert_eq!(h.app.editor.text(), draft);
-    assert_eq!(h.app.editor.cursor_pos(h.app.areas.input_text_w), caret);
+    assert_eq!(h.app.editor.cursor_pos(h.hits.areas.input_text_w), caret);
     let scrolled = h.app.input_scroll;
     h.draw();
     assert_eq!(

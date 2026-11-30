@@ -178,7 +178,7 @@ fn bracketed_paste_keeps_newlines_without_submitting() {
     h.draw();
     assert_eq!(h.app.messages.len(), before, "paste must not submit");
     assert_eq!(h.app.editor.text(), "line one\nline two\nline three");
-    assert_eq!(h.app.areas.input.height, 3);
+    assert_eq!(h.hits.areas.input.height, 3);
 }
 
 #[test]
@@ -190,9 +190,9 @@ fn prompt_box_scrolls_and_caret_stays_visible_when_text_is_tall() {
         .join("\n");
     h.app.paste_text(&text);
     h.draw();
-    assert_eq!(h.app.areas.input.height as usize, MAX_INPUT_ROWS);
+    assert_eq!(h.hits.areas.input.height as usize, MAX_INPUT_ROWS);
     let cur = h.term.get_cursor_position().unwrap();
-    let r = h.app.areas.input;
+    let r = h.hits.areas.input;
     assert!(cur.y >= r.y && cur.y < r.y + r.height);
     let (x, y) = h.i_cell(0, 0);
     h.click(x, y);
@@ -231,7 +231,7 @@ fn dragging_below_transcript_scrolls_toward_newer_output() {
     h.draw();
     h.app.view.scroll_up(10);
     h.draw();
-    let t = h.app.areas.transcript;
+    let t = h.hits.areas.transcript;
     h.down(t.x + 6, t.y);
     let before = h.app.view.scroll;
     h.drag(t.x + 6, t.y + t.height + 2);
@@ -258,7 +258,7 @@ fn mouse_is_ignored_while_a_picker_is_open() {
         false,
     );
     h.draw();
-    let t = h.app.areas.transcript;
+    let t = h.hits.areas.transcript;
     h.down(t.x + 4, t.y);
     assert!(h.app.view.sel.is_none());
 }
@@ -463,9 +463,9 @@ fn centered_bottom_button_follows_new_output_without_changing_the_draft() {
         h.app.view.scroll_up(20);
         h.draw();
         assert!(h.app.view.scroll > 0);
-        let button = h.app.areas.bottom_button;
+        let button = h.hits.areas.bottom_button;
         assert!(button.width > 0);
-        assert_eq!(button.y, h.app.areas.input.y - 1);
+        assert_eq!(button.y, h.hits.areas.input.y - 1);
         h.click(button.x + button.width / 2, button.y);
         assert_eq!(h.app.view.scroll, 0);
         assert_eq!(h.app.editor.text(), "keep this draft");
@@ -878,7 +878,7 @@ fn typing_a_slash_previews_every_command_with_its_description() {
         s.contains(&format!("commands · {}", h.app.palette_entries().len())),
         "a scrolling list shows its size:\n{s}"
     );
-    assert!(h.app.areas.palette.height > 0);
+    assert!(h.hits.areas.palette.height > 0);
     h.key_up();
     let s = h.screen();
     assert!(s.contains("/export"), "{s}");
@@ -905,7 +905,7 @@ fn the_palette_narrows_as_you_type_and_disappears_for_normal_text() {
     let mut h = Harness::new(90, 28);
     h.type_str("hello there");
     assert!(!h.screen().contains("check your setup"));
-    assert_eq!(h.app.areas.palette.height, 0);
+    assert_eq!(h.hits.areas.palette.height, 0);
 
     let mut h = Harness::new(90, 28);
     h.type_str("/use");
@@ -963,7 +963,7 @@ fn clicking_a_suggestion_completes_it() {
     let _iso = Isolated::new();
     let mut h = Harness::new(90, 28);
     h.type_str("/use");
-    let pal = h.app.areas.palette;
+    let pal = h.hits.areas.palette;
     assert!(pal.height >= 3, "palette should list /use");
     h.click(pal.x + 4, pal.y + 2);
     assert_eq!(h.app.editor.text(), "/use add");
@@ -977,7 +977,7 @@ fn the_palette_stays_out_of_the_way_while_browsing_history() {
     h.key_up();
     assert_eq!(h.app.editor.text(), "/doctor");
     assert_eq!(
-        h.app.areas.palette.height, 0,
+        h.hits.areas.palette.height, 0,
         "no palette over a recalled prompt"
     );
     h.key_up();
@@ -1143,10 +1143,10 @@ fn markdown_table_links_preview_exact_file_and_web_labels_open_the_url() {
         "a web label shaped like a file must retain its URL target"
     );
     let col = row.web_links[0].0;
-    let x = h.app.areas.transcript.x
+    let x = h.hits.areas.transcript.x
         + row.gutter.chars().count() as u16
         + text::slice_width(&row.text[..col]) as u16;
-    let y = h.app.areas.transcript.y + (row_index - h.app.view.visible().start) as u16;
+    let y = h.hits.areas.transcript.y + (row_index - h.app.view.visible().start) as u16;
     h.down(x, y);
     h.up(x, y);
     assert!(h
@@ -1165,10 +1165,10 @@ fn markdown_table_links_preview_exact_file_and_web_labels_open_the_url() {
         .find(|(_, r)| !r.links.is_empty())
         .unwrap();
     let col = row.links[0].0;
-    let x = h.app.areas.transcript.x
+    let x = h.hits.areas.transcript.x
         + row.gutter.chars().count() as u16
         + text::slice_width(&row.text[..col]) as u16;
-    let y = h.app.areas.transcript.y + (index - h.app.view.visible().start) as u16;
+    let y = h.hits.areas.transcript.y + (index - h.app.view.visible().start) as u16;
     h.down(x, y);
     h.up(x, y);
     assert!(h
@@ -1254,8 +1254,8 @@ fn command_screens_explain_input_ownership_and_close_with_x_without_losing_draft
             !screen.contains("keep this draft"),
             "a modal must show input ownership: {screen}"
         );
-        let (rect, _) = h.app.areas.modal_close.unwrap();
-        assert_eq!(pointer::shape(&h.app, rect.x, rect.y), "pointer");
+        let (rect, _) = h.hits.areas.modal_close.unwrap();
+        assert_eq!(pointer::shape(&h.app, &h.hits, rect.x, rect.y), "pointer");
         h.down(rect.x, rect.y);
         h.drag(rect.x.saturating_sub(5), rect.y);
         h.up(rect.x.saturating_sub(5), rect.y);
@@ -1295,7 +1295,7 @@ fn modal_typing_is_a_filter_and_output_x_matches_escape() {
     h.app.activity.open(id);
     h.draw();
     assert!(h.screen().contains("Typing searches output"));
-    let (rect, _) = h.app.areas.modal_close.unwrap();
+    let (rect, _) = h.hits.areas.modal_close.unwrap();
     h.down(rect.x, rect.y);
     h.up(rect.x, rect.y);
     assert!(h.app.activity.detail.is_none());
@@ -1311,7 +1311,7 @@ fn update_page_close_button_cancels_its_job_and_preserves_draft() {
     h.app.update_progress();
     h.draw();
     assert!(h.screen().contains("Esc cancel") && h.screen().contains("D details"));
-    let (rect, _) = h.app.areas.modal_close.unwrap();
+    let (rect, _) = h.hits.areas.modal_close.unwrap();
     h.down(rect.x, rect.y);
     h.up(rect.x, rect.y);
     assert!(h.app.picker.is_none());
@@ -1346,11 +1346,11 @@ fn mouse_pointer_matches_clickable_targets_and_text() {
         .lines()
         .position(|line| line.contains("chat first"))
         .unwrap();
-    assert_eq!(pointer::shape(&h.app, 4, y as u16), "pointer");
-    let r = h.app.areas.input;
-    assert_eq!(pointer::shape(&h.app, r.x + 3, r.y), "text");
-    assert_eq!(pointer::shape(&h.app, 0, 0), "pointer");
-    assert_eq!(pointer::shape(&h.app, 90, y as u16), "default");
+    assert_eq!(pointer::shape(&h.app, &h.hits, 4, y as u16), "pointer");
+    let r = h.hits.areas.input;
+    assert_eq!(pointer::shape(&h.app, &h.hits, r.x + 3, r.y), "text");
+    assert_eq!(pointer::shape(&h.app, &h.hits, 0, 0), "pointer");
+    assert_eq!(pointer::shape(&h.app, &h.hits, 90, y as u16), "default");
 }
 
 #[test]
@@ -1386,16 +1386,19 @@ fn expanded_tool_header_stays_reachable_and_collapses_after_scrolling() {
         h.draw();
         h.app.view.scroll_up(3);
         h.draw();
-        let (rect, pinned_id) = h.app.areas.pinned_card.expect("expanded header is pinned");
+        let (rect, pinned_id) = h.hits.areas.pinned_card.expect("expanded header is pinned");
         assert_eq!(pinned_id, id);
         assert!(h.screen().contains("Collapse"));
         let pinned = h.screen().lines().nth(rect.y as usize).unwrap().to_owned();
         assert!(pinned.contains("Ran tests"), "{pinned}");
         assert!(pinned.contains("output lines"), "{pinned}");
-        assert_eq!(pointer::shape(&h.app, rect.x + 5, rect.y), "pointer");
+        assert_eq!(
+            pointer::shape(&h.app, &h.hits, rect.x + 5, rect.y),
+            "pointer"
+        );
         h.click(rect.x + 5, rect.y);
         assert!(!h.app.activity.is_expanded(id, all));
-        assert!(h.app.areas.pinned_card.is_none());
+        assert!(h.hits.areas.pinned_card.is_none());
         assert_eq!(h.app.editor.text(), "");
         h.app.view.follow_tail();
         h.draw();
@@ -1407,7 +1410,7 @@ fn expanded_tool_header_stays_reachable_and_collapses_after_scrolling() {
             .position(|row| row.text.iter().collect::<String>().contains("Expand"))
             .unwrap();
         let (x, y) = h.t_cell(row, 8);
-        assert_eq!(pointer::shape(&h.app, x, y), "pointer");
+        assert_eq!(pointer::shape(&h.app, &h.hits, x, y), "pointer");
         h.down(x, y);
         assert!(!h.app.activity.is_expanded(id, all));
         h.up(x, y);
@@ -1959,7 +1962,7 @@ fn active_email_and_nickname_are_visible_in_header_without_a_picker() {
         let header = screen.lines().next().unwrap();
         assert!(header.contains("Codex · Work"), "{header}");
         assert!(!header.contains("member@example.invalid"), "{header}");
-        let email = h.app.areas.header_email.expect("email preview control");
+        let email = h.hits.areas.header_email.expect("email preview control");
         assert!(header.contains("email"), "{header}");
         h.click(email.x, email.y);
         let header = h.screen().lines().next().unwrap().to_owned();
@@ -1967,7 +1970,7 @@ fn active_email_and_nickname_are_visible_in_header_without_a_picker() {
             assert!(header.contains("member@example.invalid"), "{header}");
         }
         let email = h
-            .app
+            .hits
             .areas
             .header_email
             .expect("revealed email stays clickable");
@@ -2009,13 +2012,13 @@ fn at_file_reference_click_opens_the_internal_split() {
         .find(|(_, _, c)| c.target == "reference.md")
         .unwrap()
         .0;
-    let x = h.app.areas.transcript.x
+    let x = h.hits.areas.transcript.x
         + row.gutter.chars().count() as u16
         + row.text[..start]
             .iter()
             .map(|c| text::char_width(*c) as u16)
             .sum::<u16>();
-    let y = h.app.areas.transcript.y + (index - h.app.view.visible().start) as u16;
+    let y = h.hits.areas.transcript.y + (index - h.app.view.visible().start) as u16;
     h.down(x, y);
     h.up(x, y);
     assert_eq!(h.app.workspace.panes.len(), 1);
@@ -2072,7 +2075,7 @@ fn each_usage_and_use_invocation_fetches_again_and_updates_open_rows() {
         let deadline = Instant::now() + Duration::from_secs(5);
         let expected = format!("{}% left", 100 - (iteration + 1) * 10);
         loop {
-            h.app.on_tick();
+            h.app.on_tick(false);
             let picker = h.app.picker.as_ref().unwrap();
             if picker.rows.iter().any(|r| {
                 r.id.ends_with("claude-fixture")

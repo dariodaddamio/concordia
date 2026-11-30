@@ -4,6 +4,7 @@ use ratatui::backend::TestBackend;
 
 struct H {
     app: App,
+    hits: Hits,
     term: Terminal<TestBackend>,
     tx: mpsc::UnboundedSender<String>,
     rx: mpsc::UnboundedReceiver<String>,
@@ -20,6 +21,7 @@ impl H {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut hn = H {
             app,
+            hits: Hits::default(),
             term: Terminal::new(TestBackend::new(w, h)).unwrap(),
             tx,
             rx,
@@ -46,11 +48,17 @@ impl H {
 
     fn draw(&mut self) {
         let app = &mut self.app;
-        self.term.draw(|f| draw_ui(f, app)).unwrap();
+        let hits = &mut self.hits;
+        self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
-        let quit = handle_key(&mut self.app, KeyEvent::new(code, mods), &self.tx);
+        let quit = handle_key(
+            &mut self.app,
+            &mut self.hits,
+            KeyEvent::new(code, mods),
+            &self.tx,
+        );
         self.draw();
         quit
     }
@@ -119,7 +127,7 @@ impl H {
 
     fn tick(&mut self, n: u32) {
         for _ in 0..n {
-            self.app.on_tick();
+            self.app.on_tick(false);
         }
     }
 }
@@ -370,6 +378,7 @@ impl H {
     fn mouse_down(&mut self, x: u16, y: u16) {
         handle_mouse(
             &mut self.app,
+            &mut self.hits,
             MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
                 column: x,

@@ -8,7 +8,7 @@ fn attention_badge_opens_and_selects_the_paused_queue() {
     h.app.queue.paused = true;
     h.draw();
     let badge = h
-        .app
+        .hits
         .areas
         .header_attention
         .expect("clickable attention badge");
@@ -54,7 +54,7 @@ fn empty_paused_queue_has_no_attention_badge() {
     let mut h = Harness::new(120, 24);
     h.app.queue.paused = true;
     h.draw();
-    assert!(h.app.areas.header_attention.is_none());
+    assert!(h.hits.areas.header_attention.is_none());
     h.key(KeyCode::Char('n'), KeyModifiers::CONTROL);
     assert!(h.app.picker.is_none());
 }
@@ -264,13 +264,13 @@ fn file_link_click_opens_exact_target_and_drag_keeps_selection() {
         .unwrap();
     let row = &h.app.view.rows[row_index];
     let (start, _, _) = row.links.first().unwrap();
-    let x = h.app.areas.transcript.x
+    let x = h.hits.areas.transcript.x
         + row.gutter.chars().count() as u16
         + row.text[..*start]
             .iter()
             .map(|c| text::char_width(*c) as u16)
             .sum::<u16>();
-    let y = h.app.areas.transcript.y + (row_index - h.app.view.visible().start) as u16;
+    let y = h.hits.areas.transcript.y + (row_index - h.app.view.visible().start) as u16;
     h.down(x, y);
     assert!(h.app.last_file_open.is_none());
     h.up(x, y);
@@ -278,13 +278,13 @@ fn file_link_click_opens_exact_target_and_drag_keeps_selection() {
     assert_eq!(file.line, Some(7));
     assert_eq!(file.column, Some(2));
     assert!(file.path.ends_with("hello world.md"));
-    h.app.clicks = ClickTracker::default();
+    h.hits.clicks = ClickTracker::default();
     h.down(x, y);
     h.drag(x + 3, y);
     h.up(x + 3, y);
     assert!(h.app.last_file_open.is_none());
     assert!(h.app.view.selected_text().is_some());
-    h.app.clicks = ClickTracker::default();
+    h.hits.clicks = ClickTracker::default();
     h.down(x, y);
     h.drag(x + 3, y);
     h.drag(x, y);
@@ -384,6 +384,7 @@ fn distinct_escape_presses_drained_together_close_each_focused_layer() {
     for _ in 0..2 {
         dispatch_key_event(
             &mut h.app,
+            &mut h.hits,
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             &mut burst,
             &tx,
@@ -406,27 +407,43 @@ fn distinct_escape_presses_drained_together_close_each_focused_layer() {
         ] {
             let mut held = Harness::new(80, 24);
             let mut pressed = Harness::new(80, 24);
-            for app in [&mut held.app, &mut pressed.app] {
-                app.editor
-                    .set_text("one two three four\nfive six seven eight\nnine ten eleven twelve");
-                if matches!(code, KeyCode::Right | KeyCode::Down) {
-                    handle_key(
-                        app,
-                        KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
-                        &tx,
-                    );
-                }
+            held.app
+                .editor
+                .set_text("one two three four\nfive six seven eight\nnine ten eleven twelve");
+            pressed
+                .app
+                .editor
+                .set_text("one two three four\nfive six seven eight\nnine ten eleven twelve");
+            if matches!(code, KeyCode::Right | KeyCode::Down) {
+                handle_key(
+                    &mut held.app,
+                    &mut held.hits,
+                    KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
+                    &tx,
+                );
+                handle_key(
+                    &mut pressed.app,
+                    &mut pressed.hits,
+                    KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
+                    &tx,
+                );
             }
             let before = held.app.editor.cursor_pos(74);
             for _ in 0..3 {
                 dispatch_key_event(
                     &mut held.app,
+                    &mut held.hits,
                     KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Repeat),
                     &mut burst,
                     &tx,
                     Instant::now(),
                 );
-                handle_key(&mut pressed.app, KeyEvent::new(code, modifiers), &tx);
+                handle_key(
+                    &mut pressed.app,
+                    &mut pressed.hits,
+                    KeyEvent::new(code, modifiers),
+                    &tx,
+                );
             }
             assert_eq!(
                 held.app.editor.cursor_pos(74),
@@ -458,6 +475,7 @@ fn distinct_escape_presses_drained_together_close_each_focused_layer() {
         };
         assert!(!handle_key(
             &mut held.app,
+            &mut held.hits,
             KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Repeat),
             &tx
         ));
@@ -672,7 +690,10 @@ fn unified_diff_cards_show_counts_and_review_colours() {
     h.app.activity.open(h.app.messages.len() - 1);
     h.draw();
     let (target, _) = h.app.activity.file_targets.first().unwrap().clone();
-    assert_eq!(pointer::shape(&h.app, target.x, target.y), "pointer");
+    assert_eq!(
+        pointer::shape(&h.app, &h.hits, target.x, target.y),
+        "pointer"
+    );
     h.click(target.x, target.y);
     assert!(h.app.activity.detail.is_none());
     assert!(h
@@ -833,8 +854,11 @@ fn shift_tab_never_reaches_full() {
         assert_eq!(buf[(x, y)].bg, want, "{mode:?}");
     }
     assert!(h.screen().contains("full \u{26a0}"));
-    let mode = h.app.areas.permissions;
-    assert_eq!(pointer::shape(&h.app, mode.x + 1, mode.y), "pointer");
+    let mode = h.hits.areas.permissions;
+    assert_eq!(
+        pointer::shape(&h.app, &h.hits, mode.x + 1, mode.y),
+        "pointer"
+    );
     h.type_str("keep this draft");
     h.click(mode.x + 1, mode.y);
     assert!(h
@@ -843,15 +867,15 @@ fn shift_tab_never_reaches_full() {
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Trust));
     assert_eq!(h.app.editor.text(), "keep this draft");
-    let close = h.app.areas.modal_close.expect("picker close control").0;
+    let close = h.hits.areas.modal_close.expect("picker close control").0;
     assert!(close.x > 80, "permissions popup anchors at the right edge");
     assert!(close.y < mode.y);
-    let popup = h.app.areas.permissions_popup;
+    let popup = h.hits.areas.permissions_popup;
     assert!(popup.width <= 54 && popup.x >= 40);
     assert_eq!(popup.bottom(), mode.y);
-    assert!(h.app.areas.input.width > 0);
+    assert!(h.hits.areas.input.width > 0);
     assert!(!h.screen().contains("message · paused"));
-    let input = h.app.areas.input;
+    let input = h.hits.areas.input;
     h.click(input.x + 2, input.y);
     assert!(
         h.app.picker.is_none(),
@@ -867,8 +891,8 @@ fn shift_tab_never_reaches_full() {
         "opening and dismissing grants nothing"
     );
     h.click(mode.x + 1, mode.y);
-    let (row, _) = h.app.permission_rows[0];
-    assert_eq!(pointer::shape(&h.app, row.x + 2, row.y), "pointer");
+    let (row, _) = h.hits.permission_rows[0];
+    assert_eq!(pointer::shape(&h.app, &h.hits, row.x + 2, row.y), "pointer");
     h.app.busy = true;
     h.click(row.x + 2, row.y);
     assert_eq!(h.app.trust, TrustMode::Plan);
@@ -878,10 +902,10 @@ fn shift_tab_never_reaches_full() {
     assert!(h.screen().contains("next turn"));
     let mut roomy = Harness::new(100, 26);
     roomy.type_str("visible draft");
-    let anchor = roomy.app.areas.permissions;
+    let anchor = roomy.hits.areas.permissions;
     roomy.click(anchor.x + 1, anchor.y);
     assert!(roomy.screen().contains("Read and plan; no file edits."));
-    let (choice, index) = roomy.app.permission_rows[0];
+    let (choice, index) = roomy.hits.permission_rows[0];
     assert_eq!(index, 0);
     assert!(choice.height >= 2, "descriptions have their own row");
     roomy.click(choice.x + 4, choice.y + 1);
@@ -1122,15 +1146,15 @@ fn tips_hide_when_busy_or_typing_and_wait_20s_after_a_chat() {
     h.draw();
     assert!(!h.screen().contains("tip: "));
     for _ in 0..super::tips::IDLE_TICKS - 1 {
-        h.app.on_tick();
+        h.app.on_tick(false);
     }
     h.draw();
     assert!(!h.screen().contains("tip: "));
-    h.app.on_tick();
+    h.app.on_tick(false);
     h.draw();
     assert!(h.screen().contains("tip: "), "{}", h.screen());
     h.type_str("x");
-    h.app.on_tick();
+    h.app.on_tick(false);
     assert_eq!(h.app.idle_ticks, 0);
 }
 
@@ -1413,7 +1437,7 @@ fn ctrl_w_is_left_to_the_terminal() {
 fn two_tabs_draw_a_clickable_strip_on_the_top_row_above_the_header() {
     let mut h = Harness::new(100, 30);
     let single = h.screen();
-    assert!(h.app.tab_hits.is_empty());
+    assert!(h.hits.tab_hits.is_empty());
     let chip = |title: &str, provider, status| TabChip {
         title: title.into(),
         provider,
@@ -1439,24 +1463,24 @@ fn two_tabs_draw_a_clickable_strip_on_the_top_row_above_the_header() {
             && !top.contains('>'),
         "{top}"
     );
-    let active = h.app.tab_hits[1];
+    let active = h.hits.tab_hits[1];
     assert_eq!(h.term.backend().buffer()[(active.x, 0)].bg, Color::Cyan);
-    assert_eq!(h.app.tab_hits.len(), 3);
-    assert!(h.app.tab_hits.iter().all(|r| r.y == 0 && r.width > 0));
+    assert_eq!(h.hits.tab_hits.len(), 3);
+    assert!(h.hits.tab_hits.iter().all(|r| r.y == 0 && r.width > 0));
     assert_eq!(screen.lines().nth(1), single.lines().next());
 
-    h.app.tab_drag = Some((0, 2));
+    h.hits.tab_drag = Some((0, 2));
     h.draw();
-    let marker = h.app.tab_hits[2].x - 1;
+    let marker = h.hits.tab_hits[2].x - 1;
     let top: Vec<char> = h.screen().lines().next().unwrap().chars().collect();
     assert_eq!(top[usize::from(marker)], '|', "{top:?}");
-    h.app.tab_drag = Some((2, 0));
+    h.hits.tab_drag = Some((2, 0));
     h.draw();
     let top: Vec<char> = h.screen().lines().next().unwrap().chars().collect();
     assert_eq!(top[0], '|', "{top:?}");
     h.app.tab_strip[1].status = icons::TabStatus::Running;
     h.app.tick_count = 1;
-    h.app.tab_drag = None;
+    h.hits.tab_drag = None;
     h.draw();
     assert!(h.screen().lines().next().unwrap().contains("2 ✻ ◓ Fix"));
 }

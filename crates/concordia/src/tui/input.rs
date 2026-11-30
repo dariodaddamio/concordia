@@ -235,6 +235,7 @@ mod tests {
         for (i, key) in keys.into_iter().enumerate() {
             super::super::dispatch_key_event(
                 &mut app,
+                &mut super::super::Hits::default(),
                 key,
                 &mut buffer,
                 &tx,
@@ -242,7 +243,7 @@ mod tests {
             );
         }
         let burst = buffer.take_if_due(start + Duration::from_secs(1)).unwrap();
-        super::super::dispatch_key_burst(&mut app, burst, &tx);
+        super::super::dispatch_key_burst(&mut app, &mut super::super::Hits::default(), burst, &tx);
         assert_eq!(app.editor.text(), "a\n\nb");
         assert!(rx.try_recv().is_err());
     }
@@ -260,11 +261,16 @@ mod tests {
                 key(KeyCode::Char('x')),
                 start + Duration::from_micros(i as u64),
             ) {
-                super::super::dispatch_key_burst(&mut app, burst, &tx);
+                super::super::dispatch_key_burst(
+                    &mut app,
+                    &mut super::super::Hits::default(),
+                    burst,
+                    &tx,
+                );
             }
         }
         let burst = buffer.take_if_due(start + Duration::from_secs(1)).unwrap();
-        super::super::dispatch_key_burst(&mut app, burst, &tx);
+        super::super::dispatch_key_burst(&mut app, &mut super::super::Hits::default(), burst, &tx);
         assert!(app.editor.undo());
         assert_eq!(app.editor.text(), "existing draft: ");
         assert!(app.editor.redo());
@@ -331,7 +337,12 @@ mod tests {
             .take_if_due(start + Duration::from_millis(pasted.chars().count() as u64 + 20))
             .unwrap();
         assert!(burst.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, burst, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            burst,
+            &tx
+        ));
         assert_eq!(app.editor.text(), pasted);
         assert!(rx.try_recv().is_err());
 
@@ -339,7 +350,12 @@ mod tests {
         buffer.push(key(KeyCode::Enter), enter_at);
         let burst = buffer.take_if_due(enter_at + BURST_QUIET).unwrap();
         assert!(!burst.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, burst, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            burst,
+            &tx
+        ));
         assert_eq!(rx.try_recv().unwrap(), pasted);
         assert!(rx.try_recv().is_err());
     }
@@ -371,6 +387,7 @@ mod tests {
         assert!(first_chunk.as_ref().unwrap().text);
         assert!(!super::super::dispatch_key_burst(
             &mut app,
+            &mut super::super::Hits::default(),
             first_chunk.unwrap(),
             &tx
         ));
@@ -384,7 +401,12 @@ mod tests {
             .take_if_due(start + Duration::from_millis(30))
             .unwrap();
         assert!(tail.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, tail, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            tail,
+            &tx
+        ));
         text.push('\n');
         text.push('\n');
         assert_eq!(app.editor.text(), text);
@@ -404,7 +426,12 @@ mod tests {
                 key(KeyCode::Char('x')),
                 start + Duration::from_micros(i as u64),
             ) {
-                super::super::dispatch_key_burst(&mut app, burst, &tx);
+                super::super::dispatch_key_burst(
+                    &mut app,
+                    &mut super::super::Hits::default(),
+                    burst,
+                    &tx,
+                );
             }
         }
         assert!(buffer.take_quiet().is_none());
@@ -414,7 +441,12 @@ mod tests {
                 start + Duration::from_secs(1) + Duration::from_micros(i as u64),
             ) {
                 assert!(burst.continues_paste);
-                super::super::dispatch_key_burst(&mut app, burst, &tx);
+                super::super::dispatch_key_burst(
+                    &mut app,
+                    &mut super::super::Hits::default(),
+                    burst,
+                    &tx,
+                );
             }
         }
         assert!(buffer.take_quiet().is_none());
@@ -448,12 +480,18 @@ mod tests {
                 key(KeyCode::Char('z')),
                 start + Duration::from_micros(i as u64),
             ) {
-                super::super::dispatch_key_burst(&mut send_app, burst, &send_tx);
+                super::super::dispatch_key_burst(
+                    &mut send_app,
+                    &mut super::super::Hits::default(),
+                    burst,
+                    &send_tx,
+                );
             }
         }
         assert!(send_buffer.take_quiet().is_none());
         assert!(!super::super::dispatch_key_event(
             &mut send_app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Enter),
             &mut send_buffer,
             &send_tx,
@@ -461,7 +499,12 @@ mod tests {
         ));
         let submit = send_buffer.take_quiet().unwrap();
         assert!(!submit.text);
-        super::super::dispatch_key_burst(&mut send_app, submit, &send_tx);
+        super::super::dispatch_key_burst(
+            &mut send_app,
+            &mut super::super::Hits::default(),
+            submit,
+            &send_tx,
+        );
         assert_eq!(send_rx.try_recv().unwrap(), "z".repeat(MAX_BURST_KEYS));
     }
 
@@ -479,6 +522,7 @@ mod tests {
         {
             super::super::dispatch_key_event(
                 &mut app,
+                &mut super::super::Hits::default(),
                 key,
                 &mut buffer,
                 &tx,
@@ -486,10 +530,11 @@ mod tests {
             );
         }
         let first = buffer.take_quiet().unwrap();
-        super::super::dispatch_key_burst(&mut app, first, &tx);
+        super::super::dispatch_key_burst(&mut app, &mut super::super::Hits::default(), first, &tx);
 
         super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Enter),
             &mut buffer,
             &tx,
@@ -497,6 +542,7 @@ mod tests {
         );
         super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
             &mut buffer,
             &tx,
@@ -504,12 +550,18 @@ mod tests {
         );
         let continuation = buffer.take_quiet().unwrap();
         assert!(continuation.text);
-        super::super::dispatch_key_burst(&mut app, continuation, &tx);
+        super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            continuation,
+            &tx,
+        );
         assert!(rx.try_recv().is_err());
         assert_eq!(app.editor.text(), "a\n\n");
 
         super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Enter),
             &mut buffer,
             &tx,
@@ -517,7 +569,7 @@ mod tests {
         );
         let submit = buffer.take_quiet().unwrap();
         assert!(!submit.text);
-        super::super::dispatch_key_burst(&mut app, submit, &tx);
+        super::super::dispatch_key_burst(&mut app, &mut super::super::Hits::default(), submit, &tx);
         assert_eq!(rx.try_recv().unwrap(), "a\n\n");
     }
 
@@ -539,7 +591,12 @@ mod tests {
         }
         let chunk = chunk.expect("the full buffer should flush");
         assert!(chunk.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, chunk, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            chunk,
+            &tx
+        ));
         assert_eq!(app.editor.text(), "q".repeat(MAX_BURST_KEYS));
         assert!(rx.try_recv().is_err());
 
@@ -550,7 +607,12 @@ mod tests {
         buffer.push(key(KeyCode::Enter), enter_at);
         let enter = buffer.take_if_due(enter_at + BURST_QUIET).unwrap();
         assert!(!enter.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, enter, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            enter,
+            &tx
+        ));
         assert_eq!(rx.try_recv().unwrap(), "q".repeat(MAX_BURST_KEYS));
         assert!(rx.try_recv().is_err());
     }
@@ -565,6 +627,7 @@ mod tests {
         for i in 0..MAX_BURST_KEYS - 1 {
             assert!(!super::super::dispatch_key_event(
                 &mut app,
+                &mut super::super::Hits::default(),
                 key(KeyCode::Char('a')),
                 &mut buffer,
                 &tx,
@@ -573,6 +636,7 @@ mod tests {
         }
         assert!(!super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Char('\r')),
             &mut buffer,
             &tx,
@@ -585,6 +649,7 @@ mod tests {
 
         assert!(!super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Char('\n')),
             &mut buffer,
             &tx,
@@ -593,7 +658,12 @@ mod tests {
         let tail = buffer
             .take_if_due(start + Duration::from_millis(30))
             .unwrap();
-        assert!(!super::super::dispatch_key_burst(&mut app, tail, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            tail,
+            &tx
+        ));
         assert_eq!(
             app.editor.text(),
             format!("{}\n", "a".repeat(MAX_BURST_KEYS - 1))
@@ -615,6 +685,7 @@ mod tests {
         );
         assert!(!super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             release,
             &mut buffer,
             &tx,
@@ -624,6 +695,7 @@ mod tests {
         let shifted = KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT);
         assert!(!super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             shifted,
             &mut buffer,
             &tx,
@@ -633,7 +705,12 @@ mod tests {
             .take_if_due(start + Duration::from_millis(20))
             .unwrap();
         assert_eq!(burst.keys, vec![shifted]);
-        assert!(!super::super::dispatch_key_burst(&mut app, burst, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            burst,
+            &tx
+        ));
         assert_eq!(app.editor.text(), "A");
     }
 
@@ -647,6 +724,7 @@ mod tests {
         for i in 0..256 {
             super::super::dispatch_key_event(
                 &mut app,
+                &mut super::super::Hits::default(),
                 key(KeyCode::Char('x')),
                 &mut buffer,
                 &tx,
@@ -656,13 +734,14 @@ mod tests {
         let after_draw = start + Duration::from_millis(50);
         super::super::dispatch_key_event(
             &mut app,
+            &mut super::super::Hits::default(),
             key(KeyCode::Enter),
             &mut buffer,
             &tx,
             after_draw,
         );
         let burst = buffer.take_if_due(after_draw + BURST_QUIET).unwrap();
-        super::super::dispatch_key_burst(&mut app, burst, &tx);
+        super::super::dispatch_key_burst(&mut app, &mut super::super::Hits::default(), burst, &tx);
         assert_eq!(app.editor.text(), format!("{}\n", "x".repeat(256)));
         assert!(
             rx.try_recv().is_err(),
@@ -686,6 +765,7 @@ mod tests {
             };
             assert!(!super::super::dispatch_key_event(
                 &mut app,
+                &mut super::super::Hits::default(),
                 KeyEvent::new(code, KeyModifiers::NONE),
                 &mut buffer,
                 &tx,
@@ -696,7 +776,12 @@ mod tests {
             .take_if_due(start + Duration::from_millis(pasted.chars().count() as u64 + 20))
             .unwrap();
         assert!(burst.text);
-        assert!(!super::super::dispatch_key_burst(&mut app, burst, &tx));
+        assert!(!super::super::dispatch_key_burst(
+            &mut app,
+            &mut super::super::Hits::default(),
+            burst,
+            &tx
+        ));
         assert_eq!(app.editor.text(), pasted);
         assert!(rx.try_recv().is_err());
     }

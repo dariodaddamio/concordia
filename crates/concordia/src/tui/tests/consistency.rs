@@ -85,7 +85,7 @@ fn usage_clears_the_transcript_and_its_scrollbar_at_every_size() {
         }
         h.draw();
         assert!(h.screen().contains("Transcript fixture"));
-        assert!(!h.app.areas.transcript_rail.is_empty());
+        assert!(!h.hits.areas.transcript_rail.is_empty());
         h.app.show_picker(
             PickerKind::Usage,
             "usage".into(),
@@ -97,9 +97,9 @@ fn usage_clears_the_transcript_and_its_scrollbar_at_every_size() {
             false,
         );
         h.draw();
-        let card = h.app.picker_rows[0].0;
+        let card = h.hits.picker_rows[0].0;
         let buf = h.term.backend().buffer();
-        for y in card.bottom()..h.app.areas.transcript.bottom() {
+        for y in card.bottom()..h.hits.areas.transcript.bottom() {
             assert!(
                 (0..width).all(|x| buf[(x, y)].symbol() == " "),
                 "{}",
@@ -210,9 +210,9 @@ fn header_dropdowns_start_on_the_current_choice() {
         assert!(header.lines().next().unwrap().contains("GPT-5.6 Luna"));
         assert!(!header.lines().next().unwrap().contains("gpt-5.6-luna"));
         for (chip, id) in [
-            (h.app.areas.header_provider, "provider:codex"),
-            (h.app.areas.header_model, "model:gpt-5.6-luna"),
-            (h.app.areas.header_effort, "effort:medium"),
+            (h.hits.areas.header_provider, "provider:codex"),
+            (h.hits.areas.header_model, "model:gpt-5.6-luna"),
+            (h.hits.areas.header_effort, "effort:medium"),
         ] {
             let chip = chip.unwrap();
             let background = h.term.backend().buffer()[(0, chip.bottom())].bg;
@@ -220,7 +220,7 @@ fn header_dropdowns_start_on_the_current_choice() {
             h.click(chip.x, chip.y);
             let picker = h.app.picker.as_ref().unwrap();
             assert_eq!(picker.filtered()[picker.state.selected().unwrap()].id, id);
-            let dropdown = h.app.areas.header_dropdown.unwrap();
+            let dropdown = h.hits.areas.header_dropdown.unwrap();
             assert_eq!(dropdown.y, chip.bottom());
             assert!(dropdown.x > 0);
             let buffer = h.term.backend().buffer();
@@ -345,7 +345,7 @@ fn usage_cards_put_titles_in_borders_and_reveal_selected_rows() {
             .show_picker(PickerKind::Usage, "usage".into(), rows, false);
         h.draw();
         let columns = h.app.picker.as_ref().unwrap().usage_cols;
-        let cards = &h.app.picker_rows;
+        let cards = &h.hits.picker_rows;
         let mut previous = None;
         for (card, index) in cards.iter().step_by(columns) {
             let screen = h.screen();
@@ -374,7 +374,7 @@ fn rename_footer_follows_the_editor_on_save_escape_and_click() {
         h.type_str("Fixture title");
         assert!(footer_row(&h).contains("Enter save title · Esc cancel"));
         if action == KeyCode::Null {
-            let input = h.app.areas.input;
+            let input = h.hits.areas.input;
             h.click(input.x, input.y);
         } else {
             h.key(action, KeyModifiers::NONE);
@@ -471,7 +471,7 @@ fn every_home_footer_hint_performs_its_action() {
             };
             let h = setup();
             let footer = footer_row(&h);
-            let end = h.app.areas.permissions.x as usize;
+            let end = h.hits.areas.permissions.x as usize;
             let hints = footer.chars().take(end).collect::<String>();
             let hints = hints.trim().split(" · ").collect::<Vec<_>>();
             assert!(!hints[0].is_empty(), "{state}\n{footer}");
@@ -584,19 +584,19 @@ fn footer_permissions_overlays_the_composer_with_the_draft_visible() {
                 "keep this draft visible"
             });
             h.draw();
-            let chip = h.app.areas.permissions;
+            let chip = h.hits.areas.permissions;
             if slash {
                 h.enter();
             } else {
                 h.click(chip.x + 1, chip.y);
             }
-            let popup = h.app.areas.permissions_popup;
-            let input = h.app.areas.input;
+            let popup = h.hits.areas.permissions_popup;
+            let input = h.hits.areas.input;
             assert_eq!(popup.bottom(), chip.y);
             assert_eq!(popup.right(), chip.right());
             assert!(popup.x > input.x && !popup.intersection(input).is_empty());
             let screen = h.screen();
-            for row in popup.intersection(h.app.areas.transcript).rows() {
+            for row in popup.intersection(h.hits.areas.transcript).rows() {
                 assert!(
                     screen
                         .lines()
@@ -644,7 +644,7 @@ fn settings_selection_and_popup_follow_the_value_cells() {
         let mut h = Harness::new(width, 30);
         settings::open(&mut h.app);
         h.draw();
-        let anchor = h.app.areas.trust_anchor.unwrap();
+        let anchor = h.hits.areas.trust_anchor.unwrap();
         let before = h.term.backend().buffer().clone();
         let buf = &before;
         assert_eq!(buf[(anchor.x, anchor.y)].symbol(), "[");
@@ -654,15 +654,12 @@ fn settings_selection_and_popup_follow_the_value_cells() {
             buf[(anchor.right(), anchor.y)].bg
         );
         h.enter();
-        let popup = h.app.areas.permissions_popup;
+        let popup = h.hits.areas.permissions_popup;
         assert_eq!(popup.x, anchor.x);
         assert!(popup.y == anchor.bottom() || popup.bottom() == anchor.y);
         let rows: Vec<u16> = h
-            .app
-            .settings_view
-            .as_ref()
-            .unwrap()
-            .row_areas
+            .hits
+            .settings_row_areas
             .iter()
             .map(|(rect, _)| rect.y)
             .filter(|y| (popup.y..popup.bottom()).contains(y))

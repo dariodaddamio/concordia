@@ -1,7 +1,10 @@
 use super::super::*;
 
 impl App {
-    pub(in crate::tui) fn prune_transcript_projection(&mut self) -> bool {
+    pub(in crate::tui) fn prune_transcript_projection(
+        &mut self,
+        card_header_pressed: bool,
+    ) -> bool {
         const ROWS: usize = 2048;
         const BYTES: usize = 16 * 1024 * 1024;
         if self.busy
@@ -12,10 +15,10 @@ impl App {
             || self.questions.waiting()
             || self.picker.is_some()
             || self.activity.detail.is_some()
-            || self.card_header_pressed.is_some()
             || self.view.scroll != 0
             || self.view.sel.is_some()
             || self.view.dragging
+            || card_header_pressed
             || self.session_ui.loading()
             || self.native_session_id.is_none()
             || self.native_sources.is_empty()

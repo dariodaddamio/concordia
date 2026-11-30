@@ -7,13 +7,19 @@ fn capture(s: &mut Shot, caption: &str, ms: u32, target: Option<Rect>) -> Value 
     let cells: Vec<Value> = resolve_cells(b).into_iter().enumerate().flat_map(|(y,row)| {
         row.into_iter().map(move |c| json!({"x":c.col,"y":y,"w":c.width,"text":c.sym,"fg":c.style.fg,"bg":c.bg,"bold":c.style.bold,"italic":c.style.italic,"underline":c.style.underline,"dim":c.style.dim}))
     }).collect();
-    let cursor = target
-        .map(|r| json!({"x":r.x,"y":r.y,"shape":pointer::shape(&s.app,r.x,r.y),"click":false}));
+    let cursor = target.map(
+        |r| json!({"x":r.x,"y":r.y,"shape":pointer::shape(&s.app,&s.hits,r.x,r.y),"click":false}),
+    );
     json!({"cols":b.area.width,"rows":b.area.height,"duration":ms,"caption":caption,"cursor":cursor,"cells":cells})
 }
 fn key(s: &mut Shot, code: KeyCode, modifiers: KeyModifiers) {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    assert!(!handle_key(&mut s.app, KeyEvent::new(code, modifiers), &tx));
+    assert!(!handle_key(
+        &mut s.app,
+        &mut s.hits,
+        KeyEvent::new(code, modifiers),
+        &tx
+    ));
     assert!(rx.try_recv().is_err(), "unexpected model dispatch");
     s.draw();
 }
@@ -24,6 +30,7 @@ fn click(s: &mut Shot, rect: Rect) {
     ] {
         handle_mouse(
             &mut s.app,
+            &mut s.hits,
             MouseEvent {
                 kind,
                 column: rect.x,
@@ -92,10 +99,10 @@ fn files() -> Value {
         .find(|(_, r)| !r.links.is_empty())
         .unwrap();
     let target = Rect::new(
-        s.app.areas.transcript.x
+        s.hits.areas.transcript.x
             + row.gutter.chars().count() as u16
             + text::slice_width(&row.text[..row.links[0].0]) as u16,
-        s.app.areas.transcript.y + (i - s.app.view.visible().start) as u16,
+        s.hits.areas.transcript.y + (i - s.app.view.visible().start) as u16,
         17,
         1,
     );
@@ -276,6 +283,7 @@ fn continuity() -> Value {
     ));
     assert!(!handle_key(
         &mut s.app,
+        &mut s.hits,
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         &tx
     ));

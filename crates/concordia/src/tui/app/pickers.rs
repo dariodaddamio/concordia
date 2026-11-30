@@ -881,7 +881,6 @@ impl App {
                             self.native_usage_model = None;
                             self.native_usage_session = None;
                             self.account_email = None;
-                            self.header_email_revealed = false;
                             self.model = "?".into();
                             self.session_ui.invalidate();
                             self.need_context_pack = self.messages.iter().any(|message| {
@@ -1059,8 +1058,13 @@ impl App {
         );
     }
 
-    pub(in crate::tui) fn toggle_header_dropdown(&mut self, kind: PickerKind, chip: Rect) {
-        let open = self.header_dropdown.is_some_and(|(open, _)| open == kind)
+    pub(in crate::tui) fn toggle_header_dropdown(
+        &mut self,
+        hits: &mut Hits,
+        kind: PickerKind,
+        chip: Rect,
+    ) {
+        let open = self.header_dropdown == Some(kind)
             && self
                 .picker
                 .as_ref()
@@ -1080,7 +1084,8 @@ impl App {
             .as_ref()
             .is_some_and(|picker| picker.kind == kind)
         {
-            self.header_dropdown = Some((kind, chip));
+            self.header_dropdown = Some(kind);
+            hits.header_dropdown = Some(chip);
         }
     }
 
@@ -1506,7 +1511,6 @@ impl App {
             .is_some_and(|picker| picker.kind == PickerKind::Continuation)
             && self.continuation.pending_prompt().is_some()
             && self.editor.text().trim().is_empty();
-        self.permission_row_pressed = None;
         if self
             .picker
             .as_ref()
@@ -1738,6 +1742,7 @@ impl App {
     pub(in crate::tui) fn apply_picker_selection(
         &mut self,
         turn_tx: Option<&mpsc::UnboundedSender<String>>,
+        hits: Option<&mut Hits>,
     ) {
         if self.picker.as_ref().is_some_and(|picker| {
             matches!(
@@ -1780,7 +1785,9 @@ impl App {
         }
         let effort_model = self.effort_model.take();
         let role_editing = self.role_editing.clone();
-        let header_anchor = self.header_dropdown;
+        let header_anchor = hits
+            .as_ref()
+            .and_then(|hits| self.header_dropdown.zip(hits.header_dropdown));
         self.dismiss_picker();
         if matches!(kind, PickerKind::Model | PickerKind::Effort) {
             self.role_editing = role_editing;
@@ -2241,7 +2248,10 @@ impl App {
                         if let Some(chip) = anchor.filter(|_| {
                             self.picker.as_ref().is_some_and(|p| p.kind == PickerKind::Effort)
                         }) {
-                            self.header_dropdown = Some((PickerKind::Effort, chip));
+                            self.header_dropdown = Some(PickerKind::Effort);
+                            if let Some(hits) = hits {
+                                hits.header_dropdown = Some(chip);
+                            }
                         }
                     } else {
                         let effort = model.efforts.first().map(|effort| effort.name.as_str());

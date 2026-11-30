@@ -52,13 +52,14 @@ fn cancel_leaves_editor_empty_and_late_result_keeps_new_draft() {
         (KeyCode::Char('c'), KeyModifiers::CONTROL),
     ] {
         let (mut app, _dir) = app();
+        let mut hits = Hits::default();
         let (tx, mut rx) = mpsc::unbounded_channel();
         app.editor.set_text("  retry with spacing  ");
         app.submit_input(&tx);
         assert_eq!(rx.try_recv().unwrap(), "  retry with spacing  ");
 
         app.busy = true;
-        handle_key(&mut app, KeyEvent::new(code, modifiers), &tx);
+        handle_key(&mut app, &mut hits, KeyEvent::new(code, modifiers), &tx);
         assert_eq!(app.editor.text(), "");
 
         app.editor.set_text("replacement draft");

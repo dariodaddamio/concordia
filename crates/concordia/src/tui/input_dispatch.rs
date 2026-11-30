@@ -70,6 +70,7 @@ fn rename_key(app: &mut App, key: KeyEvent) {
 
 pub(super) fn dispatch_key_burst(
     app: &mut App,
+    hits: &mut Hits,
     burst: input::KeyBurst,
     turn_tx: &mpsc::UnboundedSender<String>,
 ) -> bool {
@@ -126,11 +127,12 @@ pub(super) fn dispatch_key_burst(
     burst
         .keys
         .into_iter()
-        .any(|key| handle_key(app, key, turn_tx))
+        .any(|key| handle_key(app, hits, key, turn_tx))
 }
 
 pub(super) fn dispatch_key_event(
     app: &mut App,
+    hits: &mut Hits,
     key: KeyEvent,
     key_burst: &mut input::BurstBuffer,
     turn_tx: &mpsc::UnboundedSender<String>,
@@ -150,7 +152,7 @@ pub(super) fn dispatch_key_event(
         && !palette_action
     {
         if let Some(burst) = key_burst.push(key, now) {
-            return dispatch_key_burst(app, burst, turn_tx);
+            return dispatch_key_burst(app, hits, burst, turn_tx);
         }
         return false;
     }
@@ -158,16 +160,17 @@ pub(super) fn dispatch_key_event(
         return false;
     }
     if let Some(burst) = key_burst.take_pending() {
-        if dispatch_key_burst(app, burst, turn_tx) {
+        if dispatch_key_burst(app, hits, burst, turn_tx) {
             return true;
         }
     }
     key_burst.end_continuation();
-    handle_key(app, key, turn_tx)
+    handle_key(app, hits, key, turn_tx)
 }
 
 pub(super) fn handle_key(
     app: &mut App,
+    hits: &mut Hits,
     key: KeyEvent,
     turn_tx: &mpsc::UnboundedSender<String>,
 ) -> bool {
@@ -474,9 +477,9 @@ pub(super) fn handle_key(
         match key.code {
             KeyCode::Esc => app.dismiss_picker(),
             KeyCode::Enter if picker.kind == PickerKind::Doctor => {
-                app.apply_picker_selection(Some(turn_tx))
+                app.apply_picker_selection(Some(turn_tx), Some(hits))
             }
-            KeyCode::Enter => app.apply_picker_selection(Some(turn_tx)),
+            KeyCode::Enter => app.apply_picker_selection(Some(turn_tx), Some(hits)),
             KeyCode::Delete if picker.kind == PickerKind::Resume => app.prepare_resume_delete(),
             KeyCode::Char('t') if picker.kind == PickerKind::Usage => tokens::open(app),
             KeyCode::Char('r') if picker.kind == PickerKind::Usage => {
@@ -618,7 +621,7 @@ pub(super) fn handle_key(
         app.open_needs_you_picker();
         return false;
     }
-    let tw = app.areas.input_text_w.max(1);
+    let tw = hits.areas.input_text_w.max(1);
 
     if app.activity.detail.is_none() && ctrl && !alt && matches!(key.code, KeyCode::Char('o' | 'O'))
     {
@@ -895,11 +898,11 @@ pub(super) fn handle_key(
             false
         }
         KeyCode::PageUp if alt => {
-            app.scroll_input(-(app.areas.input.height.max(1) as isize));
+            app.scroll_input(hits, -(hits.areas.input.height.max(1) as isize));
             false
         }
         KeyCode::PageDown if alt => {
-            app.scroll_input(app.areas.input.height.max(1) as isize);
+            app.scroll_input(hits, hits.areas.input.height.max(1) as isize);
             false
         }
         KeyCode::Home if ctrl => {
@@ -966,6 +969,7 @@ pub(super) fn handle_key(
                 job.cancel();
                 app.flash("cancelling…");
             } else if app.has_selection() {
+                hits.drag = Drag::None;
                 app.clear_selections();
             } else if app.busy {
                 app.request_cancel();
@@ -976,18 +980,18 @@ pub(super) fn handle_key(
     }
 }
 
-fn input_index_at(app: &App, x: u16, y: u16) -> usize {
-    let r = app.areas.input;
+fn input_index_at(app: &App, hits: &Hits, x: u16, y: u16) -> usize {
+    let r = hits.areas.input;
     let rel_y = (y.saturating_sub(r.y) as usize).min(r.height.saturating_sub(1) as usize);
     let rel_x = (x.saturating_sub(r.x) as usize).saturating_sub(PROMPT_W);
     app.editor.index_at(
-        app.areas.input_text_w.max(1),
+        hits.areas.input_text_w.max(1),
         rel_y + app.input_scroll,
         rel_x,
     )
 }
 
-pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
     if matches!(m.kind, MouseEventKind::Down(_)) {
         app.end_tab_rename();
     }
@@ -995,24 +999,24 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         return;
     }
     if app.settings_view.is_some() && app.picker.is_none() && !app.key_sheet {
-        settings::mouse(app, m);
+        settings::mouse(app, hits, m);
         return;
     }
     if matches!(m.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_)) {
-        app.card_header_pressed = None;
+        hits.card_header_pressed = None;
         app.busy_send_confirmation = None;
     }
     if app.raster.active() && !worker_input::active(app) {
-        modal::mouse(app, &m);
+        modal::mouse(app, hits, &m);
         return;
     }
     if worker_input::active(app) {
-        if !modal::mouse(app, &m) {
+        if !modal::mouse(app, hits, &m) {
             worker_input::mouse(app, &m);
         }
         return;
     }
-    let permissions_hit = contains(app.areas.permissions, m.column, m.row);
+    let permissions_hit = contains(hits.areas.permissions, m.column, m.row);
     let permissions_allowed = app
         .picker
         .as_ref()
@@ -1020,13 +1024,13 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         && app.activity.detail.is_none()
         && !workers::overlay_open(app);
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        app.permissions_pressed = permissions_hit && permissions_allowed;
-        if app.permissions_pressed {
+        hits.permissions_pressed = permissions_hit && permissions_allowed;
+        if hits.permissions_pressed {
             return;
         }
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.permissions_pressed)
+        && std::mem::take(&mut hits.permissions_pressed)
     {
         if permissions_hit && permissions_allowed {
             if app
@@ -1041,7 +1045,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         }
         return;
     }
-    if modal::mouse(app, &m) {
+    if modal::mouse(app, hits, &m) {
         return;
     }
     if app
@@ -1049,13 +1053,13 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         .as_ref()
         .is_some_and(|picker| picker.kind == PickerKind::Trust)
         && m.kind == MouseEventKind::Down(MouseButton::Left)
-        && !contains(app.areas.permissions_popup, m.column, m.row)
+        && !contains(hits.areas.permissions_popup, m.column, m.row)
     {
         app.dismiss_picker();
     }
     if app.header_dropdown.is_some()
         && m.kind == MouseEventKind::Down(MouseButton::Left)
-        && !app
+        && !hits
             .areas
             .header_dropdown
             .is_some_and(|rect| contains(rect, m.column, m.row))
@@ -1068,108 +1072,108 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         .as_ref()
         .is_some_and(|picker| picker.kind == PickerKind::Trust)
     {
-        let hit = app
+        let hit = hits
             .permission_rows
             .iter()
             .find(|(rect, _)| contains(*rect, m.column, m.row))
             .map(|(_, index)| *index);
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                app.permission_row_pressed = hit;
+                hits.permission_row_pressed = hit;
                 if let Some(index) = hit {
                     app.picker.as_mut().unwrap().state.select(Some(index));
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if let Some(index) = app
+                if let Some(index) = hits
                     .permission_row_pressed
                     .take()
                     .filter(|index| Some(*index) == hit)
                 {
                     app.picker.as_mut().unwrap().state.select(Some(index));
-                    app.apply_picker_selection(None);
+                    app.apply_picker_selection(None, Some(hits));
                 }
             }
-            MouseEventKind::Drag(_) => app.permission_row_pressed = None,
+            MouseEventKind::Drag(_) => hits.permission_row_pressed = None,
             _ => {}
         }
         return;
     }
-    let attention_hit = app
+    let attention_hit = hits
         .areas
         .header_attention
         .is_some_and(|rect| contains(rect, m.column, m.row));
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        app.header_attention_pressed = attention_hit;
+        hits.header_attention_pressed = attention_hit;
         if attention_hit {
             return;
         }
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_attention_pressed)
+        && std::mem::take(&mut hits.header_attention_pressed)
     {
         if attention_hit {
             app.open_needs_you_picker();
         }
         return;
     }
-    let home_hit = app
+    let home_hit = hits
         .areas
         .header_home
         .is_some_and(|rect| contains(rect, m.column, m.row));
-    let provider_hit = app
+    let provider_hit = hits
         .areas
         .header_provider
         .is_some_and(|rect| contains(rect, m.column, m.row));
-    let model_hit = app
+    let model_hit = hits
         .areas
         .header_model
         .is_some_and(|rect| contains(rect, m.column, m.row));
-    let effort_hit = app
+    let effort_hit = hits
         .areas
         .header_effort
         .is_some_and(|rect| contains(rect, m.column, m.row));
-    let credits_hit = app
+    let credits_hit = hits
         .areas
         .header_credits
         .is_some_and(|rect| contains(rect, m.column, m.row));
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        app.header_provider_pressed = provider_hit;
-        app.header_model_pressed = model_hit;
-        app.header_effort_pressed = effort_hit;
-        app.header_home_pressed = home_hit;
-        app.header_credits_pressed = credits_hit;
-        app.header_email_pressed = false;
+        hits.header_provider_pressed = provider_hit;
+        hits.header_model_pressed = model_hit;
+        hits.header_effort_pressed = effort_hit;
+        hits.header_home_pressed = home_hit;
+        hits.header_credits_pressed = credits_hit;
+        hits.header_email_pressed = false;
         if home_hit || credits_hit || provider_hit || model_hit || effort_hit {
             return;
         }
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_provider_pressed)
+        && std::mem::take(&mut hits.header_provider_pressed)
     {
-        if let Some(chip) = app.areas.header_provider.filter(|_| provider_hit) {
-            app.toggle_header_dropdown(PickerKind::Provider, chip);
+        if let Some(chip) = hits.areas.header_provider.filter(|_| provider_hit) {
+            app.toggle_header_dropdown(hits, PickerKind::Provider, chip);
         }
         return;
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_model_pressed)
+        && std::mem::take(&mut hits.header_model_pressed)
     {
-        if let Some(chip) = app.areas.header_model.filter(|_| model_hit) {
-            app.toggle_header_dropdown(PickerKind::Model, chip);
+        if let Some(chip) = hits.areas.header_model.filter(|_| model_hit) {
+            app.toggle_header_dropdown(hits, PickerKind::Model, chip);
         }
         return;
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_effort_pressed)
+        && std::mem::take(&mut hits.header_effort_pressed)
     {
-        if let Some(chip) = app.areas.header_effort.filter(|_| effort_hit) {
-            app.toggle_header_dropdown(PickerKind::Effort, chip);
+        if let Some(chip) = hits.areas.header_effort.filter(|_| effort_hit) {
+            app.toggle_header_dropdown(hits, PickerKind::Effort, chip);
         }
         return;
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_home_pressed)
+        && std::mem::take(&mut hits.header_home_pressed)
     {
         if home_hit {
             if landing::visible(app) {
@@ -1181,25 +1185,25 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         return;
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_credits_pressed)
+        && std::mem::take(&mut hits.header_credits_pressed)
     {
         if credits_hit {
             app.show_credit_details(false);
         }
         return;
     }
-    let email_hit = app
+    let email_hit = hits
         .areas
         .header_email
         .is_some_and(|rect| contains(rect, m.column, m.row));
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        app.header_email_pressed = email_hit;
+        hits.header_email_pressed = email_hit;
         if email_hit {
             return;
         }
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.header_email_pressed)
+        && std::mem::take(&mut hits.header_email_pressed)
     {
         if email_hit {
             app.header_email_revealed = !app.header_email_revealed;
@@ -1209,7 +1213,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
     if chatref::handle_mouse(app, m) {
         return;
     }
-    if app.picker.is_none() && landing::visible(app) && landing::handle_mouse(app, m) {
+    if app.picker.is_none() && landing::visible(app) && landing::handle_mouse(app, hits, m) {
         return;
     }
     if app.activity.detail.is_some() {
@@ -1267,7 +1271,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
             if m.kind == MouseEventKind::Up(MouseButton::Left)
                 && app.related_files.pressed.take() == Some(index)
             {
-                app.apply_picker_selection(None);
+                app.apply_picker_selection(None, Some(hits));
             }
         }
         if matches!(m.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
@@ -1281,7 +1285,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
             .as_ref()
             .is_some_and(|picker| picker.kind == PickerKind::Agents)
         {
-            if let Some(list) = app.areas.agents_list {
+            if let Some(list) = hits.areas.agents_list {
                 if m.kind == MouseEventKind::Down(MouseButton::Left)
                     && contains(list, m.column, m.row)
                 {
@@ -1319,7 +1323,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
             }
         }
         if m.kind == MouseEventKind::Up(MouseButton::Left) {
-            if let Some(index) = app
+            if let Some(index) = hits
                 .picker_rows
                 .iter()
                 .find(|(rect, _)| contains(*rect, m.column, m.row))
@@ -1328,7 +1332,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
                 if let Some(picker) = app.picker.as_mut() {
                     picker.state.select(Some(index));
                 }
-                app.apply_picker_selection(None);
+                app.apply_picker_selection(None, Some(hits));
             }
         }
         return;
@@ -1340,20 +1344,20 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         app.workspace.focused = None;
         return;
     }
-    if workspace::handle_mouse(app, &m) {
+    if workspace::handle_mouse(app, hits, &m) {
         return;
     }
     let (x, y) = (m.column, m.row);
-    let t = app.areas.transcript;
-    let rail = app.areas.transcript_rail;
-    if let Drag::Scrollbar(grab) = app.drag {
+    let t = hits.areas.transcript;
+    let rail = hits.areas.transcript_rail;
+    if let Drag::Scrollbar(grab) = hits.drag {
         match m.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 let at = usize::from(y.saturating_sub(rail.y)) * 8 + pointer::sub_row();
                 app.view
                     .drag_scroll_thumb(at.saturating_sub(usize::from(grab)), rail.height);
             }
-            MouseEventKind::Up(MouseButton::Left) => app.drag = Drag::None,
+            MouseEventKind::Up(MouseButton::Left) => hits.drag = Drag::None,
             _ => {}
         }
         return;
@@ -1362,38 +1366,38 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
         let (offset, size) = app.view.scroll_thumb_eighths(rail.height);
         let at = usize::from(y - rail.y) * 8 + pointer::sub_row();
         app.view.clear_selection();
-        app.file_click = None;
+        hits.file_click = None;
         if at < offset {
             app.view.scroll_up(app.view.page());
         } else if at >= offset + size {
             app.view.scroll_down(app.view.page());
         } else {
-            app.drag = Drag::Scrollbar((at - offset) as u16);
+            hits.drag = Drag::Scrollbar((at - offset) as u16);
         }
         return;
     }
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            app.file_click = None;
-            if let Some((_, id)) = app.areas.pinned_card.filter(|(r, _)| contains(*r, x, y)) {
+            hits.file_click = None;
+            if let Some((_, id)) = hits.areas.pinned_card.filter(|(r, _)| contains(*r, x, y)) {
                 app.activity.toggle_card(id, app.expanded_activity);
                 app.view.clear_selection();
-                app.drag = Drag::None;
+                hits.drag = Drag::None;
                 return;
             }
-            if contains(app.areas.run_cancel, x, y) {
+            if contains(hits.areas.run_cancel, x, y) {
                 app.request_cancel();
                 return;
             }
-            if contains(app.areas.bottom_button, x, y) {
+            if contains(hits.areas.bottom_button, x, y) {
                 app.view.follow_tail();
                 app.view.clear_selection();
-                app.drag = Drag::None;
+                hits.drag = Drag::None;
                 app.workspace.focused = None;
                 return;
             }
-            let clicks = app.clicks.register(x, y, Instant::now());
-            let pal = app.areas.palette;
+            let clicks = hits.clicks.register(x, y, Instant::now());
+            let pal = hits.areas.palette;
             if pal.height > 0 && contains(pal, x, y) {
                 let entries = app.palette_entries();
                 let visible = pal.height.saturating_sub(2) as usize;
@@ -1423,39 +1427,39 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
                     if let Some(i) = app.view.identity_at((y - t.y) as usize) {
                         if app.messages.get(i).is_some_and(ChatLine::toggles) {
                             app.activity.toggle_card(i, app.expanded_activity);
-                            app.drag = Drag::None;
+                            hits.drag = Drag::None;
                             return;
                         }
                     }
                 }
-                app.card_header_pressed = activity::card_header_at(app, x, y);
+                hits.card_header_pressed = activity::card_header_at(app, hits, x, y);
                 app.editor.clear_selection();
-                app.drag = Drag::Transcript;
+                hits.drag = Drag::Transcript;
                 let pos = app.view.pos_at((y - t.y) as isize, (x - t.x) as usize);
                 match (pos, clicks) {
                     (None, _) => {
                         app.view.clear_selection();
-                        app.drag = Drag::None;
+                        hits.drag = Drag::None;
                     }
                     (Some(p), 1) => {
-                        app.file_click = Some(p);
+                        hits.file_click = Some(p);
                         app.view.start_selection(p);
                     }
                     (Some(p), 2) => {
                         app.view.select_word(p);
-                        app.drag = Drag::None;
+                        hits.drag = Drag::None;
                     }
                     (Some(p), _) => {
                         app.view.select_line(p);
-                        app.drag = Drag::None;
+                        hits.drag = Drag::None;
                     }
                 }
-            } else if contains(app.areas.input, x, y) {
+            } else if contains(hits.areas.input, x, y) {
                 app.questions.focused = false;
                 app.workspace.focused = None;
                 app.view.clear_selection();
-                app.drag = Drag::Input;
-                let idx = input_index_at(app, x, y);
+                hits.drag = Drag::Input;
+                let idx = input_index_at(app, hits, x, y);
                 match clicks {
                     1 => app.editor.move_to(idx, false),
                     2 => app.editor.select_word_at(idx),
@@ -1464,8 +1468,8 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => {
-            app.file_click = None;
-            match app.drag {
+            hits.file_click = None;
+            match hits.drag {
                 Drag::Transcript => {
                     if y < t.y {
                         app.view.scroll_up(1);
@@ -1483,24 +1487,24 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
                     }
                 }
                 Drag::Input => {
-                    let idx = input_index_at(app, x, y);
+                    let idx = input_index_at(app, hits, x, y);
                     app.editor.move_to(idx, true);
                 }
                 Drag::None | Drag::Scrollbar(_) => {}
             }
         }
         MouseEventKind::Up(MouseButton::Left) => {
-            if let Some(id) = app.card_header_pressed.take() {
-                if activity::card_header_at(app, x, y) == Some(id) {
+            if let Some(id) = hits.card_header_pressed.take() {
+                if activity::card_header_at(app, hits, x, y) == Some(id) {
                     app.activity.toggle_card(id, app.expanded_activity);
                     app.view.clear_selection();
-                    app.drag = Drag::None;
-                    app.file_click = None;
+                    hits.drag = Drag::None;
+                    hits.file_click = None;
                     return;
                 }
             }
-            let clicked = app.file_click.take();
-            if app.drag == Drag::Transcript {
+            let clicked = hits.file_click.take();
+            if hits.drag == Drag::Transcript {
                 if let Some((anchor, head)) = app.view.sel.filter(|(a, b)| a == b) {
                     let release = app
                         .view
@@ -1538,7 +1542,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
                 }
                 app.view.finish_selection();
             }
-            app.drag = Drag::None;
+            hits.drag = Drag::None;
         }
         MouseEventKind::Down(MouseButton::Right) => {
             if app.has_selection() {
@@ -1547,8 +1551,8 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) {
                 app.paste_clipboard();
             }
         }
-        MouseEventKind::ScrollUp if contains(app.areas.input, x, y) => app.scroll_input(-3),
-        MouseEventKind::ScrollDown if contains(app.areas.input, x, y) => app.scroll_input(3),
+        MouseEventKind::ScrollUp if contains(hits.areas.input, x, y) => app.scroll_input(hits, -3),
+        MouseEventKind::ScrollDown if contains(hits.areas.input, x, y) => app.scroll_input(hits, 3),
         MouseEventKind::ScrollUp => app.view.scroll_up(3),
         MouseEventKind::ScrollDown => app.view.scroll_down(3),
         _ => {}

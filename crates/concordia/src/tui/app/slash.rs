@@ -489,7 +489,7 @@ impl App {
                 }],
                 false,
             );
-            self.apply_picker_selection(None);
+            self.apply_picker_selection(None, None);
             return true;
         }
         if let SlashCommand::Effort(level) = &cmd {
@@ -529,7 +529,7 @@ impl App {
                 }],
                 false,
             );
-            self.apply_picker_selection(None);
+            self.apply_picker_selection(None, None);
             return true;
         }
         if let SlashCommand::UseRemove(named) = &cmd {

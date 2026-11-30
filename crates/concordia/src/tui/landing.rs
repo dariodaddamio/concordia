@@ -1,4 +1,4 @@
-use super::{App, MsgRole, FOOTER_HINT};
+use super::{App, Hits, MsgRole, FOOTER_HINT};
 use crate::sessions::{format_relative_time, list_recent_sessions, SessionSummary};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -988,7 +988,7 @@ fn next(selected: usize, count: usize) -> usize {
     }
 }
 
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
+pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
     let welcome = welcome_visible(app);
     if let Some(landing) = app.landing.as_ref() {
         if welcome {
@@ -998,7 +998,7 @@ pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
             && landing.hidden_total > 0
             && app.footer_left.find(" · h").is_some_and(|byte_start| {
                 let start = app.footer_left[..byte_start].chars().count() as u16;
-                y == app.areas.footer.y && x >= start && x < app.footer_left.chars().count() as u16
+                y == hits.areas.footer.y && x >= start && x < app.footer_left.chars().count() as u16
             });
         if label {
             return true;
@@ -1011,19 +1011,19 @@ pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
     })
 }
 
-pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) -> bool {
-    let documentation_hit = app
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> bool {
+    let documentation_hit = hits
         .areas
         .home_documentation
         .is_some_and(|rect| super::contains(rect, m.column, m.row));
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        app.home_documentation_pressed = documentation_hit;
+        hits.home_documentation_pressed = documentation_hit;
         if documentation_hit {
             return true;
         }
     }
     if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut app.home_documentation_pressed)
+        && std::mem::take(&mut hits.home_documentation_pressed)
     {
         if documentation_hit {
             app.open_web_link(DOCUMENTATION_URL.into());
@@ -1046,8 +1046,8 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) -> bool {
     };
     let footer_label = landing.pane == Pane::Chats
         && landing.hidden_total > 0
-        && inside(app.areas.footer)
-        && m.row == app.areas.footer.y
+        && inside(hits.areas.footer)
+        && m.row == hits.areas.footer.y
         && app.footer_left.find(" · h").is_some_and(|byte_start| {
             let start = app.footer_left[..byte_start].chars().count() as u16;
             m.column >= start && m.column < app.footer_left.chars().count() as u16
@@ -1219,9 +1219,9 @@ pub(super) fn apply_usage(
     }
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let welcome_visible = welcome_visible(app);
-    let area = super::brand::draw(f, area, app);
+    let area = super::brand::draw(f, area, app, hits);
     if let Some(landing) = app.landing.as_ref() {
         app.footer_left = landing.hint(welcome_visible, !app.editor.text().is_empty());
     }

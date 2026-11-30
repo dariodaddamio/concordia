@@ -15,7 +15,7 @@ pub(super) fn portrait() -> Option<Arc<image::RgbaImage>> {
         .clone()
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Rect {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) -> Rect {
     if area.width < 76 || area.height < 24 {
         return area;
     }
@@ -47,7 +47,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) -> Rect {
             .into_iter()
             .map(|line| Line::styled(line, Style::default().fg(Color::Gray))),
     );
-    app.areas.home_documentation = push_documentation(&mut lines, text);
+    hits.areas.home_documentation = push_documentation(&mut lines, text);
     lines.push(Line::from("F1  Shortcuts"));
     f.render_widget(Paragraph::new(lines), text);
     Rect::new(

@@ -3,6 +3,7 @@ use ratatui::backend::TestBackend;
 
 struct Harness {
     app: App,
+    hits: Hits,
     terminal: Terminal<TestBackend>,
     dir: tempfile::TempDir,
 }
@@ -25,6 +26,7 @@ impl Harness {
         let dir = tempfile::tempdir().unwrap();
         let mut h = Self {
             app: App::new(dir.path().into(), dir.path().into()),
+            hits: Hits::default(),
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             dir,
         };
@@ -32,7 +34,9 @@ impl Harness {
         h
     }
     fn draw(&mut self) {
-        self.terminal.draw(|f| draw_ui(f, &mut self.app)).unwrap();
+        self.terminal
+            .draw(|f| draw_ui(f, &mut self.app, &mut self.hits))
+            .unwrap();
     }
     fn open(&mut self, name: &str, body: &str) -> u32 {
         std::fs::write(self.dir.path().join(name), body).unwrap();
@@ -50,6 +54,7 @@ impl Harness {
         let (tx, mut rx) = mpsc::unbounded_channel();
         assert!(!super::super::handle_key(
             &mut self.app,
+            &mut self.hits,
             KeyEvent::new(code, modifiers),
             &tx
         ));
@@ -62,6 +67,7 @@ impl Harness {
     fn mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
         super::super::handle_mouse(
             &mut self.app,
+            &mut self.hits,
             MouseEvent {
                 kind,
                 column: x,
@@ -330,7 +336,7 @@ fn opens_rendered_panes_and_closes_exact_ids_without_changing_draft() {
     h.app.editor.insert_paste_chunk("unsent draft", false);
     let first = h.open("first.txt", "first file contents");
     assert!(h.screen().contains("first file contents"));
-    assert!(h.app.areas.input.right() < h.app.workspace.panes[0].area.x);
+    assert!(h.hits.areas.input.right() < h.app.workspace.panes[0].area.x);
     let second = h.open("second.txt", "second file contents");
     assert_ne!(first, second);
     assert!(h.app.workspace.close(first));
@@ -352,7 +358,7 @@ fn opens_rendered_panes_and_closes_exact_ids_without_changing_draft() {
     );
     assert!(h.app.workspace.panes.is_empty());
     assert_eq!(h.app.editor.text(), "unsent draft");
-    assert_eq!(h.app.areas.input.width, 108);
+    assert_eq!(h.hits.areas.input.width, 108);
 }
 
 #[test]
@@ -471,6 +477,7 @@ fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
     assert_eq!(h.app.workspace.panes[0].column, 6);
     assert!(handle_mouse(
         &mut h.app,
+        &mut h.hits,
         &MouseEvent {
             kind: MouseEventKind::ScrollDown,
             column: area.x + 8,
@@ -525,6 +532,7 @@ fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
         .revision();
     assert!(handle_window_event(
         &mut h.app,
+        &mut h.hits,
         id,
         Event::Paste("typed in detached window".into())
     ));
@@ -591,6 +599,7 @@ fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
         ] {
             handle_window_event(
                 &mut h.app,
+                &mut h.hits,
                 child,
                 Event::Mouse(MouseEvent {
                     kind,
@@ -712,7 +721,7 @@ fn formatted_markdown_and_json_toggle_without_changing_draft() {
         .any(|r| r.style.add_modifier.contains(Modifier::BOLD)));
     let button = pane.mode_button();
     assert_eq!(
-        super::super::pointer::shape(&h.app, button.x, button.y),
+        super::super::pointer::shape(&h.app, &h.hits, button.x, button.y),
         "pointer"
     );
     h.mouse(MouseEventKind::Down(MouseButton::Left), button.x, button.y);
@@ -735,25 +744,25 @@ fn pointer_shapes_match_resize_drag_and_file_close_targets() {
     let divider = h.app.workspace.divider;
     let first = h.app.workspace.panes[0].area;
     assert_eq!(
-        super::super::pointer::shape(&h.app, divider.x, 3),
+        super::super::pointer::shape(&h.app, &h.hits, divider.x, 3),
         "ew-resize"
     );
     assert_eq!(
-        super::super::pointer::shape(&h.app, first.x + 2, first.bottom() - 1),
+        super::super::pointer::shape(&h.app, &h.hits, first.x + 2, first.bottom() - 1),
         "ns-resize"
     );
     assert_eq!(
-        super::super::pointer::shape(&h.app, first.right() - 2, first.y),
+        super::super::pointer::shape(&h.app, &h.hits, first.right() - 2, first.y),
         "pointer"
     );
     h.mouse(MouseEventKind::Down(MouseButton::Left), divider.x, 3);
     assert_eq!(
-        super::super::pointer::shape(&h.app, divider.x + 5, 3),
+        super::super::pointer::shape(&h.app, &h.hits, divider.x + 5, 3),
         "ew-resize"
     );
     h.mouse(MouseEventKind::Up(MouseButton::Left), divider.x + 5, 3);
     assert_eq!(
-        super::super::pointer::shape(&h.app, first.x + 2, first.y + 3),
+        super::super::pointer::shape(&h.app, &h.hits, first.x + 2, first.y + 3),
         "text"
     );
 }

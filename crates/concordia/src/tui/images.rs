@@ -774,6 +774,7 @@ mod tests {
         let mut app = App::new(root.clone(), work.clone());
         app.restore_state();
         app.editor.set_text("Inspect it");
+        let mut hits = Hits::default();
         app.images.draft = vec![
             Attachment::Image(image.clone()),
             Attachment::TextDocument(document.clone()),
@@ -791,7 +792,7 @@ mod tests {
             ]
         );
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        terminal.draw(|f| draw_ui(f, &mut app)).unwrap();
+        terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
         let screen: String = terminal
             .backend()
             .buffer()
@@ -952,6 +953,7 @@ mod tests {
         let (turn_tx, _) = tokio::sync::mpsc::unbounded_channel();
         handle_key(
             &mut app,
+            &mut hits,
             KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE),
             &turn_tx,
         );

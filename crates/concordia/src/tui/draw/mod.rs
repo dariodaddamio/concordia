@@ -12,18 +12,18 @@ fn card_copy_prefix(text: &str) -> usize {
     }
 }
 
-pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
-    app.permission_rows.clear();
-    app.areas.permissions_popup = Rect::default();
-    app.areas.header_dropdown = None;
-    app.areas.trust_anchor = None;
-    app.areas.run_cancel = Rect::default();
-    app.areas.idle_notice = None;
-    app.areas.pinned_card = None;
-    app.areas.modal_close = None;
-    let (screen, rename_cursor) = draw_tab_strip(f, app);
+pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+    hits.permission_rows.clear();
+    hits.areas.permissions_popup = Rect::default();
+    hits.areas.header_dropdown = None;
+    hits.areas.trust_anchor = None;
+    hits.areas.run_cancel = Rect::default();
+    hits.areas.idle_notice = None;
+    hits.areas.pinned_card = None;
+    hits.areas.modal_close = None;
+    let (screen, rename_cursor) = draw_tab_strip(f, app, hits);
     if app.local_terminal.visible() {
-        local_terminal::draw(f, app, screen);
+        local_terminal::draw(f, app, hits, screen);
         theme::apply(f.buffer_mut(), app.no_color, app.raster.native);
         return;
     }
@@ -32,7 +32,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Update)
     {
-        app.areas = Areas::default();
+        hits.areas = Areas::default();
         let page = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
@@ -40,9 +40,9 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         ])
         .split(screen);
         f.render_widget(Clear, screen);
-        draw_header(f, page[0], app);
-        draw_picker(f, page[1], app);
-        draw_footer(f, page[2], app);
+        draw_header(f, page[0], app, hits);
+        draw_picker(f, page[1], app, hits);
+        draw_footer(f, page[2], app, hits);
     } else {
         let (chat_screen, panel_screen) =
             if worker_panel::visible(screen.width, app.worker_panel_open) {
@@ -82,20 +82,20 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
             Rect::default()
         };
 
-        draw_header(f, chunks[0], app);
+        draw_header(f, chunks[0], app, hits);
         if landing::visible(app) {
-            landing::draw(f, chunks[1], app);
+            landing::draw(f, chunks[1], app, hits);
         } else {
-            draw_transcript(f, chunks[1], app);
+            draw_transcript(f, chunks[1], app, hits);
         }
         if app.settings_view.is_none()
             && (!landing::welcome_visible(app) || !app.editor.chars().is_empty())
         {
-            draw_input(f, chunks[2], app);
+            draw_input(f, chunks[2], app, hits);
         } else {
-            app.areas.input = Rect::default();
+            hits.areas.input = Rect::default();
         }
-        draw_run_status(f, run_status, app);
+        draw_run_status(f, run_status, app, hits);
         questions::draw(f, question_area, app);
         queue::draw(f, queue_area, app);
         if app
@@ -103,11 +103,11 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
             .as_ref()
             .is_some_and(|p| p.kind != PickerKind::Trust)
         {
-            draw_picker(f, chunks[1], app);
+            draw_picker(f, chunks[1], app, hits);
         }
-        draw_palette(f, chunks[1], chunks[2], app);
+        draw_palette(f, chunks[1], chunks[2], app, hits);
         chatref::draw(f, chunks[1], chunks[2], app);
-        draw_footer(f, chunks[3], app);
+        draw_footer(f, chunks[3], app, hits);
         workers::draw(f, strip, chunks[1], app);
         if panel_screen.width > 0 {
             worker_panel::draw(f, panel_screen, app);
@@ -115,7 +115,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
     }
     settings::refresh_if_stale(app);
     if app.settings_view.is_some() {
-        app.areas = Areas::default();
+        hits.areas = Areas::default();
         let page = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
@@ -123,9 +123,9 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         ])
         .split(screen);
         f.render_widget(Clear, screen);
-        draw_header(f, page[0], app);
-        draw_settings(f, page[1], app);
-        draw_footer(f, page[2], app);
+        draw_header(f, page[0], app, hits);
+        draw_settings(f, page[1], app, hits);
+        draw_footer(f, page[2], app, hits);
         raster::begin_frame(app);
         if let Some(kind) = app.picker.as_ref().map(|picker| picker.kind) {
             let inside = Rect::new(
@@ -139,7 +139,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
             } else {
                 inside
             };
-            draw_picker(f, area, app);
+            draw_picker(f, area, app, hits);
         }
         if app.key_sheet {
             draw_key_sheet(f, page[1], app);
@@ -152,15 +152,15 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Trust)
     {
-        draw_picker(f, screen, app);
+        draw_picker(f, screen, app, hits);
     }
     if worker_input::active(app) {
-        app.areas = Areas::default();
-        worker_input::draw(f, app);
+        hits.areas = Areas::default();
+        worker_input::draw(f, app, hits);
     }
     if app.raster.active() && !worker_input::active(app) {
-        app.areas = Areas::default();
-        raster::draw(f, app);
+        hits.areas = Areas::default();
+        raster::draw(f, app, hits);
     }
     if app.key_sheet {
         let sheet = Layout::vertical([
@@ -172,7 +172,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_key_sheet(f, sheet[1], app);
         raster::begin_frame(app);
     }
-    let dropdown = app
+    let dropdown = hits
         .areas
         .header_dropdown
         .filter(|_| app.header_dropdown.is_some() && app.activity.detail.is_none());
@@ -338,7 +338,7 @@ pub(super) fn panel_title(title: &str) -> String {
     format!(" {} ", title.trim())
 }
 
-fn draw_settings(f: &mut Frame, area: Rect, app: &mut App) {
+fn draw_settings(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let hide_help = app.picker.is_some();
     let trust = app.trust;
     let Some(view) = app.settings_view.as_mut() else {
@@ -357,8 +357,8 @@ fn draw_settings(f: &mut Frame, area: Rect, app: &mut App) {
         frame.width.saturating_sub(2),
         frame.height,
     );
-    view.tab_areas.clear();
-    view.row_areas.clear();
+    hits.settings_tab_areas.clear();
+    hits.settings_row_areas.clear();
     if inner.width < 12 || inner.height < 5 {
         return;
     }
@@ -425,7 +425,7 @@ fn draw_settings(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             muted
         };
-        view.tab_areas
+        hits.settings_tab_areas
             .push((Rect::new(x, inner.y, cells, 1), index));
         spans.push(Span::styled(text, style));
         x += cells;
@@ -543,9 +543,9 @@ fn draw_settings(f: &mut Frame, area: Rect, app: &mut App) {
         ]));
         let row_rect = Rect::new(list.x, value_rect.y, value_rect.right() - list.x, 1);
         if is_selected && item.action == "permissions" {
-            app.areas.trust_anchor = Some(value_rect);
+            hits.areas.trust_anchor = Some(value_rect);
         }
-        view.row_areas.push((row_rect, position));
+        hits.settings_row_areas.push((row_rect, position));
     }
     if rows.is_empty() {
         lines.push(Line::styled(" No setting matches", muted));
@@ -610,10 +610,10 @@ fn tab_prefix(index: usize, chip: &TabChip, tick: u64) -> String {
     }
 }
 
-fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
-    app.tab_hits.clear();
-    app.tab_close_hits.clear();
-    app.tab_rename_hit = None;
+fn draw_tab_strip(f: &mut Frame, app: &mut App, hits: &mut Hits) -> (Rect, Option<Position>) {
+    hits.tab_hits.clear();
+    hits.tab_close_hits.clear();
+    hits.tab_rename_hit = None;
     let area = f.area();
     if app.tab_strip.len() < 2 && app.rename_editor.is_none() || area.height < 4 {
         return (area, None);
@@ -651,8 +651,8 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         first += 1;
     }
     for _ in 0..first {
-        app.tab_hits.push(Rect::new(row.x, row.y, 0, 1));
-        app.tab_close_hits.push(Rect::new(row.x, row.y, 0, 1));
+        hits.tab_hits.push(Rect::new(row.x, row.y, 0, 1));
+        hits.tab_close_hits.push(Rect::new(row.x, row.y, 0, 1));
     }
     if first > 0 {
         spans.push(Span::styled("… ", Style::default().fg(Color::Gray)));
@@ -681,7 +681,7 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
             break;
         }
         hidden_right |= usize::from(width) < text_width;
-        let dragged = app.tab_drag.is_some_and(|(source, _)| source == index);
+        let dragged = hits.tab_drag.is_some_and(|(source, _)| source == index);
         let style = if dragged {
             Style::default()
                 .fg(Color::Indexed(244))
@@ -695,8 +695,8 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         } else {
             Style::default().fg(Color::Gray).bg(Color::Indexed(236))
         };
-        app.tab_hits.push(Rect::new(x, row.y, width, 1));
-        app.tab_close_hits.push(Rect::new(
+        hits.tab_hits.push(Rect::new(x, row.y, width, 1));
+        hits.tab_close_hits.push(Rect::new(
             x.saturating_add(width.saturating_sub(5)),
             row.y,
             if usize::from(width) == text_width {
@@ -757,12 +757,12 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
             Rect::new(row.right() - 1, row.y, 1, 1),
         );
     }
-    if let Some((_, slot)) = app.tab_drag {
+    if let Some((_, slot)) = hits.tab_drag {
         let marker = match slot {
             0 => row.x,
-            _ => match app.tab_hits.get(slot) {
+            _ => match hits.tab_hits.get(slot) {
                 Some(rect) => rect.x.saturating_sub(1),
-                None => app.tab_hits.last().map_or(row.x, |rect| rect.right()),
+                None => hits.tab_hits.last().map_or(row.x, |rect| rect.right()),
             },
         };
         let marker = marker.min(row.right().saturating_sub(1));
@@ -779,7 +779,7 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App) -> (Rect, Option<Position>) {
         }
     }
     let cursor = rename.map(|(rect, title, col)| {
-        app.tab_rename_hit = Some(rect);
+        hits.tab_rename_hit = Some(rect);
         f.render_widget(
             Paragraph::new(Line::from(title))
                 .style(Style::default().fg(Color::Black).bg(Color::White)),
@@ -910,8 +910,8 @@ fn draw_key_sheet(f: &mut Frame, area: Rect, app: &mut App) {
     );
 }
 
-fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
-    app.areas.palette = Rect::default();
+fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App, hits: &mut Hits) {
+    hits.areas.palette = Rect::default();
     let entries = app.palette_entries();
     if entries.is_empty() {
         return;
@@ -948,7 +948,7 @@ fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
         width: width.min(f.area().width.saturating_sub(input.x + 1)),
         height: height.min(input.y.saturating_sub(above.y).max(3)),
     };
-    app.areas.palette = rect;
+    hits.areas.palette = rect;
     f.render_widget(Clear, Rect::new(above.x, rect.y, above.width, rect.height));
     let row_width = usize::from(rect.width.saturating_sub(4));
     let cmd_w = cmd_col.min(row_width);
@@ -1021,7 +1021,7 @@ pub(super) fn spinner(tick: u64) -> &'static str {
     SPINNER[(tick as usize) % SPINNER.len()]
 }
 
-fn draw_run_status(f: &mut Frame, area: Rect, app: &mut App) {
+fn draw_run_status(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -1067,7 +1067,7 @@ fn draw_run_status(f: &mut Frame, area: Rect, app: &mut App) {
         area.x + (Line::from(prefix.clone()).width() + Line::from(right.clone()).width()) as u16;
     let cancel_width = CANCEL.len() as u16;
     if x + cancel_width <= area.right() {
-        app.areas.run_cancel = Rect::new(x, area.y, cancel_width, 1);
+        hits.areas.run_cancel = Rect::new(x, area.y, cancel_width, 1);
     }
     f.render_widget(
         Paragraph::new(Line::from(vec![
@@ -1089,16 +1089,16 @@ pub(super) fn provider_color(p: ProviderKind) -> Color {
     }
 }
 
-fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
+fn draw_header(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     app.sync_needs_you();
-    app.areas.header_email = None;
-    app.areas.header_home = None;
-    app.areas.header_provider = None;
-    app.areas.header_model = None;
-    app.areas.header_effort = None;
-    app.areas.header_credits = None;
-    app.areas.header_attention = None;
-    app.areas.home_documentation = None;
+    hits.areas.header_email = None;
+    hits.areas.header_home = None;
+    hits.areas.header_provider = None;
+    hits.areas.header_model = None;
+    hits.areas.header_effort = None;
+    hits.areas.header_credits = None;
+    hits.areas.header_attention = None;
+    hits.areas.home_documentation = None;
     let bar = Style::default().bg(BAR_BG).fg(Color::Indexed(252));
     let welcome = landing::welcome_visible(app);
     let model = app.model_label();
@@ -1124,7 +1124,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
         " ← Home "
     };
     if app.picker.is_none() && !welcome {
-        app.areas.header_home = Some(Rect::new(area.x, area.y, area.width.min(8), 1));
+        hits.areas.header_home = Some(Rect::new(area.x, area.y, area.width.min(8), 1));
     }
     let mut left = vec![
         Span::styled(navigation, bar.fg(Color::Cyan)),
@@ -1135,7 +1135,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
             " No account connected ",
             bar.fg(theme::muted()),
         ));
-        draw_header_attention(app, area, &mut left, bar);
+        draw_header_attention(app, hits, area, &mut left, bar);
         f.render_widget(Paragraph::new(Line::from(left)).style(bar), area);
         return;
     }
@@ -1159,7 +1159,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
             .fg(Color::Black)
             .add_modifier(Modifier::BOLD),
     ));
-    app.areas.header_provider = Some(Rect::new(
+    hits.areas.header_provider = Some(Rect::new(
         area.x + provider_x as u16,
         area.y,
         Line::from(provider_text.clone()).width() as u16,
@@ -1198,13 +1198,13 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
             bar.fg(Color::Gray)
         };
         left.push(Span::styled(model, model_style));
-        app.areas.header_model = Some(Rect::new(area.x + model_x as u16, area.y, model_width, 1));
+        hits.areas.header_model = Some(Rect::new(area.x + model_x as u16, area.y, model_width, 1));
     }
     if let Some(text) = effort_text {
         let x = left.iter().map(Span::width).sum::<usize>();
         if x + Line::from(text.clone()).width() <= available {
             left.push(Span::styled(text.clone(), bar.fg(Color::Magenta)));
-            app.areas.header_effort = Some(Rect::new(
+            hits.areas.header_effort = Some(Rect::new(
                 area.x + x as u16,
                 area.y,
                 Line::from(text).width() as u16,
@@ -1226,7 +1226,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
         };
         if let Some(label) = label {
             let width = Line::from(label.as_str()).width() as u16;
-            app.areas.header_email =
+            hits.areas.header_email =
                 Some(Rect::new(area.x + used as u16 + 2, area.y, width - 2, 1));
             left.push(Span::styled(label, bar.fg(theme::muted())));
         }
@@ -1238,7 +1238,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
             left.push(Span::styled(agents, bar.fg(Color::Cyan)));
         }
     }
-    draw_header_attention(app, area, &mut left, bar);
+    draw_header_attention(app, hits, area, &mut left, bar);
     let usage_color = match app.usage_tone {
         UsageTone::Ok => Color::Green,
         UsageTone::Warn => Color::Yellow,
@@ -1265,7 +1265,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
             let width = Line::from(format!(" {} ", app.usage_credits))
                 .width()
                 .min(area.width as usize) as u16;
-            app.areas.header_credits = Some(Rect::new(area.x, area.y + 1, width, 1));
+            hits.areas.header_credits = Some(Rect::new(area.x, area.y + 1, width, 1));
         }
         let home_owns_usage = landing::usage_box_visible(app, area.width);
         let mut line = Vec::new();
@@ -1315,13 +1315,19 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn draw_header_attention(app: &mut App, area: Rect, spans: &mut Vec<Span<'_>>, style: Style) {
+fn draw_header_attention(
+    app: &mut App,
+    hits: &mut Hits,
+    area: Rect,
+    spans: &mut Vec<Span<'_>>,
+    style: Style,
+) {
     let count = app.needs_you.len();
     let used = spans.iter().map(Span::width).sum::<usize>();
     if count > 0 {
         let badge = format!("  Attention {count} (Ctrl+N)");
         if used + badge.len() <= area.width as usize {
-            app.areas.header_attention = Some(Rect::new(
+            hits.areas.header_attention = Some(Rect::new(
                 area.x + used as u16,
                 area.y,
                 badge.len() as u16,
@@ -1336,11 +1342,11 @@ fn draw_header_attention(app: &mut App, area: Rect, spans: &mut Vec<Span<'_>>, s
 }
 
 #[allow(clippy::if_same_then_else)]
-fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App) {
+fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let block = Block::default().padding(ratatui::widgets::Padding::new(1, 1, 0, 0));
     let inner = block.inner(area);
-    app.areas.transcript = inner;
-    app.areas.transcript_rail = Rect::default();
+    hits.areas.transcript = inner;
+    hits.areas.transcript_rail = Rect::default();
 
     let spacer = || TBlock {
         identity: None,
@@ -1692,7 +1698,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App) {
     if inner.height > 1 && inner.width > 1 && app.view.rows.len() > app.view.height() {
         let rail_x = area.right().saturating_sub(1);
         let rail = Rect::new(rail_x, inner.y, 1, inner.height);
-        app.areas.transcript_rail = rail;
+        hits.areas.transcript_rail = rail;
         for y in rail.y..rail.bottom() {
             f.buffer_mut()[(rail.x, y)]
                 .set_symbol("│")
@@ -1727,7 +1733,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                 .and_then(|m| m.meta.as_ref())
                 .is_some_and(|(_, label)| label == "__concordia_idle_notice__")
         {
-            app.areas
+            hits.areas
                 .idle_notice
                 .get_or_insert(Rect::new(inner.x, y, inner.width, 0))
                 .height += 1;
@@ -1777,7 +1783,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                     ),
                     rect,
                 );
-                app.areas.pinned_card = Some((rect, id));
+                hits.areas.pinned_card = Some((rect, id));
             }
         }
     }
@@ -1891,7 +1897,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App) {
                 },
                 inner,
             );
-            modal::draw_close(f, popup, app, modal::Target::Activity);
+            modal::draw_close(f, popup, app, hits, modal::Target::Activity);
         }
         app.activity.detail_text = detail_text;
     }
@@ -2137,14 +2143,14 @@ fn update_action_rows(blocked: bool, width: usize) -> Vec<Line<'static>> {
     rows
 }
 
-fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
-    app.picker_rows.clear();
+fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+    hits.picker_rows.clear();
     let agents_panel = app
         .picker
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Agents);
     if agents_panel {
-        native_agents::draw(f, area, app);
+        native_agents::draw(f, area, app, hits);
         return;
     }
     let update_blocked = app.update_blocked_by_work();
@@ -2259,7 +2265,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             .title(title)
             .padding(ratatui::widgets::Padding::horizontal(1));
         f.render_widget(Paragraph::new(visible).block(block), popup);
-        modal::draw_close(f, popup, app, modal::Target::Picker);
+        modal::draw_close(f, popup, app, hits, modal::Target::Picker);
         return;
     }
     if picker.kind == PickerKind::Usage {
@@ -2394,19 +2400,18 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
                 }
             }
             f.render_widget(Paragraph::new(lines).block(block), cell);
-            app.picker_rows.push((cell, index));
+            hits.picker_rows.push((cell, index));
         }
-        modal::draw_close(f, popup, app, modal::Target::Picker);
+        modal::draw_close(f, popup, app, hits, modal::Target::Picker);
         return;
     }
     let screen = f.area();
-    let dropdown = app
-        .header_dropdown
-        .filter(|(kind, _)| *kind == picker.kind)
-        .map(|(_, chip)| chip);
+    let dropdown = (app.header_dropdown == Some(picker.kind))
+        .then_some(hits.header_dropdown)
+        .flatten();
     let width = if picker.kind == PickerKind::Trust {
         let width = area.width.saturating_sub(2).min(54);
-        app.areas
+        hits.areas
             .trust_anchor
             .map(|anchor| screen.right().saturating_sub(anchor.x))
             .filter(|available| *available >= 36)
@@ -2424,7 +2429,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
     };
     let row_width = width.saturating_sub(6).max(1) as usize;
     let permission_lines = (picker.kind == PickerKind::Trust).then(|| {
-        let bottom = app.areas.permissions.y;
+        let bottom = hits.areas.permissions.y;
         let available = bottom.saturating_sub(area.y).saturating_sub(2);
         let rows = picker.filtered();
         let expanded_height = rows
@@ -2548,9 +2553,9 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
         popup.x = chip.x.min(screen.right().saturating_sub(popup.width));
         popup.y = chip.y.saturating_add(1);
         popup.height = height.min(screen.bottom().saturating_sub(popup.y));
-        app.areas.header_dropdown = Some(popup);
+        hits.areas.header_dropdown = Some(popup);
     }
-    if let Some(notice) = app
+    if let Some(notice) = hits
         .areas
         .idle_notice
         .filter(|_| picker.kind == PickerKind::Idle)
@@ -2565,7 +2570,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             popup.y = notice.y.saturating_sub(popup.height);
         }
     }
-    let settings_anchor = app
+    let settings_anchor = hits
         .areas
         .trust_anchor
         .filter(|_| picker.kind == PickerKind::Trust);
@@ -2583,18 +2588,18 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             anchor.y.saturating_sub(popup.height)
         };
-        app.areas.permissions_popup = popup;
+        hits.areas.permissions_popup = popup;
     } else if picker.kind == PickerKind::Trust {
-        let right = app.areas.permissions.right().min(area.right());
-        let bottom = app.areas.permissions.y;
+        let right = hits.areas.permissions.right().min(area.right());
+        let bottom = hits.areas.permissions.y;
         popup.width = popup.width.min(right.saturating_sub(area.x));
         popup.height = popup.height.min(bottom.saturating_sub(area.y));
         popup.x = right.saturating_sub(popup.width);
         popup.y = bottom.saturating_sub(popup.height);
-        app.areas.permissions_popup = popup;
+        hits.areas.permissions_popup = popup;
     }
     if picker.kind == PickerKind::Trust && settings_anchor.is_none() {
-        let transcript = app.areas.transcript;
+        let transcript = hits.areas.transcript;
         let covered = Rect::new(transcript.x, popup.y, transcript.width, popup.height);
         f.render_widget(Clear, transcript.intersection(covered));
     } else if picker.kind != PickerKind::Trust {
@@ -2631,7 +2636,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             if height > remaining {
                 break;
             }
-            app.permission_rows.push((
+            hits.permission_rows.push((
                 Rect::new(
                     popup.x.saturating_add(1),
                     top,
@@ -2644,7 +2649,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             remaining = remaining.saturating_sub(height);
         }
         app.related_files.targets.clear();
-        modal::draw_close(f, popup, app, modal::Target::Picker);
+        modal::draw_close(f, popup, app, hits, modal::Target::Picker);
         return;
     }
     let heading = if picker.kind == PickerKind::Files {
@@ -2782,7 +2787,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             break;
         }
         let height = height.min(popup.bottom().saturating_sub(1).saturating_sub(row_y));
-        app.picker_rows.push((
+        hits.picker_rows.push((
             Rect::new(
                 popup.x.saturating_add(1),
                 row_y,
@@ -2811,16 +2816,16 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App) {
             ));
         }
     }
-    modal::draw_close(f, popup, app, modal::Target::Picker);
+    modal::draw_close(f, popup, app, hits, modal::Target::Picker);
 }
 
-fn draw_input(f: &mut Frame, area: Rect, app: &mut App) {
-    if modal::draw_input(f, area, app) {
+fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+    if modal::draw_input(f, area, app, hits) {
         return;
     }
     let area = images::draw(f, area, app);
     const BOTTOM_LABEL: &str = " [ Bottom ] ";
-    app.areas.bottom_button = if app.view.scroll > 0 && area.width >= BOTTOM_LABEL.len() as u16 + 2
+    hits.areas.bottom_button = if app.view.scroll > 0 && area.width >= BOTTOM_LABEL.len() as u16 + 2
     {
         Rect::new(
             area.x + (area.width - BOTTOM_LABEL.len() as u16) / 2,
@@ -2860,8 +2865,8 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App) {
     let block = block.title(title);
     let inner = block.inner(area);
     let text_w = (inner.width as usize).saturating_sub(PROMPT_W).max(1);
-    app.areas.input = inner;
-    app.areas.input_text_w = text_w;
+    hits.areas.input = inner;
+    hits.areas.input_text_w = text_w;
 
     let rows = app.editor.layout(text_w);
     let (cur_row, cur_col) = app.editor.cursor_pos(text_w);
@@ -2923,14 +2928,14 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines).block(block), area);
-    if app.areas.bottom_button.width > 0 {
+    if hits.areas.bottom_button.width > 0 {
         f.render_widget(
             Paragraph::new(BOTTOM_LABEL).style(
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             ),
-            app.areas.bottom_button,
+            hits.areas.bottom_button,
         );
     }
 
@@ -2947,8 +2952,8 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn draw_footer(f: &mut Frame, area: Rect, app: &mut App) {
-    app.areas.footer = area;
+fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+    hits.areas.footer = area;
     let w = area.width as usize;
     let mode = app.trust;
     let label = if mode == TrustMode::Full {
@@ -3220,7 +3225,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App) {
     } else {
         (cols, rw)
     };
-    app.areas.permissions = cols[1];
+    hits.areas.permissions = cols[1];
     let stats_reserve = app
         .stats
         .as_ref()

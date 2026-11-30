@@ -8,9 +8,15 @@ pub(super) enum Target {
     Raster,
 }
 
-pub(super) fn draw_close(f: &mut Frame, popup: Rect, app: &mut App, target: Target) {
+pub(super) fn draw_close(
+    f: &mut Frame,
+    popup: Rect,
+    _app: &mut App,
+    hits: &mut Hits,
+    target: Target,
+) {
     if let Some(rect) = draw_close_button(f, popup) {
-        app.areas.modal_close = Some((rect, target));
+        hits.areas.modal_close = Some((rect, target));
     }
 }
 
@@ -30,19 +36,19 @@ pub(super) fn draw_close_button(f: &mut Frame, popup: Rect) -> Option<Rect> {
     Some(rect)
 }
 
-pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
-    let hit = app
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) -> bool {
+    let hit = hits
         .areas
         .modal_close
         .filter(|(rect, _)| contains(*rect, event.column, event.row))
         .map(|(_, target)| target);
     if event.kind == MouseEventKind::Down(MouseButton::Left) && hit.is_some() {
-        app.modal_close_pressed = hit;
+        hits.modal_close_pressed = hit;
         return true;
     }
-    if let Some(pressed) = app.modal_close_pressed {
+    if let Some(pressed) = hits.modal_close_pressed {
         if event.kind == MouseEventKind::Up(MouseButton::Left) {
-            app.modal_close_pressed = None;
+            hits.modal_close_pressed = None;
             if hit == Some(pressed) {
                 match pressed {
                     Target::WorkerInput => app.deleg.input = None,
@@ -64,7 +70,7 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
     false
 }
 
-pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App) -> bool {
+pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) -> bool {
     if app
         .picker
         .as_ref()
@@ -87,8 +93,8 @@ pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App) -> bool {
     } else {
         return false;
     };
-    app.areas.bottom_button = Rect::default();
-    app.areas.input = Rect::default();
+    hits.areas.bottom_button = Rect::default();
+    hits.areas.input = Rect::default();
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(ratatui::widgets::BorderType::Rounded)

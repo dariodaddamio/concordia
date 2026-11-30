@@ -688,7 +688,7 @@ mod tests {
             .unwrap();
         assert!(picker.rows[index].label.contains("claude"));
         picker.state.select(Some(index));
-        app.apply_picker_selection(Some(&tx));
+        app.apply_picker_selection(Some(&tx), None);
         assert!(rx.try_recv().is_err());
         assert!(!app.busy);
         assert_eq!(app.continuation.preferred_account.as_deref(), Some("third"));
@@ -859,7 +859,7 @@ mod tests {
             .position(|row| row.id == "continue:backup fixture-model")
             .unwrap();
         picker.state.select(Some(index));
-        app.apply_picker_selection(Some(&tx));
+        app.apply_picker_selection(Some(&tx), None);
         let prompt = rx.try_recv().unwrap();
         assert!(prompt.contains("Finish the changes"));
         assert_eq!(app.account, "backup");

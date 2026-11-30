@@ -45,7 +45,7 @@ fn mermaid_is_rendered_inside_chat_and_completion_metrics_have_no_link_targets()
             .and_then(|i| ui.app.messages.get(i))
             .is_some_and(|m| m.role == MsgRole::User)
         {
-            let area = ui.app.areas.transcript;
+            let area = ui.hits.areas.transcript;
             if row + 1 < area.height as usize {
                 assert_eq!(
                     ui.terminal.backend().buffer()[(area.x + area.width - 2, area.y + row as u16)]
@@ -100,6 +100,7 @@ fn reasoning_chunks_are_separated_only_at_reasoning_boundaries() {
 }
 struct Ui {
     app: App,
+    hits: Hits,
     terminal: Terminal<TestBackend>,
     _dir: tempfile::TempDir,
     tx: mpsc::UnboundedSender<String>,
@@ -119,6 +120,7 @@ impl Ui {
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
             app,
+            hits: Hits::default(),
             terminal: Terminal::new(TestBackend::new(120, 32)).unwrap(),
             _dir: dir,
             tx,
@@ -126,7 +128,9 @@ impl Ui {
         }
     }
     fn draw(&mut self) -> String {
-        self.terminal.draw(|f| draw_ui(f, &mut self.app)).unwrap();
+        self.terminal
+            .draw(|f| draw_ui(f, &mut self.app, &mut self.hits))
+            .unwrap();
         self.terminal
             .backend()
             .buffer()
@@ -138,6 +142,7 @@ impl Ui {
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) {
         assert!(!handle_key(
             &mut self.app,
+            &mut self.hits,
             KeyEvent::new(code, mods),
             &self.tx
         ));
@@ -149,6 +154,7 @@ impl Ui {
         ] {
             handle_mouse(
                 &mut self.app,
+                &mut self.hits,
                 MouseEvent {
                     kind,
                     column: rect.x,
@@ -368,7 +374,7 @@ fn mouse_answers_and_force_send_wait_for_cancellation_and_dispatch_once() {
         );
         assert!(ui.app.pending_steer.is_none());
         assert!(tx.send(Ok(())).is_err());
-        ui.app.on_tick();
+        ui.app.on_tick(false);
         assert_eq!(ui.app.editor.text(), "unconfirmed draft");
         assert!(!ui
             .app
@@ -400,7 +406,7 @@ fn mouse_answers_and_force_send_wait_for_cancellation_and_dispatch_once() {
             Err("turn mismatch".into())
         })
         .unwrap();
-        ui.app.on_tick();
+        ui.app.on_tick(false);
         assert!(ui.app.pending_steer.is_none());
         assert_eq!(
             ui.app.editor.text(),
@@ -531,10 +537,10 @@ fn run_status_sits_below_transcript_and_user_rows_have_background_and_completion
     ui.app.busy = true;
     ui.app.turn_started = Some(Instant::now() - Duration::from_secs(12));
     ui.draw();
-    assert_eq!(ui.app.areas.bottom_button.width, 0);
-    let rect = ui.app.areas.run_cancel;
+    assert_eq!(ui.hits.areas.bottom_button.width, 0);
+    let rect = ui.hits.areas.run_cancel;
     assert!(rect.width > 0);
-    assert!(rect.y < ui.app.areas.input.y);
+    assert!(rect.y < ui.hits.areas.input.y);
     assert!(!ui.terminal.backend().buffer()[(rect.x + 2, rect.y)]
         .modifier
         .contains(Modifier::BOLD));
@@ -560,7 +566,7 @@ fn run_status_sits_below_transcript_and_user_rows_have_background_and_completion
     ui.app.view.scroll_up(10);
     let first_visible = ui.app.view.visible().start;
     ui.draw();
-    assert!(ui.app.areas.bottom_button.width > 0);
+    assert!(ui.hits.areas.bottom_button.width > 0);
     assert_eq!(ui.app.view.scroll, 10);
     assert_eq!(ui.app.view.visible().start, first_visible);
 }

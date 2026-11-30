@@ -1250,7 +1250,7 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     true
 }
 
-pub(super) fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> bool {
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, mouse: &MouseEvent) -> bool {
     if app.workspace.native_windows && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
         if let Some(pane) = app
             .workspace
@@ -1326,12 +1326,12 @@ pub(super) fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> bool {
             pane.horizontal_at(mouse.column);
             pane.selecting = false;
             app.workspace.resizing = Some(Resize::Horizontal(pane.id));
-            app.drag = Drag::None;
-            app.file_click = None;
+            hits.drag = Drag::None;
+            hits.file_click = None;
             return true;
         }
     }
-    if edit::mouse(app, mouse) {
+    if edit::mouse(app, hits, mouse) {
         return true;
     }
     if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
@@ -1413,8 +1413,8 @@ pub(super) fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> bool {
     }
     if mouse.kind == MouseEventKind::Down(MouseButton::Left) && contains(state.divider, x, y) {
         state.resizing = Some(Resize::Columns);
-        app.drag = Drag::None;
-        app.file_click = None;
+        hits.drag = Drag::None;
+        hits.file_click = None;
         return true;
     }
     let hit = state.panes.iter().position(|p| contains(p.area, x, y));
@@ -1440,8 +1440,8 @@ pub(super) fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> bool {
                     state.focused = Some(id);
                     app.deleg.selected = None;
                 }
-                app.drag = Drag::None;
-                app.file_click = None;
+                hits.drag = Drag::None;
+                hits.file_click = None;
                 return true;
             }
             MouseEventKind::ScrollUp => {
@@ -1509,7 +1509,7 @@ pub(super) fn draw_window(f: &mut Frame, app: &mut App, id: u32) {
     }
 }
 
-pub(super) fn handle_window_event(app: &mut App, id: u32, event: Event) -> bool {
+pub(super) fn handle_window_event(app: &mut App, hits: &mut Hits, id: u32, event: Event) -> bool {
     if !app.workspace.panes.iter().any(|p| p.id == id && p.detached) {
         return false;
     }
@@ -1568,7 +1568,7 @@ pub(super) fn handle_window_event(app: &mut App, id: u32, event: Event) -> bool 
                 false
             }
         }
-        Event::Mouse(mouse) => handle_mouse(app, &mouse),
+        Event::Mouse(mouse) => handle_mouse(app, hits, &mouse),
         Event::Paste(text) => paste(app, &text),
         Event::Resize(width, height) => {
             if let Some(p) = app.workspace.panes.iter_mut().find(|p| p.id == id) {
