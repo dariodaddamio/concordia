@@ -1,6 +1,6 @@
 use super::editor::Editor;
 use super::text::char_width;
-use super::{contains, App, JobKind};
+use super::{contains, App, Area, JobKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -69,10 +69,10 @@ pub(super) struct Queue {
     pub focused: bool,
     pub edit: Option<Editing>,
     pub(super) edit_scroll: usize,
-    pub(super) edit_rect: Option<(Rect, usize)>,
-    pub rects: Vec<(Rect, usize)>,
+    pub(super) edit_rect: Option<(Area, usize)>,
+    pub rects: Vec<(Area, usize)>,
     pub(super) dispatch: Dispatch,
-    pub(super) send_targets: Vec<(Rect, usize)>,
+    pub(super) send_targets: Vec<(Area, usize)>,
     pressed_send: Option<usize>,
 }
 
@@ -240,7 +240,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             ));
         }
         rects.push((
-            Rect {
+            Area {
                 x: area.x,
                 y: row_y,
                 width: area.width,
@@ -261,7 +261,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if w >= 28 {
         app.queue.send_targets = rects
             .iter()
-            .map(|(r, i)| (Rect::new(r.right() - 12, r.y, 12, 1), *i))
+            .map(|(r, i)| (Area::new(r.right() - 12, r.y, 12, 1), *i))
             .collect();
     }
     app.queue.rects = rects;
@@ -388,7 +388,7 @@ fn draw_editor(f: &mut Frame, area: Rect, app: &mut App) {
             let text = fit(&format!(" queued {}: {}", i + 1, label(&q.items[i])), width);
             lines.push(Line::from(Span::styled(text, Style::default().fg(DIM))));
             rects.push((
-                Rect {
+                Area {
                     x: area.x,
                     y,
                     width: area.width,
@@ -410,7 +410,7 @@ fn draw_editor(f: &mut Frame, area: Rect, app: &mut App) {
         (lines, rect, scroll, caret, rects)
     };
     f.render_widget(Paragraph::new(lines), area);
-    app.queue.edit_rect = rect;
+    app.queue.edit_rect = rect.map(|(r, scroll)| (r.into(), scroll));
     app.queue.edit_scroll = scroll;
     app.queue.rects = rects;
     if let Some(p) = caret {

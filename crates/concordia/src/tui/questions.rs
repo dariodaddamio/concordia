@@ -54,7 +54,7 @@ pub(super) struct State {
     pub focused: bool,
     pub auto_focused: bool,
     last_source: String,
-    targets: Vec<(Rect, usize)>,
+    targets: Vec<(Area, usize)>,
     pressed: Option<usize>,
     native: Option<crate::provider::turn::NativeRequest>,
     pending_native: std::collections::VecDeque<crate::provider::turn::NativeRequest>,
@@ -1470,7 +1470,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     for (row, span) in doc.rows.iter().zip(visible) {
         if let Some((first, last)) = span {
             s.targets.push((
-                Rect::new(
+                Area::new(
                     area.x + 1,
                     first,
                     area.width.saturating_sub(2),

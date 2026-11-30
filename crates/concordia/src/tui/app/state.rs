@@ -20,15 +20,6 @@ pub(in crate::tui) enum Phase {
 }
 
 impl Phase {
-    pub(in crate::tui) fn color(&self) -> Color {
-        match self {
-            Phase::Waiting => Color::Cyan,
-            Phase::Thinking => Color::Magenta,
-            Phase::Tool(_) => Color::Yellow,
-            Phase::Writing => Color::Green,
-        }
-    }
-
     pub(in crate::tui) fn frames(&self) -> &'static [&'static str] {
         match self {
             Phase::Waiting => &["\u{2727}", "\u{2726}", "\u{2727}", "\u{2726}"],
@@ -155,9 +146,36 @@ pub(in crate::tui) struct Picker {
     pub(in crate::tui) rows: Vec<PickerRow>,
     pub(in crate::tui) filter: String,
     pub(in crate::tui) filterable: bool,
-    pub(in crate::tui) state: ListState,
+    pub(in crate::tui) state: PickerState,
     pub(in crate::tui) usage_scroll: usize,
     pub(in crate::tui) usage_cols: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::tui) struct PickerState {
+    selected: Option<usize>,
+    offset: usize,
+}
+
+impl PickerState {
+    pub(in crate::tui) fn selected(self) -> Option<usize> {
+        self.selected
+    }
+
+    pub(in crate::tui) fn select(&mut self, selected: Option<usize>) {
+        self.selected = selected;
+        if selected.is_none() {
+            self.offset = 0;
+        }
+    }
+
+    pub(in crate::tui) fn offset(self) -> usize {
+        self.offset
+    }
+
+    pub(in crate::tui) fn set_offset(&mut self, offset: usize) {
+        self.offset = offset;
+    }
 }
 
 pub(in crate::tui) struct SettingsRow {

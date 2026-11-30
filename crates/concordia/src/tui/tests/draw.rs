@@ -634,10 +634,9 @@ fn unified_diff_cards_show_counts_and_review_colours() {
             .chars()
             .count();
         assert!(
-            heading
-                .runs
-                .iter()
-                .any(|(a, b, style)| *a <= start && start < *b && style.fg == Some(color)),
+            heading.runs.iter().any(|(a, b, style)| {
+                *a <= start && start < *b && style.foreground() == Some(color)
+            }),
             "missing {token} style: {:?}",
             heading.runs
         );
@@ -667,7 +666,7 @@ fn unified_diff_cards_show_counts_and_review_colours() {
         .iter()
         .find(|row| row.text.iter().collect::<String>().ends_with("+new"))
         .unwrap_or_else(|| panic!("rows: {row_texts:?}"));
-    assert_eq!(added.style.bg, Some(Color::Rgb(25, 48, 38)));
+    assert_eq!(added.style.background(), Some(Color::Rgb(25, 48, 38)));
     assert_eq!(added.gutter.trim(), "1");
     let removed = h
         .app
@@ -676,7 +675,7 @@ fn unified_diff_cards_show_counts_and_review_colours() {
         .iter()
         .find(|row| row.text.iter().collect::<String>() == "-old")
         .unwrap();
-    assert_eq!(removed.style.bg, Some(Color::Rgb(54, 31, 36)));
+    assert_eq!(removed.style.background(), Some(Color::Rgb(54, 31, 36)));
     assert_eq!(removed.gutter.trim(), "1");
     let header = h
         .app
@@ -685,11 +684,11 @@ fn unified_diff_cards_show_counts_and_review_colours() {
         .iter()
         .find(|row| row.text.iter().collect::<String>() == "@@ -1 +1,2 @@")
         .unwrap();
-    assert_eq!(header.style.fg, Some(Color::Indexed(244)));
-    assert!(header.style.add_modifier.contains(Modifier::DIM));
+    assert_eq!(header.style.foreground(), Some(Color::Indexed(244)));
+    assert!(header.style.has_modifier(Modifier::DIM));
     h.app.activity.open(h.app.messages.len() - 1);
     h.draw();
-    let (target, _) = h.app.activity.file_targets.first().unwrap().clone();
+    let (target, _) = h.hits.activity_file_targets.first().unwrap().clone();
     assert_eq!(
         pointer::shape(&h.app, &h.hits, target.x, target.y),
         "pointer"

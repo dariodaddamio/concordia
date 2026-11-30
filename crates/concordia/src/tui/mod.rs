@@ -69,6 +69,8 @@ mod diagrams;
 mod display_backend;
 mod editor;
 mod files;
+mod geometry;
+pub(crate) use geometry::{Area, Contains};
 mod icons;
 mod images;
 mod input;
@@ -138,8 +140,8 @@ const HISTORY_MAX: usize = persist::HISTORY_CAP;
 const LOGIN_POLL_TICKS: u32 = 10;
 const LOGIN_GIVE_UP_TICKS: u32 = 3000;
 
-fn contains(r: Rect, x: u16, y: u16) -> bool {
-    x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+fn contains<T: Contains>(r: T, x: u16, y: u16) -> bool {
+    r.contains_at(x, y)
 }
 
 mod draw;

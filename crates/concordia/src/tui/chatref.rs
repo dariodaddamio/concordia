@@ -216,7 +216,7 @@ pub struct ChatRef {
     dismissed_for: Option<String>,
     empty_shown_once: bool,
     showing_empty: bool,
-    targets: Vec<(Rect, usize)>,
+    targets: Vec<(Area, usize)>,
     pressed: Option<usize>,
     last_keys: Vec<String>,
     selection_touched: bool,
@@ -577,7 +577,7 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
         .enumerate()
     {
         app.chatref.targets.push((
-            Rect {
+            Area {
                 x: rect.x + 1,
                 y: rect.y + 1 + row as u16,
                 width: rect.width.saturating_sub(2),

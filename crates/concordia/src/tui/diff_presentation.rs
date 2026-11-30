@@ -205,7 +205,7 @@ fn finish(hunk: Option<Hunk<'_>>, rows: &mut [Presentation], used: &mut Highligh
                 .filter_map(|(start, end, style)| {
                     let start = super::super::text::col_to_index(&chars, start);
                     let end = super::super::text::col_to_index(&chars, end);
-                    (start < end).then_some((start + 1, end + 1, style))
+                    (start < end).then_some((start + 1, end + 1, style.style()))
                 })
                 .collect();
             row.runs.push((

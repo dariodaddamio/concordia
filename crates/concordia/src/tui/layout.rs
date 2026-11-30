@@ -1,5 +1,23 @@
 use super::*;
 
+impl Area {
+    pub(in crate::tui) fn rect(self) -> Rect {
+        Rect::new(self.x, self.y, self.width, self.height)
+    }
+}
+
+impl From<Rect> for Area {
+    fn from(rect: Rect) -> Self {
+        Self::new(rect.x, rect.y, rect.width, rect.height)
+    }
+}
+
+impl Contains for Rect {
+    fn contains_at(self, x: u16, y: u16) -> bool {
+        self.contains(Position::new(x, y))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::tui) enum Drag {
     #[default]
@@ -84,4 +102,8 @@ pub(in crate::tui) struct Hits {
     pub(in crate::tui) tab_rename_hit: Option<Rect>,
     pub(in crate::tui) settings_tab_areas: Vec<(Rect, usize)>,
     pub(in crate::tui) settings_row_areas: Vec<(Rect, usize)>,
+    pub(in crate::tui) activity_render_lines: Vec<Line<'static>>,
+    pub(in crate::tui) activity_render_width: usize,
+    pub(in crate::tui) activity_render_selected: usize,
+    pub(in crate::tui) activity_file_targets: Vec<(Rect, crate::file_links::Candidate)>,
 }

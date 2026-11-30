@@ -199,6 +199,21 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
     theme::apply(f.buffer_mut(), app.no_color, app.raster.native);
 }
 
+pub(in crate::tui) fn picker_list_state(state: PickerState) -> ListState {
+    ListState::default()
+        .with_selected(state.selected())
+        .with_offset(state.offset())
+}
+
+pub(in crate::tui) fn phase_color(phase: &Phase) -> Color {
+    match phase {
+        Phase::Waiting => Color::Cyan,
+        Phase::Thinking => Color::Magenta,
+        Phase::Tool(_) => Color::Yellow,
+        Phase::Writing => Color::Green,
+    }
+}
+
 fn cell_width(text: &str) -> usize {
     text.chars().map(text::char_width).sum()
 }
@@ -1071,7 +1086,7 @@ fn draw_run_status(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     }
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(prefix, Style::default().fg(app.phase.color())),
+            Span::styled(prefix, Style::default().fg(phase_color(&app.phase))),
             Span::styled(right, Style::default().fg(Color::DarkGray)),
             Span::styled(CANCEL, key),
         ])),
@@ -1805,7 +1820,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             f.render_widget(Clear, Rect::new(area.x, popup.y, area.width, popup.height));
             let inner = Block::default().borders(Borders::ALL).inner(popup);
             let avail_w = inner.width.max(1) as usize;
-            if app.activity.follow_match || app.activity.render_width != avail_w {
+            if app.activity.follow_match || hits.activity_render_width != avail_w {
                 if let Some(found) = app.activity.selected() {
                     app.activity.detail_scroll = detail_scroll_target_parts(
                         &[title, body],
@@ -1817,8 +1832,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 app.activity.follow_match = false;
             }
             if app.activity.render_dirty
-                || app.activity.render_width != avail_w
-                || app.activity.render_selected != app.activity.selected_match
+                || hits.activity_render_width != avail_w
+                || hits.activity_render_selected != app.activity.selected_match
             {
                 let lines = detail_lines_parts(
                     &[title, body],
@@ -1826,7 +1841,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     app.activity.selected_match,
                     avail_w,
                 );
-                app.activity.render_lines = lines
+                hits.activity_render_lines = lines
                     .into_iter()
                     .map(|line| {
                         Line::from(
@@ -1837,8 +1852,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                         )
                     })
                     .collect();
-                app.activity.render_width = avail_w;
-                app.activity.render_selected = app.activity.selected_match;
+                hits.activity_render_width = avail_w;
+                hits.activity_render_selected = app.activity.selected_match;
                 app.activity.render_dirty = false;
             }
             let query = app.activity.query_with_cursor();
@@ -1853,14 +1868,13 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 .borders(Borders::ALL);
             let inner = block.inner(popup);
             f.render_widget(block, popup);
-            let max_scroll = app
-                .activity
-                .render_lines
+            let max_scroll = hits
+                .activity_render_lines
                 .len()
                 .saturating_sub(inner.height as usize);
             let scroll = (app.activity.detail_scroll as usize).min(max_scroll);
             app.activity.detail_scroll = scroll.min(u16::MAX as usize) as u16;
-            app.activity.file_targets.clear();
+            hits.activity_file_targets.clear();
             let mut row = 0;
             for source in [title, body].into_iter().flat_map(str::lines) {
                 let count = text::wrap_ranges(&source.chars().collect::<Vec<_>>(), avail_w).len();
@@ -1869,14 +1883,14 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     .and_then(crate::file_links::explicit_reference)
                 {
                     for visual in row..row + count {
-                        if let Some(line) = app.activity.render_lines.get_mut(visual) {
+                        if let Some(line) = hits.activity_render_lines.get_mut(visual) {
                             line.style = line
                                 .style
                                 .fg(Color::Cyan)
                                 .add_modifier(Modifier::UNDERLINED);
                         }
                         if visual >= scroll && visual < scroll + inner.height as usize {
-                            app.activity.file_targets.push((
+                            hits.activity_file_targets.push((
                                 Rect::new(
                                     inner.x,
                                     inner.y + (visual - scroll) as u16,
@@ -1892,7 +1906,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             }
             f.render_widget(
                 DetailRows {
-                    lines: &app.activity.render_lines,
+                    lines: &hits.activity_render_lines,
                     scroll,
                 },
                 inner,
@@ -2629,7 +2643,9 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             )
             .highlight_style(Style::default().bg(Color::Indexed(235)))
             .highlight_symbol("> ");
-        f.render_stateful_widget(list, popup, &mut picker.state);
+        let mut list_state = picker_list_state(picker.state);
+        f.render_stateful_widget(list, popup, &mut list_state);
+        picker.state.set_offset(list_state.offset());
         let mut top = popup.y.saturating_add(1);
         let mut remaining = popup.height.saturating_sub(2);
         for (index, height) in heights.into_iter().enumerate().skip(picker.state.offset()) {
@@ -2774,7 +2790,9 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         )
         .highlight_style(highlight.add_modifier(Modifier::BOLD))
         .highlight_symbol("> ");
-    f.render_stateful_widget(list, popup, &mut picker.state);
+    let mut list_state = picker_list_state(picker.state);
+    f.render_stateful_widget(list, popup, &mut list_state);
+    picker.state.set_offset(list_state.offset());
     let mut row_y = popup.y.saturating_add(1);
     let offset = picker.state.offset();
     for (index, row) in picker.filtered().into_iter().enumerate().skip(offset) {
@@ -2811,7 +2829,8 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     y: popup.y + 1 + row as u16,
                     width: popup.width.saturating_sub(4),
                     height: 1,
-                },
+                }
+                .into(),
                 index,
             ));
         }
@@ -2844,7 +2863,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let border = if updating.is_some() {
         Color::Cyan
     } else if app.busy {
-        app.phase.color()
+        phase_color(&app.phase)
     } else {
         Color::Indexed(240)
     };

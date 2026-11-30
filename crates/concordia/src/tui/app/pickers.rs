@@ -1437,7 +1437,7 @@ impl App {
         filterable: bool,
         idx: usize,
     ) {
-        let mut state = ListState::default();
+        let mut state = PickerState::default();
         if !rows.is_empty() {
             state.select(Some(idx.min(rows.len() - 1)));
         }

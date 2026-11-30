@@ -1,5 +1,5 @@
 use super::text::char_width;
-use super::{contains, provider_color, App, Phase};
+use super::{contains, provider_color, App, Area, Phase};
 use crate::accounts::{get_account, is_logged_in, normalize_account_id};
 use crate::delegate::{
     build_worker_context, fmt_elapsed, result_block, worker_trust, Delegates, Job, JobSpec, Origin,
@@ -27,7 +27,7 @@ pub(super) struct Panel {
     viewer: Option<Viewer>,
     pub(super) input: Option<super::worker_input::Review>,
     confirms: VecDeque<Confirm>,
-    rects: Vec<(Rect, u32)>,
+    rects: Vec<(Area, u32)>,
     outbox: Option<(String, Vec<u32>)>,
     generation: u64,
     owners: std::collections::BTreeMap<u32, u64>,
@@ -118,7 +118,15 @@ fn phase_of(state: WorkerState) -> Option<Phase> {
 
 fn icon_of(state: WorkerState, tick: u64) -> (&'static str, Color) {
     if let Some(p) = phase_of(state) {
-        return (p.frame(tick), p.color());
+        return (
+            p.frame(tick),
+            match p {
+                Phase::Waiting => Color::Cyan,
+                Phase::Thinking => Color::Magenta,
+                Phase::Tool(_) => Color::Yellow,
+                Phase::Writing => Color::Green,
+            },
+        );
     }
     match state {
         WorkerState::Queued => ("\u{25cc}", Color::DarkGray),
@@ -274,7 +282,7 @@ pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
                 now,
             ));
             app.deleg.rects.push((
-                Rect {
+                Area {
                     x: strip.x,
                     y: strip.y + row as u16,
                     width: strip.width,

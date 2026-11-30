@@ -1797,7 +1797,7 @@ fn model_picker_filter_matches_names_and_ids() {
         rows,
         filter: "5.6-sol".into(),
         filterable: true,
-        state: ratatui::widgets::ListState::default(),
+        state: super::PickerState::default(),
         usage_scroll: 0,
         usage_cols: 0,
     };

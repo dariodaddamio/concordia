@@ -104,9 +104,8 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
         return "pointer";
     }
     if app.activity.detail.is_some()
-        && app
-            .activity
-            .file_targets
+        && hits
+            .activity_file_targets
             .iter()
             .any(|(rect, _)| contains(*rect, x, y))
     {

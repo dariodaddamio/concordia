@@ -1217,9 +1217,8 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         return;
     }
     if app.activity.detail.is_some() {
-        let file = app
-            .activity
-            .file_targets
+        let file = hits
+            .activity_file_targets
             .iter()
             .find(|(rect, _)| contains(*rect, m.column, m.row))
             .map(|(_, file)| file.clone());

@@ -596,7 +596,7 @@ fn the_wait_names_what_the_model_is_doing_and_the_colour_follows_it() {
         s.contains("Working through the next step") && s.contains("weighing the options"),
         "{s}"
     );
-    assert_eq!(h.app.phase.color(), Color::Magenta);
+    assert_eq!(crate::tui::draw::phase_color(&h.app.phase), Color::Magenta);
 
     h.app.apply_progress(TurnProgress::Card(
         crate::provider::stream_cards::StreamCard {
@@ -615,12 +615,12 @@ fn the_wait_names_what_the_model_is_doing_and_the_colour_follows_it() {
         "expanded tool keeps its exact command"
     );
     h.key(KeyCode::Char('o'), KeyModifiers::CONTROL);
-    assert_eq!(h.app.phase.color(), Color::Yellow);
+    assert_eq!(crate::tui::draw::phase_color(&h.app.phase), Color::Yellow);
 
     h.app.apply_progress(TurnProgress::Text("Done.".into()));
     h.draw();
     assert!(h.screen().contains("Putting the answer together"));
-    assert_eq!(h.app.phase.color(), Color::Green);
+    assert_eq!(crate::tui::draw::phase_color(&h.app.phase), Color::Green);
 }
 
 #[test]
