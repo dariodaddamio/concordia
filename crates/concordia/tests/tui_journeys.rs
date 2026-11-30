@@ -843,12 +843,12 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
     session.send("\x1b");
     session.submit("/hooks list");
     session.until("native hook inventory and trust boundary", |session| {
-        session.screen().contains("Native hook trust")
+        session.screen().contains("Native Codex exposure")
     });
     session.send("\x1b");
     session.submit("/skills");
     session.until("shared source status", |session| {
-        session.screen().contains("Skills · codex · local sources")
+        session.screen().contains("Skills · codex · evidence")
     });
     session.send("\x1b");
     session.submit("/hooks list extra");
@@ -1631,7 +1631,7 @@ fn home_intro_and_connected_usage_keep_the_requested_details_visible() {
     )
     .unwrap();
     let mut s = Session::launch(dir.path());
-    s.request(serde_json::json!({"op":"resize","columns":113,"rows":26}));
+    s.request(serde_json::json!({"op":"resize","columns":113,"rows":30}));
     s.send("\x1b[D");
     s.until("Home usage rows", |s| {
         let screen = s.screen();
@@ -2060,7 +2060,7 @@ fn explicit_queue_resume_preserves_the_recovered_draft() {
     drop(s);
     let mut s = Session::launch(dir.path());
     s.until("queue restored paused", |s| {
-        s.screen().contains("Ctrl+R resumes")
+        s.screen().contains("Ctrl+R resume")
     });
     assert_eq!(s.prompts().len(), 1);
     s.send("\x12");
@@ -2404,7 +2404,7 @@ fn main_window_close_checks_a_running_non_active_tab() {
     );
     let screen = s.screen();
     assert!(
-        screen.contains("running turn"),
+        screen.contains("a turn is running"),
         "close guard screen:\n{screen}"
     );
     std::fs::write(artifact.join("check-5.txt"), screen).unwrap();
@@ -2555,7 +2555,7 @@ fn agents_reference_layout_supports_columns_selection_and_long_lists() {
         .lines()
         .any(|line| line.chars().filter(|c| matches!(c, '▮' | '▯')).count() >= 6));
     std::fs::write(out.join("check-2.txt"), &first).unwrap();
-    assert!(first.contains("#0 Orchestrator") && first.contains("Inactive"));
+    assert!(first.contains("#0 Orchestrator") && first.contains("finished"));
     assert!(first.contains("#1 · From Orchestrator") && first.contains("Completed"));
     std::fs::write(out.join("check-4.txt"), &first).unwrap();
     std::fs::write(out.join("check-5.txt"), &first).unwrap();
@@ -2811,10 +2811,10 @@ fn x3_usage_model_and_limit_bucket_screen_evidence() {
     s.paste("/model");
     s.enter();
     s.until("provider model list", |s| {
-        s.screen().contains("fixture-model") && s.screen().contains("efforts: low, high")
+        s.screen().contains("fixture-model") && s.screen().contains("Effort: low, high")
     });
     assert!(s.screen().lines().any(|line| line.contains("fixture-model")
-        && line.contains("efforts: low, high")
+        && line.contains("Effort: low, high")
         && !line.contains("fixture-model · fixture-model")));
     std::fs::write(evidence.join("check-1.txt"), s.screen()).unwrap();
     s.enter();
@@ -2824,9 +2824,13 @@ fn x3_usage_model_and_limit_bucket_screen_evidence() {
     s.enter();
     s.until("variant selection uses a reported model id", |s| {
         s.screen().contains("using ")
-            && s.screen().contains("fixture-model-low")
+            && s.screen().contains("fixture-model")
             && s.screen().contains("effort low")
     });
+    assert_eq!(
+        concordia::store::get_use_selection(dir.path()).and_then(|selection| selection.model),
+        Some("fixture-model-low".into())
+    );
     s.send("\x1b");
     s.request(serde_json::json!({"op":"resize","columns":160,"rows":45}));
     s.submit("/usage");
@@ -2835,7 +2839,7 @@ fn x3_usage_model_and_limit_bucket_screen_evidence() {
         screen.contains("bucket-0")
             && screen
                 .lines()
-                .any(|line| line.contains("\u{2502}Codex") && line.contains("\u{2502}Claude"))
+                .any(|line| line.contains("┌ Codex") && line.contains("┌ Claude"))
     });
     std::fs::write(evidence.join("check-2.txt"), s.screen()).unwrap();
     std::fs::write(evidence.join("check-3.txt"), s.screen()).unwrap();
@@ -2880,8 +2884,8 @@ fn every_argument_command_opens_a_guided_panel_and_saves_screen_text() {
         ("usage", "/usage", "usage"),
         ("help", "/help", "/help · This panel"),
         ("harness", "/harness", "integrations"),
-        ("skills", "/skills", "Skills · codex · local sources"),
-        ("hooks", "/hooks", "Hooks · codex · local sources"),
+        ("skills", "/skills", "Skills · codex · evidence"),
+        ("hooks", "/hooks", "Hooks · codex · evidence"),
         ("mcp", "/mcp", "/mcp · choose who runs it"),
         ("open", "/open", "Open"),
         (
@@ -3643,7 +3647,7 @@ fn x4_tabs_icons_expansion_timers_and_shortcuts_are_visible_in_the_window() {
         let screen = s.screen();
         screen.contains("Ctrl+O")
             && screen.contains("Ctrl+Shift+PgUp")
-            && screen.contains("Up/Down or PgUp/PgDn scroll")
+            && screen.contains("↑↓ or PgUp/PgDn scroll")
     });
     let legend_top = s.screen();
     for _ in 0..6 {

@@ -1,5 +1,12 @@
 # Changelog
 
+### Fixed (2026-11-29c, local source)
+
+- Kept the queue-focus acknowledgement visible in the native footer when the permissions scope is present.
+- End in /usage now scrolls to the last full page of a usage card instead of its final line.
+- Usage cards for Grok Build and opencode no longer say Concordia is asking Claude for their limits.
+- Updated native-window journey evidence for the current source, model, queue, Home and shortcut UI.
+
 ### Changed (2026-11-29b, local source)
 
 - Moved frontend hit-test geometry and pointer interaction state out of `App` into the Ratatui run loop.

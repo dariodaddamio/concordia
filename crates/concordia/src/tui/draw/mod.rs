@@ -2312,12 +2312,12 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 lines
             })
             .collect::<Vec<_>>();
+        const USAGE_CARD_LINES: usize = 8;
         if picker.usage_scroll == usize::MAX {
             picker.usage_scroll = cell_lines
                 .get(selected)
-                .map_or(0, |lines| lines.len().saturating_sub(1));
+                .map_or(0, |lines| lines.len().saturating_sub(USAGE_CARD_LINES));
         }
-        const USAGE_CARD_LINES: usize = 8;
         let visible_lines = cell_lines
             .iter()
             .enumerate()
@@ -3205,7 +3205,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     } else {
         left
     };
-    let focus_hint = queue_focus::focus_hint(app).map(|hint| format!("{left} · {hint}"));
+    let focus_hint = queue_focus::focus_hint(app).map(|hint| format!("{hint} · {left}"));
     let left = focus_hint.as_deref().unwrap_or(left);
     let (cols, rw) = if flash.is_some_and(|m| m == left)
         && rw > 0
