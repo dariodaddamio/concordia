@@ -34,11 +34,11 @@ pub fn visible_tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::pro
     tokio::process::Command::new(program)
 }
 
-pub(crate) fn background(command: &mut tokio::process::Command) {
+pub fn background(command: &mut tokio::process::Command) {
     hide_tokio(command, 0);
 }
 
-pub(crate) fn background_std(command: &mut std::process::Command) {
+pub fn background_std(command: &mut std::process::Command) {
     hide_std(command, 0);
 }
 

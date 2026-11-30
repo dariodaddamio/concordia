@@ -182,7 +182,7 @@ pub fn bind_to_concordia(_child: &tokio::process::Child) {}
 #[cfg(not(windows))]
 pub fn bind_std_to_concordia(_child: &std::process::Child) {}
 
-pub(crate) struct ProcessTree {
+pub struct ProcessTree {
     #[cfg(windows)]
     _job: windows::CaptureJob,
     #[cfg(unix)]
@@ -220,7 +220,7 @@ pub(crate) fn own_tokio_process(child: &tokio::process::Child) -> Result<Process
     }
 }
 
-pub(crate) fn own_pty_process(
+pub fn own_pty_process(
     child: &(dyn portable_pty::Child + Send + Sync),
 ) -> Result<ProcessTree, String> {
     #[cfg(windows)]
@@ -256,7 +256,7 @@ pub(crate) fn capture(
     capture_with_input(command, timeout, output_limit, None)
 }
 
-pub(crate) fn capture_with_input(
+pub fn capture_with_input(
     command: std::process::Command,
     timeout: std::time::Duration,
     output_limit: usize,

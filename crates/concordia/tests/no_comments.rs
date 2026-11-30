@@ -120,9 +120,11 @@ fn mentions_allowed_topic(text: &str) -> bool {
 
 #[test]
 fn rust_sources_carry_no_comments_except_about_locks() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = Vec::new();
-    rust_files(crates, &mut files);
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for name in ["concordia", "concordia-core", "xtask"] {
+        rust_files(&crates.join(name), &mut files);
+    }
     let mut violations = Vec::new();
     for file in files {
         let src = std::fs::read_to_string(&file).unwrap();

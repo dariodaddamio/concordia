@@ -2,17 +2,20 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$source = Join-Path $root 'crates\concordia\src'
+$sources = @(
+    (Join-Path $root 'crates\concordia\src'),
+    (Join-Path $root 'crates\concordia-core\src')
+)
 $violations = @()
 
-Get-ChildItem $source -Recurse -Filter '*.rs' | ForEach-Object {
+Get-ChildItem $sources -Recurse -Filter '*.rs' | ForEach-Object {
     $path = $_.FullName
     $relative = $path.Substring($root.Length + 1).Replace('\', '/')
     $lineNumber = 0
     Get-Content -LiteralPath $path | ForEach-Object {
         $lineNumber++
         if ($_ -match 'Command::new\s*\(') {
-            $allowed = $relative -eq 'crates/concordia/src/process_ui.rs' -or
+            $allowed = $relative -in @('crates/concordia/src/process_ui.rs', 'crates/concordia-core/src/process_ui.rs') -or
                 ($_ -match '//\s*visible-spawn:\s*\S')
             if (-not $allowed) {
                 $violations += "${relative}:${lineNumber}: $_"

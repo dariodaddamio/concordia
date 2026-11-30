@@ -89,7 +89,7 @@ pub enum Theme {
 }
 
 impl Theme {
-    pub(crate) fn colors(self) -> [Rgb; 3] {
+    pub fn colors(self) -> [Rgb; 3] {
         match self {
             Self::Opifex => crate::theme_library::builtin("opifex")
                 .map(|t| [t.background, t.foreground, t.accent])
@@ -501,7 +501,7 @@ fn set_color(v: &toml::Value, key: &str, slot: &mut Option<Rgb>, warnings: &mut 
     }
 }
 
-pub(crate) fn luminance(color: Rgb) -> f64 {
+pub fn luminance(color: Rgb) -> f64 {
     let channel = |value: u8| {
         let value = f64::from(value) / 255.0;
         if value <= 0.04045 {
@@ -513,7 +513,7 @@ pub(crate) fn luminance(color: Rgb) -> f64 {
     0.2126 * channel(color[0]) + 0.7152 * channel(color[1]) + 0.0722 * channel(color[2])
 }
 
-pub(crate) fn contrast(first: Rgb, second: Rgb) -> f64 {
+pub fn contrast(first: Rgb, second: Rgb) -> f64 {
     let first = luminance(first);
     let second = luminance(second);
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
@@ -545,8 +545,8 @@ pub fn for_root(state_root: &Path) -> Config {
     config
 }
 
-#[cfg(test)]
-pub(crate) fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn env_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }

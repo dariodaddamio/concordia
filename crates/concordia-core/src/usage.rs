@@ -39,13 +39,13 @@ impl UsageWindow {
         self.expired_at(local_now())
     }
 
-    pub(crate) fn expired_for_ui(&self) -> bool {
+    pub fn expired_for_ui(&self) -> bool {
         local_now()
             .map(|now| self.expired_for_ui_at((now.month, now.day, now.hour, now.minute)))
             .unwrap_or_else(|| self.expired())
     }
 
-    pub(crate) fn expired_for_ui_at(&self, now: (u32, u32, u32, u32)) -> bool {
+    pub fn expired_for_ui_at(&self, now: (u32, u32, u32, u32)) -> bool {
         self.expired_at(Some(WallTime {
             month: now.0,
             day: now.1,
@@ -75,14 +75,14 @@ impl UsageWindow {
         self.left_pct().round() as i64
     }
 
-    pub(crate) fn reset_text(&self) -> String {
+    pub fn reset_text(&self) -> String {
         self.resets
             .as_deref()
             .map(reset_phrase)
             .unwrap_or_else(|| RESET_UNKNOWN.into())
     }
 
-    pub(crate) fn billing_text(&self) -> Option<String> {
+    pub fn billing_text(&self) -> Option<String> {
         self.usage_based
             .then(|| format!("{} usage-based", self.name()))
     }
@@ -129,8 +129,8 @@ pub struct UsageSnapshot {
     pub limit_hit: bool,
 }
 
-pub(crate) const NO_USAGE_DATA: &str = "no usage data";
-pub(crate) const RESET_UNKNOWN: &str = "reset time unavailable";
+pub const NO_USAGE_DATA: &str = "no usage data";
+pub const RESET_UNKNOWN: &str = "reset time unavailable";
 
 impl UsageSnapshot {
     pub fn no_data(summary: impl Into<String>, detail: impl Into<String>) -> Self {
@@ -315,7 +315,7 @@ fn format_wall(w: WallTime) -> String {
     }
 }
 
-pub(crate) fn local_time_label() -> String {
+pub fn local_time_label() -> String {
     local_now()
         .or_else(system_now)
         .map(format_wall)
@@ -340,18 +340,18 @@ fn minutes_until(now: WallTime, then: WallTime) -> i64 {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_NOW: std::cell::Cell<Option<WallTime>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn local_now() -> Option<WallTime> {
     TEST_NOW.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn with_test_clock(month: u32, day: u32, hour: u32, minute: u32, run: impl FnOnce()) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_test_clock(month: u32, day: u32, hour: u32, minute: u32, run: impl FnOnce()) {
     TEST_NOW.with(|clock| {
         let previous = clock.replace(Some(WallTime {
             month,
@@ -364,7 +364,7 @@ pub(crate) fn with_test_clock(month: u32, day: u32, hour: u32, minute: u32, run:
     });
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn local_now() -> Option<WallTime> {
     system_now()
 }
@@ -1270,8 +1270,8 @@ fn save_cache(state_root: &Path, c: &CachedUsage) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_cached_usage(
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_cached_usage(
     root: &Path,
     provider: crate::store::ProviderKind,
     account: &str,

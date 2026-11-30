@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn read_text_bounded(path: &Path, limit: usize) -> Option<String> {
+pub fn read_text_bounded(path: &Path, limit: usize) -> Option<String> {
     use std::io::Read;
     let file = fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
@@ -12,7 +12,7 @@ pub(crate) fn read_text_bounded(path: &Path, limit: usize) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub(crate) fn regular_owned_file(path: &Path, root: &Path) -> bool {
+pub fn regular_owned_file(path: &Path, root: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return false;
     };
@@ -29,7 +29,7 @@ pub(crate) fn regular_owned_file(path: &Path, root: &Path) -> bool {
             .is_some_and(|path| path.parent() == Some(root))
 }
 
-pub(crate) fn resolved_directory(path: &Path) -> Option<PathBuf> {
+pub fn resolved_directory(path: &Path) -> Option<PathBuf> {
     let metadata = fs::symlink_metadata(path).ok()?;
     let linked = metadata.file_type().is_symlink();
     #[cfg(windows)]

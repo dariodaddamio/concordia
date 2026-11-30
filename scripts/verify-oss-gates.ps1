@@ -59,10 +59,10 @@ $personalRegex = if ($personal.Count -gt 0) { '(?i)(' + (($personal | ForEach-Ob
 $publicIdentifiers = @{
     'README.md' = @('dariodaddamio/concordia')
     'crates/concordia/Cargo.toml' = @('dariodaddamio/concordia')
-    'crates/concordia/src/release.rs' = @('dariodaddamio/concordia')
+    'crates/concordia-core/src/release.rs' = @('dariodaddamio/concordia')
     'crates/concordia/src/tui/landing.rs' = @('https://dariodaddamio.github.io/concordia/')
     'docs/install.md' = @('dariodaddamio/concordia')
-    'crates/concordia/src/harness/adapter.rs' = @('@dariodaddamio/habena')
+    'crates/concordia-core/src/harness/adapter.rs' = @('@dariodaddamio/habena')
     'scripts/install.ps1' = @('dariodaddamio/concordia')
     'scripts/test-install.ps1' = @('dariodaddamio/concordia')
     'scripts/verify-oss-gates.ps1' = @('dariodaddamio/concordia', '@dariodaddamio/habena', 'https://dariodaddamio.github.io/concordia/')
@@ -71,13 +71,13 @@ $publicIdentifiers = @{
 # Owner-requested public brand name, including its shared CLI documentation. Permit this exact
 # token only in its implementing files/docs; personal paths and all other private tokens remain checked.
 $publicThemeFiles = @(
-    'CHANGELOG.md', 'PLAN.md', 'crates/concordia/src/config.rs',
+    'CHANGELOG.md', 'PLAN.md', 'crates/concordia-core/src/config.rs',
     'crates/concordia/src/tui/appearance.rs', 'crates/concordia/src/tui/brand.rs',
     'crates/concordia/src/tui/theme.rs', 'crates/concordia/src/tui/tests.rs',
     'docs/config.md', 'docs/archive/brand-direction.md', 'docs/chat-rendering.md',
-    'docs/e2e-status.md', 'docs/architecture.md', 'crates/concordia/src/theme_library.rs',
+    'docs/e2e-status.md', 'docs/architecture.md', 'crates/concordia-core/src/theme_library.rs',
     'docs/preferences/ui-core.md',
-    ('crates/concordia/src/themes/' + ('op' + 'ifex') + '.toml'), 'crates/concordia/src/tui/raster.rs',
+    ('crates/concordia-core/src/themes/' + ('op' + 'ifex') + '.toml'), 'crates/concordia/src/tui/raster.rs',
     'crates/concordia/src/tui/tests/draw.rs', 'crates/concordia/src/tui/tests/input_dispatch.rs',
     'crates/concordia/src/tui/ux_tests.rs', 'site/astro.config.mjs', 'site/package.json',
     'site/scripts/sync-opifex.mjs', 'site/src/styles/opifex/base.css',

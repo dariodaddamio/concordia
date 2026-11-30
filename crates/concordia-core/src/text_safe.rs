@@ -1,4 +1,4 @@
-pub(crate) fn terminal_safe(text: &str) -> String {
+pub fn terminal_safe(text: &str) -> String {
     text.chars()
         .filter(|c| (!c.is_control() || matches!(*c, '\n' | '\t')) && !is_terminal_unsafe(*c))
         .collect()

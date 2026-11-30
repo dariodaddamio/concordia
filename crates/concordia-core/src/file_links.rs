@@ -21,13 +21,13 @@ pub struct ResolvedFile {
     pub column: Option<u32>,
 }
 
-pub(crate) struct MarkdownLink {
+pub struct MarkdownLink {
     pub syntax: Range<usize>,
     pub label: Range<usize>,
     pub target: String,
 }
 
-pub(crate) fn markdown_links(text: &str) -> Vec<MarkdownLink> {
+pub fn markdown_links(text: &str) -> Vec<MarkdownLink> {
     let text = &text[..char_boundary_at_or_before(text, MAX_TEXT_BYTES)];
     let mut links = Vec::new();
     let mut cursor = 0;
@@ -302,7 +302,7 @@ pub fn exists_cached(candidate: &Candidate, cwd: &Path) -> bool {
     exists
 }
 
-pub(crate) fn normalized_local_path(target: &str) -> &str {
+pub fn normalized_local_path(target: &str) -> &str {
     let target = target
         .strip_prefix(r"\\?\")
         .or_else(|| target.strip_prefix("//?/"))

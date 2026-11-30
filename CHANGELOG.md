@@ -1,5 +1,9 @@
 # Changelog
 
+### Changed (2026-11-29a, local source)
+
+- Split the provider, memory, session and orchestration logic into the `concordia-core` crate while keeping the Ratatui frontend in `concordia`.
+
 ### Fixed (2026-11-28a, local source)
 
 - Header dropdowns open in place on Home, and the pointer updates after a click without moving the mouse.

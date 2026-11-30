@@ -60,9 +60,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy -p concordia --all-targets --locked -- -D warnings
+        run: cargo clippy -p concordia -p concordia-core --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test -p concordia --tests --locked --no-fail-fast
+        run: cargo test -p concordia -p concordia-core --tests --locked --no-fail-fast
 
       - name: Test (slow PTY journeys)
         run: cargo test -p concordia --test tui_journeys --locked --no-fail-fast -- --ignored

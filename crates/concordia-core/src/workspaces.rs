@@ -228,7 +228,7 @@ pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
     }
 }
 
-pub(crate) fn directory_id(path: &Path) -> Result<String, String> {
+pub fn directory_id(path: &Path) -> Result<String, String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_dir() || linked(&metadata) {
         return Err("workspace directory is missing, replaced or linked".into());
@@ -702,7 +702,7 @@ pub fn reserve(
     reserve_mode(root, request, run, conversation, attempt, false)
 }
 
-pub(crate) fn reserve_interactive(
+pub fn reserve_interactive(
     root: &Path,
     request: &Request,
     run: &str,

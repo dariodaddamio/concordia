@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $failures = @()
-$stampSource = Get-Content (Join-Path $root "crates\concordia\src\version.rs") -Raw
+$stampSource = Get-Content (Join-Path $root "crates\concordia-core\src\version.rs") -Raw
 $expectedStamp = [regex]::Match($stampSource, 'BUILD_STAMP:\s*&str\s*=\s*"([^"]+)"').Groups[1].Value
 if (-not $expectedStamp) { throw "BUILD_STAMP missing from version.rs" }
 

@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/concordia", "crates/xtask"]
-default-members = ["crates/concordia"]
+members = ["crates/concordia", "crates/concordia-core", "crates/xtask"]
+default-members = ["crates/concordia", "crates/concordia-core"]
 resolver = "2"
 exclude = ["vendor/crossterm"]
 

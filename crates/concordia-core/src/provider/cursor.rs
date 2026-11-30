@@ -86,12 +86,12 @@ pub fn plan_cursor_turn_with(
     })
 }
 
-pub(crate) struct AccountAuth {
+pub struct AccountAuth {
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
 }
 
-pub(crate) fn account_auth(home: Option<&Path>) -> Result<AccountAuth> {
+pub fn account_auth(home: Option<&Path>) -> Result<AccountAuth> {
     if let Ok(key) = std::env::var("CURSOR_API_KEY") {
         crate::redact::register_runtime_secret(&key);
     }

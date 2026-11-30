@@ -89,7 +89,7 @@ pub(crate) fn nearest_supported_effort<'a>(
     best_lower.or(best_higher).map(|(_, name)| name)
 }
 
-pub(crate) fn effort_for_turn(
+pub fn effort_for_turn(
     root: &Path,
     provider: ProviderKind,
     account: &str,
@@ -169,7 +169,7 @@ pub fn available(provider: ProviderKind, account: &str) -> Vec<ModelEntry> {
     available_at(&root, provider, account)
 }
 
-pub(crate) fn available_at(root: &Path, provider: ProviderKind, account: &str) -> Vec<ModelEntry> {
+pub fn available_at(root: &Path, provider: ProviderKind, account: &str) -> Vec<ModelEntry> {
     let Some(identity) = selected_identity(root, provider, account) else {
         return Vec::new();
     };
@@ -189,7 +189,7 @@ pub(crate) fn available_at(root: &Path, provider: ProviderKind, account: &str) -
     out
 }
 
-pub(crate) fn find_at(
+pub fn find_at(
     root: &Path,
     provider: ProviderKind,
     account: &str,
@@ -230,7 +230,7 @@ pub fn refresh(provider: ProviderKind, account: &str) -> Result<RefreshedModels,
     refresh_at(&root, provider, account)
 }
 
-pub(crate) fn refresh_at(
+pub fn refresh_at(
     root: &Path,
     provider: ProviderKind,
     account: &str,
@@ -288,12 +288,7 @@ pub(crate) fn refresh_at(
     })
 }
 
-pub(crate) fn ids_at(
-    root: &Path,
-    provider: ProviderKind,
-    account: &str,
-    home: &Path,
-) -> Vec<String> {
+pub fn ids_at(root: &Path, provider: ProviderKind, account: &str, home: &Path) -> Vec<String> {
     let Some(identity) = selected_identity(root, provider, account) else {
         return Vec::new();
     };
@@ -325,7 +320,7 @@ pub fn needs_refresh(provider: ProviderKind, account: &str) -> bool {
     needs_refresh_at(&default_store_root(), provider, account)
 }
 
-pub(crate) fn needs_refresh_at(root: &Path, provider: ProviderKind, account: &str) -> bool {
+pub fn needs_refresh_at(root: &Path, provider: ProviderKind, account: &str) -> bool {
     if provider == ProviderKind::Codex {
         return false;
     }

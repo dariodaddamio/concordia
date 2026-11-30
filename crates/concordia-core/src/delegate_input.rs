@@ -120,7 +120,7 @@ impl Job {
 }
 
 impl Delegates {
-    pub(crate) fn refresh_native_inputs(&mut self) {
+    pub fn refresh_native_inputs(&mut self) {
         for job in &mut self.jobs {
             job.refresh_native_input();
         }

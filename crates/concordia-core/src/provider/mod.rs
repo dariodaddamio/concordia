@@ -7,10 +7,10 @@ pub mod failure;
 pub mod grok;
 pub mod interaction;
 pub mod launch;
-pub(crate) mod npm;
+pub mod npm;
 pub mod opencode;
 pub mod recording;
-pub(crate) mod session_guard;
+pub mod session_guard;
 pub mod standing_context;
 pub mod stream_cards;
 pub mod stream_json;
@@ -686,4 +686,4 @@ mod tests {
         assert!(!format!("{codex:?}{claude:?}{cursor:?}").contains("command: \"codex\""));
     }
 }
-pub(crate) mod edit_display;
+pub mod edit_display;

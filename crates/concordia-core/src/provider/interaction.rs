@@ -18,7 +18,7 @@ pub(crate) fn valid_reply(text: &str) -> bool {
             .chars()
             .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
 }
-pub(crate) fn append_reply(reply: &mut String, value: &str) -> bool {
+pub fn append_reply(reply: &mut String, value: &str) -> bool {
     if reply.len().saturating_add(value.len()) > 4096
         || value
             .chars()
@@ -789,11 +789,11 @@ impl NativeRequest {
     pub fn was_resolved(&self) -> bool {
         self.resolved.load(Ordering::SeqCst)
     }
-    pub(crate) fn resolve_native(&self) {
+    pub fn resolve_native(&self) {
         self.resolved.store(true, Ordering::SeqCst);
         self.invalidate();
     }
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         if matches!(self.kind, NativeInteraction::CodexPermission { .. }) {
             if self.send(json!({"decision":"cancel"})).is_err() {
                 self.invalidate();
@@ -911,7 +911,7 @@ impl NativeRequest {
     }
 }
 
-pub(crate) struct InteractionConnection {
+pub struct InteractionConnection {
     owner: Option<InteractionOwner>,
     id: String,
     active: Arc<AtomicBool>,

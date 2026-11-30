@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve checkout commit.' }
 if ($LASTEXITCODE -ne 0) { throw 'Build commit is not in this checkout history.' }
 & git -C $root diff --quiet $BuildCommit -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates vendor
 if ($LASTEXITCODE -ne 0) { throw 'Application source differs from the declared build commit.' }
-$stampSource = & git -C $root show ($BuildCommit + ':crates/concordia/src/version.rs')
+$stampSource = & git -C $root show ($BuildCommit + ':crates/concordia-core/src/version.rs')
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build identity source.' }
 $stamp = [regex]::Match(($stampSource -join "`n"), 'BUILD_STAMP:\s*&str\s*=\s*"([^"]+)"').Groups[1].Value
 $version = Read-Version $exePath

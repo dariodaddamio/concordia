@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const BRIDGE_HASH: &str = "61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70";
 const SHIM: &str = "@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n\nIF EXIST \"%dp0%\\node.exe\" (\n  SET \"_prog=%dp0%\\node.exe\"\n) ELSE (\n  SET \"_prog=node\"\n  SET PATHEXT=%PATHEXT:;.JS;=;%\n)\n\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*";
 
-pub(crate) struct Native {
+pub struct Native {
     pub program: PathBuf,
     pub env: Vec<(String, String)>,
 }
@@ -49,7 +49,7 @@ pub(crate) fn package_for_shim(
     .then_some(package)
 }
 
-pub(crate) fn node_bridge(
+pub fn node_bridge(
     program: &str,
     provider: crate::store::ProviderKind,
 ) -> Option<(PathBuf, PathBuf)> {
@@ -110,7 +110,7 @@ fn read(path: &Path) -> Option<Vec<u8>> {
         .ok()?;
     (bytes.len() <= 128 * 1024).then_some(bytes)
 }
-pub(crate) fn codex(program: &str) -> Option<Native> {
+pub fn codex(program: &str) -> Option<Native> {
     if !cfg!(windows) {
         return None;
     }

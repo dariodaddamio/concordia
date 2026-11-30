@@ -401,10 +401,7 @@ fn cap_chars(s: &str, max: usize) -> String {
 }
 
 impl Delegates {
-    pub(crate) fn restore_conversation_identity(
-        &mut self,
-        conversation: &str,
-    ) -> Result<(), String> {
+    pub fn restore_conversation_identity(&mut self, conversation: &str) -> Result<(), String> {
         if self.any_active()
             || !uuid::Uuid::parse_str(conversation).is_ok_and(|id| id.to_string() == conversation)
         {
@@ -489,7 +486,7 @@ impl Delegates {
         self.submit_workspace_bound(s, now, after, declarations, managed, None)
     }
 
-    pub(crate) fn submit_mcp(
+    pub fn submit_mcp(
         &mut self,
         s: Submit,
         now: Instant,
@@ -1401,7 +1398,7 @@ impl Delegates {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Delegates {
     pub fn test_native_owner(
         &mut self,

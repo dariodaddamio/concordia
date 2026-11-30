@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 /// Keep a stable lock file beside data that may be atomically renamed. A stalled
 /// writer produces a visible error after two seconds instead of hanging the UI.
-pub(crate) fn with_lock<T>(path: &Path, write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+pub fn with_lock<T>(path: &Path, write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     with_lock_file(path, |_, _| write())
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn with_lock_file<T>(
     }
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_mode(path, bytes, true)
 }
 
