@@ -587,17 +587,13 @@ pub fn cursor_usage(reason: &str) -> UsageSnapshot {
     UsageSnapshot::no_data(NO_USAGE_DATA, detail)
 }
 
-fn cursor_waiting() -> UsageSnapshot {
+fn waiting(provider: crate::store::ProviderKind) -> UsageSnapshot {
     UsageSnapshot::no_data(
         "checking limits…",
-        "asking Cursor for this account's limits (takes a few seconds)",
-    )
-}
-
-fn claude_waiting() -> UsageSnapshot {
-    UsageSnapshot::no_data(
-        "checking limits…",
-        "asking Claude for this account's limits (takes a few seconds)",
+        format!(
+            "asking {} for this account's limits (takes a few seconds)",
+            crate::accounts::display_provider_name(provider)
+        ),
     )
 }
 
@@ -1498,8 +1494,7 @@ impl UsageFetcher {
                 });
                 snap
             }
-            Err(None) if cursor => cursor_waiting(),
-            Err(None) => claude_waiting(),
+            Err(None) => waiting(provider),
             Err(Some(err)) if cursor => cursor_usage(&err),
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
@@ -1989,6 +1984,23 @@ pub fn low_limit_warning(
 mod tests {
     use super::*;
     use crate::store::ProviderKind;
+
+    #[test]
+    fn pending_limits_name_the_provider_being_asked() {
+        for (provider, name) in [
+            (ProviderKind::Claude, "Claude"),
+            (ProviderKind::Cursor, "Cursor"),
+            (ProviderKind::Grok, "Grok Build"),
+            (ProviderKind::Opencode, "opencode"),
+        ] {
+            let snap = waiting(provider);
+            assert_eq!(snap.summary, "checking limits…");
+            assert_eq!(
+                snap.detail,
+                format!("asking {name} for this account's limits (takes a few seconds)")
+            );
+        }
+    }
 
     fn wall(month: u32, day: u32, hour: u32, minute: u32) -> WallTime {
         WallTime {
