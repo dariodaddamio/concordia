@@ -250,8 +250,6 @@ pub(super) fn open(app: &mut App) {
         filter: String::new(),
         filter_selected: 0,
         stale: false,
-        tab_areas: Vec::new(),
-        row_areas: Vec::new(),
     };
     if let Some(previous) = previous {
         view.active = previous.active.min(view.tabs.len() - 1);
@@ -399,7 +397,7 @@ pub(super) fn key(app: &mut App, key: KeyEvent) {
     }
 }
 
-pub(super) fn mouse(app: &mut App, event: MouseEvent) {
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: MouseEvent) {
     let Some(view) = app.settings_view.as_mut() else {
         return;
     };
@@ -415,12 +413,18 @@ pub(super) fn mouse(app: &mut App, event: MouseEvent) {
         }
         MouseEventKind::Down(MouseButton::Left) => {
             let at = Position::new(event.column, event.row);
-            if let Some((_, tab)) = view.tab_areas.iter().find(|(area, _)| area.contains(at)) {
+            if let Some((_, tab)) = hits
+                .settings_tab_areas
+                .iter()
+                .find(|(area, _)| area.contains(at))
+            {
                 view.filter.clear();
                 view.filter_selected = 0;
                 view.active = *tab;
-            } else if let Some(&(_, position)) =
-                view.row_areas.iter().find(|(area, _)| area.contains(at))
+            } else if let Some(&(_, position)) = hits
+                .settings_row_areas
+                .iter()
+                .find(|(area, _)| area.contains(at))
             {
                 if position == selected_position(view) {
                     act(app);

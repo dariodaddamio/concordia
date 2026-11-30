@@ -1,62 +1,6 @@
 use super::super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::tui) enum Drag {
-    None,
-    Transcript,
-    Scrollbar(u16),
-    Input,
-}
-
-#[derive(Default, Clone, Copy)]
-pub(in crate::tui) struct Areas {
-    pub(in crate::tui) header_home: Option<Rect>,
-    pub(in crate::tui) header_provider: Option<Rect>,
-    pub(in crate::tui) header_model: Option<Rect>,
-    pub(in crate::tui) header_effort: Option<Rect>,
-    pub(in crate::tui) header_dropdown: Option<Rect>,
-    pub(in crate::tui) header_credits: Option<Rect>,
-    pub(in crate::tui) header_email: Option<Rect>,
-    pub(in crate::tui) header_attention: Option<Rect>,
-    pub(in crate::tui) home_documentation: Option<Rect>,
-    pub(in crate::tui) transcript: Rect,
-    pub(in crate::tui) transcript_rail: Rect,
-    pub(in crate::tui) input: Rect,
-    pub(in crate::tui) bottom_button: Rect,
-    pub(in crate::tui) footer: Rect,
-    pub(in crate::tui) run_cancel: Rect,
-    pub(in crate::tui) idle_notice: Option<Rect>,
-    pub(in crate::tui) permissions: Rect,
-    pub(in crate::tui) permissions_popup: Rect,
-    pub(in crate::tui) trust_anchor: Option<Rect>,
-    pub(in crate::tui) pinned_card: Option<(Rect, usize)>,
-    pub(in crate::tui) modal_close: Option<(Rect, modal::Target)>,
-    pub(in crate::tui) input_text_w: usize,
-    pub(in crate::tui) palette: Rect,
-    pub(in crate::tui) agents_list: Option<Rect>,
-}
-
-#[derive(Default)]
-pub(in crate::tui) struct ClickTracker {
-    pub(in crate::tui) last: Option<(u16, u16, Instant, u8)>,
-}
-
-impl ClickTracker {
-    pub(in crate::tui) fn register(&mut self, x: u16, y: u16, now: Instant) -> u8 {
-        let n = match self.last {
-            Some((lx, ly, at, n))
-                if lx == x && ly == y && now.duration_since(at) <= MULTI_CLICK =>
-            {
-                n % 3 + 1
-            }
-            _ => 1,
-        };
-        self.last = Some((x, y, now, n));
-        n
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum MsgRole {
     User,
     Assistant,
@@ -235,8 +179,6 @@ pub(in crate::tui) struct SettingsView {
     pub(in crate::tui) filter: String,
     pub(in crate::tui) filter_selected: usize,
     pub(in crate::tui) stale: bool,
-    pub(in crate::tui) tab_areas: Vec<(Rect, usize)>,
-    pub(in crate::tui) row_areas: Vec<(Rect, usize)>,
 }
 
 pub(in crate::tui) struct DoctorUi {
@@ -342,20 +284,7 @@ pub(crate) struct App {
     pub(in crate::tui) account_changes_blocked: bool,
     pub(in crate::tui) account_email: Option<String>,
     pub(in crate::tui) header_email_revealed: bool,
-    pub(in crate::tui) header_email_pressed: bool,
-    pub(in crate::tui) header_home_pressed: bool,
-    pub(in crate::tui) header_provider_pressed: bool,
-    pub(in crate::tui) header_model_pressed: bool,
-    pub(in crate::tui) header_effort_pressed: bool,
-    pub(in crate::tui) header_dropdown: Option<(PickerKind, Rect)>,
-    pub(in crate::tui) header_attention_pressed: bool,
-    pub(in crate::tui) home_documentation_pressed: bool,
-    pub(in crate::tui) permissions_pressed: bool,
-    pub(in crate::tui) permission_rows: Vec<(Rect, usize)>,
-    pub(in crate::tui) picker_rows: Vec<(Rect, usize)>,
-    pub(in crate::tui) permission_row_pressed: Option<usize>,
-    pub(in crate::tui) card_header_pressed: Option<usize>,
-    pub(in crate::tui) header_credits_pressed: bool,
+    pub(in crate::tui) header_dropdown: Option<PickerKind>,
     pub(in crate::tui) messages: Vec<ChatLine>,
     pub(in crate::tui) idle_notice: Option<ProviderKind>,
     pub(in crate::tui) handoff_after_cancel: bool,
@@ -385,15 +314,10 @@ pub(crate) struct App {
     pub(in crate::tui) input_scroll: usize,
     pub(in crate::tui) input_scroll_anchor: Option<(u64, usize, usize, usize)>,
     pub(in crate::tui) view: TranscriptView,
-    pub(in crate::tui) areas: Areas,
-    pub(in crate::tui) drag: Drag,
     pub(in crate::tui) file_jobs: Vec<mpsc::UnboundedReceiver<String>>,
     pub(in crate::tui) workspace: workspace::Workspace,
-    pub(in crate::tui) file_click: Option<transcript::Pos>,
     #[cfg(test)]
     pub(in crate::tui) last_file_open: Option<crate::file_links::ResolvedFile>,
-    pub(in crate::tui) clicks: ClickTracker,
-    pub(in crate::tui) modal_close_pressed: Option<modal::Target>,
     pub(in crate::tui) flash: Option<(String, Instant)>,
     pub(in crate::tui) busy: bool,
     pub(in crate::tui) pulse_on: bool,
@@ -480,12 +404,8 @@ pub(crate) struct App {
     pub(in crate::tui) worker_panel_explicit: Option<bool>,
     pub(in crate::tui) tab_strip: Vec<TabChip>,
     pub(in crate::tui) tab_index: usize,
-    pub(in crate::tui) tab_drag: Option<(usize, usize)>,
     pub(in crate::tui) tab_outcome: Option<bool>,
     pub(in crate::tui) tool_started: HashMap<String, Instant>,
-    pub(in crate::tui) tab_hits: Vec<Rect>,
-    pub(in crate::tui) tab_close_hits: Vec<Rect>,
-    pub(in crate::tui) tab_rename_hit: Option<Rect>,
     pub(in crate::tui) rename_editor: Option<Editor>,
     pub(in crate::tui) mcp_add_editor: bool,
     pub(in crate::tui) mcp_add_preview: Option<(String, String, Vec<String>)>,
@@ -541,7 +461,6 @@ impl App {
                 self.session_ui.invalidate();
                 self.provider_commands = None;
                 self.header_email_revealed = false;
-                self.header_email_pressed = false;
             }
             self.provider = sel.provider;
             self.account = sel.account.clone();
@@ -657,7 +576,6 @@ impl App {
             .map(|email| email.chars().filter(|c| !c.is_control()).collect());
         if self.account_email != email {
             self.header_email_revealed = false;
-            self.header_email_pressed = false;
         }
         self.account_email = email;
     }
@@ -1997,20 +1915,7 @@ impl App {
             account_changes_blocked: false,
             account_email: None,
             header_email_revealed: false,
-            header_email_pressed: false,
-            header_home_pressed: false,
-            header_provider_pressed: false,
-            header_model_pressed: false,
-            header_effort_pressed: false,
             header_dropdown: None,
-            header_attention_pressed: false,
-            home_documentation_pressed: false,
-            permissions_pressed: false,
-            permission_rows: Vec::new(),
-            picker_rows: Vec::new(),
-            permission_row_pressed: None,
-            card_header_pressed: None,
-            header_credits_pressed: false,
             messages: Vec::new(),
             idle_notice: None,
             handoff_after_cancel: false,
@@ -2047,15 +1952,10 @@ impl App {
             input_scroll: 0,
             input_scroll_anchor: None,
             view: TranscriptView::default(),
-            areas: Areas::default(),
-            drag: Drag::None,
             file_jobs: Vec::new(),
             workspace: workspace::Workspace::default(),
-            file_click: None,
             #[cfg(test)]
             last_file_open: None,
-            clicks: ClickTracker::default(),
-            modal_close_pressed: None,
             flash: None,
             busy: false,
             pulse_on: false,
@@ -2146,12 +2046,8 @@ impl App {
                 .worker_panel_open,
             tab_strip: Vec::new(),
             tab_index: 0,
-            tab_drag: None,
             tab_outcome: None,
             tool_started: HashMap::new(),
-            tab_hits: Vec::new(),
-            tab_close_hits: Vec::new(),
-            tab_rename_hit: None,
             rename_editor: None,
             mcp_add_editor: false,
             mcp_add_preview: None,

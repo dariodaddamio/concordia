@@ -103,8 +103,9 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
             .count(),
         40
     );
+    let mut hits = Hits::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    terminal.draw(|f| draw_ui(f, &mut app)).unwrap();
+    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
     let screen = |terminal: &Terminal<TestBackend>| {
         terminal
             .backend()
@@ -127,7 +128,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
         .iter()
         .position(|row| row.identity == Some(thought_index) && row.source_offset == 0)
         .unwrap();
-    let area = app.areas.transcript;
+    let area = hits.areas.transcript;
     let thought_y = area.y + (thought_row - app.view.visible().start) as u16;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
@@ -135,6 +136,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
     ] {
         handle_mouse(
             &mut app,
+            &mut hits,
             MouseEvent {
                 kind,
                 column: area.x + 4,
@@ -143,7 +145,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
             },
         );
     }
-    terminal.draw(|f| draw_ui(f, &mut app)).unwrap();
+    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
     assert!(screen(&terminal).contains("Thinking · Collapse"));
     assert!(screen(&terminal).contains("Provider reported inspection"));
     assert!(
@@ -155,10 +157,11 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
     let old = app.view.visible().start;
     handle_key(
         &mut app,
+        &mut hits,
         KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
         &tx,
     );
-    terminal.draw(|f| draw_ui(f, &mut app)).unwrap();
+    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
     assert!(app.view.visible().start < old);
     assert!(!screen(&terminal).contains("message-79"));
     assert!(rx.try_recv().is_err());
@@ -184,6 +187,7 @@ fn resume_of_session_without_task_record_works() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     handle_key(
         &mut app,
+        &mut Hits::default(),
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         &tx,
     );
@@ -206,7 +210,9 @@ fn resume_of_session_without_task_record_works() {
         assert!(!crate::tui::landing::visible(app));
         assert_eq!(app.model, "chosen-small-model");
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        terminal.draw(|f| draw_ui(f, app)).unwrap();
+        terminal
+            .draw(|f| draw_ui(f, app, &mut Hits::default()))
+            .unwrap();
         let text: String = terminal
             .backend()
             .buffer()
@@ -241,7 +247,7 @@ fn selecting_an_account_defers_context_until_submission() {
         false,
     );
     let (tx, mut rx) = mpsc::unbounded_channel();
-    app.apply_picker_selection(Some(&tx));
+    app.apply_picker_selection(Some(&tx), None);
     assert_eq!(app.provider, ProviderKind::Codex);
     assert_eq!(app.editor.text(), "unsent followup");
     assert!(app.native_session_id.is_none());
@@ -277,6 +283,7 @@ fn home_model_selection_is_saved_without_sending_a_turn_or_map() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     handle_key(
         &mut app,
+        &mut Hits::default(),
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         &tx,
     );
@@ -357,6 +364,7 @@ fn native_agents_are_visible_and_open_full_report_without_dispatching_a_turn() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     handle_key(
         &mut app,
+        &mut Hits::default(),
         KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
         &tx,
     );
@@ -374,7 +382,7 @@ fn native_agents_are_visible_and_open_full_report_without_dispatching_a_turn() {
     assert!(!app.picker.as_ref().unwrap().rows[0]
         .label
         .contains("failed/interrupted"));
-    app.apply_picker_selection(None);
+    app.apply_picker_selection(None, None);
     assert_eq!(app.activity.detail, Some(app.messages.len() - 1));
     assert!(rx.try_recv().is_err());
     let launch = StreamCard {

@@ -18,16 +18,16 @@ pub(super) struct Pointer {
 }
 
 impl Pointer {
-    pub fn refresh(&mut self, app: &App) -> io::Result<()> {
+    pub fn refresh(&mut self, app: &App, hits: &Hits) -> io::Result<()> {
         if let Some((x, y)) = self.position {
-            self.update(app, x, y)?;
+            self.update(app, hits, x, y)?;
         }
         Ok(())
     }
 
-    pub fn update(&mut self, app: &App, x: u16, y: u16) -> io::Result<()> {
+    pub fn update(&mut self, app: &App, hits: &Hits, x: u16, y: u16) -> io::Result<()> {
         self.position = Some((x, y));
-        let shape = shape(app, x, y);
+        let shape = shape(app, hits, x, y);
         if self.shape != Some(shape) {
             let mut out = stdout();
             write!(out, "\x1b]22;{shape}\x1b\\")?;
@@ -43,27 +43,27 @@ pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
-pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
-    if app.tab_rename_hit.is_some_and(|rect| contains(rect, x, y)) {
+pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
+    if hits.tab_rename_hit.is_some_and(|rect| contains(rect, x, y)) {
         return "text";
     }
-    if app.tab_hits.iter().any(|rect| contains(*rect, x, y)) {
+    if hits.tab_hits.iter().any(|rect| contains(*rect, x, y)) {
         return "pointer";
     }
     if app.local_terminal.visible() {
         return "text";
     }
-    if contains(app.areas.run_cancel, x, y) {
+    if contains(hits.areas.run_cancel, x, y) {
         return "pointer";
     }
-    if app
+    if hits
         .areas
         .header_attention
         .is_some_and(|rect| contains(rect, x, y))
     {
         return "pointer";
     }
-    if contains(app.areas.permissions, x, y)
+    if contains(hits.areas.permissions, x, y)
         && app
             .picker
             .as_ref()
@@ -73,7 +73,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
     {
         return "pointer";
     }
-    if app
+    if hits
         .areas
         .modal_close
         .is_some_and(|(rect, _)| contains(rect, x, y))
@@ -84,7 +84,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         .picker
         .as_ref()
         .is_some_and(|picker| picker.kind == PickerKind::Trust)
-        && app
+        && hits
             .permission_rows
             .iter()
             .any(|(rect, _)| contains(*rect, x, y))
@@ -113,7 +113,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         return "pointer";
     }
     if app.header_dropdown.is_some()
-        && app
+        && hits
             .areas
             .header_dropdown
             .is_some_and(|rect| contains(rect, x, y))
@@ -121,12 +121,12 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         return "pointer";
     }
     if [
-        app.areas.header_home,
-        app.areas.header_provider,
-        app.areas.header_model,
-        app.areas.header_effort,
-        app.areas.header_credits,
-        app.areas.header_email,
+        hits.areas.header_home,
+        hits.areas.header_provider,
+        hits.areas.header_model,
+        hits.areas.header_effort,
+        hits.areas.header_credits,
+        hits.areas.header_email,
     ]
     .into_iter()
     .flatten()
@@ -138,7 +138,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         return "default";
     }
     if landing::visible(app)
-        && app
+        && hits
             .areas
             .home_documentation
             .is_some_and(|rect| contains(rect, x, y))
@@ -148,7 +148,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
     if chatref::clickable(app, x, y) {
         return "pointer";
     }
-    if contains(app.areas.transcript_rail, x, y) || matches!(app.drag, Drag::Scrollbar(_)) {
+    if contains(hits.areas.transcript_rail, x, y) || matches!(hits.drag, Drag::Scrollbar(_)) {
         return "pointer";
     }
     if images::clickable(app, x, y) || questions::clickable(app, x, y) {
@@ -157,7 +157,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
     if let Some(shape) = app.workspace.pointer_shape(x, y) {
         return shape;
     }
-    if landing::visible(app) && landing::clickable(app, x, y) {
+    if landing::visible(app) && landing::clickable(app, hits, x, y) {
         return "pointer";
     }
     if app.workspace.panes.iter().any(|pane| {
@@ -165,23 +165,23 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
     }) {
         return "pointer";
     }
-    if app
+    if hits
         .areas
         .pinned_card
         .is_some_and(|(r, _)| contains(r, x, y))
     {
         return "pointer";
     }
-    if contains(app.areas.bottom_button, x, y)
-        || contains(app.areas.palette, x, y)
+    if contains(hits.areas.bottom_button, x, y)
+        || contains(hits.areas.palette, x, y)
         || workers::clickable(app, x, y)
         || (app.queue.edit.is_none() && app.queue.rects.iter().any(|(r, _)| contains(*r, x, y)))
     {
         return "pointer";
     }
-    let t = app.areas.transcript;
+    let t = hits.areas.transcript;
     if !landing::visible(app) && contains(t, x, y) {
-        if super::activity::card_header_at(app, x, y).is_some() {
+        if super::activity::card_header_at(app, hits, x, y).is_some() {
             return "pointer";
         }
         if x.saturating_sub(t.x) < 2
@@ -208,7 +208,7 @@ pub(super) fn shape(app: &App, x: u16, y: u16) -> &'static str {
         }
         return "text";
     }
-    if contains(app.areas.input, x, y) {
+    if contains(hits.areas.input, x, y) {
         "text"
     } else {
         "default"

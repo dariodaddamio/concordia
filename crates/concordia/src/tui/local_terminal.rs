@@ -788,8 +788,8 @@ fn color(value: vt100::Color) -> Color {
     }
 }
 
-pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
-    app.areas = Areas::default();
+pub(super) fn draw(frame: &mut Frame, app: &mut App, hits: &mut Hits, area: Rect) {
+    hits.areas = Areas::default();
     frame.render_widget(Clear, area);
     if area.height < 3 || area.width == 0 {
         return;

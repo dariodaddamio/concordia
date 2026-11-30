@@ -385,7 +385,7 @@ pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
     }
     true
 }
-pub(super) fn draw(f: &mut Frame, app: &mut App) {
+pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
     let Some(view) = &app.raster.view else { return };
     if view.conversation != app.deleg.d.conversation_id() {
         app.raster.close();
@@ -398,7 +398,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     if let Some(rect) = modal::draw_close_button(f, area) {
-        app.areas.modal_close = Some((rect, modal::Target::Raster));
+        hits.areas.modal_close = Some((rect, modal::Target::Raster));
     }
     let title = view.path.to_string_lossy();
     f.render_widget(
@@ -764,9 +764,10 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         std::thread::yield_now();
     }
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let mut hits = Hits::default();
     let no_color = app.no_color;
     app.no_color = false;
-    terminal.draw(|f| draw(f, app)).unwrap();
+    terminal.draw(|f| draw(f, app, &mut hits)).unwrap();
     assert!(terminal
         .backend()
         .buffer()
@@ -775,7 +776,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         .any(|cell| cell.symbol() == "▀"));
     app.paste_text("should not alter draft");
     assert_eq!(app.editor.text(), "preview preserves this draft");
-    let (close, target) = app
+    let (close, target) = hits
         .areas
         .modal_close
         .expect("image viewer has a visible close control");
@@ -788,6 +789,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     ] {
         super::handle_mouse(
             app,
+            &mut hits,
             MouseEvent {
                 kind,
                 column: close.x + 1,
@@ -811,7 +813,9 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         !app.raster.active(),
         "a composer thumbnail must not capture input"
     );
-    terminal.draw(|f| super::draw_ui(f, app)).unwrap();
+    terminal
+        .draw(|f| super::draw_ui(f, app, &mut hits))
+        .unwrap();
     let screen: String = terminal
         .backend()
         .buffer()

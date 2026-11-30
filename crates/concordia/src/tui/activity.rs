@@ -1,4 +1,4 @@
-use super::{ChatLine, MsgRole};
+use super::{ChatLine, Hits, MsgRole};
 use crate::provider::stream_cards::{
     format_card_line, tool_label, CardStatus, StreamCard, ToolKind,
 };
@@ -119,8 +119,8 @@ pub(super) fn card_timer(
     ))
 }
 
-pub(super) fn card_header_at(app: &super::App, x: u16, y: u16) -> Option<usize> {
-    let area = app.areas.transcript;
+pub(super) fn card_header_at(app: &super::App, hits: &Hits, x: u16, y: u16) -> Option<usize> {
+    let area = hits.areas.transcript;
     if !super::contains(area, x, y) || app.picker.is_some() || app.activity.detail.is_some() {
         return None;
     }

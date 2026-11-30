@@ -1,5 +1,9 @@
 # Changelog
 
+### Changed (2026-11-29b, local source)
+
+- Moved frontend hit-test geometry and pointer interaction state out of `App` into the Ratatui run loop.
+
 ### Changed (2026-11-29a, local source)
 
 - Split the provider, memory, session and orchestration logic into the `concordia-core` crate while keeping the Ratatui frontend in `concordia`.

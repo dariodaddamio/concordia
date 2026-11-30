@@ -84,6 +84,7 @@ pub(super) fn run(arguments: &[String]) -> Result<()> {
     lease.save("", &[])?;
     let record_id = lease.record_id();
     let mut app = App::new(state, cwd.clone());
+    let mut hits = Hits::default();
     enable_raw_mode()?;
     let restore = TerminalRestoreGuard::new();
     execute!(
@@ -166,7 +167,7 @@ pub(super) fn run(arguments: &[String]) -> Result<()> {
                     workspace::paste(&mut app, &text);
                 }
                 Event::Mouse(mouse) => {
-                    workspace::handle_mouse(&mut app, &mouse);
+                    workspace::handle_mouse(&mut app, &mut hits, &mouse);
                 }
                 Event::FocusGained | Event::Resize(..) => {
                     terminal.autoresize()?;

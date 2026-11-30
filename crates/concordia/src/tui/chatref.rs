@@ -807,6 +807,7 @@ mod tests {
 
     struct Rig {
         app: App,
+        hits: Hits,
         term: Terminal<TestBackend>,
         rx: mpsc::UnboundedReceiver<String>,
         tx: mpsc::UnboundedSender<String>,
@@ -820,6 +821,7 @@ mod tests {
             let (tx, rx) = mpsc::unbounded_channel();
             Rig {
                 app,
+                hits: Hits::default(),
                 term: Terminal::new(TestBackend::new(100, 30)).unwrap(),
                 rx,
                 tx,
@@ -829,7 +831,8 @@ mod tests {
 
         fn draw(&mut self) -> String {
             let app = &mut self.app;
-            self.term.draw(|f| draw_ui(f, app)).unwrap();
+            let hits = &mut self.hits;
+            self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
             let buf = self.term.backend().buffer().clone();
             (0..buf.area.height)
                 .map(|y| {
@@ -844,6 +847,7 @@ mod tests {
         fn key(&mut self, code: KeyCode) {
             crate::tui::handle_key(
                 &mut self.app,
+                &mut self.hits,
                 KeyEvent::new(code, KeyModifiers::NONE),
                 &self.tx,
             );
@@ -1033,7 +1037,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             r.app.request_related_files();
-            r.app.on_tick();
+            r.app.on_tick(false);
             if !r.app.related_files.loading() {
                 r.app.request_related_files();
                 if !r.app.related_files.loading() {
@@ -1076,6 +1080,7 @@ mod tests {
         );
         crate::tui::handle_key(
             &mut r.app,
+            &mut r.hits,
             KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
             &r.tx,
         );
@@ -1104,7 +1109,7 @@ mod tests {
             picker.rows.iter().filter(|r| r.label == "file.md").count(),
             1
         );
-        r.app.apply_picker_selection(None);
+        r.app.apply_picker_selection(None, Some(&mut r.hits));
         assert_eq!(r.app.workspace.panes.len(), 1);
         assert!(r.rx.try_recv().is_err());
         r.app.workspace.focused = None;

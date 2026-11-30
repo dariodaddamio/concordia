@@ -956,7 +956,7 @@ impl State {
     }
 }
 
-pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
+pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let Some(picker) = app
         .picker
         .as_ref()
@@ -981,7 +981,7 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     };
     let columns =
         Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).split(panel);
-    app.areas.agents_list = Some(columns[1]);
+    hits.areas.agents_list = Some(columns[1]);
     f.render_widget(Clear, panel);
 
     let mut detail_lines = Vec::new();

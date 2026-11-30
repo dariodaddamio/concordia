@@ -60,10 +60,10 @@ impl App {
         }
     }
 
-    pub(super) fn scroll_input(&mut self, delta: isize) {
-        let width = self.areas.input_text_w.max(1);
+    pub(super) fn scroll_input(&mut self, hits: &Hits, delta: isize) {
+        let width = hits.areas.input_text_w.max(1);
         let (row, col) = self.editor.cursor_pos(width);
-        let height = self.areas.input.height.max(1) as usize;
+        let height = hits.areas.input.height.max(1) as usize;
         let max = self.editor.layout(width).len().saturating_sub(height);
         self.input_scroll = self.input_scroll.saturating_add_signed(delta).min(max);
         self.input_scroll_anchor = Some((self.editor.revision(), row, col, width));

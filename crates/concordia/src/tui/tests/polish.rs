@@ -16,13 +16,13 @@ fn the_account_chip_opens_a_dropdown_under_the_header_not_the_bottom_panel() {
     let iso = Isolated::new();
     sign_in_codex(iso.base.path());
     let mut h = Harness::new(140, 30);
-    let chip = h.app.areas.header_provider.expect("account chip is drawn");
+    let chip = h.hits.areas.header_provider.expect("account chip is drawn");
     h.click(chip.x, chip.y);
     assert_eq!(
         h.app.picker.as_ref().map(|picker| picker.kind),
         Some(PickerKind::Provider)
     );
-    let dropdown = h.app.areas.header_dropdown.expect("anchored dropdown");
+    let dropdown = h.hits.areas.header_dropdown.expect("anchored dropdown");
     assert_eq!(dropdown.y, chip.y + 1, "drops down from the chip");
     assert!(dropdown.x <= chip.x + chip.width);
     h.click(chip.x, chip.y);
@@ -118,7 +118,7 @@ fn settings_permissions_opens_under_its_row_not_in_the_footer() {
     settings::open(&mut h.app);
     h.draw();
     let row = h
-        .app
+        .hits
         .areas
         .trust_anchor
         .expect("permissions row is selected first");
@@ -127,7 +127,7 @@ fn settings_permissions_opens_under_its_row_not_in_the_footer() {
         h.app.picker.as_ref().map(|picker| picker.kind),
         Some(PickerKind::Trust)
     );
-    let popup = h.app.areas.permissions_popup;
+    let popup = h.hits.areas.permissions_popup;
     assert_eq!(popup.x, row.x);
     assert!(
         popup.y == row.bottom() || popup.bottom() == row.y,
@@ -147,12 +147,12 @@ fn the_documentation_link_shows_a_hand_pointer() {
     landing::open_with(&mut h.app, Vec::new(), None);
     h.draw();
     let link = h
-        .app
+        .hits
         .areas
         .home_documentation
         .expect("Home shows the Documentation link");
     assert_eq!(
-        super::super::pointer::shape(&h.app, link.x, link.y),
+        super::super::pointer::shape(&h.app, &h.hits, link.x, link.y),
         "pointer"
     );
 }
@@ -307,7 +307,7 @@ fn hidden_accounts_are_omitted_from_switching_and_removal() {
     let iso = Isolated::new();
     sign_in_codex(iso.base.path());
     let mut h = Harness::new(140, 30);
-    let account = h.app.areas.header_provider.unwrap();
+    let account = h.hits.areas.header_provider.unwrap();
     h.click(account.x, account.y);
     assert!(h.picker_ids().contains(&"provider:codex".into()));
     h.key(KeyCode::Esc, KeyModifiers::NONE);
@@ -349,7 +349,7 @@ fn documentation_hit_area_matches_the_rendered_label() {
             .collect();
         assert_eq!(
             hits,
-            h.app
+            h.hits
                 .areas
                 .home_documentation
                 .into_iter()
@@ -358,7 +358,10 @@ fn documentation_hit_area_matches_the_rendered_label() {
             h.screen()
         );
         if let Some(link) = hits.first() {
-            assert_eq!(pointer::shape(&h.app, link.right() - 1, link.y), "pointer");
+            assert_eq!(
+                pointer::shape(&h.app, &h.hits, link.right() - 1, link.y),
+                "pointer"
+            );
             h.click(link.x, link.y);
             assert!(h.screen().contains("opened link"), "{}", h.screen());
         }
@@ -371,22 +374,22 @@ fn header_chips_keep_the_hand_cursor_with_open_pickers() {
     h.app.model = "gpt-5.6-luna".into();
     h.app.effort = Some("low".into());
     h.draw();
-    let account = h.app.areas.header_provider.unwrap();
+    let account = h.hits.areas.header_provider.unwrap();
     h.click(account.x, account.y);
-    assert!(h.app.areas.header_dropdown.is_some());
+    assert!(h.hits.areas.header_dropdown.is_some());
     for bottom_picker in [false, true] {
         if bottom_picker {
             h.app.open_model_picker();
             h.draw();
         }
         let chips = [
-            h.app.areas.header_provider,
-            h.app.areas.header_model,
-            h.app.areas.header_effort,
+            h.hits.areas.header_provider,
+            h.hits.areas.header_model,
+            h.hits.areas.header_effort,
         ];
         for chip in chips {
             let chip = chip.expect("chip is rendered");
-            assert_eq!(pointer::shape(&h.app, chip.x, chip.y), "pointer");
+            assert_eq!(pointer::shape(&h.app, &h.hits, chip.x, chip.y), "pointer");
         }
     }
 }
@@ -412,7 +415,7 @@ fn home_token_totals_explain_the_time_period_and_incomplete_history() {
     );
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
-        h.app.on_tick();
+        h.app.on_tick(false);
         h.draw();
         if h.screen().contains("8.3k in local history (incomplete)") {
             break;

@@ -296,7 +296,7 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, app: &mut App) {
+pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
     let area = f.area();
     let Some(review) = app.deleg.input.as_mut() else {
         return;
@@ -475,5 +475,5 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
         .collect::<Vec<_>>();
     f.render_widget(Clear, area);
     f.render_widget(Paragraph::new(visible).block(block), area);
-    modal::draw_close(f, area, app, modal::Target::WorkerInput);
+    modal::draw_close(f, area, app, hits, modal::Target::WorkerInput);
 }

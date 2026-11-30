@@ -76,6 +76,8 @@ mod input_dispatch;
 mod input_stream;
 mod integrations;
 mod landing;
+mod layout;
+pub(in crate::tui) use layout::*;
 mod local_terminal;
 mod managed_workspaces;
 mod markdown;
@@ -144,8 +146,8 @@ mod draw;
 #[cfg(test)]
 use draw::{detail_lines_parts, detail_scroll_target_parts};
 
-fn draw_ui(f: &mut Frame, app: &mut App) {
-    draw::draw_ui(f, app);
+fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+    draw::draw_ui(f, app, hits);
 }
 
 fn provider_color(p: ProviderKind) -> Color {

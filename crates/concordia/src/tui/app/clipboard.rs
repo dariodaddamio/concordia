@@ -94,7 +94,6 @@ impl App {
     pub(in crate::tui) fn clear_selections(&mut self) {
         self.view.clear_selection();
         self.editor.clear_selection();
-        self.drag = Drag::None;
     }
     pub(in crate::tui) fn last_assistant_text(&self) -> Option<String> {
         self.messages

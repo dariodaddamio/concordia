@@ -94,8 +94,8 @@ fn update_is_a_fresh_page_and_escape_restores_chat_and_draft() {
         assert!(screen.contains("Installed"), "{screen}");
         assert!(!screen.contains("CHAT_SENTINEL"), "{screen}");
         assert!(!screen.contains("DRAFT_SENTINEL"), "{screen}");
-        assert_eq!(h.app.areas.input, Rect::default());
-        assert_eq!(h.app.areas.transcript, Rect::default());
+        assert_eq!(h.hits.areas.input, Rect::default());
+        assert_eq!(h.hits.areas.transcript, Rect::default());
         h.key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(h.screen().contains("CHAT_SENTINEL"), "{}", h.screen());
         assert_eq!(h.app.editor.text(), "DRAFT_SENTINEL");
@@ -707,9 +707,9 @@ fn thinking_is_kept_dimmed_after_the_turn_and_never_sent_as_context() {
                 .contains("Thinking · Expand")
         })
         .unwrap();
-    let y = h.app.areas.transcript.y + (row - h.app.view.visible().start) as u16;
-    let x = h.app.areas.transcript.x + 4;
-    assert_eq!(pointer::shape(&h.app, x, y), "pointer");
+    let y = h.hits.areas.transcript.y + (row - h.app.view.visible().start) as u16;
+    let x = h.hits.areas.transcript.x + 4;
+    assert_eq!(pointer::shape(&h.app, &h.hits, x, y), "pointer");
     h.click(x, y);
     h.draw();
     assert!(h.app.activity.is_expanded(thought_index, false));
@@ -930,7 +930,7 @@ fn the_update_screen_turns_into_progress_and_esc_cancels_the_update() {
         h.app.effort = Some("high".into());
         h.draw();
         assert!(
-            h.app.areas.header_effort.is_some(),
+            h.hits.areas.header_effort.is_some(),
             "effort must stay visible at {width}: {}",
             h.screen()
         );
