@@ -14,7 +14,7 @@ pub(super) struct Review {
     follow_selection: bool,
     scroll: usize,
     max_scroll: usize,
-    targets: Vec<(Rect, usize)>,
+    targets: Vec<(Area, usize)>,
     pressed: Option<usize>,
 }
 
@@ -466,7 +466,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         .map(|(row, (text, option))| {
             if let Some(option) = option {
                 review.targets.push((
-                    Rect::new(inner.x, inner.y + row as u16, inner.width, 1),
+                    Area::new(inner.x, inner.y + row as u16, inner.width, 1),
                     option,
                 ));
             }

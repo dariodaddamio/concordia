@@ -380,12 +380,12 @@ fn selected_match_in_tall_output_is_present_in_the_drawn_detail_viewport() {
     terminal
         .draw(|f| super::draw_ui(f, &mut app, &mut hits))
         .unwrap();
-    let render_cache = app.activity.render_lines.as_ptr();
+    let render_cache = hits.activity_render_lines.as_ptr();
     terminal
         .draw(|f| super::draw_ui(f, &mut app, &mut hits))
         .unwrap();
     assert_eq!(
-        app.activity.render_lines.as_ptr(),
+        hits.activity_render_lines.as_ptr(),
         render_cache,
         "idle redraw should reuse wrapped detail rows"
     );

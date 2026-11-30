@@ -37,7 +37,11 @@ The `concordia` package stays the frontend because CI, the release workflow, the
 | --- | --- | --- |
 | 1 | Remove the module cycles | `ask_bridge`, `connect` and `provider` share neutral contracts; `cargo xtask module-cycles` passes. |
 | 2 | Extract `concordia-core` | Non-UI modules move to the new crate, re-exported by `concordia`. Core items the frontend uses become `pub`. Test helpers sit behind a `test-support` feature. The core has no `ratatui` or `crossterm`. |
-| 3+ | Move `App` into the core | The frontend owns layout, hit maps, hover, pressed state and pointer shape. The core takes semantic actions, emits events and exposes a view model. Drawing no longer mutates state. Planned in detail after slice 2. |
+| 3a | Move hit areas and pointer state | Done: the frontend owns hit areas and pointer state in `Hits`. |
+| 3b | Remove frontend types from `App` | State stores neutral geometry, selection, and transcript style data. Ratatui drawing caches stay with the frontend. |
+| 3c | Stop drawing from changing state | Scroll clamps, caches, caret placement, and `scroll_input` geometry become explicit frontend operations. |
+| 3d | Use semantic actions | Input uses semantic `Action` values, including the `apply_picker_selection` `Hits` parameter. |
+| 3e | Move `App` into `concordia-core` | The core owns `App` and has no `ratatui` or `crossterm` dependency. |
 
 Every slice keeps `cargo build`, `cargo clippy --all-targets` and the full `cargo test` green,
 including `tests/tui_journeys.rs` and `tests/no_comments.rs`.

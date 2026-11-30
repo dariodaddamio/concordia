@@ -1182,7 +1182,7 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut
             ListItem::new(Line::from(spans))
         })
         .collect::<Vec<_>>();
-    let mut state = picker.state;
+    let mut state = super::draw::picker_list_state(picker.state);
     f.render_stateful_widget(
         List::new(items)
             .block(Block::default().borders(Borders::ALL).title(" Agents "))
@@ -1192,7 +1192,7 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut
         &mut state,
     );
     if let Some(picker) = app.picker.as_mut() {
-        picker.state = state;
+        picker.state.set_offset(state.offset());
     }
 }
 

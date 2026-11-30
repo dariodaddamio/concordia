@@ -1,4 +1,4 @@
-use super::{App, Hits, MsgRole, FOOTER_HINT};
+use super::{App, Area, Hits, MsgRole, FOOTER_HINT};
 use crate::sessions::{format_relative_time, list_recent_sessions, SessionSummary};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -276,8 +276,8 @@ pub struct Landing {
     chat_top: usize,
     pub(crate) work: Vec<ProjectWork>,
     work_rx: Option<mpsc::Receiver<ProjectWork>>,
-    chats_area: Rect,
-    work_area: Rect,
+    chats_area: Area,
+    work_area: Area,
     last_click: Option<(usize, Instant)>,
     tokens_24h: u64,
     tokens_all_time: u64,
@@ -728,8 +728,8 @@ fn open_with_mode(
         chat_top: 0,
         work: Vec::new(),
         work_rx,
-        chats_area: Rect::default(),
-        work_area: Rect::default(),
+        chats_area: Area::default(),
+        work_area: Area::default(),
         last_click: None,
         tokens_24h: 0,
         tokens_all_time: 0,
@@ -1069,13 +1069,13 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
     }
     let rows = landing.rows().len();
     match m.kind {
-        MouseEventKind::ScrollUp if inside(landing.chats_area) => {
+        MouseEventKind::ScrollUp if inside(landing.chats_area.rect()) => {
             landing.chat_sel = landing.chat_sel.saturating_sub(3);
         }
-        MouseEventKind::ScrollDown if inside(landing.chats_area) => {
+        MouseEventKind::ScrollDown if inside(landing.chats_area.rect()) => {
             landing.chat_sel = (landing.chat_sel + 3).min(rows.saturating_sub(1));
         }
-        MouseEventKind::Down(MouseButton::Left) if inside(landing.chats_area) => {
+        MouseEventKind::Down(MouseButton::Left) if inside(landing.chats_area.rect()) => {
             let row = landing.chat_top + (m.row - landing.chats_area.y) as usize;
             if row >= rows {
                 return true;
@@ -1384,20 +1384,20 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             }
             lines.push(Line::styled("[ Enter ] Add account", selected));
             landing.chats_area = if lines.len() <= inner.height as usize {
-                Rect::new(
+                Area::new(
                     inner.x,
                     inner.y + lines.len() as u16 - 1,
                     inner.width.min(21),
                     1,
                 )
             } else {
-                Rect::default()
+                Area::default()
             };
             f.render_widget(Paragraph::new(lines), inner);
             return;
         }
         let list_area = inner;
-        landing.chats_area = list_area;
+        landing.chats_area = list_area.into();
         let rows = landing.rows();
         let height = list_area.height as usize;
         if landing.chat_sel < landing.chat_top {
@@ -1485,7 +1485,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             .collect();
         f.render_widget(Paragraph::new(lines), list_area);
     } else {
-        landing.chats_area = Rect::default();
+        landing.chats_area = Area::default();
     }
 
     let right = if narrow_goals {

@@ -153,7 +153,6 @@ pub(super) fn card_header_at(app: &super::App, hits: &Hits, x: u16, y: u16) -> O
     Some(index)
 }
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::Line;
 use std::collections::HashSet;
 
 pub(super) struct GroupedCards {
@@ -316,11 +315,7 @@ pub(super) struct Activity {
     pub selected_match: usize,
     pub detail_scroll: u16,
     pub follow_match: bool,
-    pub render_lines: Vec<Line<'static>>,
-    pub render_width: usize,
-    pub render_selected: usize,
     pub render_dirty: bool,
-    pub file_targets: Vec<(ratatui::layout::Rect, crate::file_links::Candidate)>,
     pub pressed_file: Option<crate::file_links::Candidate>,
     searched_query: Option<String>,
     search_dirty: bool,
@@ -498,7 +493,6 @@ impl Activity {
     }
     pub fn open(&mut self, message: usize) {
         self.detail_text = None;
-        self.file_targets.clear();
         self.pressed_file = None;
         self.detail = Some(message);
         self.query.clear();

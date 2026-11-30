@@ -11,7 +11,7 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-pub(super) type Runs = Vec<Vec<(usize, usize, Style)>>;
+pub(super) type Runs = Vec<Vec<(usize, usize, super::transcript::StoredStyle)>>;
 
 const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_HIGHLIGHT_LINES: usize = 20_000;
@@ -108,10 +108,12 @@ pub(super) fn highlight(path: &Path, text: &str) -> Runs {
                         (
                             start,
                             column,
-                            Style::default().fg(Color::Rgb(
-                                color.foreground.r,
-                                color.foreground.g,
-                                color.foreground.b,
+                            super::transcript::StoredStyle::from_style(Style::default().fg(
+                                Color::Rgb(
+                                    color.foreground.r,
+                                    color.foreground.g,
+                                    color.foreground.b,
+                                ),
                             )),
                         )
                     })
@@ -144,7 +146,7 @@ pub(super) fn line(
     raw: &str,
     column: usize,
     width: usize,
-    runs: &[(usize, usize, Style)],
+    runs: &[(usize, usize, super::transcript::StoredStyle)],
     selection: Option<(usize, usize)>,
 ) -> Line<'static> {
     let visible = crate::file_document::visible_line(raw, column, width);
@@ -158,7 +160,7 @@ pub(super) fn line(
         let mut style = runs
             .get(token)
             .filter(|(a, b, _)| *a <= x && x < *b)
-            .map(|(_, _, s)| *s)
+            .map(|(_, _, s)| s.style())
             .unwrap_or_default();
         if selection.is_some_and(|(a, b)| a <= x && x < b) {
             style = style.add_modifier(Modifier::REVERSED);

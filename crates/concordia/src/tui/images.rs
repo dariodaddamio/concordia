@@ -15,7 +15,7 @@ pub(super) struct State {
     revision: u64,
     conversation: String,
     cwd: PathBuf,
-    targets: Vec<(Rect, usize, bool)>,
+    targets: Vec<(Area, usize, bool)>,
     pressed: Option<(usize, bool)>,
     pasted: Option<Pasted>,
 }
@@ -564,8 +564,8 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
             Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
             close,
         );
-        app.images.targets.push((card, index, false));
-        app.images.targets.push((close, index, true));
+        app.images.targets.push((card.into(), index, false));
+        app.images.targets.push((close.into(), index, true));
         let content = Rect {
             height: inner.height.saturating_sub(1),
             ..inner
@@ -628,8 +628,8 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
             Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
             close,
         );
-        app.images.targets.push((row, index, false));
-        app.images.targets.push((close, index, true));
+        app.images.targets.push((row.into(), index, false));
+        app.images.targets.push((close.into(), index, true));
         area.y += 1;
         area.height -= 1;
     }
@@ -662,8 +662,8 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
                 Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
                 close,
             );
-            app.images.targets.push((row, usize::MAX, false));
-            app.images.targets.push((close, usize::MAX, true));
+            app.images.targets.push((row.into(), usize::MAX, false));
+            app.images.targets.push((close.into(), usize::MAX, true));
         }
         area.y += 1;
         area.height -= 1;

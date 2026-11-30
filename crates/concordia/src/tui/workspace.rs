@@ -66,7 +66,7 @@ fn raster_path(path: &Path) -> bool {
 pub(super) struct Pane {
     pub id: u32,
     detached: bool,
-    window_area: Rect,
+    window_area: Area,
     window_resizing: Option<Resize>,
     path: PathBuf,
     lines: Vec<String>,
@@ -77,10 +77,10 @@ pub(super) struct Pane {
     loading: bool,
     scroll: usize,
     column: usize,
-    horizontal_bar: Rect,
+    horizontal_bar: Area,
     horizontal_measure: Option<(u64, usize)>,
     horizontal_max: usize,
-    pub area: Rect,
+    pub area: Area,
     stamp: Option<Stamp>,
     changed: bool,
     generation: u64,
@@ -112,9 +112,9 @@ pub(super) struct Workspace {
     pub focused: Option<u32>,
     next_id: u32,
     jobs: Vec<(u32, ReadJob)>,
-    screen: Rect,
-    divider: Rect,
-    files: Rect,
+    screen: Area,
+    divider: Area,
+    files: Area,
     chat_percent: u16,
     cuts: Vec<u16>,
     resizing: Option<Resize>,
@@ -133,9 +133,9 @@ impl Default for Workspace {
             focused: None,
             next_id: 1,
             jobs: Vec::new(),
-            screen: Rect::default(),
-            divider: Rect::default(),
-            files: Rect::default(),
+            screen: Area::default(),
+            divider: Area::default(),
+            files: Area::default(),
             chat_percent: 55,
             cuts: Vec::new(),
             resizing: None,
@@ -188,8 +188,8 @@ impl Workspace {
             return Ok(());
         }
         pane.detached = true;
-        pane.window_area = Rect::new(0, 0, pane.area.width.max(80), pane.area.height.max(24));
-        pane.area = Rect::default();
+        pane.window_area = Area::new(0, 0, pane.area.width.max(80), pane.area.height.max(24));
+        pane.area = Area::default();
         if self.focused == Some(id) {
             self.focused = None;
         }
@@ -201,7 +201,7 @@ impl Workspace {
     pub fn request_dock(&mut self, id: u32) {
         if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
             pane.detached = false;
-            pane.area = Rect::default();
+            pane.area = Area::default();
             pane.window_resizing = None;
         }
         self.resizing = None;
@@ -226,7 +226,7 @@ impl Workspace {
     pub fn standalone(area: Rect) -> Self {
         Self {
             standalone: true,
-            screen: area,
+            screen: area.into(),
             ..Self::default()
         }
     }
@@ -370,7 +370,7 @@ impl Workspace {
         self.panes.push(Pane {
             id,
             detached: false,
-            window_area: Rect::default(),
+            window_area: Area::default(),
             window_resizing: None,
             path: file.path,
             lines: Vec::new(),
@@ -381,10 +381,10 @@ impl Workspace {
             loading: true,
             scroll: file.line.unwrap_or(1).saturating_sub(1) as usize,
             column: file.column.unwrap_or(1).saturating_sub(1) as usize,
-            horizontal_bar: Rect::default(),
+            horizontal_bar: Area::default(),
             horizontal_measure: None,
             horizontal_max: 0,
-            area: Rect::default(),
+            area: Area::default(),
             stamp: None,
             changed: false,
             generation: 0,
@@ -740,13 +740,13 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) -> Rect {
 pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
     let show_caret = app.picker.is_none() && app.activity.detail.is_none();
     let state = &mut app.workspace;
-    state.screen = screen;
-    state.divider = Rect::default();
-    state.files = Rect::default();
+    state.screen = screen.into();
+    state.divider = Area::default();
+    state.files = Area::default();
     for pane in &mut state.panes {
-        pane.area = Rect::default();
+        pane.area = Area::default();
         if !pane.detached {
-            pane.horizontal_bar = Rect::default();
+            pane.horizontal_bar = Area::default();
         }
     }
     let area = screen;
@@ -788,26 +788,23 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         ..area
     };
     state.divider = if state.standalone {
-        Rect::default()
+        Area::default()
     } else {
-        Rect {
-            x: area.x + chat_w,
-            width: 1,
-            ..area
-        }
+        Area::new(area.x + chat_w, area.y, 1, area.height)
     };
     state.files = if state.standalone {
-        area
+        area.into()
     } else {
-        Rect {
-            x: area.x + chat_w + 1,
-            width: area.width - chat_w - 1,
-            ..area
-        }
+        Area::new(
+            area.x + chat_w + 1,
+            area.y,
+            area.width - chat_w - 1,
+            area.height,
+        )
     };
     f.render_widget(
         Paragraph::new((0..area.height).map(|_| Line::raw("│")).collect::<Vec<_>>()),
-        state.divider,
+        state.divider.rect(),
     );
     let mut previous = 0;
     for (index, pane) in state
@@ -827,10 +824,10 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         let rect = Rect {
             y: area.y + previous,
             height: bottom - previous,
-            ..state.files
+            ..state.files.rect()
         };
         previous = bottom;
-        pane.area = rect;
+        pane.area = rect.into();
         let focused = state.focused == Some(pane.id);
         draw_pane(
             f,
@@ -849,7 +846,7 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         .map(|pane| (pane.area, pane.path.clone()))
         .collect::<Vec<_>>();
     for (area, path) in raster_panes {
-        crate::tui::raster::draw_file_pane(f, area, app, &path);
+        crate::tui::raster::draw_file_pane(f, area.rect(), app, &path);
     }
     chat
 }
@@ -863,7 +860,7 @@ fn draw_pane(
     native_windows: bool,
     editor_error: Option<&String>,
 ) {
-    let rect = pane.area;
+    let rect = pane.area.rect();
     let style = Style::default().fg(if focused {
         Color::Cyan
     } else {
@@ -977,7 +974,7 @@ fn draw_pane(
         pane.horizontal_max = pane.measure_columns().saturating_sub(usize::from(width));
         pane.column = pane.column.min(pane.horizontal_max);
         if pane.horizontal_max > 0 && inner.height > 1 && width > 3 {
-            pane.horizontal_bar = Rect::new(inner.x + gutter, inner.bottom() - 1, width, 1);
+            pane.horizontal_bar = Area::new(inner.x + gutter, inner.bottom() - 1, width, 1);
             inner.height -= 1;
         }
     } else {
@@ -1076,7 +1073,7 @@ fn draw_pane(
         let offset = pane.column.saturating_mul(width - thumb) / pane.horizontal_max.max(1);
         f.render_widget(
             Paragraph::new("─".repeat(width)).style(Style::default().fg(Color::DarkGray)),
-            bar,
+            bar.rect(),
         );
         f.render_widget(
             Paragraph::new("━".repeat(thumb)).style(style),
@@ -1490,12 +1487,12 @@ pub(super) fn draw_window(f: &mut Frame, app: &mut App, id: u32) {
     let state = &mut app.workspace;
     if let Some(pane) = state.panes.iter_mut().find(|p| p.id == id && p.detached) {
         let main_area = pane.area;
-        pane.window_area = f.area();
+        pane.window_area = f.area().into();
         if f.area().width < MIN_FILE || f.area().height < MIN_HEIGHT {
             f.render_widget(Paragraph::new("Enlarge file window"), f.area());
             return;
         }
-        pane.area = f.area();
+        pane.area = f.area().into();
         draw_pane(
             f,
             pane,
@@ -1535,10 +1532,10 @@ pub(super) fn handle_window_event(app: &mut App, hits: &mut Hits, id: u32, event
         {
             pane.window_area
         } else {
-            Rect::default()
+            Area::default()
         };
     }
-    app.workspace.divider = Rect::default();
+    app.workspace.divider = Area::default();
     app.workspace.focused = Some(id);
     let handled = match event {
         Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -1572,7 +1569,7 @@ pub(super) fn handle_window_event(app: &mut App, hits: &mut Hits, id: u32, event
         Event::Paste(text) => paste(app, &text),
         Event::Resize(width, height) => {
             if let Some(p) = app.workspace.panes.iter_mut().find(|p| p.id == id) {
-                p.window_area = Rect::new(0, 0, width, height);
+                p.window_area = Area::new(0, 0, width, height);
             }
             true
         }
@@ -1582,7 +1579,7 @@ pub(super) fn handle_window_event(app: &mut App, hits: &mut Hits, id: u32, event
         pane.area = areas
             .iter()
             .find(|(old_id, _)| *old_id == pane.id)
-            .map_or(Rect::default(), |(_, area)| *area);
+            .map_or(Area::default(), |(_, area)| *area);
     }
     app.workspace.focused = focus.filter(|old| {
         app.workspace

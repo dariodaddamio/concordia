@@ -664,3 +664,19 @@ fn message_wheel_scrolls_the_draft_without_moving_caret_or_transcript() {
         "editing restores caret following"
     );
 }
+
+#[test]
+fn picker_state_matches_list_state_when_selection_changes() {
+    let mut picker = PickerState::default();
+    let mut list = ratatui::widgets::ListState::default();
+    for step in [Some(4), None, Some(2)] {
+        picker.set_offset(3);
+        *list.offset_mut() = 3;
+        picker.select(step);
+        list.select(step);
+        assert_eq!(
+            (picker.selected(), picker.offset()),
+            (list.selected(), list.offset())
+        );
+    }
+}

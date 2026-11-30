@@ -44,7 +44,7 @@ pub(super) struct State {
     job: Option<std::thread::JoinHandle<(u64, Vec<RelatedFile>)>>,
     epoch: u64,
     loaded: Option<Instant>,
-    pub targets: Vec<(Rect, usize)>,
+    pub targets: Vec<(Area, usize)>,
     pub pressed: Option<usize>,
     pub base: Option<PathBuf>,
     pub recent: Vec<PathBuf>,

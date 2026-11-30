@@ -1,8 +1,179 @@
 use super::markdown;
 use super::text::{col_to_index, word_bounds, wrap_ranges_hang};
+use ratatui::style::Color;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::hash::{Hash, Hasher};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoredColor {
+    value: [u8; 3],
+    kind: u8,
+}
+
+impl StoredColor {
+    fn from_color(color: Color) -> Self {
+        match color {
+            Color::Reset => Self {
+                value: [0; 3],
+                kind: 0,
+            },
+            Color::Black => Self {
+                value: [0; 3],
+                kind: 1,
+            },
+            Color::Red => Self {
+                value: [0; 3],
+                kind: 2,
+            },
+            Color::Green => Self {
+                value: [0; 3],
+                kind: 3,
+            },
+            Color::Yellow => Self {
+                value: [0; 3],
+                kind: 4,
+            },
+            Color::Blue => Self {
+                value: [0; 3],
+                kind: 5,
+            },
+            Color::Magenta => Self {
+                value: [0; 3],
+                kind: 6,
+            },
+            Color::Cyan => Self {
+                value: [0; 3],
+                kind: 7,
+            },
+            Color::Gray => Self {
+                value: [0; 3],
+                kind: 8,
+            },
+            Color::DarkGray => Self {
+                value: [0; 3],
+                kind: 9,
+            },
+            Color::LightRed => Self {
+                value: [0; 3],
+                kind: 10,
+            },
+            Color::LightGreen => Self {
+                value: [0; 3],
+                kind: 11,
+            },
+            Color::LightYellow => Self {
+                value: [0; 3],
+                kind: 12,
+            },
+            Color::LightBlue => Self {
+                value: [0; 3],
+                kind: 13,
+            },
+            Color::LightMagenta => Self {
+                value: [0; 3],
+                kind: 14,
+            },
+            Color::LightCyan => Self {
+                value: [0; 3],
+                kind: 15,
+            },
+            Color::White => Self {
+                value: [0; 3],
+                kind: 16,
+            },
+            Color::Rgb(r, g, b) => Self {
+                value: [r, g, b],
+                kind: 17,
+            },
+            Color::Indexed(index) => Self {
+                value: [index, 0, 0],
+                kind: 18,
+            },
+        }
+    }
+
+    fn color(self) -> Color {
+        match self.kind {
+            0 => Color::Reset,
+            1 => Color::Black,
+            2 => Color::Red,
+            3 => Color::Green,
+            4 => Color::Yellow,
+            5 => Color::Blue,
+            6 => Color::Magenta,
+            7 => Color::Cyan,
+            8 => Color::Gray,
+            9 => Color::DarkGray,
+            10 => Color::LightRed,
+            11 => Color::LightGreen,
+            12 => Color::LightYellow,
+            13 => Color::LightBlue,
+            14 => Color::LightMagenta,
+            15 => Color::LightCyan,
+            16 => Color::White,
+            17 => Color::Rgb(self.value[0], self.value[1], self.value[2]),
+            18 => Color::Indexed(self.value[0]),
+            _ => Color::Reset,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StoredStyle {
+    fg: Option<StoredColor>,
+    bg: Option<StoredColor>,
+    underline: Option<StoredColor>,
+    add_modifier: u16,
+    sub_modifier: u16,
+}
+
+impl StoredStyle {
+    pub(in crate::tui) fn from_style(style: Style) -> Self {
+        Self {
+            fg: style.fg.map(StoredColor::from_color),
+            bg: style.bg.map(StoredColor::from_color),
+            underline: style.underline_color.map(StoredColor::from_color),
+            add_modifier: style.add_modifier.bits(),
+            sub_modifier: style.sub_modifier.bits(),
+        }
+    }
+
+    pub(in crate::tui) fn style(self) -> Style {
+        let mut style = Style::default();
+        if let Some(color) = self.fg {
+            style = style.fg(color.color());
+        }
+        if let Some(color) = self.bg {
+            style = style.bg(color.color());
+        }
+        if let Some(color) = self.underline {
+            style = style.underline_color(color.color());
+        }
+        style
+            .add_modifier(Modifier::from_bits_retain(self.add_modifier))
+            .remove_modifier(Modifier::from_bits_retain(self.sub_modifier))
+    }
+
+    fn has_background(self) -> bool {
+        self.bg.is_some_and(|color| color.color() != Color::Reset)
+    }
+
+    #[cfg(test)]
+    pub fn foreground(self) -> Option<Color> {
+        self.fg.map(StoredColor::color)
+    }
+
+    #[cfg(test)]
+    pub fn background(self) -> Option<Color> {
+        self.bg.map(StoredColor::color)
+    }
+
+    #[cfg(test)]
+    pub fn has_modifier(self, modifier: Modifier) -> bool {
+        Modifier::from_bits_retain(self.add_modifier).contains(modifier)
+    }
+}
 
 pub const MAX_RENDERED_ROWS: usize = 5_000;
 const MAX_FOLDED_KEYS_BYTES: usize = 8 * 1024 * 1024;
@@ -80,11 +251,11 @@ pub struct Row {
     pub identity: Option<usize>,
     pub source_offset: usize,
     pub gutter: String,
-    pub gutter_style: Style,
+    pub gutter_style: StoredStyle,
     pub text: Vec<char>,
-    pub style: Style,
+    pub style: StoredStyle,
     pub joins_prev: bool,
-    pub runs: Vec<(usize, usize, Style)>,
+    pub runs: Vec<(usize, usize, StoredStyle)>,
     pub links: Vec<(usize, usize, crate::file_links::Candidate)>,
     pub web_links: Vec<(usize, usize, String)>,
     pub decor: Vec<(usize, usize)>,
@@ -110,13 +281,13 @@ pub struct Pos {
 struct BlockKey {
     identity: Option<usize>,
     gutter: String,
-    gutter_style: Style,
-    style: Style,
+    gutter_style: StoredStyle,
+    style: StoredStyle,
     text: String,
     markdown: bool,
     linkify: bool,
     diagram_revision: Option<u64>,
-    runs: Vec<LineRun>,
+    runs: Vec<(usize, usize, usize, StoredStyle)>,
     header_files: Vec<HeaderFile>,
     decor_prefix: usize,
 }
@@ -126,32 +297,39 @@ impl BlockKey {
         BlockKey {
             identity: b.identity,
             gutter: b.gutter.to_string(),
-            gutter_style: b.gutter_style,
-            style: b.style,
+            gutter_style: StoredStyle::from_style(b.gutter_style),
+            style: StoredStyle::from_style(b.style),
             text: b.text.to_string(),
             markdown: b.markdown,
             linkify: b.linkify,
             diagram_revision: None,
-            runs: b.runs.to_vec(),
+            runs: b
+                .runs
+                .iter()
+                .map(|&(line, start, end, style)| {
+                    (line, start, end, StoredStyle::from_style(style))
+                })
+                .collect(),
             header_files: b.header_files.to_vec(),
             decor_prefix: b.decor_prefix,
         }
     }
 
     fn matches(&self, b: &Block) -> bool {
+        let candidate = Self::of(b);
         self.identity == b.identity
             && self.markdown == b.markdown
             && self.linkify == b.linkify
             && self
                 .diagram_revision
                 .is_none_or(|revision| revision == super::diagrams::revision())
-            && self.style == b.style
-            && self.gutter_style == b.gutter_style
-            && self.gutter == b.gutter
-            && self.text == b.text
-            && self.runs == b.runs
-            && self.header_files == b.header_files
-            && self.decor_prefix == b.decor_prefix
+            && self.style == candidate.style
+            && self.gutter_style == candidate.gutter_style
+            && self.gutter == candidate.gutter
+            && self.text == candidate.text
+            && self.runs == candidate.runs
+            && self.header_files == candidate.header_files
+            && self.decor_prefix == candidate.decor_prefix
     }
 }
 
@@ -305,9 +483,13 @@ impl TranscriptView {
                 identity: None,
                 source_offset: 0,
                 gutter: "… ".into(),
-                gutter_style: Style::default().fg(ratatui::style::Color::DarkGray),
+                gutter_style: StoredStyle::from_style(
+                    Style::default().fg(ratatui::style::Color::DarkGray),
+                ),
                 text: label.chars().collect(),
-                style: Style::default().fg(ratatui::style::Color::DarkGray),
+                style: StoredStyle::from_style(
+                    Style::default().fg(ratatui::style::Color::DarkGray),
+                ),
                 joins_prev: false,
                 runs: Vec::new(),
                 links: Vec::new(),
@@ -582,20 +764,17 @@ impl TranscriptView {
                 let r = &self.rows[i];
                 let mut spans = Vec::new();
                 if !r.gutter.is_empty() {
-                    spans.push(Span::styled(r.gutter.clone(), r.gutter_style));
+                    spans.push(Span::styled(r.gutter.clone(), r.gutter_style.style()));
                 }
                 spans.extend(row_spans(r, self.row_selection(i)));
-                if r.style
-                    .bg
-                    .is_some_and(|color| color != ratatui::style::Color::Reset)
-                {
+                if r.style.has_background() {
                     let used = r.gutter_width() + super::text::slice_width(&r.text);
                     let padding = self.width.saturating_sub(used);
                     if padding > 0 {
-                        spans.push(Span::styled(" ".repeat(padding), r.style));
+                        spans.push(Span::styled(" ".repeat(padding), r.style.style()));
                     }
                 }
-                Line::from(spans).style(r.style)
+                Line::from(spans).style(r.style.style())
             })
             .collect()
     }
@@ -629,10 +808,10 @@ fn row_spans(r: &Row, selection: Option<(usize, usize)>) -> Vec<Span<'static>> {
         if a == b {
             continue;
         }
-        let mut style = r.style;
+        let mut style = r.style.style();
         for (ra, rb, rs) in &r.runs {
             if *ra <= a && b <= *rb {
-                style = style.patch(*rs);
+                style = style.patch(rs.style());
             }
         }
         if selection.is_some_and(|(sa, sb)| sa <= a && b <= sb) && !r.is_decor(a) {
@@ -842,21 +1021,27 @@ fn wrap_block(
                     }
                 ),
                 gutter_style: if number_width > 0 {
-                    Style::default()
-                        .fg(ratatui::style::Color::Indexed(244))
-                        .bg(presentation
-                            .and_then(|line| line.style.bg)
-                            .unwrap_or(ratatui::style::Color::Reset))
+                    StoredStyle::from_style(
+                        Style::default()
+                            .fg(ratatui::style::Color::Indexed(244))
+                            .bg(presentation
+                                .and_then(|line| line.style.bg)
+                                .unwrap_or(ratatui::style::Color::Reset)),
+                    )
                 } else {
-                    b.gutter_style
+                    StoredStyle::from_style(b.gutter_style)
                 },
                 text: chars[s..e].to_vec(),
-                style: b
-                    .style
-                    .patch(ml.base)
-                    .patch(presentation.map_or(Style::default(), |line| line.style)),
+                style: StoredStyle::from_style(
+                    b.style
+                        .patch(ml.base)
+                        .patch(presentation.map_or(Style::default(), |line| line.style)),
+                ),
                 joins_prev: i > 0,
-                runs,
+                runs: runs
+                    .into_iter()
+                    .map(|(start, end, style)| (start, end, StoredStyle::from_style(style)))
+                    .collect(),
                 links: row_links,
                 web_links: web_links
                     .iter()
@@ -1261,7 +1446,7 @@ mod tests {
             decor_prefix: 0,
         };
         v.rebuild(&[b], 40, 10);
-        assert_eq!(v.rows[0].style, red);
+        assert_eq!(v.rows[0].style, StoredStyle::from_style(red));
         let text = "Read File shared.rs\nshared.rs";
         for target in ["one/shared.rs", "two/shared.rs"] {
             let files = [(10..19, target.to_owned())];
@@ -1414,8 +1599,14 @@ mod tests {
             .unwrap();
         assert_eq!(v.rows[removed].gutter.trim(), "42");
         assert_eq!(v.rows[added].gutter.trim(), "58");
-        assert_eq!(v.rows[removed].style.bg, Some(diff_presentation::REMOVED));
-        assert_eq!(v.rows[added].style.bg, Some(diff_presentation::ADDED));
+        assert_eq!(
+            v.rows[removed].style.background(),
+            Some(diff_presentation::REMOVED),
+        );
+        assert_eq!(
+            v.rows[added].style.background(),
+            Some(diff_presentation::ADDED),
+        );
         let context = v
             .rows
             .iter()
@@ -1425,14 +1616,14 @@ mod tests {
         let syntax_colors = v.rows[added]
             .runs
             .iter()
-            .filter_map(|(_, _, style)| style.fg)
+            .filter_map(|(_, _, style)| style.foreground())
             .collect::<std::collections::HashSet<_>>();
         assert!(
             syntax_colors.len() >= 3,
             "keywords, numbers and comments retain syntax colours"
         );
         assert!(
-            v.rows.last().unwrap().style.bg.is_none(),
+            v.rows.last().unwrap().style.background().is_none(),
             "metadata ends a diff; later + text is prose"
         );
         let mut terminal =

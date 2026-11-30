@@ -214,8 +214,12 @@ fn source_code_is_colored_editable_and_dirty_close_reload_and_quit_require_decis
     let id = h.open("demo.c", "// Source\nint main(void) { return 42; }\n");
     let p = &h.app.workspace.panes[0];
     assert!(p.raw());
-    let colors: std::collections::HashSet<_> =
-        p.colors.iter().flatten().map(|(_, _, s)| s.fg).collect();
+    let colors: std::collections::HashSet<_> = p
+        .colors
+        .iter()
+        .flatten()
+        .map(|(_, _, s)| s.foreground())
+        .collect();
     assert!(
         colors.len() >= 3,
         "C syntax must have distinct token colors"
@@ -624,7 +628,7 @@ fn shrinking_hides_hit_targets_preserves_panes_and_restores_on_enlarge() {
     h.terminal.backend_mut().resize(40, 8);
     h.terminal.autoresize().unwrap();
     h.draw();
-    assert_eq!(h.app.workspace.panes[0].area, Rect::default());
+    assert_eq!(h.app.workspace.panes[0].area, Area::default());
     assert!(h.app.workspace.focused.is_none());
     assert!(h.screen().contains("file panes hidden"));
     h.terminal.backend_mut().resize(100, 24);
@@ -718,7 +722,7 @@ fn formatted_markdown_and_json_toggle_without_changing_draft() {
         .view
         .rows
         .iter()
-        .any(|r| r.style.add_modifier.contains(Modifier::BOLD)));
+        .any(|r| r.style.has_modifier(Modifier::BOLD)));
     let button = pane.mode_button();
     assert_eq!(
         super::super::pointer::shape(&h.app, &h.hits, button.x, button.y),

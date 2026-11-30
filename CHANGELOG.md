@@ -1,5 +1,10 @@
 # Changelog
 
+### Changed (2026-11-29d, local source)
+
+- Replaced ratatui-backed application state with neutral selection, geometry and transcript style data.
+- Kept drawing caches in the frontend alongside `Hits`.
+
 ### Fixed (2026-11-29c, local source)
 
 - Kept the queue-focus acknowledgement visible in the native footer when the permissions scope is present.

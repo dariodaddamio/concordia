@@ -58,7 +58,7 @@ fn editor_layout_and_caret_remain_inside_clipped_panel_across_terminal_sizes() {
             let (mut term, panel) = draw(&mut a, width, height);
             if let Some((hit, _)) = a.queue.edit_rect {
                 assert!(
-                    panel.intersects(hit),
+                    panel.intersects(hit.rect()),
                     "panel={panel:?} hit={hit:?} {width}x{height}"
                 );
                 assert!(hit.width > 0 && hit.height > 0);
@@ -100,7 +100,7 @@ fn outside_and_other_row_clicks_keep_the_edit_and_only_editor_click_moves_caret(
     assert_eq!(a.queue.edit.as_ref().unwrap().editor.text(), original);
 
     let (hit, scroll) = a.queue.edit_rect.unwrap();
-    assert!(panel.intersects(hit));
+    assert!(panel.intersects(hit.rect()));
     let old_cursor = a.queue.edit.as_ref().unwrap().editor.cursor();
     queue::handle_mouse(&mut a, &click(hit.x + 10, hit.y));
     assert_ne!(a.queue.edit.as_ref().unwrap().editor.cursor(), old_cursor);

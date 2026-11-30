@@ -38,7 +38,7 @@ fn mermaid_is_rendered_inside_chat_and_completion_metrics_have_no_link_targets()
             && r.web_links.is_empty()
             && r.runs
                 .iter()
-                .all(|(_, _, s)| !s.add_modifier.contains(Modifier::UNDERLINED))));
+                .all(|(_, _, s)| !s.has_modifier(Modifier::UNDERLINED))));
     for (row, index) in ui.app.view.visible().enumerate() {
         if ui.app.view.rows[index]
             .identity
@@ -434,7 +434,7 @@ fn mouse_answers_and_force_send_wait_for_cancellation_and_dispatch_once() {
     ui.app.queue.items = vec!["first".into(), "second".into()];
     ui.draw();
     let rect = ui.app.queue.send_targets[1].0;
-    ui.click(rect);
+    ui.click(rect.rect());
     assert!(ui.app.cancel_requested);
     ui.app.queue_advance(&ui.tx);
     assert!(ui.rx.try_recv().is_err());

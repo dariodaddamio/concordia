@@ -41,7 +41,7 @@ struct Job {
 #[derive(Default)]
 pub(super) struct State {
     pub native: bool,
-    native_draws: std::cell::RefCell<Vec<(Rect, Arc<image::RgbaImage>)>>,
+    native_draws: std::cell::RefCell<Vec<(Area, Arc<image::RgbaImage>)>>,
     view: Option<View>,
     job: Option<Job>,
     cache: std::collections::VecDeque<Arc<Thumbnail>>,
@@ -618,7 +618,7 @@ fn paint_view(f: &mut Frame, content: Rect, thumb: &Thumbnail, app: &App) {
         app.raster
             .native_draws
             .borrow_mut()
-            .push((content, thumb.original.clone()));
+            .push((content.into(), thumb.original.clone()));
         return;
     }
     paint(f, content, thumb, app.no_color);
@@ -632,7 +632,7 @@ pub(super) fn keep_clear_of(app: &App, overlay: Rect) {
     app.raster
         .native_draws
         .borrow_mut()
-        .retain(|(area, _)| !area.intersects(overlay));
+        .retain(|(area, _)| !area.intersects(overlay.into()));
 }
 
 #[cfg(windows)]
@@ -643,7 +643,8 @@ pub(super) fn native_images(f: &mut Frame, app: &App) -> Vec<super::native_windo
         .iter()
         .filter_map(|(area, pixels)| {
             let area = *area;
-            if area.is_empty() || area.intersection(f.area()) != area {
+            let rect = area.rect();
+            if area.is_empty() || rect.intersection(f.area()) != rect {
                 return None;
             }
             let cleared = (area.y..area.bottom()).all(|y| {
@@ -653,7 +654,7 @@ pub(super) fn native_images(f: &mut Frame, app: &App) -> Vec<super::native_windo
                 return None;
             }
             Some(super::native_window::RasterImage {
-                area,
+                area: rect,
                 pixels: pixels.clone(),
             })
         })
