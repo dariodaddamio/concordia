@@ -29,10 +29,12 @@ fn run(args: &[String]) -> Result<bool> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["module-cycles"] => module_cycles::check(
-            &root.join("crates/concordia/src"),
-            &root.join("scripts/module-cycles-allowlist.txt"),
-        ),
+        ["module-cycles"] => {
+            let baseline = root.join("scripts/module-cycles-allowlist.txt");
+            let core = module_cycles::check(&root.join("crates/concordia-core/src"), &baseline)?;
+            let frontend = module_cycles::check(&root.join("crates/concordia/src"), &baseline)?;
+            Ok(core && frontend)
+        }
         ["module-cycles", source_root, baseline] => {
             module_cycles::check(Path::new(source_root), Path::new(baseline))
         }

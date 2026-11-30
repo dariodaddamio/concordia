@@ -34,7 +34,7 @@ pub fn read_history(
     Ok(history)
 }
 
-pub(crate) fn read_history_page(
+pub fn read_history_page(
     root: &Path,
     account: &str,
     provider: ProviderKind,
@@ -492,7 +492,7 @@ fn read_messages(path: &Path, provider: ProviderKind) -> Result<(Vec<String>, bo
     Ok((messages, truncated))
 }
 
-pub(crate) use crate::text_safe::terminal_safe;
+pub use crate::text_safe::terminal_safe;
 
 #[cfg(test)]
 mod tests {

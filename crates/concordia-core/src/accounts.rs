@@ -12,8 +12,8 @@ pub struct AccountDef {
     pub custom: bool,
 }
 
-#[cfg(test)]
-pub(crate) static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(any(test, feature = "test-support"))]
+pub static TEST_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn profile_home() -> PathBuf {
     std::env::var("CONCORDIA_CODEX_HOME_BASE")

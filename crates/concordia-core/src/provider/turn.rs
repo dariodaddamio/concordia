@@ -554,7 +554,7 @@ impl RunningTurn {
     }
 }
 
-pub(crate) fn kill_process_tree(pid: u32) {
+pub fn kill_process_tree(pid: u32) {
     if pid == 0 {
         return;
     }

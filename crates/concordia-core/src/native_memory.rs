@@ -211,7 +211,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
 
 #[path = "cursor_history.rs"]
 mod cursor_history;
-pub(crate) use cursor_history::PRINT_MODE_HISTORY;
+pub use cursor_history::PRINT_MODE_HISTORY;
 #[path = "memory_files.rs"]
 pub mod files;
 #[path = "native_references.rs"]
@@ -807,7 +807,7 @@ pub(crate) fn codex_patch_inputs(
     codex_patch_inputs_between(root, binding, not_before, i64::MAX, None)
 }
 
-pub(crate) fn live_codex_patches(
+pub fn live_codex_patches(
     root: &Path,
     binding: &Binding,
     not_before: i64,
@@ -960,7 +960,7 @@ fn codex_patch_inputs_between(
     Ok(patches)
 }
 
-pub(crate) fn historical_codex_patches(
+pub fn historical_codex_patches(
     root: &Path,
     record: &crate::artifacts::Record,
 ) -> Result<Vec<String>, String> {

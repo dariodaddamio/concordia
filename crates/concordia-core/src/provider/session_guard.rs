@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-pub(crate) fn acquire(root: &Path, home: Option<&Path>, session: &str) -> Result<File> {
+pub fn acquire(root: &Path, home: Option<&Path>, session: &str) -> Result<File> {
     let mut key = std::collections::hash_map::DefaultHasher::new();
     let home = home.map(|home| {
         home.canonicalize()

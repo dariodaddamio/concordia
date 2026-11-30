@@ -44,7 +44,7 @@ pub(crate) fn matches_reported_paths(input: &str, cwd: &Path, reported: &[String
     !paths.is_empty() && paths == reported.iter().map(|path| path_key(path, cwd)).collect()
 }
 
-pub(crate) fn needs_codex_patch(cards: &[StreamCard]) -> bool {
+pub fn needs_codex_patch(cards: &[StreamCard]) -> bool {
     cards.iter().any(|card| {
         card.status == super::CardStatus::Done
             && card.title == "Edit"
@@ -82,11 +82,7 @@ pub(super) fn changes(value: &Value) -> Option<String> {
     (!out.is_empty()).then(|| out.join("\n\n"))
 }
 
-pub(crate) fn enrich_codex(
-    cards: &mut [StreamCard],
-    inputs: &[String],
-    cwd: &Path,
-) -> Vec<StreamCard> {
+pub fn enrich_codex(cards: &mut [StreamCard], inputs: &[String], cwd: &Path) -> Vec<StreamCard> {
     let mut patches: Vec<(String, String, usize)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (batch, input) in inputs

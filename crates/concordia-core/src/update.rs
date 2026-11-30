@@ -25,7 +25,7 @@ pub(crate) fn file_sha256(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-pub(crate) use crate::fs_safe::{regular_owned_file, resolved_directory};
+pub use crate::fs_safe::{regular_owned_file, resolved_directory};
 
 #[derive(Debug, Clone)]
 pub struct UpdateResult {
@@ -678,7 +678,7 @@ fn source_version(root: &Path) -> Result<(String, String)> {
                 .map(|x| x.0.to_string())
         })
         .context("source Cargo.toml has no package version")?;
-    let source = fs::read_to_string(root.join("crates/concordia/src/version.rs"))?;
+    let source = fs::read_to_string(root.join("crates/concordia-core/src/version.rs"))?;
     let stamp = source
         .lines()
         .find_map(|line| {
@@ -2137,8 +2137,9 @@ mod tests {
         );
         assert!(!bin.join("concordia.exe.old-1-2").exists());
         assert!(!bin.join("concordia.exe.old-1-3.receipt.json").exists());
-        let crate_dir = dir.path().join("crates/concordia/src");
+        let crate_dir = dir.path().join("crates/concordia-core/src");
         fs::create_dir_all(&crate_dir).unwrap();
+        fs::create_dir_all(dir.path().join("crates/concordia")).unwrap();
         fs::write(
             dir.path().join("crates/concordia/Cargo.toml"),
             "[package]\nversion = \"1.2.3\"\n",
@@ -2157,8 +2158,9 @@ mod tests {
 
     fn checkout_at_build(stamp: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("crates/concordia/src");
+        let src = dir.path().join("crates/concordia-core/src");
         fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dir.path().join("crates/concordia")).unwrap();
         fs::write(
             dir.path().join("crates/concordia/Cargo.toml"),
             "[package]\nversion = \"0.0.1\"\n",

@@ -13,7 +13,7 @@ pub enum Level {
 }
 
 impl Level {
-    pub(crate) fn tag(self) -> &'static str {
+    pub fn tag(self) -> &'static str {
         match self {
             Self::Ok => "ok",
             Self::Warn => "warn",

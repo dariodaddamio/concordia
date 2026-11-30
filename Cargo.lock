@@ -306,12 +306,12 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "concordia-core",
  "crossterm",
  "csv",
  "dirs",
  "ignore",
  "image",
- "libc",
  "mermansi",
  "portable-pty",
  "ratatui",
@@ -328,6 +328,29 @@ dependencies = [
  "vt100",
  "which",
  "windows",
+ "windows-sys",
+]
+
+[[package]]
+name = "concordia-core"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "csv",
+ "dirs",
+ "image",
+ "libc",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "toml",
+ "unicode-width",
+ "uuid",
+ "which",
  "windows-sys",
 ]
 

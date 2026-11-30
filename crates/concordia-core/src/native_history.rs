@@ -81,9 +81,9 @@ pub struct History {
     pub end_ordinal: usize,
 }
 
-pub(crate) const HISTORY_MESSAGES: usize = 200;
-pub(crate) const HISTORY_TEXT_BYTES: usize = 1024 * 1024;
-pub(crate) const HISTORY_NATIVE_BYTES: u64 = 8 * 1024 * 1024;
+pub const HISTORY_MESSAGES: usize = 200;
+pub const HISTORY_TEXT_BYTES: usize = 1024 * 1024;
+pub const HISTORY_NATIVE_BYTES: u64 = 8 * 1024 * 1024;
 
 fn bound_history_card(card: &mut StreamCard) -> bool {
     const LIMIT: usize = 64 * 1024;

@@ -22,19 +22,21 @@ Drawing takes `&mut App` and changes state: hit areas, caches, scroll, caret. `a
 
 ## Seam
 
-The existing `concordia` crate becomes the core. The frontend moves out into a new
-`crates/concordia-tui` crate, which owns `tui/` and the `concordia` binary. `ratatui` and
-`crossterm` leave the core's dependencies, so the compiler enforces the boundary.
+The non-UI modules move into a new `crates/concordia-core` crate, which has no `ratatui` or
+`crossterm` dependency, so the compiler enforces the boundary. The `concordia` package keeps
+`tui/`, the binary and the integration tests, and its library re-exports the core
+(`pub use concordia_core::*`), so existing `crate::provider` and `concordia::store` paths keep
+working.
 
-Moving the frontend out moves about 66k lines. Moving the core into a new crate would move
-about 66k lines and every provider test path, for the same guarantee.
+The `concordia` package stays the frontend because CI, the release workflow, the version source and
+17 integration tests that drive the binary (`CARGO_BIN_EXE_concordia`) are keyed to it.
 
 ## Slices
 
 | # | Slice | Result |
 | --- | --- | --- |
 | 1 | Remove the module cycles | `ask_bridge`, `connect` and `provider` share neutral contracts; `cargo xtask module-cycles` passes. |
-| 2 | Extract `concordia-tui` | `tui/` and the binary move to the new crate. Core items the frontend uses become `pub`. Test helpers sit behind a `test-support` feature. The core has no `ratatui` or `crossterm`. |
+| 2 | Extract `concordia-core` | Non-UI modules move to the new crate, re-exported by `concordia`. Core items the frontend uses become `pub`. Test helpers sit behind a `test-support` feature. The core has no `ratatui` or `crossterm`. |
 | 3+ | Move `App` into the core | The frontend owns layout, hit maps, hover, pressed state and pointer shape. The core takes semantic actions, emits events and exposes a view model. Drawing no longer mutates state. Planned in detail after slice 2. |
 
 Every slice keeps `cargo build`, `cargo clippy --all-targets` and the full `cargo test` green,
