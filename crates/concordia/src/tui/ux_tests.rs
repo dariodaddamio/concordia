@@ -128,9 +128,15 @@ impl Ui {
         }
     }
     fn draw(&mut self) -> String {
+        self.app.refresh_chat_view();
+        workspace::layout(&mut self.app, self.terminal.backend().buffer().area);
         self.terminal
-            .draw(|f| draw_ui(f, &mut self.app, &mut self.hits))
+            .draw(|f| draw_ui(f, &self.app, &mut self.hits))
             .unwrap();
+        self.app.view = self.hits.transcript_view.clone();
+        if !self.hits.workspace_panes.is_empty() {
+            self.app.workspace.panes = self.hits.workspace_panes.clone();
+        }
         self.terminal
             .backend()
             .buffer()
@@ -433,7 +439,7 @@ fn mouse_answers_and_force_send_wait_for_cancellation_and_dispatch_once() {
     ui.app.editor.set_text("draft stays here");
     ui.app.queue.items = vec!["first".into(), "second".into()];
     ui.draw();
-    let rect = ui.app.queue.send_targets[1].0;
+    let rect = ui.hits.queue_send_targets[1].0;
     ui.click(rect.rect());
     assert!(ui.app.cancel_requested);
     ui.app.queue_advance(&ui.tx);

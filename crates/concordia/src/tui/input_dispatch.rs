@@ -400,8 +400,8 @@ pub(super) fn handle_key(
                 | PickerKind::Integrations
                 | PickerKind::ArtifactDetail
         ) {
-            let visible = app.update_view.max(1);
-            let last = app.update_rows.saturating_sub(visible);
+            let visible = hits.update_view.max(1);
+            let last = hits.update_rows.saturating_sub(visible);
             match key.code {
                 KeyCode::Char('d' | 'D')
                     if picker.kind == PickerKind::Update
@@ -496,7 +496,7 @@ pub(super) fn handle_key(
             {
                 let n = picker.filtered().len();
                 if n > 0 {
-                    let cols = picker.usage_cols.max(1);
+                    let cols = hits.usage_cols.max(1);
                     let i = picker.state.selected().unwrap_or(0).min(n - 1);
                     let next = match key.code {
                         KeyCode::Left => i.saturating_sub(1),
@@ -705,7 +705,7 @@ pub(super) fn handle_key(
         }
         return false;
     }
-    if questions::handle_key(app, &key) {
+    if questions::handle_key_with_hits(app, hits, &key) {
         return false;
     }
     if queue_focus::handle_key(app, &key) {
@@ -728,7 +728,7 @@ pub(super) fn handle_key(
     {
         return false;
     }
-    if queue_controls::handle_key(app, &key) || queue::handle_key(app, &key) {
+    if queue_controls::handle_key(app, &key) || queue::handle_key(app, hits, &key) {
         app.workspace.focused = None;
         return false;
     }
@@ -986,7 +986,7 @@ fn input_index_at(app: &App, hits: &Hits, x: u16, y: u16) -> usize {
     let rel_x = (x.saturating_sub(r.x) as usize).saturating_sub(PROMPT_W);
     app.editor.index_at(
         hits.areas.input_text_w.max(1),
-        rel_y + app.input_scroll,
+        rel_y + hits.input_scroll,
         rel_x,
     )
 }
@@ -1012,7 +1012,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
     }
     if worker_input::active(app) {
         if !modal::mouse(app, hits, &m) {
-            worker_input::mouse(app, &m);
+            worker_input::mouse(app, hits, &m);
         }
         return;
     }
@@ -1210,7 +1210,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         return;
     }
-    if chatref::handle_mouse(app, m) {
+    if chatref::handle_mouse(app, hits, m) {
         return;
     }
     if app.picker.is_none() && landing::visible(app) && landing::handle_mouse(app, hits, m) {
@@ -1256,9 +1256,8 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Files)
     {
-        if let Some(index) = app
-            .related_files
-            .targets
+        if let Some(index) = hits
+            .related_file_targets
             .iter()
             .find(|(rect, _)| contains(*rect, m.column, m.row))
             .map(|(_, index)| *index)
@@ -1300,7 +1299,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             }
             return;
         }
-        let max = app.update_rows.saturating_sub(app.update_view.max(1));
+        let max = hits.update_rows.saturating_sub(hits.update_view.max(1));
         if let Some(picker) = app.picker.as_mut().filter(|p| {
             matches!(
                 p.kind,
@@ -1336,10 +1335,10 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         return;
     }
-    if images::mouse(app, &m) || questions::mouse(app, &m) {
+    if images::mouse(app, hits, &m) || questions::mouse(app, hits, &m) {
         return;
     }
-    if workers::handle_mouse(app, &m) || queue::handle_mouse(app, &m) {
+    if workers::handle_mouse(app, hits, &m) || queue::handle_mouse(app, hits, &m) {
         app.workspace.focused = None;
         return;
     }

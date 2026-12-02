@@ -956,7 +956,7 @@ impl State {
     }
 }
 
-pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &App, hits: &mut Hits) {
     let Some(picker) = app
         .picker
         .as_ref()
@@ -1182,7 +1182,10 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut
             ListItem::new(Line::from(spans))
         })
         .collect::<Vec<_>>();
-    let mut state = super::draw::picker_list_state(picker.state);
+    let mut state = super::draw::picker_list_state(PickerState::with_offset(
+        picker.state.selected(),
+        hits.picker_offset,
+    ));
     f.render_stateful_widget(
         List::new(items)
             .block(Block::default().borders(Borders::ALL).title(" Agents "))
@@ -1191,9 +1194,7 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &mut App, hits: &mut
         columns[1],
         &mut state,
     );
-    if let Some(picker) = app.picker.as_mut() {
-        picker.state.set_offset(state.offset());
-    }
+    hits.picker_offset = state.offset();
 }
 
 fn format_elapsed(duration: Duration) -> String {

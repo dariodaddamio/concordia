@@ -148,7 +148,7 @@ mod draw;
 #[cfg(test)]
 use draw::{detail_lines_parts, detail_scroll_target_parts};
 
-fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
     draw::draw_ui(f, app, hits);
 }
 

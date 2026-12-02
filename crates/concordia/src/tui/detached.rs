@@ -149,7 +149,7 @@ impl DetachedWindows {
         changed
     }
 
-    pub(super) fn draw(&mut self, owner: uuid::Uuid, app: &mut App) {
+    pub(super) fn draw(&mut self, owner: uuid::Uuid, app: &App) -> Vec<(u32, String)> {
         let mut failed = Vec::new();
         for (&key, window) in &mut self.windows {
             if key.0 != owner {
@@ -171,11 +171,14 @@ impl DetachedWindows {
                 failed.push((key, error));
             }
         }
-        for (key, error) in failed {
-            app.workspace.request_dock(key.1);
+        let errors = failed
+            .iter()
+            .map(|(key, error)| (key.1, error.to_string()))
+            .collect();
+        for (key, _) in failed {
             self.windows.remove(&key);
-            app.flash(format!("File window closed: {error}"));
         }
+        errors
     }
 }
 

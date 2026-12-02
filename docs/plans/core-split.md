@@ -38,8 +38,8 @@ The `concordia` package stays the frontend because CI, the release workflow, the
 | 1 | Remove the module cycles | `ask_bridge`, `connect` and `provider` share neutral contracts; `cargo xtask module-cycles` passes. |
 | 2 | Extract `concordia-core` | Non-UI modules move to the new crate, re-exported by `concordia`. Core items the frontend uses become `pub`. Test helpers sit behind a `test-support` feature. The core has no `ratatui` or `crossterm`. |
 | 3a | Move hit areas and pointer state | Done: the frontend owns hit areas and pointer state in `Hits`. |
-| 3b | Remove frontend types from `App` | State stores neutral geometry, selection, and transcript style data. Ratatui drawing caches stay with the frontend. |
-| 3c | Stop drawing from changing state | Scroll clamps, caches, caret placement, and `scroll_input` geometry become explicit frontend operations. |
+| 3b | Remove frontend types from `App` | Done: state stores neutral geometry, selection, and transcript style data. Ratatui drawing caches stay with the frontend. |
+| 3c | Stop drawing from changing state | Done: draw takes shared `App`; frontend geometry and caches are updated in `Hits` or an explicit pre-draw update. Scroll requests remain in `App`, while concrete on-screen offsets are resolved in frontend state. |
 | 3d | Use semantic actions | Input uses semantic `Action` values, including the `apply_picker_selection` `Hits` parameter. |
 | 3e | Move `App` into `concordia-core` | The core owns `App` and has no `ratatui` or `crossterm` dependency. |
 

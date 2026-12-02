@@ -8,13 +8,7 @@ pub(super) enum Target {
     Raster,
 }
 
-pub(super) fn draw_close(
-    f: &mut Frame,
-    popup: Rect,
-    _app: &mut App,
-    hits: &mut Hits,
-    target: Target,
-) {
+pub(super) fn draw_close(f: &mut Frame, popup: Rect, _app: &App, hits: &mut Hits, target: Target) {
     if let Some(rect) = draw_close_button(f, popup) {
         hits.areas.modal_close = Some((rect, target));
     }
@@ -70,7 +64,7 @@ pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) -> bool 
     false
 }
 
-pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) -> bool {
+pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> bool {
     if app
         .picker
         .as_ref()

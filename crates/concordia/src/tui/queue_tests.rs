@@ -50,6 +50,7 @@ impl H {
         let app = &mut self.app;
         let hits = &mut self.hits;
         self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
+        self.app.view = self.hits.transcript_view.clone();
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {

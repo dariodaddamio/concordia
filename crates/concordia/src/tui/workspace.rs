@@ -63,6 +63,7 @@ fn raster_path(path: &Path) -> bool {
         })
 }
 
+#[derive(Clone)]
 pub(super) struct Pane {
     pub id: u32,
     detached: bool,
@@ -114,7 +115,6 @@ pub(super) struct Workspace {
     jobs: Vec<(u32, ReadJob)>,
     screen: Area,
     divider: Area,
-    files: Area,
     chat_percent: u16,
     cuts: Vec<u16>,
     resizing: Option<Resize>,
@@ -135,7 +135,6 @@ impl Default for Workspace {
             jobs: Vec::new(),
             screen: Area::default(),
             divider: Area::default(),
-            files: Area::default(),
             chat_percent: 55,
             cuts: Vec::new(),
             resizing: None,
@@ -733,25 +732,110 @@ fn read_lines(path: &Path) -> Result<Vec<String>, String> {
     display_lines(&read_text(path)?)
 }
 
-pub(super) fn draw(f: &mut Frame, app: &mut App) -> Rect {
-    draw_in(f, app, f.area())
+pub(super) fn draw(f: &mut Frame, app: &App) -> Rect {
+    let mut hits = Hits::default();
+    draw_in(f, app, f.area(), &mut hits)
 }
 
-pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
-    let show_caret = app.picker.is_none() && app.activity.detail.is_none();
+pub(super) fn layout(app: &mut App, area: Rect) {
     let state = &mut app.workspace;
-    state.screen = screen.into();
-    state.divider = Area::default();
-    state.files = Area::default();
+    state.screen = area.into();
+    state.divider =
+        if state.standalone || area.width < MIN_CHAT + MIN_FILE + 1 || area.height < MIN_HEIGHT {
+            Area::default()
+        } else {
+            let chat_w = ((u32::from(area.width) * u32::from(state.chat_percent) / 100) as u16)
+                .clamp(MIN_CHAT, area.width.saturating_sub(MIN_FILE + 1));
+            Area::new(area.x + chat_w, area.y, 1, area.height)
+        };
+    let count = state.panes.iter().filter(|pane| !pane.detached).count();
     for pane in &mut state.panes {
+        pane.area = Area::default();
+        pane.horizontal_bar = Area::default();
+    }
+    if count == 0
+        || area.width
+            < if state.standalone {
+                MIN_FILE
+            } else {
+                MIN_CHAT + MIN_FILE + 1
+            }
+        || area.height < count as u16 * MIN_HEIGHT
+    {
+        state.focused = None;
+        state.resizing = None;
+        return;
+    }
+    let chat_w = if state.standalone {
+        0
+    } else {
+        ((u32::from(area.width) * u32::from(state.chat_percent) / 100) as u16)
+            .clamp(MIN_CHAT, area.width - MIN_FILE - 1)
+    };
+    let files = if state.standalone {
+        area.into()
+    } else {
+        Area::new(
+            area.x + chat_w + 1,
+            area.y,
+            area.width - chat_w - 1,
+            area.height,
+        )
+    };
+    let mut previous = 0;
+    for (index, pane) in state
+        .panes
+        .iter_mut()
+        .filter(|pane| !pane.detached)
+        .enumerate()
+    {
+        let bottom = if index + 1 == count {
+            area.height
+        } else {
+            ((u32::from(area.height) * u32::from(state.cuts[index]) / 100) as u16).clamp(
+                previous + MIN_HEIGHT,
+                area.height - (count - index - 1) as u16 * MIN_HEIGHT,
+            )
+        };
+        let rect = Area::new(files.x, area.y + previous, files.width, bottom - previous);
+        previous = bottom;
+        pane.area = rect;
+        let inner = Rect::new(
+            rect.x,
+            rect.y + 2,
+            rect.width,
+            rect.height.saturating_sub(3),
+        );
+        if (pane.raw() || pane.csv_formatted()) && inner.height > 1 {
+            let gutter = if pane.document.is_some() { 5 } else { 0 };
+            let width = inner.width.saturating_sub(gutter).max(1);
+            pane.horizontal_max = pane.measure_columns().saturating_sub(usize::from(width));
+            pane.column = pane.column.min(pane.horizontal_max);
+            if pane.horizontal_max > 0 && width > 3 {
+                pane.horizontal_bar = Area::new(inner.x + gutter, inner.bottom() - 1, width, 1);
+            }
+        } else {
+            pane.horizontal_max = 0;
+        }
+    }
+}
+
+pub(super) fn draw_in(f: &mut Frame, app: &App, screen: Rect, hits: &mut Hits) -> Rect {
+    let show_caret = app.picker.is_none() && app.activity.detail.is_none();
+    let state = &app.workspace;
+    let mut panes = state.panes.clone();
+    let divider;
+    let files;
+    for pane in &mut panes {
         pane.area = Area::default();
         if !pane.detached {
             pane.horizontal_bar = Area::default();
         }
     }
     let area = screen;
-    let count = state.panes.iter().filter(|pane| !pane.detached).count();
+    let count = panes.iter().filter(|pane| !pane.detached).count();
     if count == 0 {
+        hits.workspace_panes = panes;
         return area;
     }
     if area.width
@@ -762,8 +846,7 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         }
         || area.height < count as u16 * MIN_HEIGHT
     {
-        state.focused = None;
-        state.resizing = None;
+        hits.workspace_panes = panes;
         f.render_widget(
             Paragraph::new("file panes hidden: enlarge terminal or /close ID"),
             Rect {
@@ -787,12 +870,12 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         width: chat_w,
         ..area
     };
-    state.divider = if state.standalone {
+    divider = if state.standalone {
         Area::default()
     } else {
         Area::new(area.x + chat_w, area.y, 1, area.height)
     };
-    state.files = if state.standalone {
+    files = if state.standalone {
         area.into()
     } else {
         Area::new(
@@ -804,15 +887,10 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
     };
     f.render_widget(
         Paragraph::new((0..area.height).map(|_| Line::raw("│")).collect::<Vec<_>>()),
-        state.divider.rect(),
+        divider.rect(),
     );
     let mut previous = 0;
-    for (index, pane) in state
-        .panes
-        .iter_mut()
-        .filter(|pane| !pane.detached)
-        .enumerate()
-    {
+    for (index, pane) in panes.iter_mut().filter(|pane| !pane.detached).enumerate() {
         let bottom = if index + 1 == count {
             area.height
         } else {
@@ -824,7 +902,7 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
         let rect = Rect {
             y: area.y + previous,
             height: bottom - previous,
-            ..state.files.rect()
+            ..files.rect()
         };
         previous = bottom;
         pane.area = rect.into();
@@ -839,8 +917,7 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
             state.editor.error.as_ref(),
         );
     }
-    let raster_panes = state
-        .panes
+    let raster_panes = panes
         .iter()
         .filter(|pane| !pane.detached)
         .map(|pane| (pane.area, pane.path.clone()))
@@ -848,6 +925,7 @@ pub(super) fn draw_in(f: &mut Frame, app: &mut App, screen: Rect) -> Rect {
     for (area, path) in raster_panes {
         crate::tui::raster::draw_file_pane(f, area.rect(), app, &path);
     }
+    hits.workspace_panes = panes;
     chat
 }
 
@@ -1483,9 +1561,10 @@ pub(super) fn finish_tab_drag(app: &mut App, x: i32, y: i32) -> bool {
     false
 }
 
-pub(super) fn draw_window(f: &mut Frame, app: &mut App, id: u32) {
-    let state = &mut app.workspace;
-    if let Some(pane) = state.panes.iter_mut().find(|p| p.id == id && p.detached) {
+pub(super) fn draw_window(f: &mut Frame, app: &App, id: u32) {
+    let state = &app.workspace;
+    if let Some(source) = state.panes.iter().find(|p| p.id == id && p.detached) {
+        let mut pane = source.clone();
         let main_area = pane.area;
         pane.window_area = f.area().into();
         if f.area().width < MIN_FILE || f.area().height < MIN_HEIGHT {
@@ -1495,7 +1574,7 @@ pub(super) fn draw_window(f: &mut Frame, app: &mut App, id: u32) {
         pane.area = f.area().into();
         draw_pane(
             f,
-            pane,
+            &mut pane,
             true,
             true,
             false,

@@ -788,7 +788,42 @@ fn color(value: vt100::Color) -> Color {
     }
 }
 
-pub(super) fn draw(frame: &mut Frame, app: &mut App, hits: &mut Hits, area: Rect) {
+pub(super) fn resize(app: &mut App, area: Rect) {
+    let content = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(2),
+    );
+    let Some(session) = app.local_terminal.session.as_mut() else {
+        return;
+    };
+    if session.size == (content.height, content.width) {
+        return;
+    }
+    let size = PtySize {
+        rows: content.height,
+        cols: content.width,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    match session.master.as_ref().unwrap().resize(size) {
+        Ok(()) => {
+            session.parser.set_size(
+                NonZeroU16::new(content.height).unwrap(),
+                NonZeroU16::new(content.width).unwrap(),
+            );
+            session.size = (content.height, content.width);
+            session.reply_size.store(
+                (u32::from(content.height) << 16) | u32::from(content.width),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        Err(error) => app.local_terminal.notice = Some(format!("Terminal resize: {error}")),
+    }
+}
+
+pub(super) fn draw(frame: &mut Frame, app: &App, hits: &mut Hits, area: Rect) {
     hits.areas = Areas::default();
     frame.render_widget(Clear, area);
     if area.height < 3 || area.width == 0 {
@@ -797,7 +832,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, hits: &mut Hits, area: Rect
     let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
     let content = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
     let mut title = " Local terminal".to_string();
-    if let Some(session) = app.local_terminal.session.as_mut() {
+    if let Some(session) = app.local_terminal.session.as_ref() {
         title = if session.owner.is_some() {
             format!(" {}", session.name)
         } else {
@@ -807,28 +842,6 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, hits: &mut Hits, area: Rect
                 .unwrap_or_else(|| session.name.clone());
             format!(" {shell} \u{b7} local terminal")
         };
-        if session.size != (content.height, content.width) {
-            let size = PtySize {
-                rows: content.height,
-                cols: content.width,
-                pixel_width: 0,
-                pixel_height: 0,
-            };
-            match session.master.as_ref().unwrap().resize(size) {
-                Ok(()) => {
-                    session.parser.set_size(
-                        NonZeroU16::new(content.height).unwrap(),
-                        NonZeroU16::new(content.width).unwrap(),
-                    );
-                    session.size = (content.height, content.width);
-                    session.reply_size.store(
-                        (u32::from(content.height) << 16) | u32::from(content.width),
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
-                }
-                Err(error) => app.local_terminal.notice = Some(format!("Terminal resize: {error}")),
-            }
-        }
         let screen = session.parser.screen();
         for row in 0..content.height {
             for column in 0..content.width {

@@ -95,9 +95,8 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
         .picker
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Files)
-        && app
-            .related_files
-            .targets
+        && hits
+            .related_file_targets
             .iter()
             .any(|(rect, _)| contains(*rect, x, y))
     {
@@ -144,13 +143,13 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
     {
         return "pointer";
     }
-    if chatref::clickable(app, x, y) {
+    if chatref::clickable(hits, x, y) {
         return "pointer";
     }
     if contains(hits.areas.transcript_rail, x, y) || matches!(hits.drag, Drag::Scrollbar(_)) {
         return "pointer";
     }
-    if images::clickable(app, x, y) || questions::clickable(app, x, y) {
+    if images::clickable(app, hits, x, y) || questions::clickable(app, hits, x, y) {
         return "pointer";
     }
     if let Some(shape) = app.workspace.pointer_shape(x, y) {
@@ -173,8 +172,8 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
     }
     if contains(hits.areas.bottom_button, x, y)
         || contains(hits.areas.palette, x, y)
-        || workers::clickable(app, x, y)
-        || (app.queue.edit.is_none() && app.queue.rects.iter().any(|(r, _)| contains(*r, x, y)))
+        || workers::clickable(app, hits, x, y)
+        || (app.queue.edit.is_none() && hits.queue_rects.iter().any(|(r, _)| contains(*r, x, y)))
     {
         return "pointer";
     }

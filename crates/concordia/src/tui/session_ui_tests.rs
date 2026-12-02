@@ -121,7 +121,8 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
     );
     let mut hits = Hits::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
+    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
+    app.view = hits.transcript_view.clone();
     let screen = |terminal: &Terminal<TestBackend>| {
         terminal
             .backend()
@@ -161,7 +162,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
             },
         );
     }
-    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
+    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
     assert!(screen(&terminal).contains("Thinking · Collapse"));
     assert!(screen(&terminal).contains("Provider reported inspection"));
     assert!(
@@ -177,7 +178,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
         KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
         &tx,
     );
-    terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
+    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
     assert!(app.view.visible().start < old);
     assert!(!screen(&terminal).contains("message-79"));
     assert!(rx.try_recv().is_err());

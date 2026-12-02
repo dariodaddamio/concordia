@@ -394,27 +394,6 @@ impl App {
             });
         }
     }
-    pub(in crate::tui) fn visible_tip(&mut self) -> Option<&'static str> {
-        let quiet = !self.busy
-            && self.picker.is_none()
-            && self.job.is_none()
-            && self.pending_login.is_none()
-            && self.editor.chars().is_empty();
-        let fresh = self.messages.iter().all(|m| m.role == MsgRole::System);
-        if !quiet
-            || !(fresh || self.idle_ticks >= tips::IDLE_TICKS)
-            || !tips::enabled(self.appearance.ui.tips)
-        {
-            return None;
-        }
-        let tip = tips::contextual_tip(
-            !self.queue.items.is_empty(),
-            self.busy,
-            self.usage_warning.is_some(),
-            self.tip_seed,
-        );
-        self.tip_limiter.take(tip)
-    }
     pub(in crate::tui) fn record_tokens(
         &mut self,
         usage: &crate::provider::stream_cards::TurnUsage,

@@ -1,5 +1,5 @@
 use super::text::char_width;
-use super::{contains, provider_color, App, Area, Phase};
+use super::{contains, provider_color, App, Area, Hits, Phase};
 use crate::accounts::{get_account, is_logged_in, normalize_account_id};
 use crate::delegate::{
     build_worker_context, fmt_elapsed, result_block, worker_trust, Delegates, Job, JobSpec, Origin,
@@ -27,7 +27,6 @@ pub(super) struct Panel {
     viewer: Option<Viewer>,
     pub(super) input: Option<super::worker_input::Review>,
     confirms: VecDeque<Confirm>,
-    rects: Vec<(Area, u32)>,
     outbox: Option<(String, Vec<u32>)>,
     generation: u64,
     owners: std::collections::BTreeMap<u32, u64>,
@@ -167,7 +166,7 @@ pub(super) fn strip_rows(n: usize) -> usize {
     n.min(MAX_STRIP_ROWS)
 }
 
-pub(super) fn carve(transcript: &mut Rect, app: &mut App) -> Rect {
+pub(super) fn carve(transcript: &mut Rect, app: &App) -> Rect {
     let now = Instant::now();
     let ids: Vec<u32> = app
         .deleg
@@ -176,11 +175,6 @@ pub(super) fn carve(transcript: &mut Rect, app: &mut App) -> Rect {
         .iter()
         .map(|j| j.id)
         .collect();
-    if let Some(s) = app.deleg.selected {
-        if !ids.contains(&s) {
-            app.deleg.selected = None;
-        }
-    }
     let rows = strip_rows(ids.len()).min(transcript.height.saturating_sub(3) as usize) as u16;
     transcript.height -= rows;
     Rect {
@@ -254,8 +248,8 @@ fn row_line(
     Line::from(spans).style(base)
 }
 
-pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
-    app.deleg.rects.clear();
+pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &App, hits: &mut Hits) {
+    hits.worker_rects.clear();
     let now = Instant::now();
     let tick = app.tick_count;
     if strip.height > 0 {
@@ -281,7 +275,7 @@ pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
                 tick,
                 now,
             ));
-            app.deleg.rects.push((
+            hits.worker_rects.push((
                 Area {
                     x: strip.x,
                     y: strip.y + row as u16,
@@ -495,13 +489,12 @@ pub(super) fn viewer_text(j: &Job) -> String {
     t
 }
 
-fn draw_viewer(f: &mut Frame, over: Rect, app: &mut App, now: Instant) {
+fn draw_viewer(f: &mut Frame, over: Rect, app: &App, now: Instant) {
     let over = super::native_agents::panel_area(over);
     let Some(v) = app.deleg.viewer.as_ref() else {
         return;
     };
     let Some(j) = app.deleg.d.get(v.job) else {
-        app.deleg.viewer = None;
         return;
     };
     let title = format!(
@@ -523,12 +516,7 @@ fn draw_viewer(f: &mut Frame, over: Rect, app: &mut App, now: Instant) {
         );
     let inner = block.inner(over);
     let max = body.len().saturating_sub(inner.height as usize);
-    let scroll = {
-        let v = app.deleg.viewer.as_mut().expect("checked above");
-        v.max_scroll = max;
-        v.scroll = v.scroll.min(max);
-        v.scroll
-    };
+    let scroll = v.scroll.min(max);
     let lines: Vec<Line> = body
         .into_iter()
         .skip(scroll)
@@ -652,7 +640,7 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     false
 }
 
-pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: &MouseEvent) -> bool {
     if let Some(v) = app.deleg.viewer.as_mut() {
         match m.kind {
             MouseEventKind::ScrollUp => v.scroll = v.scroll.saturating_sub(3),
@@ -662,9 +650,8 @@ pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
         return true;
     }
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        let hit = app
-            .deleg
-            .rects
+        let hit = hits
+            .worker_rects
             .iter()
             .find(|(r, _)| contains(*r, m.column, m.row))
             .map(|(_, id)| *id);
@@ -1395,8 +1382,8 @@ impl App {
     }
 }
 
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
-    app.deleg.viewer.is_none() && app.deleg.rects.iter().any(|(r, _)| contains(*r, x, y))
+pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
+    app.deleg.viewer.is_none() && hits.worker_rects.iter().any(|(r, _)| contains(*r, x, y))
 }
 
 pub(super) fn overlay_open(app: &App) -> bool {

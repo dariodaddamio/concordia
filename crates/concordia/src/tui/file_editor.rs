@@ -122,7 +122,7 @@ pub(super) fn run(arguments: &[String]) -> Result<()> {
                 app.workspace.focused = app.workspace.panes.first().map(|pane| pane.id);
             }
             terminal.draw(|frame| {
-                workspace::draw(frame, &mut app);
+                workspace::draw(frame, &app);
                 if let Some((message, at)) = &app.flash {
                     if at.elapsed() < Duration::from_secs(4) {
                         let area = frame.area();

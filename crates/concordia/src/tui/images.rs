@@ -15,7 +15,6 @@ pub(super) struct State {
     revision: u64,
     conversation: String,
     cwd: PathBuf,
-    targets: Vec<(Area, usize, bool)>,
     pressed: Option<(usize, bool)>,
     pasted: Option<Pasted>,
 }
@@ -27,7 +26,6 @@ struct Pasted {
 }
 impl State {
     pub(super) fn clear_targets(&mut self) {
-        self.targets.clear();
         self.pressed = None;
     }
     pub fn count(&self) -> usize {
@@ -234,7 +232,6 @@ impl App {
         self.rename_editor = None;
         self.images.job = None;
         self.images.pressed = None;
-        self.images.targets.clear();
         self.images.pasted = None;
         let message = Message::decode(raw);
         self.editor.set_text(&message.text);
@@ -503,8 +500,8 @@ fn capture(_: &Path, _: bool) -> Result<Paste, String> {
     Ok(Paste::Empty)
 }
 
-pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
-    app.images.targets.clear();
+pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &App, hits: &mut Hits) -> Rect {
+    hits.image_targets.clear();
     let columns = app.images.columns(area.width);
     let rows = app.images.count().div_ceil(columns);
     let card_height = 6u16;
@@ -564,14 +561,14 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
             Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
             close,
         );
-        app.images.targets.push((card.into(), index, false));
-        app.images.targets.push((close.into(), index, true));
+        hits.image_targets.push((card.into(), index, false));
+        hits.image_targets.push((close.into(), index, true));
         let content = Rect {
             height: inner.height.saturating_sub(1),
             ..inner
         };
         match attachment {
-            Attachment::Image(image) => raster::draw_attachment(f, content, app, image),
+            Attachment::Image(image) => raster::draw_attachment(f, content, app, hits, image),
             Attachment::TextDocument(document) => {
                 let text = if document.range.is_some() {
                     "Text selection"
@@ -628,8 +625,8 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
             Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
             close,
         );
-        app.images.targets.push((row.into(), index, false));
-        app.images.targets.push((close.into(), index, true));
+        hits.image_targets.push((row.into(), index, false));
+        hits.image_targets.push((close.into(), index, true));
         area.y += 1;
         area.height -= 1;
     }
@@ -662,21 +659,20 @@ pub(super) fn draw(f: &mut Frame, mut area: Rect, app: &mut App) -> Rect {
                 Paragraph::new(" X ").style(Style::default().fg(Color::Cyan)),
                 close,
             );
-            app.images.targets.push((row.into(), usize::MAX, false));
-            app.images.targets.push((close.into(), usize::MAX, true));
+            hits.image_targets.push((row.into(), usize::MAX, false));
+            hits.image_targets.push((close.into(), usize::MAX, true));
         }
         area.y += 1;
         area.height -= 1;
     }
     area
 }
-pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) -> bool {
     if app.picker.is_some() || app.activity.detail.is_some() || worker_input::active(app) {
         return false;
     }
-    let hit = app
-        .images
-        .targets
+    let hit = hits
+        .image_targets
         .iter()
         .rev()
         .find(|(rect, _, _)| contains(*rect, event.column, event.row))
@@ -706,7 +702,7 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
             };
             if pressed.1 {
                 app.images.draft.remove(pressed.0);
-                app.images.targets.clear();
+                hits.image_targets.clear();
                 app.persist_draft_now();
                 return true;
             }
@@ -750,9 +746,8 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) -> bool {
         _ => false,
     }
 }
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
-    app.images
-        .targets
+pub(super) fn clickable(_app: &App, hits: &Hits, x: u16, y: u16) -> bool {
+    hits.image_targets
         .iter()
         .any(|(rect, _, _)| contains(*rect, x, y))
 }
@@ -792,7 +787,7 @@ mod tests {
             ]
         );
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        terminal.draw(|f| draw_ui(f, &mut app, &mut hits)).unwrap();
+        terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
         let screen: String = terminal
             .backend()
             .buffer()
@@ -803,16 +798,14 @@ mod tests {
         assert!(screen.contains("Image 1: diagram.png"));
         assert!(screen.contains("Document 2: notes.md"));
         assert!(!screen.contains("concordia-message-v1"));
-        let image_card = app
-            .images
-            .targets
+        let image_card = hits
+            .image_targets
             .iter()
             .find(|(_, i, close)| *i == 0 && !close)
             .unwrap()
             .0;
-        let document_card = app
-            .images
-            .targets
+        let document_card = hits
+            .image_targets
             .iter()
             .find(|(_, i, close)| *i == 1 && !close)
             .unwrap()
@@ -821,9 +814,8 @@ mod tests {
             image_card.y, document_card.y,
             "mixed attachments share a horizontal row"
         );
-        let close = app
-            .images
-            .targets
+        let close = hits
+            .image_targets
             .iter()
             .find(|(_, i, close)| *i == 1 && *close)
             .unwrap()
@@ -834,6 +826,7 @@ mod tests {
         ] {
             assert!(mouse(
                 &mut app,
+                &mut hits,
                 &MouseEvent {
                     kind,
                     column: close.x,
@@ -859,13 +852,12 @@ mod tests {
         let mut narrow = Terminal::new(ratatui::backend::TestBackend::new(24, 12)).unwrap();
         narrow
             .draw(|f| {
-                let remaining = draw(f, f.area(), &mut app);
+                let remaining = draw(f, f.area(), &app, &mut hits);
                 assert!(remaining.height >= 3);
             })
             .unwrap();
         assert_eq!(
-            app.images
-                .targets
+            hits.image_targets
                 .iter()
                 .filter(|(_, _, close)| *close)
                 .count(),
@@ -885,7 +877,11 @@ mod tests {
         assert_eq!(queued.text, "Inspect it");
         app.busy = false;
         app.queue.focused = true;
-        queue::handle_key(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        queue::handle_key(
+            &mut app,
+            &hits,
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
         assert_eq!(app.queue.edit.as_ref().unwrap().editor.text(), "Inspect it");
         let (tx, rx) = std::sync::mpsc::channel();
         app.images.job = Some(rx);

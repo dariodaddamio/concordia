@@ -352,7 +352,7 @@ fn projection_signature(blocks: &[Block], link_root: Option<&std::path::Path>) -
     hash.finish()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TranscriptView {
     pub rows: Vec<Row>,
     keys: Vec<(BlockKey, usize)>,

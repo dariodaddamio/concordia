@@ -378,11 +378,11 @@ fn selected_match_in_tall_output_is_present_in_the_drawn_detail_viewport() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut hits = crate::tui::Hits::default();
     terminal
-        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
+        .draw(|f| super::draw_ui(f, &app, &mut hits))
         .unwrap();
     let render_cache = hits.activity_render_lines.as_ptr();
     terminal
-        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
+        .draw(|f| super::draw_ui(f, &app, &mut hits))
         .unwrap();
     assert_eq!(
         hits.activity_render_lines.as_ptr(),

@@ -34,9 +34,14 @@ impl Harness {
         h
     }
     fn draw(&mut self) {
+        workspace::layout(&mut self.app, self.terminal.backend().buffer().area);
         self.terminal
-            .draw(|f| draw_ui(f, &mut self.app, &mut self.hits))
+            .draw(|f| draw_ui(f, &self.app, &mut self.hits))
             .unwrap();
+        self.app.view = self.hits.transcript_view.clone();
+        if !self.hits.workspace_panes.is_empty() {
+            self.app.workspace.panes = self.hits.workspace_panes.clone();
+        }
     }
     fn open(&mut self, name: &str, body: &str) -> u32 {
         std::fs::write(self.dir.path().join(name), body).unwrap();
@@ -526,7 +531,7 @@ fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
     h.draw();
     assert!(h.app.workspace.panes[0].area.is_empty());
     h.terminal
-        .draw(|frame| draw_window(frame, &mut h.app, id))
+        .draw(|frame| draw_window(frame, &h.app, id))
         .unwrap();
     assert!(h.app.workspace.panes[0].area.is_empty());
     let revision = h.app.workspace.panes[0]
@@ -593,7 +598,7 @@ fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
         h.app.workspace.panes[0].formatted = Some("formatted child".into());
         h.app.workspace.panes[0].formatted_mode = formatted;
         h.terminal
-            .draw(|frame| draw_window(frame, &mut h.app, child))
+            .draw(|frame| draw_window(frame, &h.app, child))
             .unwrap();
         let area = h.app.workspace.panes[0].window_area;
         for (kind, row) in [

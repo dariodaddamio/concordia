@@ -659,7 +659,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         terminal
-            .draw(|f| super::super::draw_ui(f, &mut app, &mut crate::tui::Hits::default()))
+            .draw(|f| super::super::draw_ui(f, &app, &mut crate::tui::Hits::default()))
             .unwrap();
         let screen = terminal
             .backend()

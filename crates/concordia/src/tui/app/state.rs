@@ -158,6 +158,10 @@ pub(in crate::tui) struct PickerState {
 }
 
 impl PickerState {
+    pub(in crate::tui) fn with_offset(selected: Option<usize>, offset: usize) -> Self {
+        Self { selected, offset }
+    }
+
     pub(in crate::tui) fn selected(self) -> Option<usize> {
         self.selected
     }
@@ -173,6 +177,7 @@ impl PickerState {
         self.offset
     }
 
+    #[cfg(test)]
     pub(in crate::tui) fn set_offset(&mut self, offset: usize) {
         self.offset = offset;
     }
@@ -377,8 +382,6 @@ pub(crate) struct App {
     pub(in crate::tui) background_update_checks: bool,
     pub(in crate::tui) install_update_on_launch: bool,
     pub(in crate::tui) restart_when_idle: bool,
-    pub(in crate::tui) update_rows: usize,
-    pub(in crate::tui) update_view: usize,
     pub(in crate::tui) cancel_handle: Option<Arc<RunningTurn>>,
     pub(in crate::tui) preparing_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(in crate::tui) native_sources: Vec<crate::native_memory::Binding>,
@@ -413,7 +416,6 @@ pub(crate) struct App {
     pub(in crate::tui) session_cost: f64,
     pub(in crate::tui) idle_ticks: u64,
     pub(in crate::tui) tip_seed: u64,
-    pub(in crate::tui) tip_limiter: tips::RateLimiter,
     pub(in crate::tui) pending_login: Option<PendingLogin>,
     pub(in crate::tui) connect: ConnectFn,
     pub(in crate::tui) reexec_path: Option<PathBuf>,
@@ -2015,8 +2017,6 @@ impl App {
             background_update_checks: false,
             install_update_on_launch: false,
             restart_when_idle: false,
-            update_rows: 0,
-            update_view: 0,
             cancel_handle: None,
             preparing_cancel: None,
             native_sources: Vec::new(),
@@ -2054,7 +2054,6 @@ impl App {
             session_cost: 0.0,
             idle_ticks: 0,
             tip_seed: tips::launch_seed(),
-            tip_limiter: tips::RateLimiter::new(3),
             pending_login: None,
             connect: Box::new(add_account),
             reexec_path: None,

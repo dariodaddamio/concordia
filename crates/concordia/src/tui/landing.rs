@@ -266,7 +266,6 @@ pub struct Landing {
     from_chat: bool,
     all_sessions: Vec<SessionSummary>,
     hidden_total: usize,
-    titles_cache: Option<(std::time::Instant, Vec<String>, Vec<Vec<String>>)>,
     show_all: bool,
     pub(crate) hidden_temp_root: Option<PathBuf>,
     groups: Vec<ChatGroup>,
@@ -276,8 +275,6 @@ pub struct Landing {
     chat_top: usize,
     pub(crate) work: Vec<ProjectWork>,
     work_rx: Option<mpsc::Receiver<ProjectWork>>,
-    chats_area: Area,
-    work_area: Area,
     last_click: Option<(usize, Instant)>,
     tokens_24h: u64,
     tokens_all_time: u64,
@@ -642,7 +639,6 @@ fn poll_recent_chats(app: &mut App) -> bool {
         }
     }
     landing.all_sessions = sessions;
-    landing.titles_cache = None;
     let rows = landing.rows();
     landing.chat_sel = selected
         .and_then(|wanted| {
@@ -732,7 +728,6 @@ fn open_with_mode(
         from_chat,
         hidden_total: hidden_count(&sessions, &app.cwd, hidden_temp_root.as_deref()),
         all_sessions: sessions,
-        titles_cache: None,
         show_all: false,
         hidden_temp_root,
         groups,
@@ -742,8 +737,6 @@ fn open_with_mode(
         chat_top: 0,
         work: Vec::new(),
         work_rx,
-        chats_area: Area::default(),
-        work_area: Area::default(),
         last_click: None,
         tokens_24h: 0,
         tokens_all_time: 0,
@@ -1006,22 +999,23 @@ pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
     let welcome = welcome_visible(app);
     if let Some(landing) = app.landing.as_ref() {
         if welcome {
-            return super::contains(landing.chats_area, x, y);
+            return super::contains(hits.landing_chats_area, x, y);
         }
         let label = landing.pane == Pane::Chats
             && landing.hidden_total > 0
-            && app.footer_left.find(" · h").is_some_and(|byte_start| {
-                let start = app.footer_left[..byte_start].chars().count() as u16;
-                y == hits.areas.footer.y && x >= start && x < app.footer_left.chars().count() as u16
+            && hits.footer_left.find(" · h").is_some_and(|byte_start| {
+                let start = hits.footer_left[..byte_start].chars().count() as u16;
+                y == hits.areas.footer.y
+                    && x >= start
+                    && x < hits.footer_left.chars().count() as u16
             });
         if label {
             return true;
         }
     }
     app.landing.as_ref().is_some_and(|l| {
-        (super::contains(l.chats_area, x, y)
-            && l.chat_top + ((y - l.chats_area.y) as usize) < l.rows().len())
-            || super::contains(l.work_area, x, y)
+        super::contains(hits.landing_chats_area, x, y)
+            && l.chat_top + ((y - hits.landing_chats_area.y) as usize) < l.rows().len()
     })
 }
 
@@ -1050,7 +1044,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
     };
     if welcome
         && m.kind == MouseEventKind::Down(MouseButton::Left)
-        && super::contains(landing.chats_area, m.column, m.row)
+        && super::contains(hits.landing_chats_area, m.column, m.row)
     {
         app.open_add_provider_picker();
         return true;
@@ -1062,9 +1056,9 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
         && landing.hidden_total > 0
         && inside(hits.areas.footer)
         && m.row == hits.areas.footer.y
-        && app.footer_left.find(" · h").is_some_and(|byte_start| {
-            let start = app.footer_left[..byte_start].chars().count() as u16;
-            m.column >= start && m.column < app.footer_left.chars().count() as u16
+        && hits.footer_left.find(" · h").is_some_and(|byte_start| {
+            let start = hits.footer_left[..byte_start].chars().count() as u16;
+            m.column >= start && m.column < hits.footer_left.chars().count() as u16
         });
     if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && footer_label {
         landing.show_all = !landing.show_all;
@@ -1083,14 +1077,14 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
     }
     let rows = landing.rows().len();
     match m.kind {
-        MouseEventKind::ScrollUp if inside(landing.chats_area.rect()) => {
+        MouseEventKind::ScrollUp if inside(hits.landing_chats_area.rect()) => {
             landing.chat_sel = landing.chat_sel.saturating_sub(3);
         }
-        MouseEventKind::ScrollDown if inside(landing.chats_area.rect()) => {
+        MouseEventKind::ScrollDown if inside(hits.landing_chats_area.rect()) => {
             landing.chat_sel = (landing.chat_sel + 3).min(rows.saturating_sub(1));
         }
-        MouseEventKind::Down(MouseButton::Left) if inside(landing.chats_area.rect()) => {
-            let row = landing.chat_top + (m.row - landing.chats_area.y) as usize;
+        MouseEventKind::Down(MouseButton::Left) if inside(hits.landing_chats_area.rect()) => {
+            let row = landing.chat_top + (m.row - hits.landing_chats_area.y) as usize;
             if row >= rows {
                 return true;
             }
@@ -1237,11 +1231,11 @@ pub(super) fn apply_usage(
     }
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let welcome_visible = welcome_visible(app);
     let area = super::brand::draw(f, area, app, hits);
     if let Some(landing) = app.landing.as_ref() {
-        app.footer_left = landing.hint(welcome_visible, !app.editor.text().is_empty());
+        hits.footer_left = landing.hint(welcome_visible, !app.editor.text().is_empty());
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1263,8 +1257,8 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 .collect()
         })
         .unwrap_or_default();
-    let titles_stale = app.landing.as_ref().is_some_and(|l| {
-        l.titles_cache.as_ref().is_none_or(|(at, key, _)| {
+    let titles_stale = app.landing.as_ref().is_some_and(|_| {
+        hits.landing_titles.as_ref().is_none_or(|(at, key, _)| {
             at.elapsed() >= std::time::Duration::from_secs(2) || *key != titles_key
         })
     });
@@ -1285,18 +1279,18 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(landing) = app.landing.as_mut() {
-            landing.titles_cache = Some((std::time::Instant::now(), titles_key, fresh));
-        }
+        hits.landing_titles = Some((std::time::Instant::now(), titles_key, fresh));
     }
-    let titles: Vec<Vec<String>> = app
-        .landing
+    let titles: Vec<Vec<String>> = hits
+        .landing_titles
         .as_ref()
-        .and_then(|l| l.titles_cache.as_ref().map(|(_, _, titles)| titles.clone()))
+        .map(|(_, _, titles)| titles.clone())
         .unwrap_or_default();
-    let Some(landing) = app.landing.as_mut() else {
+    let Some(landing) = app.landing.as_ref() else {
         return;
     };
+    let chat_sel = landing.chat_sel;
+    let mut chat_top = landing.chat_top;
     let usage_status = if !landing.tokens_ready {
         Some(" reading usage… ")
     } else if landing.tokens_error.is_some() {
@@ -1401,7 +1395,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 )));
             }
             lines.push(Line::styled("[ Enter ] Add account", selected));
-            landing.chats_area = if lines.len() <= inner.height as usize {
+            hits.landing_chats_area = if lines.len() <= inner.height as usize {
                 Area::new(
                     inner.x,
                     inner.y + lines.len() as u16 - 1,
@@ -1415,22 +1409,22 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             return;
         }
         let list_area = inner;
-        landing.chats_area = list_area.into();
+        hits.landing_chats_area = list_area.into();
         let rows = landing.rows();
         let height = list_area.height as usize;
-        if landing.chat_sel < landing.chat_top {
-            landing.chat_top = landing.chat_sel;
-        } else if height > 0 && landing.chat_sel >= landing.chat_top + height {
-            landing.chat_top = landing.chat_sel + 1 - height;
+        if chat_sel < chat_top {
+            chat_top = chat_sel;
+        } else if height > 0 && chat_sel >= chat_top + height {
+            chat_top = chat_sel + 1 - height;
         }
         let width = inner.width as usize;
         let lines: Vec<Line> = rows
             .iter()
             .enumerate()
-            .skip(landing.chat_top)
+            .skip(chat_top)
             .take(height)
             .map(|(i, row)| {
-                let focused = i == landing.chat_sel && landing.pane == Pane::Chats;
+                let focused = i == chat_sel && landing.pane == Pane::Chats;
                 let lead = if focused { "> " } else { "  " };
                 let (left, when, header) = match *row {
                     ChatRow::Group(g) => {
@@ -1503,7 +1497,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             .collect();
         f.render_widget(Paragraph::new(lines), list_area);
     } else {
-        landing.chats_area = Area::default();
+        hits.landing_chats_area = Area::default();
     }
 
     let right = if narrow_goals {
