@@ -554,6 +554,7 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
         width: width.min(f.area().width.saturating_sub(input.x + 1)),
         height: height.min(input.y.saturating_sub(above.y).max(3)),
     };
+    super::raster::keep_clear_of(app, rect);
     f.render_widget(Clear, rect);
     let list = List::new(items)
         .block(

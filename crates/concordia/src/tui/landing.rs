@@ -406,9 +406,15 @@ struct RecentChats {
     state_root: PathBuf,
     sessions: Vec<SessionSummary>,
     generation: u64,
-    next_generation: u64,
+    epoch: u64,
     scanning: bool,
     rescan_again: bool,
+}
+
+static RECENT_CHAT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_recent_chat_generation() -> u64 {
+    RECENT_CHAT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 static RECENT_CHAT_CACHE: std::sync::Mutex<Option<RecentChats>> = std::sync::Mutex::new(None);
@@ -427,11 +433,12 @@ fn ensure_recent_chat_cache(
         .as_ref()
         .is_none_or(|entry| entry.state_root != state_root);
     if replace {
+        let epoch = next_recent_chat_generation();
         *cache = Some(RecentChats {
             state_root: state_root.to_path_buf(),
             sessions: Vec::new(),
-            generation: 0,
-            next_generation: 0,
+            generation: epoch,
+            epoch,
             scanning: false,
             rescan_again: false,
         });
@@ -440,15 +447,18 @@ fn ensure_recent_chat_cache(
 }
 
 fn begin_recent_chat_scan(state_root: &Path) -> u64 {
-    let mut cache = ensure_recent_chat_cache(state_root);
-    let entry = cache.as_mut().expect("ensure_recent_chat_cache");
-    entry.next_generation = entry.next_generation.saturating_add(1);
-    entry.next_generation
+    drop(ensure_recent_chat_cache(state_root));
+    next_recent_chat_generation()
 }
 
 fn publish_recent_chats(state_root: &Path, generation: u64, sessions: Vec<SessionSummary>) -> bool {
-    let mut cache = ensure_recent_chat_cache(state_root);
-    let entry = cache.as_mut().expect("ensure_recent_chat_cache");
+    let mut cache = recent_chat_cache();
+    let Some(entry) = cache
+        .as_mut()
+        .filter(|entry| entry.state_root == state_root)
+    else {
+        return false;
+    };
     if generation <= entry.generation {
         return false;
     }
@@ -459,6 +469,7 @@ fn publish_recent_chats(state_root: &Path, generation: u64, sessions: Vec<Sessio
 
 struct RecentChatScanGuard {
     state_root: PathBuf,
+    epoch: u64,
 }
 
 impl Drop for RecentChatScanGuard {
@@ -467,7 +478,7 @@ impl Drop for RecentChatScanGuard {
             let mut cache = recent_chat_cache();
             let Some(entry) = cache
                 .as_mut()
-                .filter(|entry| entry.state_root == self.state_root)
+                .filter(|entry| entry.state_root == self.state_root && entry.epoch == self.epoch)
             else {
                 return;
             };
@@ -523,12 +534,12 @@ fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
 fn cached_recent_chats(state_root: &Path) -> Option<(Vec<SessionSummary>, u64)> {
     recent_chat_cache()
         .as_ref()
-        .filter(|cache| cache.state_root == state_root && cache.generation > 0)
+        .filter(|cache| cache.state_root == state_root && cache.generation > cache.epoch)
         .map(|cache| (cache.sessions.clone(), cache.generation))
 }
 
 fn rescan_recent_chats(state_root: &Path) {
-    {
+    let epoch = {
         let mut cache = ensure_recent_chat_cache(state_root);
         let entry = cache.as_mut().expect("ensure_recent_chat_cache");
         if entry.scanning {
@@ -536,13 +547,15 @@ fn rescan_recent_chats(state_root: &Path) {
             return;
         }
         entry.scanning = true;
-    }
+        entry.epoch
+    };
     let root = state_root.to_path_buf();
     let spawned = std::thread::Builder::new()
         .name("concordia-home-chats".into())
         .spawn(move || {
             let _guard = RecentChatScanGuard {
                 state_root: root.clone(),
+                epoch,
             };
             let generation = begin_recent_chat_scan(&root);
             let sessions = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -555,6 +568,7 @@ fn rescan_recent_chats(state_root: &Path) {
     if spawned.is_err() {
         let _guard = RecentChatScanGuard {
             state_root: state_root.to_path_buf(),
+            epoch,
         };
     }
 }
@@ -1083,10 +1097,14 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
             let again = landing
                 .last_click
                 .is_some_and(|(r, at)| r == row && at.elapsed().as_millis() < 500);
+            let toggles = matches!(
+                landing.rows().get(row),
+                Some(ChatRow::Group(_) | ChatRow::Quick(_))
+            );
             landing.chat_sel = row;
-            landing.last_click = Some((row, Instant::now()));
+            landing.last_click = (!toggles).then(|| (row, Instant::now()));
             set_pane(app, Pane::Chats);
-            if again {
+            if again || toggles {
                 activate_chat(app);
             }
         }

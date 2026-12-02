@@ -303,6 +303,41 @@ fn a_double_click_opens_a_chat_and_a_single_click_selects_it() {
 }
 
 #[test]
+fn a_single_click_toggles_a_folder_and_quick_questions_row() {
+    let mut h = landing_harness();
+    let group_y = h
+        .screen()
+        .lines()
+        .position(|line| line.contains("▸ ") && line.contains("lock"))
+        .unwrap() as u16;
+    h.click(10, group_y);
+    assert!(h.screen().contains("▾ lock (1)"), "{}", h.screen());
+    h.click(10, group_y);
+    assert!(h.screen().contains("▸ lock (1)"), "{}", h.screen());
+
+    let mut h = Harness::new(100, 24);
+    let here = h.app.cwd.clone();
+    let mut old = landing_session("acct-x", &here, "old", 0);
+    old.modified_ms = 1_000;
+    landing::open_with(
+        &mut h.app,
+        vec![landing_session("acct-x", &here, "recent", 1), old],
+        None,
+    );
+    h.draw();
+    let quick_y = h
+        .screen()
+        .lines()
+        .position(|line| line.contains("Quick questions (1)"))
+        .unwrap_or_else(|| panic!("{}", h.screen())) as u16;
+    assert!(!h.screen().contains("chat old"), "{}", h.screen());
+    h.click(10, quick_y);
+    assert!(h.screen().contains("chat old"), "{}", h.screen());
+    h.click(10, quick_y);
+    assert!(!h.screen().contains("chat old"), "{}", h.screen());
+}
+
+#[test]
 fn there_is_no_landing_page_without_chats() {
     let mut h = Harness::new(100, 24);
     crate::store::upsert_stored_account(

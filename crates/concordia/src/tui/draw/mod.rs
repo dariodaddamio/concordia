@@ -170,7 +170,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         ])
         .split(screen);
         draw_key_sheet(f, sheet[1], app);
-        raster::begin_frame(app);
+        raster::keep_clear_of(app, sheet[1]);
     }
     let dropdown = hits
         .areas
@@ -178,8 +178,6 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         .filter(|_| app.header_dropdown.is_some() && app.activity.detail.is_none());
     if let Some(dropdown) = dropdown {
         raster::keep_clear_of(app, dropdown);
-    } else if app.picker.is_some() || app.activity.detail.is_some() {
-        raster::begin_frame(app);
     }
     for cell in &mut f.buffer_mut().content {
         if cell.symbol().chars().any(char::is_control) {
@@ -964,7 +962,8 @@ fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App, hits: &m
         height: height.min(input.y.saturating_sub(above.y).max(3)),
     };
     hits.areas.palette = rect;
-    f.render_widget(Clear, Rect::new(above.x, rect.y, above.width, rect.height));
+    raster::keep_clear_of(app, rect);
+    f.render_widget(Clear, rect);
     let row_width = usize::from(rect.width.saturating_sub(4));
     let cmd_w = cmd_col.min(row_width);
     let items: Vec<ListItem> = entries
@@ -1817,7 +1816,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         if let Some((title, body)) = content {
             app.activity.search_parts(&[title, body]);
             let popup = centered_rect(80, 75, area);
-            f.render_widget(Clear, Rect::new(area.x, popup.y, area.width, popup.height));
+            raster::keep_clear_of(app, popup);
+            f.render_widget(Clear, popup);
             let inner = Block::default().borders(Borders::ALL).inner(popup);
             let avail_w = inner.width.max(1) as usize;
             if app.activity.follow_match || hits.activity_render_width != avail_w {
@@ -2256,6 +2256,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             width,
             height,
         };
+        raster::keep_clear_of_state(&app.raster, popup);
         f.render_widget(Clear, popup);
         actions.truncate(popup.height.saturating_sub(3) as usize);
         let view = popup
@@ -2283,6 +2284,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         return;
     }
     if picker.kind == PickerKind::Usage {
+        raster::keep_clear_of_state(&app.raster, area);
         f.render_widget(Clear, area);
         let width = area.width.saturating_sub(2);
         let cols = (width / 52).max(1) as usize;
@@ -2612,21 +2614,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         popup.y = bottom.saturating_sub(popup.height);
         hits.areas.permissions_popup = popup;
     }
-    if picker.kind == PickerKind::Trust && settings_anchor.is_none() {
-        let transcript = hits.areas.transcript;
-        let covered = Rect::new(transcript.x, popup.y, transcript.width, popup.height);
-        f.render_widget(Clear, transcript.intersection(covered));
-    } else if picker.kind != PickerKind::Trust {
-        let backdrop = if dropdown.is_some() && app.settings_view.is_some() {
-            screen
-        } else {
-            area
-        };
-        f.render_widget(
-            Clear,
-            Rect::new(backdrop.x, popup.y, backdrop.width, popup.height),
-        );
-    }
+    raster::keep_clear_of_state(&app.raster, popup);
     f.render_widget(Clear, popup);
     if let Some(rows) = permission_lines {
         let heights = rows

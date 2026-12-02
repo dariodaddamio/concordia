@@ -1,5 +1,11 @@
 use super::*;
 
+fn visible(cell: &ratatui::buffer::Cell) -> (String, Color, Option<(Color, Modifier)>) {
+    let symbol = cell.symbol().to_owned();
+    let ink = (!symbol.trim().is_empty()).then_some((cell.fg, cell.modifier));
+    (symbol, cell.bg, ink)
+}
+
 #[test]
 fn remove_picker_uses_doctors_login_check() {
     let iso = Isolated::new();
@@ -205,6 +211,7 @@ fn header_dropdowns_start_on_the_current_choice() {
         h.app.model = "gpt-5.6-luna".into();
         h.app.effort = Some("medium".into());
         h.app.usage_summary = "5h 77% left · 7d 39% left".into();
+        h.app.appearance.ui.tips = false;
         h.draw();
         let header = h.screen();
         assert!(header.lines().next().unwrap().contains("GPT-5.6 Luna"));
@@ -215,7 +222,7 @@ fn header_dropdowns_start_on_the_current_choice() {
             (h.hits.areas.header_effort, "effort:medium"),
         ] {
             let chip = chip.unwrap();
-            let background = h.term.backend().buffer()[(0, chip.bottom())].bg;
+            let before = h.term.backend().buffer().clone();
             assert!(h.screen().lines().nth(1).unwrap().contains("5h 77% left"));
             h.click(chip.x, chip.y);
             let picker = h.app.picker.as_ref().unwrap();
@@ -226,7 +233,11 @@ fn header_dropdowns_start_on_the_current_choice() {
             let buffer = h.term.backend().buffer();
             for y in dropdown.y..dropdown.bottom() {
                 for x in 0..dropdown.x {
-                    assert_ne!(buffer[(x, y)].bg, background, "{id} at ({x}, {y})");
+                    assert_eq!(
+                        visible(&buffer[(x, y)]),
+                        visible(&before[(x, y)]),
+                        "{id} at ({x}, {y})"
+                    );
                 }
             }
             if picker.kind == PickerKind::Model {
@@ -577,41 +588,66 @@ fn footer_permissions_overlays_the_composer_with_the_draft_visible() {
                 "parser".repeat(width as usize / 6)
             ));
         }
-        for slash in [false, true] {
-            h.app.editor.set_text(if slash {
-                "/mode"
-            } else {
-                "keep this draft visible"
-            });
-            h.draw();
-            let chip = h.hits.areas.permissions;
-            if slash {
-                h.enter();
-            } else {
-                h.click(chip.x + 1, chip.y);
-            }
-            let popup = h.hits.areas.permissions_popup;
-            let input = h.hits.areas.input;
-            assert_eq!(popup.bottom(), chip.y);
-            assert_eq!(popup.right(), chip.right());
-            assert!(popup.x > input.x && !popup.intersection(input).is_empty());
-            let screen = h.screen();
-            for row in popup.intersection(h.hits.areas.transcript).rows() {
-                assert!(
-                    screen
-                        .lines()
-                        .nth(row.y as usize)
-                        .unwrap()
-                        .chars()
-                        .take(popup.x as usize)
-                        .all(|c| c == ' '),
-                    "{screen}"
+        h.type_str("/mode");
+        h.enter();
+        let popup_slash = h.term.backend().buffer().clone();
+        let transcript = h.hits.areas.transcript;
+        let popup = h.hits.areas.permissions_popup;
+        let chip = h.hits.areas.permissions;
+        let input = h.hits.areas.input;
+        assert_eq!(popup.bottom(), chip.y);
+        assert_eq!(popup.right(), chip.right());
+        assert!(popup.x > input.x && !popup.intersection(input).is_empty());
+
+        h.key(KeyCode::Esc, KeyModifiers::NONE);
+        h.draw();
+        h.draw();
+        let closed = h.term.backend().buffer().clone();
+        let closed_chip = h.hits.areas.permissions;
+        h.click(closed_chip.x + 1, closed_chip.y);
+        h.draw();
+        let popup_click = h.term.backend().buffer().clone();
+        let popup_click_area = h.hits.areas.permissions_popup;
+        let screen = h.screen();
+        for y in transcript.y..transcript.bottom() {
+            for x in transcript.x..transcript.right() {
+                let position = Position::new(x, y);
+                if !popup_click_area.contains(position) {
+                    assert_eq!(
+                        visible(&closed[(x, y)]),
+                        visible(&popup_click[(x, y)]),
+                        "cell outside permissions popup changed at {x},{y}: {screen}"
+                    );
+                }
+                assert_eq!(
+                    visible(&popup_slash[(x, y)]),
+                    visible(&popup_click[(x, y)]),
+                    "slash and click permission popups differ at {x},{y}: {screen}"
                 );
             }
-            if !slash {
-                assert!(screen.contains("keep this draft visible"), "{screen}");
+        }
+
+        h.key(KeyCode::Esc, KeyModifiers::NONE);
+        h.app.editor.set_text("keep this draft visible");
+        h.draw();
+        let before = h.term.backend().buffer().clone();
+        let chip = h.hits.areas.permissions;
+        h.click(chip.x + 1, chip.y);
+        let popup = h.hits.areas.permissions_popup;
+        let transcript = h.hits.areas.transcript;
+        let screen = h.screen();
+        assert!(screen.contains("keep this draft visible"), "{screen}");
+        let buffer = h.term.backend().buffer();
+        for y in transcript.y..transcript.bottom() {
+            for x in transcript.x..transcript.right() {
+                if !popup.contains(Position::new(x, y)) {
+                    assert_eq!(
+                        visible(&before[(x, y)]),
+                        visible(&buffer[(x, y)]),
+                        "cell outside permissions popup changed with a draft at {x},{y}: {screen}"
+                    );
+                }
             }
-            h.key(KeyCode::Esc, KeyModifiers::NONE);
         }
     }
 }
