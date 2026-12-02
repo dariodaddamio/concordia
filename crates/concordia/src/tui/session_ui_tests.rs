@@ -1,7 +1,15 @@
 use super::*;
 use ratatui::backend::TestBackend;
 
-fn setup() -> (App, tempfile::TempDir, PathBuf) {
+fn setup() -> (
+    App,
+    tempfile::TempDir,
+    PathBuf,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    let env_guard = crate::accounts::TEST_ENV
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("native-home");
     std::fs::create_dir_all(home.join("sessions")).unwrap();
@@ -16,6 +24,9 @@ fn setup() -> (App, tempfile::TempDir, PathBuf) {
         },
     )
     .unwrap();
+    for account in ["codex", "codex-2", "claude", "cursor", "grok", "opencode"] {
+        crate::store::hide_account(dir.path(), account).unwrap();
+    }
     let mut events = vec![
         serde_json::json!({"type":"session_meta","payload":{"id":"target-session","cwd":dir.path()}}).to_string(),
     ];
@@ -28,7 +39,12 @@ fn setup() -> (App, tempfile::TempDir, PathBuf) {
         events.push(serde_json::json!({"type":"response_item","payload":{"type":"message","role":if i%2==0 {"user"} else {"assistant"},"content":[{"type":"output_text","text":format!("message-{i}: synthetic history")}]}}).to_string());
     }
     std::fs::write(home.join("sessions/target.jsonl"), events.join("\n") + "\n").unwrap();
-    (App::new(dir.path().into(), dir.path().into()), dir, home)
+    (
+        App::new(dir.path().into(), dir.path().into()),
+        dir,
+        home,
+        env_guard,
+    )
 }
 
 fn finish(app: &mut App) {
@@ -42,7 +58,7 @@ fn finish(app: &mut App) {
 
 #[test]
 fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_draft() {
-    let (mut app, _dir, home) = setup();
+    let (mut app, _dir, home, _env_guard) = setup();
     app.provider = ProviderKind::Claude;
     app.account = "previous-account".into();
     app.home_path = Some(PathBuf::from("previous-home"));
@@ -170,7 +186,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
 
 #[test]
 fn resume_of_session_without_task_record_works() {
-    let (mut app, _dir, home) = setup();
+    let (mut app, _dir, home, _env_guard) = setup();
     crate::tui::landing::open_home_tab(&mut app);
     select_account(&app.state_root, "synthetic").unwrap();
     set_model(&app.state_root, "chosen-small-model").unwrap();
@@ -229,7 +245,7 @@ fn resume_of_session_without_task_record_works() {
 
 #[test]
 fn selecting_an_account_defers_context_until_submission() {
-    let (mut app, _dir, _) = setup();
+    let (mut app, _dir, _, _env_guard) = setup();
     app.provider = ProviderKind::Claude;
     app.account = "previous-account".into();
     app.native_session_id = Some("previous-session".into());
@@ -261,7 +277,7 @@ fn selecting_an_account_defers_context_until_submission() {
 
 #[test]
 fn home_model_selection_is_saved_without_sending_a_turn_or_map() {
-    let (mut app, _dir, home) = setup();
+    let (mut app, _dir, home, _env_guard) = setup();
     select_account(&app.state_root, "synthetic").unwrap();
     app.refresh_binding();
     std::fs::write(
@@ -300,7 +316,7 @@ fn home_model_selection_is_saved_without_sending_a_turn_or_map() {
 
 #[test]
 fn a_new_conversation_rejects_late_history_and_resets_its_title() {
-    let (mut app, _dir, _) = setup();
+    let (mut app, _dir, _, _env_guard) = setup();
     app.resume_session("synthetic", "target-session");
     app.handle_slash("/new");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -319,7 +335,7 @@ fn a_new_conversation_rejects_late_history_and_resets_its_title() {
 
 #[test]
 fn titles_are_generated_without_thread_logging_and_survive_native_binding() {
-    let (mut app, dir, home) = setup();
+    let (mut app, dir, home, _env_guard) = setup();
     app.provider = ProviderKind::Codex;
     app.account = "synthetic".into();
     app.home_path = Some(home.clone());
@@ -345,7 +361,7 @@ fn titles_are_generated_without_thread_logging_and_survive_native_binding() {
 
 #[test]
 fn tab_title_rename_keeps_the_display_title_bounded_and_resettable() {
-    let (mut app, _dir, _home) = setup();
+    let (mut app, _dir, _home, _env_guard) = setup();
     assert!(app.rename_session("  Review   parser  "));
     assert_eq!(app.tab_label(), "Review parser");
     assert!(app.rename_session(""));
@@ -354,7 +370,7 @@ fn tab_title_rename_keeps_the_display_title_bounded_and_resettable() {
 
 #[test]
 fn native_agents_are_visible_and_open_full_report_without_dispatching_a_turn() {
-    let (mut app, _dir, _) = setup();
+    let (mut app, _dir, _, _env_guard) = setup();
     app.push_card(StreamCard {
         id: "native-agent:child-1".into(),
         title: "agent child-1".into(),

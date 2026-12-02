@@ -1,5 +1,11 @@
 # Changelog
 
+### Fixed (2026-11-30a, local source)
+
+- Home folder and quick-question rows toggle on one click while chat rows keep double-click opening.
+- Menus and popups clear only their own box and only the images they cover; full panels such as /usage still cover the transcript.
+- Fixed the documentation workflow's npm cache path for the site lockfile.
+
 ### Changed (2026-11-29d, local source)
 
 - Replaced ratatui-backed application state with neutral selection, geometry and transcript style data.

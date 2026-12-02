@@ -629,7 +629,11 @@ pub(super) fn begin_frame(app: &App) {
 }
 
 pub(super) fn keep_clear_of(app: &App, overlay: Rect) {
-    app.raster
+    keep_clear_of_state(&app.raster, overlay);
+}
+
+pub(super) fn keep_clear_of_state(raster: &State, overlay: Rect) {
+    raster
         .native_draws
         .borrow_mut()
         .retain(|(area, _)| !area.intersects(overlay.into()));
@@ -930,4 +934,24 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     }
     assert!(!app.raster.active());
     app.no_color = no_color;
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn clearing_an_overlay_keeps_non_intersecting_native_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path().to_path_buf(), dir.path().to_path_buf());
+        let pixels = Arc::new(image::RgbaImage::new(2, 2));
+        app.raster.native_draws.borrow_mut().extend([
+            (Area::new(1, 1, 3, 3), pixels.clone()),
+            (Area::new(20, 1, 3, 3), pixels),
+        ]);
+        keep_clear_of(&app, Rect::new(0, 0, 5, 5));
+        let draws = app.raster.native_draws.borrow();
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].0, Area::new(20, 1, 3, 3));
+    }
 }
