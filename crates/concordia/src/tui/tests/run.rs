@@ -26,7 +26,9 @@ fn a_running_update_does_not_freeze_the_ui_and_shows_progress() {
     h.app.editor.clear();
     h.type_str("/version");
     h.enter();
-    assert!(h.transcript_text().contains("concordia 0.0.1"));
+    assert!(h
+        .transcript_text()
+        .contains(&format!("concordia {}", env!("CARGO_PKG_VERSION"))));
     h.key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(h.wait_for(|h| h.app.job.is_none()));
     assert!(
