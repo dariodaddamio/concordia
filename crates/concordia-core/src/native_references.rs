@@ -297,6 +297,7 @@ pub fn historical_scope(root: &Path, source_index: &str) -> Result<CaptureScope,
 }
 
 #[cfg(test)]
+#[test]
 pub(super) fn fixture_proof() {
     capture::fixture_proof();
     {

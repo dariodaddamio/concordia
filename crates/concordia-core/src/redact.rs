@@ -58,12 +58,20 @@ pub fn redact_bytes(bytes: &[u8]) -> Vec<u8> {
                 }
                 Cow::Borrowed(_) => false,
             },
-            serde_json::Value::Array(values) => values
-                .iter_mut()
-                .fold(false, |changed, value| strings(value) || changed),
-            serde_json::Value::Object(values) => values
-                .values_mut()
-                .fold(false, |changed, value| strings(value) || changed),
+            serde_json::Value::Array(values) => {
+                let mut changed = false;
+                for value in values.iter_mut() {
+                    changed |= strings(value);
+                }
+                changed
+            }
+            serde_json::Value::Object(values) => {
+                let mut changed = false;
+                for value in values.values_mut() {
+                    changed |= strings(value);
+                }
+                changed
+            }
             _ => false,
         }
     }

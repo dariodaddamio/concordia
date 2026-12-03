@@ -316,7 +316,7 @@ impl Attempt {
 
 pub enum Event {
     Started(u32, Arc<RunningTurn>),
-    Progress(u32, TurnProgress),
+    Progress(u32, Box<TurnProgress>),
     Finished(u32, Box<TurnOutcome>),
     Source(u32, String),
     TaskReference(u32, Box<TaskReferences>),
@@ -1033,7 +1033,7 @@ impl Delegates {
                                 forward_worker_event(&tx, Event::Started(id, h), &preparation_cancel, running.as_deref()).await;
                             }
                         }
-                        forward_worker_event(&tx, Event::Progress(id, p), &preparation_cancel, running.as_deref()).await;
+                        forward_worker_event(&tx, Event::Progress(id, Box::new(p)), &preparation_cancel, running.as_deref()).await;
                     }
                 }
             };
@@ -1049,7 +1049,7 @@ impl Delegates {
                 .await;
             }
             while let Ok(p) = pg_rx.try_recv() {
-                let _ = tx.send(Event::Progress(id, p)).await;
+                let _ = tx.send(Event::Progress(id, Box::new(p))).await;
             }
             let outcome = outcome.unwrap_or_else(|e| TurnOutcome {
                 stderr_tail: format!("{e:#}"),
@@ -1156,12 +1156,15 @@ impl Delegates {
                         );
                     }
                 }
-                Event::Progress(id, TurnProgress::Interaction(request)) => {
+                Event::Progress(id, p) if matches!(*p, TurnProgress::Interaction(_)) => {
+                    let TurnProgress::Interaction(request) = *p else {
+                        unreachable!();
+                    };
                     self.accept_native_input(id, request)
                 }
                 Event::Progress(id, p) => {
                     if let Some(j) = self.get_mut(id) {
-                        apply_progress(j, p);
+                        apply_progress(j, *p);
                         j.refresh_native_input();
                     }
                 }

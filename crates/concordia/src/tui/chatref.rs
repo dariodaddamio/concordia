@@ -43,13 +43,12 @@ pub fn active_query(text: &str) -> Option<(usize, String)> {
 }
 
 pub(super) fn reference_query(text: &str) -> Option<(usize, String)> {
-    for prefix in ["/open "] {
-        if let Some(query) = text.strip_prefix(prefix).filter(|q| !q.contains('\n')) {
-            return Some((
-                prefix.len(),
-                query.trim_matches(['"', '`']).replace('\\', "/"),
-            ));
-        }
+    let prefix = "/open ";
+    if let Some(query) = text.strip_prefix(prefix).filter(|q| !q.contains('\n')) {
+        return Some((
+            prefix.len(),
+            query.trim_matches(['"', '`']).replace('\\', "/"),
+        ));
     }
     if let Some(query) = active_query(text) {
         return Some(query);

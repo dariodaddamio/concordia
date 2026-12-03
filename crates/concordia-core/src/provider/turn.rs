@@ -942,7 +942,7 @@ async fn run_provider_turn_inner(
                     .stderr_tail
                     .strip_prefix(appserver::UNAVAILABLE)
                     .unwrap_or(out.stderr_tail.as_str())
-                    .trim_start_matches(|c| c == ':' || c == ' ');
+                    .trim_start_matches([':', ' ']);
                 let _ = progress
                     .send(TurnProgress::Notice(format!(
                         "Codex app-server refused this turn before prompt delivery: detected {detail}. The prompt and native session were preserved; no fallback was started. Disable Codex native transport with /native, then retry explicitly."
@@ -1323,10 +1323,8 @@ async fn run_provider_turn_inner(
             String::new()
         }
     };
-    if out.cancelled {
-        if out.text.is_empty() {
-            out.text = "cancelled".into();
-        }
+    if out.cancelled && out.text.is_empty() {
+        out.text = "cancelled".into();
     }
     out.failed |= invalid_protocol
         || json_parser

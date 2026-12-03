@@ -113,7 +113,7 @@ fn owner(root: &Path, workspace: &Path) -> io::Result<(Owner, Option<Window>)> {
             candidates.push((entry.metadata()?.modified()?, path));
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in candidates {
         let held = match lock(&path.with_extension("lock"), &canonical) {
             Ok(held) => held,
@@ -217,7 +217,7 @@ pub(super) fn open(root: &Path, cwd: &Path, native: bool) -> (Option<Owner>, tab
                 } else {
                     String::new()
                 };
-                app.home_path = target.and_then(|account| account.home_path.map(PathBuf::from));
+                app.home_path = target.and_then(|account| account.home_path);
                 app.refresh_account_email();
                 app.model = saved.model;
                 app.refresh_usage();
@@ -398,8 +398,8 @@ pub(super) fn open(root: &Path, cwd: &Path, native: bool) -> (Option<Owner>, tab
                 if registered {
                     app.provider = source.provider;
                     app.account = source.account;
-                    app.home_path = get_account(root, &app.account)
-                        .and_then(|account| account.home_path.map(PathBuf::from));
+                    app.home_path =
+                        get_account(root, &app.account).and_then(|account| account.home_path);
                     app.refresh_account_email();
                     app.refresh_usage();
                     app.reload_restored_history(&source.session_id);

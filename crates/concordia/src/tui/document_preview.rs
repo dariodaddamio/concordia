@@ -27,7 +27,8 @@ pub(super) fn svg(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         &mut pixels.as_mut(),
     );
     let mut bytes = pixels.take();
-    for pixel in bytes.chunks_exact_mut(4) {
+    let (pixels, _) = bytes.as_chunks_mut::<4>();
+    for pixel in pixels {
         if pixel[3] != 0 {
             for channel in 0..3 {
                 pixel[channel] = ((u32::from(pixel[channel]) * 255 + u32::from(pixel[3]) / 2)

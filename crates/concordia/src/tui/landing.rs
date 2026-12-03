@@ -350,11 +350,6 @@ impl Landing {
         rows
     }
 
-    #[cfg(test)]
-    pub fn work_pending(&self) -> bool {
-        self.work_rx.is_some()
-    }
-
     fn hint(&self, welcome: bool, has_draft: bool) -> String {
         if welcome {
             return if has_draft { "" } else { "Enter add account" }.into();

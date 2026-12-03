@@ -15,7 +15,7 @@ fn stable_geometry_home_loading_and_loaded_keep_controls_anchored() {
         }],
     );
     h.draw();
-    let loading = h.hits.areas.clone();
+    let loading = h.hits.areas;
     let cwd = h.app.cwd.clone();
     landing::apply_home_data_for_test(
         &mut h.app,
@@ -34,11 +34,15 @@ fn stable_geometry_chat_streaming_keeps_rest_geometry_when_turn_is_busy() {
     h.app.landing = None;
     h.app.push_user("stream this reply".into());
     h.draw();
-    let idle = h.hits.areas.clone();
+    let idle = h.hits.areas;
     h.app.busy = true;
     h.draw();
     assert_eq!(
-        (h.hits.areas.transcript.x, h.hits.areas.transcript.y, h.hits.areas.transcript.width),
+        (
+            h.hits.areas.transcript.x,
+            h.hits.areas.transcript.y,
+            h.hits.areas.transcript.width
+        ),
         (idle.transcript.x, idle.transcript.y, idle.transcript.width),
     );
     assert_eq!(h.hits.areas.input, idle.input);
@@ -51,7 +55,7 @@ fn stable_geometry_open_picker_keeps_rest_geometry_at_fixed_size() {
     h.app.landing = None;
     h.app.push_user("keep the transcript anchored".into());
     h.draw();
-    let idle = h.hits.areas.clone();
+    let idle = h.hits.areas;
     h.app.show_picker(
         PickerKind::Model,
         "model".into(),
@@ -64,7 +68,11 @@ fn stable_geometry_open_picker_keeps_rest_geometry_at_fixed_size() {
     );
     h.draw();
     assert_eq!(
-        (h.hits.areas.transcript.x, h.hits.areas.transcript.y, h.hits.areas.transcript.width),
+        (
+            h.hits.areas.transcript.x,
+            h.hits.areas.transcript.y,
+            h.hits.areas.transcript.width
+        ),
         (idle.transcript.x, idle.transcript.y, idle.transcript.width),
     );
 }

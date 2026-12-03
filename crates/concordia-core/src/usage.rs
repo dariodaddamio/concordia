@@ -1584,9 +1584,7 @@ impl UsageFetcher {
 
 fn read_tmp_rate_limits(codex_home: &Path) -> Option<(UsageSnapshot, SystemTime)> {
     let tmp = codex_home.join("tmp");
-    if crate::fs_safe::resolved_directory(&tmp).is_none() {
-        return None;
-    }
+    crate::fs_safe::resolved_directory(&tmp)?;
     let mut files: Vec<_> = fs::read_dir(&tmp)
         .ok()?
         .take(4096)

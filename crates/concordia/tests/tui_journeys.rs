@@ -2319,7 +2319,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     while process_windows(s.child.id()).len() > 1 {
         close_window(detached_window(s.child.id()));
         s.until("one detached window closes", |s| {
-            process_windows(s.child.id()).len() >= 1
+            !process_windows(s.child.id()).is_empty()
         });
     }
     assert_eq!(process_windows(s.child.id()).len(), 1);
@@ -3018,7 +3018,7 @@ fn usage_screen_shows_paused_input_and_mouse_x_returns_to_chat_without_sending()
         .char_indices()
         .filter(|(_, c)| *c == 'X')
         .map(|(index, _)| line[..index].chars().count())
-        .last()
+        .next_back()
         .expect("close X column");
     s.send(&format!(
         "\x1b[<0;{};{}M\x1b[<0;{};{}m",
@@ -3426,9 +3426,12 @@ impl Session {
             if first.is_none() {
                 first = paints.first().map(|paint| paint["ms"].as_f64().unwrap());
             }
-            if started.elapsed() >= Duration::from_millis(600) && first.is_some() {
+            if started.elapsed() >= Duration::from_millis(600) {
+                let Some(ms) = first else {
+                    continue;
+                };
                 return Timing {
-                    ms: first.unwrap(),
+                    ms,
                     blank_paints: paints
                         .iter()
                         .filter(|paint| paint["filled"].as_u64() == Some(0))

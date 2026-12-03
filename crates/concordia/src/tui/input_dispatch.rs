@@ -58,10 +58,12 @@ fn rename_key(app: &mut App, key: KeyEvent) {
         KeyCode::Right => editor.move_right(shift),
         KeyCode::Home => editor.move_to(0, shift),
         KeyCode::End => editor.move_to(editor.chars().len(), shift),
-        KeyCode::Char(c) if !c.is_control() && (!ctrl && !alt || ctrl && alt) => {
-            if editor.chars().len() < 256 || editor.selection().is_some() {
-                editor.insert_char(c);
-            }
+        KeyCode::Char(c)
+            if !c.is_control()
+                && (!ctrl && !alt || ctrl && alt)
+                && (editor.chars().len() < 256 || editor.selection().is_some()) =>
+        {
+            editor.insert_char(c);
         }
         _ => {}
     }

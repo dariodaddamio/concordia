@@ -63,13 +63,12 @@ fn run(state_root: &Path, exe: &Path, write: bool) -> Vec<HomeReport> {
 pub fn summary_lines(reports: &[HomeReport]) -> Vec<String> {
     let mut out = Vec::new();
     for r in reports {
-        for (what, o) in [("mcp", &r.mcp)] {
-            match o {
-                Outcome::Updated => out.push(format!("{}: {what} set up", r.account)),
-                Outcome::Removed => out.push(format!("{}: {what} removed", r.account)),
-                Outcome::Blocked(why) => out.push(format!("{}: {what} skipped - {why}", r.account)),
-                Outcome::Current | Outcome::Absent => {}
-            }
+        let (what, o) = ("mcp", &r.mcp);
+        match o {
+            Outcome::Updated => out.push(format!("{}: {what} set up", r.account)),
+            Outcome::Removed => out.push(format!("{}: {what} removed", r.account)),
+            Outcome::Blocked(why) => out.push(format!("{}: {what} skipped - {why}", r.account)),
+            Outcome::Current | Outcome::Absent => {}
         }
     }
     out
@@ -78,19 +77,18 @@ pub fn summary_lines(reports: &[HomeReport]) -> Vec<String> {
 pub fn doctor_rows(state_root: &Path, exe: &Path) -> Vec<(bool, &'static str, String)> {
     let mut out = Vec::new();
     for r in check(state_root, exe) {
-        for (name, o) in [("mcp", &r.mcp)] {
-            let (warn, text) = match o {
-                Outcome::Current => (false, "set up".to_string()),
-                Outcome::Updated => (false, "out of date; /use refreshes it".to_string()),
-                Outcome::Removed => (
-                    false,
-                    "still present but turned off; /use removes it".into(),
-                ),
-                Outcome::Absent => (false, "off".to_string()),
-                Outcome::Blocked(why) => (true, format!("left alone - {why}")),
-            };
-            out.push((warn, name, format!("{}: {text}", r.account)));
-        }
+        let (name, o) = ("mcp", &r.mcp);
+        let (warn, text) = match o {
+            Outcome::Current => (false, "set up".to_string()),
+            Outcome::Updated => (false, "out of date; /use refreshes it".to_string()),
+            Outcome::Removed => (
+                false,
+                "still present but turned off; /use removes it".into(),
+            ),
+            Outcome::Absent => (false, "off".to_string()),
+            Outcome::Blocked(why) => (true, format!("left alone - {why}")),
+        };
+        out.push((warn, name, format!("{}: {text}", r.account)));
     }
     out
 }

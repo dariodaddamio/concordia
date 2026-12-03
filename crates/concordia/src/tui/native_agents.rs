@@ -150,7 +150,7 @@ fn group_digits(value: u64) -> String {
     if first != 0 {
         out.push_str(&digits[..first]);
     }
-    for (index, chunk) in digits[first..].as_bytes().chunks(3).enumerate() {
+    for (index, chunk) in digits.as_bytes()[first..].chunks(3).enumerate() {
         if first != 0 || index != 0 {
             out.push(',');
         }

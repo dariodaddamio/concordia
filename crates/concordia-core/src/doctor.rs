@@ -115,8 +115,9 @@ impl FixApplier for PathApplier {
             if status != 0 {
                 return Err(format!("registry read failed: {status}"));
             }
-            let wide: Vec<u16> = raw[..bytes as usize]
-                .chunks_exact(2)
+            let (chunks, _) = raw[..bytes as usize].as_chunks::<2>();
+            let wide: Vec<u16> = chunks
+                .iter()
                 .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
                 .collect();
             Ok(String::from_utf16_lossy(&wide)

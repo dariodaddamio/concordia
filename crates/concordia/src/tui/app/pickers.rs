@@ -1845,7 +1845,7 @@ impl App {
                     return;
                 }
                 self.refresh_account_continuity();
-                if crate::provider::command_supported(def.provider, &command.split_whitespace().next().unwrap_or_default()) {
+                if crate::provider::command_supported(def.provider, command.split_whitespace().next().unwrap_or_default()) {
                     self.provider_command = Some(command.clone());
                     if let Some(tx) = turn_tx {
                         self.run_line(command, tx);

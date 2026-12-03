@@ -104,10 +104,6 @@ struct OlderJob {
 }
 
 impl State {
-    #[cfg(test)]
-    pub fn memory_reading(&self) -> bool {
-        !self.memory_jobs.is_empty()
-    }
     pub fn loading(&self) -> bool {
         self.pending.is_some()
     }

@@ -414,8 +414,8 @@ fn run_child_with_format(
                 let line = String::from_utf8_lossy(&bytes).trim_end().to_owned();
                 if !line.trim().is_empty() {
                     if cargo_json {
-                        match serde_json::from_str::<serde_json::Value>(&line) {
-                            Ok(record) => match record["reason"].as_str() {
+                        if let Ok(record) = serde_json::from_str::<serde_json::Value>(&line) {
+                            match record["reason"].as_str() {
                                 Some("compiler-message") => ctl.diagnostic(&record),
                                 Some("compiler-artifact") => {
                                     let target = record
@@ -436,8 +436,7 @@ fn run_child_with_format(
                                     ctl.progress("Build ready", "Preparing the verified build");
                                 }
                                 _ => {}
-                            },
-                            Err(_) => {}
+                            }
                         }
                     } else {
                         ctl.say(&line);
@@ -1561,7 +1560,7 @@ fn run_cargo_build(
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(2);
-    cmd.env("CARGO_BUILD_JOBS", inherited_jobs.min(2).max(1).to_string());
+    cmd.env("CARGO_BUILD_JOBS", inherited_jobs.clamp(1, 2).to_string());
     if let Some(dir) = target_dir {
         cmd.arg("--target-dir").arg(dir);
     }
@@ -1614,7 +1613,7 @@ fn cargo_process_is_running() -> bool {
             }
             set
         };
-        return crate::process_ui::command("tasklist")
+        crate::process_ui::command("tasklist")
             .args(["/FI", "IMAGENAME eq cargo.exe", "/FO", "CSV", "/NH"])
             .output()
             .map(|output| {
@@ -1630,7 +1629,7 @@ fn cargo_process_is_running() -> bool {
                     pid.is_none_or(|pid| !ancestors.contains(&pid))
                 })
             })
-            .unwrap_or(true);
+            .unwrap_or(true)
     }
     #[cfg(not(windows))]
     {
