@@ -121,3 +121,15 @@ not the dump decoder. All other maintenance, vulnerability, yanked-crate, licens
 checks remain enabled. This accepts maintenance risk; it does not fix upstream maintenance.
 Remove the exception when Syntect provides a maintained serialization path. Re-review it before
 any external grammar/theme/dump loading is added. See [Syntect's feature graph](https://docs.rs/crate/syntect/5.3.0/features).
+
+## Release advisory review, 2026-12-03
+
+The first tagged release (v0.0.1) was stopped by `cargo deny`:
+
+| Advisory | Crate | Resolution |
+|---|---|---|
+| [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592) | url 2.5.8 (stack overflow in `Url::origin()` on nested `blob:` URLs) | Updated to url 2.5.9. |
+| Yanked release | pin-project-lite 0.2.17 | Updated to 0.2.19. |
+| [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) | chrono 0.4.45, unmaintained | Exception in `deny.toml`. Chrono is reached only through mermansi/merman diagram rendering and has no vulnerability advisory. Remove the exception when merman drops chrono. |
+
+`cargo deny check` then reports advisories, bans, licenses and sources ok.
