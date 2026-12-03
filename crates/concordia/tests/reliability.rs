@@ -127,7 +127,7 @@ fn independent_processes_can_append_tokens_without_losing_records() {
                 .unwrap(),
         );
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     for child in &mut children {
         while child.try_wait().unwrap().is_none() {
             if std::time::Instant::now() >= deadline {

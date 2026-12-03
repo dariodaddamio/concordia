@@ -3973,10 +3973,19 @@ impl Session {
     }
 
     fn open_home(&mut self) {
-        self.send("\x1b[D");
-        self.until("Home is open", |s| {
-            s.grid().iter().any(|row| row.contains("\u{2192} Chat"))
-        });
+        let home_open = |s: &Self| s.grid().iter().any(|row| row.contains("\u{2192} Chat"));
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(12) {
+            self.send("\x1b[D");
+            let sent = Instant::now();
+            while sent.elapsed() < Duration::from_secs(2) {
+                if home_open(self) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
+        self.until("Home is open", home_open);
     }
 
     fn save_ui_batch(&self, name: &str) {
