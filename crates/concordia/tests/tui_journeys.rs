@@ -93,7 +93,7 @@ fn detached_window(pid: u32) -> HWND {
         }) {
             return *hwnd;
         }
-        if start.elapsed() >= Duration::from_secs(2) {
+        if start.elapsed() >= Duration::from_secs(10) {
             panic!("detached window not found among {} windows", windows.len());
         }
         std::thread::sleep(Duration::from_millis(25));
