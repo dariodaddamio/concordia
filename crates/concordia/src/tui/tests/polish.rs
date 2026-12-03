@@ -215,6 +215,14 @@ fn home_omits_doctor_failures_and_reports_a_stale_chat_on_open() {
         .any(|chat| chat.session_id == "broken"));
     landing::open(&mut h.app);
     h.draw();
+    assert!(h.screen().contains("Loading chats…"), "{}", h.screen());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !h.screen().contains("Healthy session") && std::time::Instant::now() < deadline {
+        landing::poll(&mut h.app);
+        h.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.draw();
     let screen = h.screen();
     assert!(screen.contains("Healthy session"), "{screen}");
     assert!(!screen.contains("Broken handoff session"), "{screen}");

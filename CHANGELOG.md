@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-03b, local source)
+
+- Home opens immediately from a small disk cache of the last chat list (about 7 ms) instead of waiting about 4 s for the chat scan and provider check. Chats appear as soon as the scan finishes, provider health fills in separately, only one scan runs at a time, selection and expansion are kept, and after five failed loads Home shows a retry line.
+
 ### Changed (2026-12-03a, local source)
 
 - Drawing no longer changes application state: draw functions read `App` and write only frontend-owned measurements (`Hits`). A shared `tui/frame.rs` prepares each frame (settings refresh, layout, worker-panel area, stale preview close, model label) for the run loop and every test harness, so tests exercise the real frame order.

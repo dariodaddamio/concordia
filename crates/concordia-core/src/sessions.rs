@@ -127,7 +127,7 @@ pub(crate) fn identity_matches(
     Ok(found)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionSummary {
     pub account: String,
     pub provider: ProviderKind,
