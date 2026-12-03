@@ -1,15 +1,41 @@
+#[path = "support/provider_env.rs"]
+mod provider_env;
 use concordia::context::should_attempt_native_resume;
 use concordia::mcp::registered_tool_names;
-use concordia::provider::claude::{assert_safe_claude_argv, plan_claude_turn, ClaudeTurnRequest};
-use concordia::provider::codex::{
-    assert_safe_argv, extract_stream_chunk, plan_turn_argv, TurnRequest,
-};
-use concordia::provider::cursor::{assert_safe_cursor_argv, plan_cursor_turn, CursorTurnRequest};
+use concordia::provider::claude::{assert_safe_claude_argv, ClaudeTurnRequest};
+use concordia::provider::codex::{assert_safe_argv, extract_stream_chunk, TurnRequest};
+use concordia::provider::cursor::{assert_safe_cursor_argv, CursorTurnRequest};
 use concordia::provider::standing_context::{render, State as StandingContextState};
-use concordia::provider::turn::{plan_provider_turn, ProviderTurnRequest};
+use concordia::provider::turn::ProviderTurnRequest;
 use concordia::store::{ProviderKind, TrustMode};
 use concordia::usage::read_codex_usage;
 use std::path::PathBuf;
+
+fn plan_turn_argv(req: &TurnRequest<'_>) -> anyhow::Result<concordia::provider::codex::TurnPlan> {
+    let _env = provider_env::ProviderEnv::new();
+    concordia::provider::codex::plan_turn_argv(req)
+}
+
+fn plan_claude_turn(
+    req: &ClaudeTurnRequest<'_>,
+) -> anyhow::Result<concordia::provider::claude::ClaudePlan> {
+    let _env = provider_env::ProviderEnv::new();
+    concordia::provider::claude::plan_claude_turn(req)
+}
+
+fn plan_cursor_turn(
+    req: &CursorTurnRequest<'_>,
+) -> anyhow::Result<concordia::provider::cursor::CursorPlan> {
+    let _env = provider_env::ProviderEnv::new();
+    concordia::provider::cursor::plan_cursor_turn(req)
+}
+
+fn plan_provider_turn(
+    req: &ProviderTurnRequest<'_>,
+) -> anyhow::Result<concordia::provider::turn::PlannedTurn> {
+    let _env = provider_env::ProviderEnv::new();
+    concordia::provider::turn::plan_provider_turn(req)
+}
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

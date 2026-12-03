@@ -292,7 +292,11 @@ mod tests {
         let parent = tempfile::Builder::new().tempdir_in(target).unwrap();
         let dir = parent.path().join("state");
         crate::store::ensure_state_root(&dir).unwrap();
-        assert!(is_owner_only(&dir).unwrap());
+        assert!(
+            is_owner_only(&dir).unwrap(),
+            "{}",
+            security_descriptor_sddl(&dir).unwrap_or_default()
+        );
     }
 
     #[test]
@@ -303,7 +307,11 @@ mod tests {
         crate::store::ensure_state_root(&dir).unwrap();
         let file = dir.join("child");
         std::fs::write(&file, b"fixture").unwrap();
-        assert!(is_owner_only(&file).unwrap());
+        assert!(
+            is_owner_only(&file).unwrap(),
+            "{}",
+            security_descriptor_sddl(&file).unwrap_or_default()
+        );
     }
 
     #[test]

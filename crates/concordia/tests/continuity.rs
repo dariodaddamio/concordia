@@ -2,9 +2,19 @@ use concordia::context::{
     assert_pack_within_budget, plan_continuity, ContinuityRequest, PackMessage, PackRole,
     MAX_CONTEXT_CHARS,
 };
-use concordia::provider::turn::{plan_provider_turn, ProviderTurnRequest};
+use concordia::provider::turn::ProviderTurnRequest;
 use concordia::store::{ProviderKind, TrustMode};
 use std::path::{Path, PathBuf};
+
+#[path = "support/provider_env.rs"]
+mod provider_env;
+
+fn plan_provider_turn(
+    req: &ProviderTurnRequest<'_>,
+) -> anyhow::Result<concordia::provider::turn::PlannedTurn> {
+    let _env = provider_env::ProviderEnv::new();
+    concordia::provider::turn::plan_provider_turn(req)
+}
 
 #[test]
 fn foreign_session_id_never_in_cross_home_argv() {

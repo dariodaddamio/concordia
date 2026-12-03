@@ -1722,6 +1722,7 @@ mod gate_tests {
 
     #[test]
     fn a_stamped_prompt_opens_with_the_time_then_the_pack_then_the_prompt() {
+        let _provider_env = crate::test_support::ProviderBinEnv::new();
         let cwd = std::env::temp_dir();
         let now = crate::prompt_time::LocalTime {
             year: 2026,
@@ -1788,6 +1789,7 @@ mod gate_tests {
 
     #[test]
     fn an_unverified_locked_project_plans_a_full_trust_turn_as_read_only() {
+        let _provider_env = crate::test_support::ProviderBinEnv::new();
         let dir = tempfile::tempdir().unwrap();
         locked(dir.path());
         let argv = claude_argv(dir.path(), TrustMode::Full);
@@ -1797,6 +1799,7 @@ mod gate_tests {
 
     #[test]
     fn a_project_without_locks_keeps_the_requested_trust() {
+        let _provider_env = crate::test_support::ProviderBinEnv::new();
         let dir = tempfile::tempdir().unwrap();
         let argv = claude_argv(dir.path(), TrustMode::Full);
         assert!(argv.contains(&"--dangerously-skip-permissions".to_string()));
@@ -1834,6 +1837,7 @@ mod gate_tests {
     #[test]
     fn a_locked_project_refuses_a_turn_whose_cli_cannot_run_read_only() {
         use crate::provider::compat::{caps_for, set_caps, Caps};
+        let _provider_env = crate::test_support::ProviderBinEnv::new();
         let dir = tempfile::tempdir().unwrap();
         locked(dir.path());
         let before = caps_for(ProviderKind::Cursor);

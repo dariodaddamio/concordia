@@ -255,7 +255,15 @@ fn update_rebuilds_and_installs_from_any_directory_once_the_checkout_is_recorded
             .output()
             .unwrap();
         assert!(output.status.success());
-        assert_eq!(owned_shortcut(false).unwrap().unwrap().target, stale);
+        assert_eq!(
+            owned_shortcut(false)
+                .unwrap()
+                .unwrap()
+                .target
+                .canonicalize()
+                .unwrap(),
+            stale.canonicalize().unwrap()
+        );
         let _ = shortcut_path(false);
     }
 
@@ -331,7 +339,10 @@ fn install_repairs_a_stale_start_shortcut_and_leaves_a_current_one_untouched() {
     );
     sync_owned_shortcuts().unwrap();
     let repaired = owned_shortcut(false).unwrap().unwrap();
-    assert_eq!(repaired.target, sb.concordia_exe());
+    assert_eq!(
+        repaired.target.canonicalize().unwrap(),
+        sb.concordia_exe().canonicalize().unwrap()
+    );
     assert!(repaired.args.is_empty());
 
     let before = std::fs::metadata(&path).unwrap().modified().unwrap();
