@@ -122,7 +122,8 @@ pub(super) fn run(arguments: &[String]) -> Result<()> {
                 app.workspace.focused = app.workspace.panes.first().map(|pane| pane.id);
             }
             terminal.draw(|frame| {
-                workspace::draw(frame, &mut app);
+                workspace::layout(&mut app, frame.area());
+                workspace::draw(frame, &app, &mut hits);
                 if let Some((message, at)) = &app.flash {
                     if at.elapsed() < Duration::from_secs(4) {
                         let area = frame.area();
@@ -144,6 +145,7 @@ pub(super) fn run(arguments: &[String]) -> Result<()> {
                     );
                 }
             })?;
+            app.workspace.panes = hits.workspace_panes.clone();
             if !terminal_input.poll(Duration::from_millis(35))? {
                 continue;
             }

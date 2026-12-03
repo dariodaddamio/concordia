@@ -400,8 +400,8 @@ pub(super) fn handle_key(
                 | PickerKind::Integrations
                 | PickerKind::ArtifactDetail
         ) {
-            let visible = app.update_view.max(1);
-            let last = app.update_rows.saturating_sub(visible);
+            let visible = hits.update_view.max(1);
+            let last = hits.update_rows.saturating_sub(visible);
             match key.code {
                 KeyCode::Char('d' | 'D')
                     if picker.kind == PickerKind::Update
@@ -496,7 +496,7 @@ pub(super) fn handle_key(
             {
                 let n = picker.filtered().len();
                 if n > 0 {
-                    let cols = picker.usage_cols.max(1);
+                    let cols = hits.usage_cols.max(1);
                     let i = picker.state.selected().unwrap_or(0).min(n - 1);
                     let next = match key.code {
                         KeyCode::Left => i.saturating_sub(1),
@@ -535,7 +535,7 @@ pub(super) fn handle_key(
                     picker.state.select(Some(i.saturating_sub(8)));
                 }
                 if picker.kind == PickerKind::Usage {
-                    picker.usage_scroll = picker.usage_scroll.saturating_sub(8);
+                    picker.usage_scroll = hits.usage_offset.saturating_sub(8);
                 }
             }
             KeyCode::PageDown => {
@@ -705,7 +705,7 @@ pub(super) fn handle_key(
         }
         return false;
     }
-    if questions::handle_key(app, &key) {
+    if questions::handle_key_with_hits(app, hits, &key) {
         return false;
     }
     if queue_focus::handle_key(app, &key) {
@@ -728,7 +728,7 @@ pub(super) fn handle_key(
     {
         return false;
     }
-    if queue_controls::handle_key(app, &key) || queue::handle_key(app, &key) {
+    if queue_controls::handle_key(app, &key) || queue::handle_key(app, hits, &key) {
         app.workspace.focused = None;
         return false;
     }
@@ -951,13 +951,13 @@ pub(super) fn handle_key(
             false
         }
         KeyCode::PageUp => {
-            let n = app.view.page();
-            app.view.scroll_up(n);
+            let n = hits.transcript_view.page();
+            scroll_transcript_up(app, hits, n);
             false
         }
         KeyCode::PageDown => {
-            let n = app.view.page();
-            app.view.scroll_down(n);
+            let n = hits.transcript_view.page();
+            scroll_transcript_down(app, hits, n);
             false
         }
         KeyCode::Char(c) if !ctrl || alt => {
@@ -986,7 +986,7 @@ fn input_index_at(app: &App, hits: &Hits, x: u16, y: u16) -> usize {
     let rel_x = (x.saturating_sub(r.x) as usize).saturating_sub(PROMPT_W);
     app.editor.index_at(
         hits.areas.input_text_w.max(1),
-        rel_y + app.input_scroll,
+        rel_y + hits.input_scroll,
         rel_x,
     )
 }
@@ -1012,7 +1012,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
     }
     if worker_input::active(app) {
         if !modal::mouse(app, hits, &m) {
-            worker_input::mouse(app, &m);
+            worker_input::mouse(app, hits, &m);
         }
         return;
     }
@@ -1210,7 +1210,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         return;
     }
-    if chatref::handle_mouse(app, m) {
+    if chatref::handle_mouse(app, hits, m) {
         return;
     }
     if app.picker.is_none() && landing::visible(app) && landing::handle_mouse(app, hits, m) {
@@ -1256,9 +1256,8 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         .as_ref()
         .is_some_and(|p| p.kind == PickerKind::Files)
     {
-        if let Some(index) = app
-            .related_files
-            .targets
+        if let Some(index) = hits
+            .related_file_targets
             .iter()
             .find(|(rect, _)| contains(*rect, m.column, m.row))
             .map(|(_, index)| *index)
@@ -1300,7 +1299,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             }
             return;
         }
-        let max = app.update_rows.saturating_sub(app.update_view.max(1));
+        let max = hits.update_rows.saturating_sub(hits.update_view.max(1));
         if let Some(picker) = app.picker.as_mut().filter(|p| {
             matches!(
                 p.kind,
@@ -1336,10 +1335,10 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         return;
     }
-    if images::mouse(app, &m) || questions::mouse(app, &m) {
+    if images::mouse(app, hits, &m) || questions::mouse(app, hits, &m) {
         return;
     }
-    if workers::handle_mouse(app, &m) || queue::handle_mouse(app, &m) {
+    if workers::handle_mouse(app, hits, &m) || queue::handle_mouse(app, hits, &m) {
         app.workspace.focused = None;
         return;
     }
@@ -1353,8 +1352,15 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         match m.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 let at = usize::from(y.saturating_sub(rail.y)) * 8 + pointer::sub_row();
-                app.view
-                    .drag_scroll_thumb(at.saturating_sub(usize::from(grab)), rail.height);
+                let track = usize::from(rail.height) * 8;
+                let (_, size) = hits.transcript_view.scroll_thumb_eighths(rail.height);
+                let travel = track.saturating_sub(size);
+                let max = hits
+                    .transcript_content_height
+                    .saturating_sub(hits.transcript_viewport_height);
+                let top = (at.saturating_sub(usize::from(grab)).min(travel) * max + travel / 2)
+                    / travel.max(1);
+                app.view.set_scroll_intent(max.saturating_sub(top));
             }
             MouseEventKind::Up(MouseButton::Left) => hits.drag = Drag::None,
             _ => {}
@@ -1362,14 +1368,14 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         return;
     }
     if m.kind == MouseEventKind::Down(MouseButton::Left) && contains(rail, x, y) {
-        let (offset, size) = app.view.scroll_thumb_eighths(rail.height);
+        let (offset, size) = hits.transcript_view.scroll_thumb_eighths(rail.height);
         let at = usize::from(y - rail.y) * 8 + pointer::sub_row();
         app.view.clear_selection();
         hits.file_click = None;
         if at < offset {
-            app.view.scroll_up(app.view.page());
+            scroll_transcript_up(app, hits, hits.transcript_view.page());
         } else if at >= offset + size {
-            app.view.scroll_down(app.view.page());
+            scroll_transcript_down(app, hits, hits.transcript_view.page());
         } else {
             hits.drag = Drag::Scrollbar((at - offset) as u16);
         }
@@ -1471,9 +1477,9 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             match hits.drag {
                 Drag::Transcript => {
                     if y < t.y {
-                        app.view.scroll_up(1);
+                        scroll_transcript_up(app, hits, 1);
                     } else if y >= t.y + t.height {
-                        app.view.scroll_down(1);
+                        scroll_transcript_down(app, hits, 1);
                     }
                     let rel_row = y as isize - t.y as isize;
                     let rel_col = x.saturating_sub(t.x) as usize;
@@ -1552,8 +1558,22 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         MouseEventKind::ScrollUp if contains(hits.areas.input, x, y) => app.scroll_input(hits, -3),
         MouseEventKind::ScrollDown if contains(hits.areas.input, x, y) => app.scroll_input(hits, 3),
-        MouseEventKind::ScrollUp => app.view.scroll_up(3),
-        MouseEventKind::ScrollDown => app.view.scroll_down(3),
+        MouseEventKind::ScrollUp => scroll_transcript_up(app, hits, 3),
+        MouseEventKind::ScrollDown => scroll_transcript_down(app, hits, 3),
         _ => {}
     }
+}
+
+fn scroll_transcript_up(app: &mut App, hits: &Hits, n: usize) {
+    app.view.set_scroll_intent(
+        app.view.scroll.saturating_add(n).min(
+            hits.transcript_content_height
+                .saturating_sub(hits.transcript_viewport_height),
+        ),
+    );
+}
+
+fn scroll_transcript_down(app: &mut App, _hits: &Hits, n: usize) {
+    app.view
+        .set_scroll_intent(app.view.scroll.saturating_sub(n));
 }

@@ -15,7 +15,7 @@ pub(super) fn portrait() -> Option<Arc<image::RgbaImage>> {
         .clone()
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) -> Rect {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rect {
     if area.width < 76 || area.height < 24 {
         return area;
     }
@@ -23,7 +23,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) ->
         return area;
     };
     let hero = Rect::new(area.x + 1, area.y + 1, 14, 7);
-    raster::draw_brand(f, hero, app, pixels);
+    raster::draw_brand(f, hero, app, hits, pixels);
     let text = Rect::new(
         hero.right() + 2,
         hero.y,

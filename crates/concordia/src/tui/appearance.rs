@@ -262,7 +262,6 @@ pub(super) fn save(app: &mut App, key: &str, value: &str) {
             if app.appearance.ui.stats != app.stats.is_some() {
                 app.toggle_stats();
             }
-            raster::begin_frame(app);
             app.flash("Appearance saved");
         }
         Err(error) => app.flash(format!("Appearance not saved: {error}")),

@@ -9,7 +9,7 @@ explains the flow; this page identifies the code that owns each invariant.
 | Concern | Canonical source owner | Contract |
 | --- | --- | --- |
 | Tabs and event loop | `tui/run.rs`, `tui/tabs.rs` | One App and channel set per tab; background work stays with its conversation |
-| Submission and UI | `tui/input.rs`, `tui/input_dispatch.rs`, `tui/draw/` | Explicit input dispatch; open controls own their keys; drafts remain separate from sent requests |
+| Submission and UI | `tui/input.rs`, `tui/input_dispatch.rs`, `tui/frame.rs`, `tui/draw/` | Frame preparation and measurement application are shared by production and harnesses; drawing reads `App`, while scroll intent stays in application state |
 | Provider execution | `provider/turn.rs`, native transport modules, `provider/launch.rs` | One tracked executor per turn; arguments/stdin; explicit cancellation and native ownership |
 | Account selection | `accounts.rs`, `store.rs`, `connect.rs` | Explicit account/provider/home identity; isolated native authentication |
 | Continuity | `context.rs` | Same-home exact resume when valid; bounded map for a new native session |

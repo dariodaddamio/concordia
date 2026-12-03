@@ -378,6 +378,34 @@ fn usage_cards_put_titles_in_borders_and_reveal_selected_rows() {
 }
 
 #[test]
+fn usage_end_then_page_up_moves_the_visible_card_offset() {
+    let mut h = Harness::new(80, 24);
+    h.app.show_picker(
+        PickerKind::Usage,
+        "usage".into(),
+        vec![PickerRow {
+            id: "usage:fixture".into(),
+            label: "Account\nsummary".into(),
+            detail: (0..20)
+                .map(|line| format!("detail line {line}\n"))
+                .collect(),
+        }],
+        false,
+    );
+    h.draw();
+    h.key(KeyCode::End, KeyModifiers::NONE);
+    let end = h.hits.usage_offset;
+    assert!(end > 0);
+    assert_eq!(h.app.picker.as_ref().unwrap().usage_scroll, usize::MAX);
+    h.key(KeyCode::PageUp, KeyModifiers::NONE);
+    assert_eq!(
+        h.app.picker.as_ref().unwrap().usage_scroll,
+        end.saturating_sub(8)
+    );
+    assert!(h.hits.usage_offset < end);
+}
+
+#[test]
 fn rename_footer_follows_the_editor_on_save_escape_and_click() {
     let mut h = Harness::new(120, 30);
     for action in [KeyCode::Enter, KeyCode::Esc, KeyCode::Null] {

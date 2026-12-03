@@ -512,14 +512,18 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 let mut image = Vec::new();
                 let drawn = terminal
                     .draw(|f| {
-                        raster::begin_frame(&app);
-                        draw_ui(f, &mut *app, $hits);
+                        raster::begin_frame($hits);
+                        prepare(f, app, $hits);
+                        draw_ui(f, &*app, $hits);
                         #[cfg(windows)]
                         {
-                            image = raster::native_images(f, &app);
+                            image = raster::native_images(f, $hits);
                         }
                     })
                     .map(|_| ());
+                if drawn.is_ok() {
+                    apply_draw_state(app, $hits);
+                }
                 #[cfg(windows)]
                 if drawn.is_ok() {
                     terminal.backend_mut().image(image)?;
@@ -606,7 +610,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 });
                 for tab in &mut tabs.tabs {
                     windows.sync(tab.id, &mut tab.app);
-                    windows.draw(tab.id, &mut tab.app);
+                    for (id, error) in windows.draw(tab.id, &mut tab.app) {
+                        tab.app.workspace.request_dock(id);
+                        tab.app.flash(format!("File window closed: {error}"));
+                    }
                 }
             }
             let active = tabs.active;

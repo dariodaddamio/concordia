@@ -54,7 +54,6 @@ pub(super) struct State {
     pub focused: bool,
     pub auto_focused: bool,
     last_source: String,
-    targets: Vec<(Area, usize)>,
     pressed: Option<usize>,
     native: Option<crate::provider::turn::NativeRequest>,
     pending_native: std::collections::VecDeque<crate::provider::turn::NativeRequest>,
@@ -63,7 +62,6 @@ pub(super) struct State {
     native_texts: Vec<Option<String>>,
     note: String,
     scroll: usize,
-    page: usize,
     origin: Option<Origin>,
     id: String,
     pending: std::collections::VecDeque<Snapshot>,
@@ -382,7 +380,6 @@ impl State {
         self.questions.clear();
         self.focused = false;
         self.auto_focused = false;
-        self.targets.clear();
         self.last_source.clear();
         self.note.clear();
         self.scroll = 0;
@@ -1017,7 +1014,16 @@ fn choose(app: &mut App, index: usize) {
         "Reply queued as a normal follow-up."
     });
 }
+#[cfg(test)]
 pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
+    let hits = Hits {
+        question_page: 1,
+        ..Hits::default()
+    };
+    handle_key_with_hits(app, &hits, key)
+}
+
+pub(super) fn handle_key_with_hits(app: &mut App, hits: &Hits, key: &KeyEvent) -> bool {
     if key.code == KeyCode::F(8) && app.questions.waiting() {
         app.questions.focused = !app.questions.focused;
         app.questions.auto_focused = false;
@@ -1066,11 +1072,11 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
             app.questions.selected = app
                 .questions
                 .selected
-                .saturating_sub(app.questions.page.max(1))
+                .saturating_sub(hits.question_page.max(1))
         }
         KeyCode::PageDown => {
             app.questions.selected =
-                (app.questions.selected + app.questions.page.max(1)).min(count - 1)
+                (app.questions.selected + hits.question_page.max(1)).min(count - 1)
         }
         KeyCode::Enter if note_allowed && key.modifiers.contains(KeyModifiers::SHIFT) => {
             app.questions.append_note("\n");
@@ -1283,7 +1289,7 @@ impl State {
     }
 }
 
-pub(super) fn carve(transcript: &mut Rect, app: &mut App) -> Rect {
+pub(super) fn carve(transcript: &mut Rect, app: &App) -> Rect {
     let h = if app.questions.waiting() {
         let inner = transcript.width.saturating_sub(2) as usize;
         let wanted = app.questions.doc(inner).map_or(0, |doc| doc.height());
@@ -1337,8 +1343,8 @@ enum Item {
     Row(usize, usize),
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    app.questions.targets.clear();
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
+    hits.question_targets.clear();
     if area.height <= 1 {
         return;
     }
@@ -1346,7 +1352,6 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let Some(doc) = app.questions.doc(inner) else {
         return;
     };
-    let s = &mut app.questions;
     let body = area.height as usize;
     let pinned = if doc.prompt.len() * 2 <= body {
         doc.prompt.len()
@@ -1364,13 +1369,12 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         items.extend((0..row.lines.len()).map(|li| Item::Row(ri, li)));
         spans.push((first, items.len()));
     }
-    let selected = s.selected.min(doc.rows.len().saturating_sub(1));
+    let selected = app.questions.selected.min(doc.rows.len().saturating_sub(1));
     let (start, end) = spans.get(selected).copied().unwrap_or((0, 0));
-    let (off, above, below) = window(items.len(), start, end, view, s.scroll);
-    s.scroll = off;
+    let (off, above, below) = window(items.len(), start, end, view, app.questions.scroll);
     let top = off + usize::from(above);
     let bottom = (off + view - usize::from(below)).min(items.len());
-    s.page = spans
+    hits.question_page = spans
         .iter()
         .filter(|(a, b)| *a >= top && *b <= bottom)
         .count()
@@ -1405,7 +1409,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             Rect::new(area.x, y0 + view as u16 - 1, area.width, 1),
         );
     }
-    let multiple = s.allows_multiple();
+    let multiple = app.questions.allows_multiple();
     let mut visible: Vec<Option<(u16, u16)>> = vec![None; doc.rows.len()];
     for (position, item) in items.iter().enumerate().take(bottom).skip(top) {
         let y = y0 + (position - off) as u16;
@@ -1416,7 +1420,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             ),
             Item::Row(ri, li) => {
                 let row = &doc.rows[*ri];
-                let current = s.focused && s.selected == row.index;
+                let current = app.questions.focused && app.questions.selected == row.index;
                 let base = if current {
                     Style::default().fg(Color::White).bg(Color::Indexed(238))
                 } else {
@@ -1434,7 +1438,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                         base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
                     );
                     if row.note {
-                        let style = if s.note.is_empty() {
+                        let style = if app.questions.note.is_empty() {
                             base.fg(Color::DarkGray).add_modifier(Modifier::ITALIC)
                         } else {
                             base
@@ -1447,7 +1451,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     } else {
                         let check = if !multiple {
                             ""
-                        } else if s.native_selected.contains(&row.index) {
+                        } else if app.questions.native_selected.contains(&row.index) {
                             "[x] "
                         } else {
                             "[ ] "
@@ -1469,7 +1473,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
     for (row, span) in doc.rows.iter().zip(visible) {
         if let Some((first, last)) = span {
-            s.targets.push((
+            hits.question_targets.push((
                 Area::new(
                     area.x + 1,
                     first,
@@ -1501,10 +1505,9 @@ impl State {
         }
     }
 }
-pub(super) fn mouse(app: &mut App, m: &MouseEvent) -> bool {
-    let hit = app
-        .questions
-        .targets
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, m: &MouseEvent) -> bool {
+    let hit = hits
+        .question_targets
         .iter()
         .find(|(r, _)| contains(*r, m.column, m.row))
         .map(|(_, i)| *i);
@@ -1557,9 +1560,8 @@ pub(super) fn mouse(app: &mut App, m: &MouseEvent) -> bool {
         _ => false,
     }
 }
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
-    app.questions
-        .targets
+pub(super) fn clickable(_app: &App, hits: &Hits, x: u16, y: u16) -> bool {
+    hits.question_targets
         .iter()
         .any(|(r, _)| contains(*r, x, y))
 }
@@ -1971,7 +1973,7 @@ mod tests {
         assert!(!app.questions.focused);
         for height in 0..20 {
             let mut transcript = Rect::new(0, 0, 80, height);
-            let area = carve(&mut transcript, &mut app);
+            let area = carve(&mut transcript, &app);
             assert_eq!(area.height + transcript.height, height);
         }
         let mut connection = crate::provider::interaction::InteractionConnection::new(
@@ -2055,9 +2057,10 @@ mod tests {
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         terminal
             .draw(|frame| {
+                let mut hits = Hits::default();
                 let mut transcript = frame.area();
-                let area = carve(&mut transcript, &mut app);
-                draw(frame, area, &mut app);
+                let area = carve(&mut transcript, &app);
+                draw(frame, area, &app, &mut hits);
             })
             .unwrap();
         let screen: String = terminal
@@ -2172,11 +2175,12 @@ mod tests {
         bundle.questions.offer(text);
         assert!(bundle.questions.waiting() && !bundle.questions.focused);
         assert!(bundle.questions.native.is_none());
+        let mut hits = Hits::default();
         terminal
             .draw(|frame| {
                 let mut transcript = frame.area();
-                let area = carve(&mut transcript, &mut bundle);
-                draw(frame, area, &mut bundle);
+                let area = carve(&mut transcript, &bundle);
+                draw(frame, area, &bundle, &mut hits);
             })
             .unwrap();
         let screen = terminal
@@ -2188,13 +2192,14 @@ mod tests {
             .collect::<String>();
         assert!(screen.contains("1 of 2"));
         assert!(screen.contains("Allow up to 18 requests total"));
-        let row = bundle.questions.targets[0].0;
+        let row = hits.question_targets[0].0;
         for kind in [
             MouseEventKind::Down(MouseButton::Left),
             MouseEventKind::Up(MouseButton::Left),
         ] {
             assert!(mouse(
                 &mut bundle,
+                &mut hits,
                 &MouseEvent {
                     kind,
                     column: row.x + 2,
@@ -2212,8 +2217,8 @@ mod tests {
         terminal
             .draw(|frame| {
                 let mut transcript = frame.area();
-                let area = carve(&mut transcript, &mut bundle);
-                draw(frame, area, &mut bundle);
+                let area = carve(&mut transcript, &bundle);
+                draw(frame, area, &bundle, &mut hits);
             })
             .unwrap();
         let screen = terminal
@@ -2319,10 +2324,11 @@ mod tests {
             let mut first_content_row = 0;
             terminal
                 .draw(|frame| {
+                    let mut hits = Hits::default();
                     let mut transcript = frame.area();
-                    let area = carve(&mut transcript, &mut app);
+                    let area = carve(&mut transcript, &app);
                     first_content_row = area.y;
-                    draw(frame, area, &mut app);
+                    draw(frame, area, &app, &mut hits);
                 })
                 .unwrap();
             let buffer = terminal.backend().buffer();
@@ -2494,20 +2500,22 @@ mod tests {
         std::fs::create_dir_all(&workspace).unwrap();
         App::new(dir.path().join("state"), workspace)
     }
-    fn popup_rows(app: &mut App, width: u16, height: u16) -> Vec<String> {
+    fn popup_rows(app: &mut App, width: u16, height: u16) -> (Vec<String>, Hits) {
+        let mut hits = Hits::default();
         let mut terminal =
             Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
                 let mut transcript = frame.area();
                 let area = carve(&mut transcript, app);
-                draw(frame, area, app);
+                draw(frame, area, app, &mut hits);
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        (0..height)
+        let rows = (0..height)
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
-            .collect()
+            .collect();
+        (rows, hits)
     }
     fn tokens(prefix: &str, count: usize) -> String {
         (0..count)
@@ -2515,8 +2523,16 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ")
     }
-    fn press(app: &mut App, code: KeyCode) {
-        assert!(handle_key(app, &KeyEvent::new(code, KeyModifiers::NONE)));
+    fn press(app: &mut App, page: usize, code: KeyCode) {
+        let hits = Hits {
+            question_page: page,
+            ..Hits::default()
+        };
+        assert!(handle_key_with_hits(
+            app,
+            &hits,
+            &KeyEvent::new(code, KeyModifiers::NONE)
+        ));
     }
     fn column_of(row: &str, needle: &str) -> usize {
         row.find(needle)
@@ -2535,7 +2551,7 @@ mod tests {
         );
         app.questions.offer(&reply);
         assert!(app.questions.waiting());
-        let rows = popup_rows(&mut app, 100, 60);
+        let (rows, mut hits) = popup_rows(&mut app, 100, 60);
         let screen = rows.join("\n");
         for prefix in ["p", "a", "b"] {
             for n in 0..70 {
@@ -2553,7 +2569,7 @@ mod tests {
         assert_eq!(text_column, 6);
         let next = rows[first + 1].find(|c: char| c != ' ').unwrap();
         assert_eq!(next, text_column);
-        let (rect, index) = app.questions.targets[1];
+        let (rect, index) = hits.question_targets[1];
         assert_eq!(index, 1);
         assert!(rect.height >= 4);
         for kind in [
@@ -2562,6 +2578,7 @@ mod tests {
         ] {
             assert!(mouse(
                 &mut app,
+                &mut hits,
                 &MouseEvent {
                     kind,
                     column: rect.x + 2,
@@ -2588,7 +2605,8 @@ mod tests {
             let screen = rows.join("\n");
             screen.contains(&format!("o{i}t000")) && screen.contains(&format!("o{i}t{last:03}"))
         };
-        let rows = popup_rows(&mut app, width, height);
+        let (rows, hits) = popup_rows(&mut app, width, height);
+        let page = hits.question_page;
         let popup_height = rows.iter().rposition(|r| r.contains("more below")).unwrap()
             - rows
                 .iter()
@@ -2600,53 +2618,52 @@ mod tests {
         let screen = rows.join("\n");
         assert!(screen.contains("more below") && !screen.contains("more above"));
 
-        press(&mut app, KeyCode::Down);
+        press(&mut app, page, KeyCode::Down);
         assert_eq!(app.questions.selected, 1);
-        press(&mut app, KeyCode::Up);
+        press(&mut app, page, KeyCode::Up);
         assert_eq!(app.questions.selected, 0);
-        press(&mut app, KeyCode::End);
+        press(&mut app, page, KeyCode::End);
         assert_eq!(app.questions.selected, 8, "End reaches the last option");
-        let rows = popup_rows(&mut app, width, height);
+        let (rows, _) = popup_rows(&mut app, width, height);
         let screen = rows.join("\n");
         assert!(screen.contains("o9t000"));
         assert!(screen.contains("more above"));
-        press(&mut app, KeyCode::Down);
+        press(&mut app, page, KeyCode::Down);
         assert_eq!(app.questions.selected, 9, "Down reaches the note row");
-        let rows = popup_rows(&mut app, width, height);
+        let (rows, _) = popup_rows(&mut app, width, height);
         assert!(rows.join("\n").contains("Add a note"));
-        press(&mut app, KeyCode::Up);
-        let rows = popup_rows(&mut app, width, height);
+        press(&mut app, page, KeyCode::Up);
+        let (rows, _) = popup_rows(&mut app, width, height);
         assert!(shown(&rows, 9, 19), "the selected option is fully visible");
-        press(&mut app, KeyCode::Home);
+        press(&mut app, page, KeyCode::Home);
         assert_eq!(app.questions.selected, 0);
-        let rows = popup_rows(&mut app, width, height);
+        let (rows, _) = popup_rows(&mut app, width, height);
         assert!(shown(&rows, 1, 19));
-        let page = app.questions.page;
         assert!(page >= 1);
-        press(&mut app, KeyCode::PageDown);
+        press(&mut app, page, KeyCode::PageDown);
         assert_eq!(app.questions.selected, page);
         for _ in 0..6 {
             popup_rows(&mut app, width, height);
-            press(&mut app, KeyCode::PageDown);
+            press(&mut app, page, KeyCode::PageDown);
         }
         assert_eq!(app.questions.selected, 9, "PgDn stops at the last row");
-        press(&mut app, KeyCode::PageUp);
+        press(&mut app, page, KeyCode::PageUp);
         assert!(app.questions.selected < 9);
-        press(&mut app, KeyCode::Home);
+        press(&mut app, page, KeyCode::Home);
         for step in 1..=8 {
-            press(&mut app, KeyCode::Down);
-            let rows = popup_rows(&mut app, width, height);
+            press(&mut app, page, KeyCode::Down);
+            let (rows, _) = popup_rows(&mut app, width, height);
             assert!(
                 shown(&rows, step + 1, 19),
                 "option {} not fully visible",
                 step + 1
             );
         }
-        press(&mut app, KeyCode::Esc);
+        press(&mut app, page, KeyCode::Esc);
         assert!(!app.questions.focused);
-        press(&mut app, KeyCode::F(8));
+        press(&mut app, page, KeyCode::F(8));
         assert!(app.questions.focused);
-        press(&mut app, KeyCode::Enter);
+        press(&mut app, page, KeyCode::Enter);
         assert!(app.queue.items[0].contains("o9t000"));
     }
 
@@ -2658,7 +2675,7 @@ mod tests {
         app.questions.focused = true;
         app.questions.note = tokens("n", 40);
         app.questions.selected = 2;
-        let rows = popup_rows(&mut app, 60, 40);
+        let (rows, _) = popup_rows(&mut app, 60, 40);
         let screen = rows.join("\n");
         for n in 0..40 {
             assert_eq!(screen.matches(&format!("n{n:03}")).count(), 1);

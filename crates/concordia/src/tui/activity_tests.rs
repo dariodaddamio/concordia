@@ -5,6 +5,7 @@ use super::{
 };
 use crate::provider::stream_cards::{CardStatus, StreamCard};
 use crate::provider::turn::{TurnOutcome, TurnProgress};
+use crate::tui::draw_test_frame;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier};
 use ratatui::{backend::TestBackend, Terminal};
@@ -377,13 +378,9 @@ fn selected_match_in_tall_output_is_present_in_the_drawn_detail_viewport() {
     app.activity.query_cursor = 6;
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut hits = crate::tui::Hits::default();
-    terminal
-        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
-        .unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
     let render_cache = hits.activity_render_lines.as_ptr();
-    terminal
-        .draw(|f| super::draw_ui(f, &mut app, &mut hits))
-        .unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
     assert_eq!(
         hits.activity_render_lines.as_ptr(),
         render_cache,

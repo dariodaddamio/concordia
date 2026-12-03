@@ -22,6 +22,14 @@ pub(super) fn active(app: &App) -> bool {
     app.deleg.input.is_some()
 }
 
+pub(super) fn apply_measurement(app: &mut App, scroll: usize, max_scroll: usize) {
+    if let Some(review) = app.deleg.input.as_mut() {
+        review.max_scroll = max_scroll;
+        review.scroll = scroll;
+        review.follow_selection = false;
+    }
+}
+
 pub(super) fn open(app: &mut App, id: u32) {
     let Some(request) = app
         .deleg
@@ -255,12 +263,12 @@ pub(super) fn paste(app: &mut App, text: &str) {
     }
 }
 
-pub(super) fn mouse(app: &mut App, event: &MouseEvent) {
+pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) {
     let Some(review) = app.deleg.input.as_mut() else {
         return;
     };
-    let hit = review
-        .targets
+    let hit = hits
+        .worker_input_targets
         .iter()
         .find(|(rect, _)| contains(*rect, event.column, event.row))
         .map(|(_, option)| *option);
@@ -296,9 +304,9 @@ pub(super) fn mouse(app: &mut App, event: &MouseEvent) {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+pub(super) fn draw(f: &mut Frame, app: &App, hits: &mut Hits) {
     let area = f.area();
-    let Some(review) = app.deleg.input.as_mut() else {
+    let Some(review) = app.deleg.input.as_ref() else {
         return;
     };
     let envelope = review.request.envelope();
@@ -441,31 +449,33 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         .borders(Borders::ALL)
         .title(" native worker input ");
     let inner = block.inner(area);
-    review.max_scroll = rows.len().saturating_sub(inner.height as usize);
+    let max_scroll = rows.len().saturating_sub(inner.height as usize);
+    let mut scroll = review.scroll;
     if review.follow_selection {
         if let Some(selected) = rows
             .iter()
             .position(|(_, option)| *option == Some(review.selected))
         {
-            if selected < review.scroll {
-                review.scroll = selected;
+            if selected < scroll {
+                scroll = selected;
             }
-            if selected >= review.scroll + inner.height as usize {
-                review.scroll = selected.saturating_sub(inner.height.saturating_sub(1) as usize);
+            if selected >= scroll + inner.height as usize {
+                scroll = selected.saturating_sub(inner.height.saturating_sub(1) as usize);
             }
         }
-        review.follow_selection = false;
     }
-    review.scroll = review.scroll.min(review.max_scroll);
-    review.targets.clear();
+    scroll = scroll.min(max_scroll);
+    hits.worker_input_scroll = scroll;
+    hits.worker_input_max_scroll = max_scroll;
+    hits.worker_input_targets.clear();
     let visible = rows
         .into_iter()
-        .skip(review.scroll)
+        .skip(scroll)
         .take(inner.height as usize)
         .enumerate()
         .map(|(row, (text, option))| {
             if let Some(option) = option {
-                review.targets.push((
+                hits.worker_input_targets.push((
                     Area::new(inner.x, inner.y + row as u16, inner.width, 1),
                     option,
                 ));

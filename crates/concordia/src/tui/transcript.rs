@@ -352,7 +352,7 @@ fn projection_signature(blocks: &[Block], link_root: Option<&std::path::Path>) -
     hash.finish()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TranscriptView {
     pub rows: Vec<Row>,
     keys: Vec<(BlockKey, usize)>,
@@ -373,6 +373,18 @@ pub struct TranscriptView {
 }
 
 impl TranscriptView {
+    pub fn replace_content_from(&mut self, other: &Self) {
+        let scroll = self.scroll;
+        *self = other.clone();
+        self.set_scroll_intent(scroll);
+    }
+
+    pub fn set_scroll_intent(&mut self, scroll: usize) {
+        self.scroll = scroll;
+        let offset = scroll.min(self.rows.len().saturating_sub(self.height));
+        self.first = (self.rows.len() - offset).saturating_sub(self.height);
+    }
+
     pub fn rebuild(&mut self, blocks: &[Block], width: usize, height: usize) {
         let requested_rehydrate = self.rehydrate_fold;
         let rehydrate_fold =
@@ -619,19 +631,6 @@ impl TranscriptView {
         let max = total.saturating_sub(self.height);
         let offset = (track.saturating_sub(size) * max.saturating_sub(self.scroll)) / max.max(1);
         (offset, size)
-    }
-
-    pub fn drag_scroll_thumb(&mut self, offset: usize, track: u16) {
-        let (_, size) = self.scroll_thumb_eighths(track);
-        let travel = (usize::from(track) * 8).saturating_sub(size);
-        let max = self.rows.len().saturating_sub(self.height);
-        let top = (offset.min(travel) * max + travel / 2) / travel.max(1);
-        let target = max.saturating_sub(top);
-        if target > self.scroll {
-            self.scroll_up(target - self.scroll);
-        } else {
-            self.scroll_down(self.scroll - target);
-        }
     }
 
     pub fn pos_at(&self, rel_row: isize, rel_col: usize) -> Option<Pos> {

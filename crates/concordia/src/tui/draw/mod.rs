@@ -12,7 +12,8 @@ fn card_copy_prefix(text: &str) -> usize {
     }
 }
 
-pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
+    hits.footer_left.clear();
     hits.permission_rows.clear();
     hits.areas.permissions_popup = Rect::default();
     hits.areas.header_dropdown = None;
@@ -44,18 +45,8 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         draw_picker(f, page[1], app, hits);
         draw_footer(f, page[2], app, hits);
     } else {
-        let (chat_screen, panel_screen) =
-            if worker_panel::visible(screen.width, app.worker_panel_open) {
-                let areas = Layout::horizontal([
-                    Constraint::Min(1),
-                    Constraint::Length(worker_panel::DEFAULT_WIDTH),
-                ])
-                .split(screen);
-                (areas[0], areas[1])
-            } else {
-                (screen, Rect::default())
-            };
-        let chat_area = workspace::draw_in(f, app, chat_screen);
+        let (chat_screen, panel_screen) = worker_panel::split(screen, app.worker_panel_open);
+        let chat_area = workspace::draw_in(f, app, chat_screen, hits);
         let text_w = (chat_area.width as usize)
             .saturating_sub(2 + PROMPT_W)
             .max(1);
@@ -96,8 +87,8 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
             hits.areas.input = Rect::default();
         }
         draw_run_status(f, run_status, app, hits);
-        questions::draw(f, question_area, app);
-        queue::draw(f, queue_area, app);
+        questions::draw(f, question_area, app, hits);
+        queue::draw(f, queue_area, app, hits);
         if app
             .picker
             .as_ref()
@@ -106,14 +97,13 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
             draw_picker(f, chunks[1], app, hits);
         }
         draw_palette(f, chunks[1], chunks[2], app, hits);
-        chatref::draw(f, chunks[1], chunks[2], app);
+        chatref::draw(f, chunks[1], chunks[2], app, hits);
         draw_footer(f, chunks[3], app, hits);
-        workers::draw(f, strip, chunks[1], app);
+        workers::draw(f, strip, chunks[1], app, hits);
         if panel_screen.width > 0 {
             worker_panel::draw(f, panel_screen, app);
         }
     }
-    settings::refresh_if_stale(app);
     if app.settings_view.is_some() {
         hits.areas = Areas::default();
         let page = Layout::vertical([
@@ -126,7 +116,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         draw_header(f, page[0], app, hits);
         draw_settings(f, page[1], app, hits);
         draw_footer(f, page[2], app, hits);
-        raster::begin_frame(app);
+        raster::begin_frame(hits);
         if let Some(kind) = app.picker.as_ref().map(|picker| picker.kind) {
             let inside = Rect::new(
                 page[1].x.saturating_add(1),
@@ -170,14 +160,16 @@ pub(super) fn draw_ui(f: &mut Frame, app: &mut App, hits: &mut Hits) {
         ])
         .split(screen);
         draw_key_sheet(f, sheet[1], app);
-        raster::keep_clear_of(app, sheet[1]);
+        raster::keep_clear_of(hits, sheet[1]);
     }
     let dropdown = hits
         .areas
         .header_dropdown
         .filter(|_| app.header_dropdown.is_some() && app.activity.detail.is_none());
     if let Some(dropdown) = dropdown {
-        raster::keep_clear_of(app, dropdown);
+        raster::keep_clear_of(hits, dropdown);
+    } else if app.picker.is_some() || app.activity.detail.is_some() {
+        raster::begin_frame(hits);
     }
     for cell in &mut f.buffer_mut().content {
         if cell.symbol().chars().any(char::is_control) {
@@ -351,10 +343,10 @@ pub(super) fn panel_title(title: &str) -> String {
     format!(" {} ", title.trim())
 }
 
-fn draw_settings(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_settings(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let hide_help = app.picker.is_some();
     let trust = app.trust;
-    let Some(view) = app.settings_view.as_mut() else {
+    let Some(view) = app.settings_view.as_ref() else {
         return;
     };
     let muted = Style::default().fg(theme::muted());
@@ -623,7 +615,7 @@ fn tab_prefix(index: usize, chip: &TabChip, tick: u64) -> String {
     }
 }
 
-fn draw_tab_strip(f: &mut Frame, app: &mut App, hits: &mut Hits) -> (Rect, Option<Position>) {
+fn draw_tab_strip(f: &mut Frame, app: &App, hits: &mut Hits) -> (Rect, Option<Position>) {
     hits.tab_hits.clear();
     hits.tab_close_hits.clear();
     hits.tab_rename_hit = None;
@@ -803,13 +795,18 @@ fn draw_tab_strip(f: &mut Frame, app: &mut App, hits: &mut Hits) -> (Rect, Optio
             rect.y,
         )
     });
-    (
-        Rect::new(area.x, area.y + 1, area.width, area.height - 1),
-        cursor,
-    )
+    (screen_area(area, app), cursor)
 }
 
-fn draw_key_sheet(f: &mut Frame, area: Rect, app: &mut App) {
+pub(in crate::tui) fn screen_area(area: Rect, app: &App) -> Rect {
+    if app.tab_strip.len() < 2 && app.rename_editor.is_none() || area.height < 4 {
+        area
+    } else {
+        Rect::new(area.x, area.y + 1, area.width, area.height - 1)
+    }
+}
+
+fn draw_key_sheet(f: &mut Frame, area: Rect, app: &App) {
     let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for c in crate::commands::command_registry() {
         let Some(key) = c.key_binding else { continue };
@@ -913,23 +910,24 @@ fn draw_key_sheet(f: &mut Frame, area: Rect, app: &mut App) {
     }
     let inner_height = usize::from(area.height.saturating_sub(2));
     let max_scroll = lines.len().saturating_sub(inner_height);
-    app.key_sheet_scroll = app.key_sheet_scroll.min(max_scroll);
+    let scroll = app.key_sheet_scroll.min(max_scroll);
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(lines)
-            .scroll((app.key_sheet_scroll as u16, 0))
+            .scroll((scroll as u16, 0))
             .block(Block::default().borders(Borders::ALL).title(" shortcuts ")),
         area,
     );
 }
 
-fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mut Hits) {
     hits.areas.palette = Rect::default();
     let entries = app.palette_entries();
     if entries.is_empty() {
         return;
     }
-    app.palette.clamp(entries.len());
+    let selected = app.palette.selected.min(entries.len().saturating_sub(1));
+    hits.palette_selected = selected;
     let shown = entries.len().min(10);
     let height = shown as u16 + 2;
     let cmd_col = entries
@@ -962,7 +960,7 @@ fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App, hits: &m
         height: height.min(input.y.saturating_sub(above.y).max(3)),
     };
     hits.areas.palette = rect;
-    raster::keep_clear_of(app, rect);
+    raster::keep_clear_of(hits, rect);
     f.render_widget(Clear, rect);
     let row_width = usize::from(rect.width.saturating_sub(4));
     let cmd_w = cmd_col.min(row_width);
@@ -1020,7 +1018,7 @@ fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &mut App, hits: &m
         )
         .highlight_symbol("> ");
     let mut state = ListState::default();
-    state.select(Some(app.palette.selected));
+    state.select(Some(selected));
     f.render_stateful_widget(list, rect, &mut state);
 }
 
@@ -1035,7 +1033,7 @@ pub(super) fn spinner(tick: u64) -> &'static str {
     SPINNER[(tick as usize) % SPINNER.len()]
 }
 
-fn draw_run_status(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_run_status(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -1103,8 +1101,7 @@ pub(super) fn provider_color(p: ProviderKind) -> Color {
     }
 }
 
-fn draw_header(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
-    app.sync_needs_you();
+fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     hits.areas.header_email = None;
     hits.areas.header_home = None;
     hits.areas.header_provider = None;
@@ -1330,7 +1327,7 @@ fn draw_header(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
 }
 
 fn draw_header_attention(
-    app: &mut App,
+    app: &App,
     hits: &mut Hits,
     area: Rect,
     spans: &mut Vec<Span<'_>>,
@@ -1356,7 +1353,7 @@ fn draw_header_attention(
 }
 
 #[allow(clippy::if_same_then_else)]
-fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_transcript(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let block = Block::default().padding(ratatui::widgets::Padding::new(1, 1, 0, 0));
     let inner = block.inner(area);
     hits.areas.transcript = inner;
@@ -1473,7 +1470,29 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             ));
         }
     }
-    let tip_text = app.visible_tip().map(|t| format!("tip: {t}"));
+    let quiet = !app.busy
+        && app.picker.is_none()
+        && app.job.is_none()
+        && app.pending_login.is_none()
+        && app.editor.chars().is_empty();
+    let fresh = app.messages.iter().all(|m| m.role == MsgRole::System);
+    let tip_text = (quiet
+        && (fresh || app.idle_ticks >= tips::IDLE_TICKS)
+        && tips::enabled(app.appearance.ui.tips))
+    .then(|| {
+        tips::contextual_tip(
+            !app.queue.items.is_empty(),
+            app.busy,
+            app.usage_warning.is_some(),
+            app.tip_seed,
+        )
+    })
+    .and_then(|tip| {
+        hits.tip_limiter
+            .get_or_insert_with(|| tips::RateLimiter::new(3))
+            .take(tip)
+    })
+    .map(|tip| format!("tip: {tip}"));
     let cur_meta = app.reply_meta();
     let msg_runs: Vec<Vec<transcript::LineRun>> = app
         .messages
@@ -1703,13 +1722,25 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             decor_prefix: 0,
         });
     }
-    if app.view.link_root.as_deref() != Some(app.cwd.as_path()) {
-        app.view.link_root = Some(app.cwd.clone());
+    hits.transcript_view.sel = app.view.sel;
+    hits.transcript_view.dragging = app.view.dragging;
+    if hits.transcript_view.link_root.as_deref() != Some(app.cwd.as_path()) {
+        hits.transcript_view.link_root = Some(app.cwd.clone());
     }
-    app.view
+    hits.transcript_view
         .rebuild(&blocks, inner.width as usize, inner.height as usize);
-    f.render_widget(Paragraph::new(app.view.lines()).block(block), area);
-    if inner.height > 1 && inner.width > 1 && app.view.rows.len() > app.view.height() {
+    hits.transcript_view.set_scroll_intent(app.view.scroll);
+    hits.transcript_content_height = hits.transcript_view.rows.len();
+    hits.transcript_viewport_height = hits.transcript_view.height();
+    hits.transcript_offset = hits.transcript_view.scroll;
+    f.render_widget(
+        Paragraph::new(hits.transcript_view.lines()).block(block),
+        area,
+    );
+    if inner.height > 1
+        && inner.width > 1
+        && hits.transcript_view.rows.len() > hits.transcript_view.height()
+    {
         let rail_x = area.right().saturating_sub(1);
         let rail = Rect::new(rail_x, inner.y, 1, inner.height);
         hits.areas.transcript_rail = rail;
@@ -1719,7 +1750,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 .set_style(Style::default().fg(Color::Indexed(238)));
         }
         const LOWER: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-        let (start, size) = app.view.scroll_thumb_eighths(inner.height);
+        let (start, size) = hits.transcript_view.scroll_thumb_eighths(inner.height);
         let end = start + size;
         for (index, y) in (rail.y..rail.bottom()).enumerate() {
             let (cell_top, cell_bottom) = (index * 8, index * 8 + 8);
@@ -1737,8 +1768,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             }
         }
     }
-    for (row, index) in app.view.visible().enumerate() {
-        let message = app.view.rows[index]
+    for (row, index) in hits.transcript_view.visible().enumerate() {
+        let message = hits.transcript_view.rows[index]
             .identity
             .and_then(|i| app.messages.get(i));
         let y = inner.y + row as u16;
@@ -1766,7 +1797,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         }
     }
 
-    let first = app.view.visible().start;
+    let first = hits.transcript_view.visible().start;
     if inner.height > 1 && inner.width > 0 {
         if let Some(id) = app
             .view
@@ -1777,7 +1808,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 app.activity.is_expanded(id, app.expanded_activity)
                     && first
                         .checked_sub(1)
-                        .and_then(|i| app.view.rows.get(i))
+                        .and_then(|i| hits.transcript_view.rows.get(i))
                         .is_some_and(|r| r.identity == Some(id))
             })
         {
@@ -1803,7 +1834,8 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     }
 
     if let Some(i) = app.activity.detail {
-        let detail_text = app.activity.detail_text.take();
+        let mut detail_activity = app.activity.clone();
+        let detail_text = detail_activity.detail_text.take();
         let content = detail_text
             .as_ref()
             .map(|(title, body)| (title.as_str(), body.as_str()))
@@ -1814,31 +1846,31 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     .map(|card| (card.title.as_str(), card.detail.as_deref().unwrap_or("")))
             });
         if let Some((title, body)) = content {
-            app.activity.search_parts(&[title, body]);
+            detail_activity.search_parts(&[title, body]);
             let popup = centered_rect(80, 75, area);
-            raster::keep_clear_of(app, popup);
+            raster::keep_clear_of(hits, popup);
             f.render_widget(Clear, popup);
             let inner = Block::default().borders(Borders::ALL).inner(popup);
             let avail_w = inner.width.max(1) as usize;
-            if app.activity.follow_match || hits.activity_render_width != avail_w {
-                if let Some(found) = app.activity.selected() {
-                    app.activity.detail_scroll = detail_scroll_target_parts(
+            if detail_activity.follow_match || hits.activity_render_width != avail_w {
+                if let Some(found) = detail_activity.selected() {
+                    detail_activity.detail_scroll = detail_scroll_target_parts(
                         &[title, body],
                         found,
                         avail_w,
                         inner.height as usize,
                     );
                 }
-                app.activity.follow_match = false;
+                detail_activity.follow_match = false;
             }
-            if app.activity.render_dirty
+            if hits.activity_render_dirty
                 || hits.activity_render_width != avail_w
-                || hits.activity_render_selected != app.activity.selected_match
+                || hits.activity_render_selected != detail_activity.selected_match
             {
                 let lines = detail_lines_parts(
                     &[title, body],
-                    &app.activity.matches,
-                    app.activity.selected_match,
+                    &detail_activity.matches,
+                    detail_activity.selected_match,
                     avail_w,
                 );
                 hits.activity_render_lines = lines
@@ -1853,15 +1885,20 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                     })
                     .collect();
                 hits.activity_render_width = avail_w;
-                hits.activity_render_selected = app.activity.selected_match;
-                app.activity.render_dirty = false;
+                hits.activity_render_selected = detail_activity.selected_match;
+                hits.activity_render_dirty = false;
+                detail_activity.render_dirty = false;
             }
-            let query = app.activity.query_with_cursor();
+            let query = detail_activity.query_with_cursor();
             let block = Block::default()
                 .title(fit_panel_title(
                     &format!(
                         " Activity · Find: {query} · {} ",
-                        text::format_count(app.activity.matches.len() as u64, "match", "matches")
+                        text::format_count(
+                            detail_activity.matches.len() as u64,
+                            "match",
+                            "matches"
+                        )
                     ),
                     popup.width,
                 ))
@@ -1872,8 +1909,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 .activity_render_lines
                 .len()
                 .saturating_sub(inner.height as usize);
-            let scroll = (app.activity.detail_scroll as usize).min(max_scroll);
-            app.activity.detail_scroll = scroll.min(u16::MAX as usize) as u16;
+            let scroll = (detail_activity.detail_scroll as usize).min(max_scroll);
             hits.activity_file_targets.clear();
             let mut row = 0;
             for source in [title, body].into_iter().flat_map(str::lines) {
@@ -1913,7 +1949,6 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             );
             modal::draw_close(f, popup, app, hits, modal::Target::Activity);
         }
-        app.activity.detail_text = detail_text;
     }
 }
 
@@ -2157,7 +2192,7 @@ fn update_action_rows(blocked: bool, width: usize) -> Vec<Line<'static>> {
     rows
 }
 
-fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     hits.picker_rows.clear();
     let agents_panel = app
         .picker
@@ -2169,9 +2204,10 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     }
     let update_blocked = app.update_blocked_by_work();
     let update_lines = app.update_preview.as_ref().map(|p| p.visible_lines());
-    let Some(picker) = app.picker.as_mut() else {
+    let Some(picker) = app.picker.as_ref() else {
         return;
     };
+    let mut picker_rows = picker.rows.clone();
     if picker.kind == PickerKind::GrokBotForm {
         if let Some(form) = &app.grok_bot_form {
             let values = [
@@ -2186,13 +2222,13 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 "Display name",
                 "Webhook URL (HTTPS)",
             ];
-            for ((row, label), value) in picker.rows.iter_mut().take(4).zip(labels).zip(values) {
+            for ((row, label), value) in picker_rows.iter_mut().take(4).zip(labels).zip(values) {
                 row.label = format!(
                     "{label}: {}",
                     if value.is_empty() { "<empty>" } else { value }
                 );
             }
-            if let Some(row) = picker.rows.get_mut(4) {
+            if let Some(row) = picker_rows.get_mut(4) {
                 row.label = format!(
                     "Webhook key: {}",
                     if form.key.is_empty() {
@@ -2204,6 +2240,19 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             }
         }
     }
+    if hits.picker_kind != Some(picker.kind) {
+        hits.picker_kind = Some(picker.kind);
+        hits.picker_offset = 0;
+    }
+    let query = picker.filter.to_ascii_lowercase();
+    let filtered_rows: Vec<&PickerRow> = picker_rows
+        .iter()
+        .filter(|row| {
+            query.is_empty()
+                || row.label.to_ascii_lowercase().contains(&query)
+                || row.detail.to_ascii_lowercase().contains(&query)
+        })
+        .collect();
     if matches!(
         picker.kind,
         PickerKind::Update
@@ -2256,15 +2305,15 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             width,
             height,
         };
-        raster::keep_clear_of_state(&app.raster, popup);
+        raster::keep_clear_of(hits, popup);
         f.render_widget(Clear, popup);
         actions.truncate(popup.height.saturating_sub(3) as usize);
         let view = popup
             .height
             .saturating_sub(2)
             .saturating_sub(actions.len() as u16) as usize;
-        app.update_rows = rows.len();
-        app.update_view = view;
+        hits.update_rows = rows.len();
+        hits.update_view = view;
         let offset = picker
             .state
             .selected()
@@ -2284,11 +2333,11 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         return;
     }
     if picker.kind == PickerKind::Usage {
-        raster::keep_clear_of_state(&app.raster, area);
+        raster::keep_clear_of(hits, area);
         f.render_widget(Clear, area);
         let width = area.width.saturating_sub(2);
         let cols = (width / 52).max(1) as usize;
-        picker.usage_cols = cols;
+        hits.usage_cols = cols;
         let rows = picker
             .filtered()
             .into_iter()
@@ -2329,17 +2378,20 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             })
             .collect::<Vec<_>>();
         const USAGE_CARD_LINES: usize = 8;
-        if picker.usage_scroll == usize::MAX {
-            picker.usage_scroll = cell_lines
+        let usage_scroll = if picker.usage_scroll == usize::MAX {
+            cell_lines
                 .get(selected)
-                .map_or(0, |lines| lines.len().saturating_sub(USAGE_CARD_LINES));
-        }
+                .map_or(0, |lines| lines.len().saturating_sub(USAGE_CARD_LINES))
+        } else {
+            picker.usage_scroll
+        };
+        hits.usage_offset = usage_scroll;
         let visible_lines = cell_lines
             .iter()
             .enumerate()
             .map(|(index, lines)| {
                 let start = if index == selected {
-                    picker.usage_scroll.min(lines.len().saturating_sub(1))
+                    usage_scroll.min(lines.len().saturating_sub(1))
                 } else {
                     0
                 };
@@ -2433,13 +2485,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             .filter(|available| *available >= 36)
             .map_or(width, |available| width.min(available))
     } else if let Some(chip) = dropdown {
-        dropdown_width(
-            picker.kind,
-            &picker.filtered(),
-            &picker.filter,
-            chip,
-            screen,
-        )
+        dropdown_width(picker.kind, &filtered_rows, &picker.filter, chip, screen)
     } else {
         area.width.saturating_sub(4).max(20)
     };
@@ -2447,7 +2493,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let permission_lines = (picker.kind == PickerKind::Trust).then(|| {
         let bottom = hits.areas.permissions.y;
         let available = bottom.saturating_sub(area.y).saturating_sub(2);
-        let rows = picker.filtered();
+        let rows = &filtered_rows;
         let expanded_height = rows
             .iter()
             .map(|row| {
@@ -2455,7 +2501,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             })
             .sum::<usize>();
         let compact = row_width < 24 || expanded_height > usize::from(available);
-        rows.into_iter()
+        rows.iter()
             .enumerate()
             .map(|(index, row)| {
                 let (label, current) = row
@@ -2614,7 +2660,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         popup.y = bottom.saturating_sub(popup.height);
         hits.areas.permissions_popup = popup;
     }
-    raster::keep_clear_of_state(&app.raster, popup);
+    raster::keep_clear_of(hits, popup);
     f.render_widget(Clear, popup);
     if let Some(rows) = permission_lines {
         let heights = rows
@@ -2631,12 +2677,13 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             )
             .highlight_style(Style::default().bg(Color::Indexed(235)))
             .highlight_symbol("> ");
-        let mut list_state = picker_list_state(picker.state);
+        let mut list_state =
+            picker_list_state(PickerState::with_offset(picker.state.selected(), 0));
         f.render_stateful_widget(list, popup, &mut list_state);
-        picker.state.set_offset(list_state.offset());
+        hits.picker_offset = list_state.offset();
         let mut top = popup.y.saturating_add(1);
         let mut remaining = popup.height.saturating_sub(2);
-        for (index, height) in heights.into_iter().enumerate().skip(picker.state.offset()) {
+        for (index, height) in heights.into_iter().enumerate().skip(hits.picker_offset) {
             if height > remaining {
                 break;
             }
@@ -2652,7 +2699,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             top = top.saturating_add(height);
             remaining = remaining.saturating_sub(height);
         }
-        app.related_files.targets.clear();
+        hits.related_file_targets.clear();
         modal::draw_close(f, popup, app, hits, modal::Target::Picker);
         return;
     }
@@ -2778,12 +2825,12 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         )
         .highlight_style(highlight.add_modifier(Modifier::BOLD))
         .highlight_symbol("> ");
-    let mut list_state = picker_list_state(picker.state);
+    let mut list_state = picker_list_state(PickerState::with_offset(picker.state.selected(), 0));
     f.render_stateful_widget(list, popup, &mut list_state);
-    picker.state.set_offset(list_state.offset());
+    hits.picker_offset = list_state.offset();
     let mut row_y = popup.y.saturating_add(1);
-    let offset = picker.state.offset();
-    for (index, row) in picker.filtered().into_iter().enumerate().skip(offset) {
+    let offset = hits.picker_offset;
+    for (index, row) in filtered_rows.iter().enumerate().skip(offset) {
         let height = if row.label.contains('\n') {
             row.label.lines().count().max(1) + usize::from(!row.detail.is_empty())
         } else {
@@ -2804,14 +2851,14 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         ));
         row_y = row_y.saturating_add(height.max(1));
     }
-    app.related_files.targets.clear();
+    hits.related_file_targets.clear();
     if picker.kind == PickerKind::Files {
-        let offset = picker.state.offset();
-        for (row, index) in (offset..picker.filtered().len())
+        let offset = hits.picker_offset;
+        for (row, index) in (offset..filtered_rows.len())
             .take(popup.height.saturating_sub(2) as usize)
             .enumerate()
         {
-            app.related_files.targets.push((
+            hits.related_file_targets.push((
                 Rect {
                     x: popup.x + 2,
                     y: popup.y + 1 + row as u16,
@@ -2826,11 +2873,11 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     modal::draw_close(f, popup, app, hits, modal::Target::Picker);
 }
 
-fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if modal::draw_input(f, area, app, hits) {
         return;
     }
-    let area = images::draw(f, area, app);
+    let area = images::draw(f, area, app, hits);
     const BOTTOM_LABEL: &str = " [ Bottom ] ";
     hits.areas.bottom_button = if app.view.scroll > 0 && area.width >= BOTTOM_LABEL.len() as u16 + 2
     {
@@ -2879,15 +2926,19 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let (cur_row, cur_col) = app.editor.cursor_pos(text_w);
     let h = (inner.height as usize).max(1);
     let anchor = (app.editor.revision(), cur_row, cur_col, text_w);
-    if app.input_scroll_anchor.is_some_and(|old| old != anchor) {
-        app.input_scroll_anchor = None;
+    let mut input_scroll_anchor = app.input_scroll_anchor;
+    let mut input_scroll = app.input_scroll;
+    if input_scroll_anchor.is_some_and(|old| old != anchor) {
+        input_scroll_anchor = None;
     }
-    if app.input_scroll_anchor.is_none() && cur_row < app.input_scroll {
-        app.input_scroll = cur_row;
-    } else if app.input_scroll_anchor.is_none() && cur_row >= app.input_scroll + h {
-        app.input_scroll = cur_row + 1 - h;
+    if input_scroll_anchor.is_none() && cur_row < input_scroll {
+        input_scroll = cur_row;
+    } else if input_scroll_anchor.is_none() && cur_row >= input_scroll + h {
+        input_scroll = cur_row + 1 - h;
     }
-    app.input_scroll = app.input_scroll.min(rows.len().saturating_sub(h));
+    input_scroll = input_scroll.min(rows.len().saturating_sub(h));
+    hits.input_scroll = input_scroll;
+    hits.input_scroll_anchor = input_scroll_anchor;
 
     let chars = app.editor.chars();
     let sel = app.editor.selection();
@@ -2899,7 +2950,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let lines: Vec<Line> = rows
         .iter()
         .enumerate()
-        .skip(app.input_scroll)
+        .skip(input_scroll)
         .take(h)
         .map(|(i, r)| {
             let seg = |a: usize, b: usize| -> String { chars[a..b].iter().collect() };
@@ -2950,16 +3001,16 @@ fn draw_input(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         && app.activity.detail.is_none()
         && !app.queue.focused
         && app.workspace.focused.is_none()
-        && cur_row >= app.input_scroll
-        && cur_row < app.input_scroll + h
+        && cur_row >= hits.input_scroll
+        && cur_row < hits.input_scroll + h
     {
         let x = inner.x + (PROMPT_W + cur_col).min(inner.width.saturating_sub(1) as usize) as u16;
-        let y = inner.y + (cur_row - app.input_scroll) as u16;
+        let y = inner.y + (cur_row - hits.input_scroll) as u16;
         f.set_cursor_position(Position::new(x, y));
     }
 }
 
-fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
+fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     hits.areas.footer = area;
     let w = area.width as usize;
     let mode = app.trust;
@@ -3007,6 +3058,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         "{} saved drafts/requests retained",
         app.keep.recovery_choices.len()
     );
+    let footer_left = if hits.footer_left.is_empty() {
+        app.footer_left.as_str()
+    } else {
+        hits.footer_left.as_str()
+    };
     let (left, left_style) = if app.key_sheet && flash.is_none() {
         (
             "↑↓ or PgUp/PgDn scroll \u{b7} Esc / ? / F1 close",
@@ -3064,7 +3120,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             if w < 75 {
                 "Enter select \u{b7} Esc close"
             } else {
-                app.footer_left.as_str()
+                footer_left
             },
             Style::default().fg(Color::DarkGray),
         )
@@ -3142,7 +3198,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         } else {
             ("", "Enter / Esc close", Style::default().fg(theme::muted()))
         };
-        let scroll = if app.update_rows > app.update_view {
+        let scroll = if hits.update_rows > hits.update_view {
             "↑↓ scroll · "
         } else {
             ""
@@ -3202,7 +3258,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             if app.idle_notice.is_some() && app.picker.is_none() {
                 idle_footer_hint.as_str()
             } else {
-                app.footer_left.as_str()
+                footer_left
             },
             Style::default().fg(Color::DarkGray),
         )

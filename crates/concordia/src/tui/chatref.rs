@@ -1,5 +1,7 @@
 use super::*;
 use crate::threads::{self, ThreadMeta};
+#[cfg(test)]
+use crate::tui::draw_test_frame;
 
 pub const MAX_REFS: usize = 3;
 const LIST_TTL: Duration = Duration::from_secs(5);
@@ -216,7 +218,6 @@ pub struct ChatRef {
     dismissed_for: Option<String>,
     empty_shown_once: bool,
     showing_empty: bool,
-    targets: Vec<(Area, usize)>,
     pressed: Option<usize>,
     last_keys: Vec<String>,
     selection_touched: bool,
@@ -235,6 +236,81 @@ enum View {
 }
 
 impl App {
+    pub(super) fn refresh_chat_view(&mut self) {
+        if reference_query(&self.editor.text()).is_some() {
+            self.request_related_files();
+        }
+        let _ = self.chat_view();
+    }
+
+    fn chat_view_readonly(&self) -> View {
+        let text = self.editor.text();
+        let query = if self.palette.dismissed
+            || self.picker.is_some()
+            || self.hist_pos.is_some()
+            || self.workspace.focused.is_some()
+            || !self.palette_entries().is_empty()
+            || self.chatref.dismissed_for.as_deref() == Some(text.as_str())
+        {
+            None
+        } else {
+            reference_query(&text)
+        };
+        let Some((_, q)) = query else {
+            return View::Hidden;
+        };
+        if q.len() > 4096 {
+            return View::Hidden;
+        }
+        let folded_query = q.to_lowercase();
+        let mut rows: Vec<_> = self
+            .related_files
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| {
+                file.label.to_lowercase().contains(&folded_query)
+                    || file
+                        .candidate
+                        .target
+                        .replace('\\', "/")
+                        .to_lowercase()
+                        .contains(&folded_query)
+            })
+            .map(|(i, _)| Reference::File(i))
+            .collect();
+        rows.sort_by_key(|r| {
+            if let Reference::File(i) = r {
+                if self.related_files.entries[*i]
+                    .label
+                    .trim_end_matches('/')
+                    .eq_ignore_ascii_case(&q)
+                {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                1
+            }
+        });
+        if !text.starts_with("/open ") {
+            rows.extend(
+                self.chatref
+                    .list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| filter(std::slice::from_ref(*m), &q).len() == 1)
+                    .map(|(i, _)| Reference::Chat(i)),
+            );
+        }
+        if rows.is_empty() {
+            View::Empty
+        } else {
+            View::Rows(rows)
+        }
+    }
+
     fn chat_view(&mut self) -> View {
         let text = self.editor.text();
         let query = if self.palette.dismissed
@@ -416,7 +492,7 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     {
         return false;
     }
-    let View::Rows(rows) = app.chat_view() else {
+    let View::Rows(rows) = app.chat_view_readonly() else {
         return false;
     };
     let n = rows.len();
@@ -467,9 +543,9 @@ fn clip(s: &str, max: usize) -> String {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
-    app.chatref.targets.clear();
-    let view = app.chat_view();
+pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mut Hits) {
+    hits.chatref_targets.clear();
+    let view = app.chat_view_readonly();
     let references = if let View::Rows(rows) = &view {
         rows.clone()
     } else {
@@ -554,7 +630,7 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
         width: width.min(f.area().width.saturating_sub(input.x + 1)),
         height: height.min(input.y.saturating_sub(above.y).max(3)),
     };
-    super::raster::keep_clear_of(app, rect);
+    super::raster::keep_clear_of(hits, rect);
     f.render_widget(Clear, rect);
     let list = List::new(items)
         .block(
@@ -577,7 +653,7 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
         .take(rect.height.saturating_sub(2) as usize)
         .enumerate()
     {
-        app.chatref.targets.push((
+        hits.chatref_targets.push((
             Area {
                 x: rect.x + 1,
                 y: rect.y + 1 + row as u16,
@@ -589,20 +665,18 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &mut App) {
     }
 }
 
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
-    app.chatref
-        .targets
+pub(super) fn clickable(hits: &Hits, x: u16, y: u16) -> bool {
+    hits.chatref_targets
         .iter()
         .any(|(rect, _)| contains(*rect, x, y))
 }
 
-pub(super) fn handle_mouse(app: &mut App, mouse: MouseEvent) -> bool {
-    if app.chatref.targets.is_empty() {
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, mouse: MouseEvent) -> bool {
+    if hits.chatref_targets.is_empty() {
         return false;
     }
-    let hit = app
-        .chatref
-        .targets
+    let hit = hits
+        .chatref_targets
         .iter()
         .find(|(rect, _)| contains(*rect, mouse.column, mouse.row))
         .map(|(_, index)| *index);
@@ -615,7 +689,7 @@ pub(super) fn handle_mouse(app: &mut App, mouse: MouseEvent) -> bool {
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 if app.chatref.pressed.take() == Some(index) {
-                    if let View::Rows(rows) = app.chat_view() {
+                    if let View::Rows(rows) = app.chat_view_readonly() {
                         if let Some(entry) = rows.get(index).copied() {
                             match entry {
                                 Reference::File(i) => app.preview_related_file(i),
@@ -831,9 +905,7 @@ mod tests {
         }
 
         fn draw(&mut self) -> String {
-            let app = &mut self.app;
-            let hits = &mut self.hits;
-            self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
+            draw_test_frame(&mut self.term, &mut self.app, &mut self.hits);
             let buf = self.term.backend().buffer().clone();
             (0..buf.area.height)
                 .map(|y| {
@@ -1047,6 +1119,13 @@ mod tests {
             }
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
+        }
+        if r.app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == PickerKind::Files)
+        {
+            r.app.build_related_files_picker();
         }
         r.draw();
     }

@@ -19,16 +19,17 @@ fn open_edit(app: &mut App, text: &str) {
     app.begin_queue_edit(ed);
 }
 
-fn draw(app: &mut App, width: u16, height: u16) -> (Terminal<TestBackend>, Rect) {
+fn render_queue(app: &mut App, width: u16, height: u16) -> (Terminal<TestBackend>, Rect, Hits) {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let mut hits = Hits::default();
     term.draw(|f| {
         let mut transcript = f.area();
         let panel = queue::carve(&mut transcript, app);
-        queue::draw(f, panel, app);
+        queue::draw(f, panel, app, &mut hits);
     })
     .unwrap();
     let mut transcript = Rect::new(0, 0, width, height);
-    (term, queue::carve(&mut transcript, app))
+    (term, queue::carve(&mut transcript, app), hits)
 }
 
 fn click(x: u16, y: u16) -> MouseEvent {
@@ -55,8 +56,8 @@ fn editor_layout_and_caret_remain_inside_clipped_panel_across_terminal_sizes() {
                 .unwrap()
                 .editor
                 .move_to(usize::MAX, false);
-            let (mut term, panel) = draw(&mut a, width, height);
-            if let Some((hit, _)) = a.queue.edit_rect {
+            let (mut term, panel, hits) = render_queue(&mut a, width, height);
+            if let Some((hit, _)) = hits.queue_edit_rect {
                 assert!(
                     panel.intersects(hit.rect()),
                     "panel={panel:?} hit={hit:?} {width}x{height}"
@@ -89,22 +90,26 @@ fn outside_and_other_row_clicks_keep_the_edit_and_only_editor_click_moves_caret(
     ed.set_text("first editable line\nsecond editable line");
     ed.move_to(0, false);
     a.begin_queue_edit(ed);
-    let (_term, panel) = draw(&mut a, 100, 20);
+    let (_term, panel, mut hits) = render_queue(&mut a, 100, 20);
     let original = a.queue.edit.as_ref().unwrap().editor.text();
-    let sibling = a.queue.rects.first().expect("a sibling queue row").0;
-    assert!(queue::handle_mouse(&mut a, &click(sibling.x, sibling.y)));
+    let sibling = hits.queue_rects.first().expect("a sibling queue row").0;
+    assert!(queue::handle_mouse(
+        &mut a,
+        &mut hits,
+        &click(sibling.x, sibling.y)
+    ));
     assert_eq!(a.queue.sel, 0);
     assert_eq!(a.queue.edit.as_ref().unwrap().editor.text(), original);
-    assert!(queue::handle_mouse(&mut a, &click(0, 0)));
+    assert!(queue::handle_mouse(&mut a, &mut hits, &click(0, 0)));
     assert!(a.queue.focused);
     assert_eq!(a.queue.edit.as_ref().unwrap().editor.text(), original);
 
-    let (hit, scroll) = a.queue.edit_rect.unwrap();
+    let (hit, scroll) = hits.queue_edit_rect.unwrap();
     assert!(panel.intersects(hit.rect()));
     let old_cursor = a.queue.edit.as_ref().unwrap().editor.cursor();
-    queue::handle_mouse(&mut a, &click(hit.x + 10, hit.y));
+    queue::handle_mouse(&mut a, &mut hits, &click(hit.x + 10, hit.y));
     assert_ne!(a.queue.edit.as_ref().unwrap().editor.cursor(), old_cursor);
-    assert!(a.queue.edit_scroll == scroll);
+    assert!(hits.queue_edit_scroll == scroll);
 }
 
 #[test]
@@ -116,7 +121,7 @@ fn fifth_selected_item_stays_visible_and_clearing_requires_resolving_edit() {
     let mut ed = Editor::default();
     ed.set_text("the fifth queued item remains selected");
     a.begin_queue_edit(ed);
-    let (term, _) = draw(&mut a, 80, 20);
+    let (term, _, _hits) = render_queue(&mut a, 80, 20);
     let buffer = term.backend().buffer();
     let screen = (0..buffer.area.height)
         .map(|y| {
@@ -172,5 +177,10 @@ fn multiline_unicode_navigation_selection_save_and_cancel_preserve_the_main_draf
 }
 
 fn key(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
-    assert!(queue::handle_key(app, &KeyEvent::new(code, modifiers)));
+    let hits = Hits::default();
+    assert!(queue::handle_key(
+        app,
+        &hits,
+        &KeyEvent::new(code, modifiers)
+    ));
 }

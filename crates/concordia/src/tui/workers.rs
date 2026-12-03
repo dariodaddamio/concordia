@@ -1,5 +1,5 @@
 use super::text::char_width;
-use super::{contains, provider_color, App, Area, Phase};
+use super::{contains, provider_color, App, Area, Hits, Phase};
 use crate::accounts::{get_account, is_logged_in, normalize_account_id};
 use crate::delegate::{
     build_worker_context, fmt_elapsed, result_block, worker_trust, Delegates, Job, JobSpec, Origin,
@@ -27,7 +27,6 @@ pub(super) struct Panel {
     viewer: Option<Viewer>,
     pub(super) input: Option<super::worker_input::Review>,
     confirms: VecDeque<Confirm>,
-    rects: Vec<(Area, u32)>,
     outbox: Option<(String, Vec<u32>)>,
     generation: u64,
     owners: std::collections::BTreeMap<u32, u64>,
@@ -97,9 +96,9 @@ struct Confirm {
     task: String,
     since: Instant,
     goal: Option<()>,
-    goal_armed: std::cell::Cell<bool>,
-    goal_visible: std::cell::Cell<bool>,
-    goal_draft_revision: std::cell::Cell<u64>,
+    goal_armed: bool,
+    goal_visible: bool,
+    goal_draft_revision: u64,
 }
 
 const PROPOSAL_POLL_TICKS: u64 = 10;
@@ -167,7 +166,7 @@ pub(super) fn strip_rows(n: usize) -> usize {
     n.min(MAX_STRIP_ROWS)
 }
 
-pub(super) fn carve(transcript: &mut Rect, app: &mut App) -> Rect {
+pub(super) fn carve(transcript: &mut Rect, app: &App) -> Rect {
     let now = Instant::now();
     let ids: Vec<u32> = app
         .deleg
@@ -176,11 +175,6 @@ pub(super) fn carve(transcript: &mut Rect, app: &mut App) -> Rect {
         .iter()
         .map(|j| j.id)
         .collect();
-    if let Some(s) = app.deleg.selected {
-        if !ids.contains(&s) {
-            app.deleg.selected = None;
-        }
-    }
     let rows = strip_rows(ids.len()).min(transcript.height.saturating_sub(3) as usize) as u16;
     transcript.height -= rows;
     Rect {
@@ -254,8 +248,11 @@ fn row_line(
     Line::from(spans).style(base)
 }
 
-pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
-    app.deleg.rects.clear();
+pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &App, hits: &mut Hits) {
+    hits.worker_rects.clear();
+    hits.worker_viewer_max_scroll = 0;
+    hits.worker_viewer_missing = false;
+    hits.worker_goal_visible = false;
     let now = Instant::now();
     let tick = app.tick_count;
     if strip.height > 0 {
@@ -281,7 +278,7 @@ pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
                 tick,
                 now,
             ));
-            app.deleg.rects.push((
+            hits.worker_rects.push((
                 Area {
                     x: strip.x,
                     y: strip.y + row as u16,
@@ -303,39 +300,33 @@ pub(super) fn draw(f: &mut Frame, strip: Rect, over: Rect, app: &mut App) {
         f.render_widget(Paragraph::new(lines), strip);
     }
     if app.deleg.viewer.is_some() {
-        draw_viewer(f, over, app, now);
+        draw_viewer(f, over, app, hits, now);
     } else if let Some(c) = app.deleg.confirms.front() {
-        draw_confirm(f, over, app, c);
+        draw_confirm(f, over, app, hits, c);
     }
 }
 
-fn draw_confirm(f: &mut Frame, over: Rect, app: &App, c: &Confirm) {
+fn draw_confirm(f: &mut Frame, over: Rect, app: &App, hits: &mut Hits, c: &Confirm) {
     if c.goal.is_some() {
-        c.goal_visible.set(false);
         if app.picker.is_some()
             || app.workspace.focused.is_some()
             || app.activity.detail.is_some()
             || app.questions.focused
             || app.deleg.input.is_some()
         {
-            c.goal_armed.set(false);
             return;
         }
         if over.height < 3 || over.width < 20 {
-            c.goal_armed.set(false);
             return;
         }
-        let prompt = if c.goal_armed.get() {
+        let prompt = if c.goal_armed {
             "Goal review focused: Y applies · N/Esc declines (message draft preserved)"
         } else {
             "F7 focuses goal review; your message draft is preserved."
         };
         let rows = wrap_plain(&format!("{prompt}"), over.width.saturating_sub(4) as usize);
         let full = rows.len().saturating_add(2) <= over.height as usize;
-        c.goal_visible.set(full);
-        if !full {
-            c.goal_armed.set(false);
-        }
+        hits.worker_goal_visible = full;
         let lines = if full {
             rows.into_iter().map(Line::from).collect::<Vec<_>>()
         } else {
@@ -495,13 +486,13 @@ pub(super) fn viewer_text(j: &Job) -> String {
     t
 }
 
-fn draw_viewer(f: &mut Frame, over: Rect, app: &mut App, now: Instant) {
+fn draw_viewer(f: &mut Frame, over: Rect, app: &App, hits: &mut Hits, now: Instant) {
     let over = super::native_agents::panel_area(over);
     let Some(v) = app.deleg.viewer.as_ref() else {
         return;
     };
     let Some(j) = app.deleg.d.get(v.job) else {
-        app.deleg.viewer = None;
+        hits.worker_viewer_missing = true;
         return;
     };
     let title = format!(
@@ -523,12 +514,8 @@ fn draw_viewer(f: &mut Frame, over: Rect, app: &mut App, now: Instant) {
         );
     let inner = block.inner(over);
     let max = body.len().saturating_sub(inner.height as usize);
-    let scroll = {
-        let v = app.deleg.viewer.as_mut().expect("checked above");
-        v.max_scroll = max;
-        v.scroll = v.scroll.min(max);
-        v.scroll
-    };
+    hits.worker_viewer_max_scroll = max;
+    let scroll = v.scroll.min(max);
     let lines: Vec<Line> = body
         .into_iter()
         .skip(scroll)
@@ -554,12 +541,12 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
         if let Some(confirm) = app
             .deleg
             .confirms
-            .front()
+            .front_mut()
             .filter(|confirm| confirm.goal.is_some())
         {
-            if confirm.goal_visible.get() {
-                confirm.goal_armed.set(!confirm.goal_armed.get());
-                confirm.goal_draft_revision.set(app.editor.revision());
+            if confirm.goal_visible {
+                confirm.goal_armed = !confirm.goal_armed;
+                confirm.goal_draft_revision = app.editor.revision();
             } else {
                 app.flash("The entire goal proposal must be visible before approval");
             }
@@ -587,9 +574,7 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     }
     let armed = app.deleg.confirms.front().is_some_and(|c| {
         if c.goal.is_some() {
-            c.goal_armed.get()
-                && c.goal_visible.get()
-                && c.goal_draft_revision.get() == app.editor.revision()
+            c.goal_armed && c.goal_visible && c.goal_draft_revision == app.editor.revision()
         } else {
             c.since.elapsed() >= ARM_AFTER
         }
@@ -615,8 +600,8 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
             }
             _ => {
                 if goal_answer {
-                    if let Some(confirm) = app.deleg.confirms.front() {
-                        confirm.goal_armed.set(false);
+                    if let Some(confirm) = app.deleg.confirms.front_mut() {
+                        confirm.goal_armed = false;
                     }
                 }
             }
@@ -652,7 +637,7 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     false
 }
 
-pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: &MouseEvent) -> bool {
     if let Some(v) = app.deleg.viewer.as_mut() {
         match m.kind {
             MouseEventKind::ScrollUp => v.scroll = v.scroll.saturating_sub(3),
@@ -662,9 +647,8 @@ pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
         return true;
     }
     if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        let hit = app
-            .deleg
-            .rects
+        let hit = hits
+            .worker_rects
             .iter()
             .find(|(r, _)| contains(*r, m.column, m.row))
             .map(|(_, id)| *id);
@@ -674,6 +658,28 @@ pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
         }
     }
     false
+}
+
+pub(super) fn apply_measurement(app: &mut App, hits: &Hits) {
+    if hits.worker_viewer_missing {
+        app.deleg.viewer = None;
+    } else if let Some(viewer) = app.deleg.viewer.as_mut() {
+        viewer.max_scroll = hits.worker_viewer_max_scroll;
+        viewer.scroll = viewer.scroll.min(viewer.max_scroll);
+    }
+    if let Some(confirm) = app.deleg.confirms.front_mut() {
+        if confirm.goal.is_some() {
+            confirm.goal_visible = hits.worker_goal_visible;
+            if !confirm.goal_visible {
+                confirm.goal_armed = false;
+            }
+        }
+    }
+    super::worker_input::apply_measurement(
+        app,
+        hits.worker_input_scroll,
+        hits.worker_input_max_scroll,
+    );
 }
 
 impl App {
@@ -1075,17 +1081,16 @@ impl App {
             || self.queue.edit.is_some()
             || super::landing::editing_goal(self)
         {
-            for confirm in &self.deleg.confirms {
+            for confirm in &mut self.deleg.confirms {
                 if confirm.goal.is_some() {
-                    confirm.goal_armed.set(false);
-                    confirm.goal_visible.set(false);
+                    confirm.goal_armed = false;
+                    confirm.goal_visible = false;
                 }
             }
         }
-        for confirm in &self.deleg.confirms {
-            if confirm.goal.is_some() && confirm.goal_draft_revision.get() != self.editor.revision()
-            {
-                confirm.goal_armed.set(false);
+        for confirm in &mut self.deleg.confirms {
+            if confirm.goal.is_some() && confirm.goal_draft_revision != self.editor.revision() {
+                confirm.goal_armed = false;
             }
         }
         if !self.tick_count.is_multiple_of(PROPOSAL_POLL_TICKS)
@@ -1136,8 +1141,8 @@ impl App {
         };
         if let Some(next) = self.deleg.confirms.front_mut() {
             next.since = Instant::now();
-            next.goal_armed.set(false);
-            next.goal_visible.set(false);
+            next.goal_armed = false;
+            next.goal_visible = false;
         }
         crate::logging::info(&format!("delegate-answer to={} approved={yes}", c.to));
         if !yes {
@@ -1395,8 +1400,8 @@ impl App {
     }
 }
 
-pub(super) fn clickable(app: &App, x: u16, y: u16) -> bool {
-    app.deleg.viewer.is_none() && app.deleg.rects.iter().any(|(r, _)| contains(*r, x, y))
+pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
+    app.deleg.viewer.is_none() && hits.worker_rects.iter().any(|(r, _)| contains(*r, x, y))
 }
 
 pub(super) fn overlay_open(app: &App) -> bool {

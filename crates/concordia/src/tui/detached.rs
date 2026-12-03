@@ -1,4 +1,4 @@
-use super::{input_stream::WakeHandle, native_window, workspace, App};
+use super::{input_stream::WakeHandle, native_window, workspace, App, Hits};
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use ratatui::Terminal;
 use std::{
@@ -149,33 +149,42 @@ impl DetachedWindows {
         changed
     }
 
-    pub(super) fn draw(&mut self, owner: uuid::Uuid, app: &mut App) {
+    pub(super) fn draw(&mut self, owner: uuid::Uuid, app: &mut App) -> Vec<(u32, String)> {
         let mut failed = Vec::new();
         for (&key, window) in &mut self.windows {
             if key.0 != owner {
                 continue;
             }
             let id = key.1;
+            let mut hits = Hits::default();
             let result = (|| -> io::Result<()> {
                 if let Some(title) = app.workspace.detached_title(id, &app.cwd) {
                     window.terminal.backend_mut().set_title(&title)?;
                 }
                 window.terminal.autoresize()?;
                 window.terminal.draw(|frame| {
-                    workspace::draw_window(frame, app, id);
+                    workspace::draw_window(frame, app, id, &mut hits);
                     super::theme::apply(frame.buffer_mut(), app.no_color, true);
                 })?;
+                if let Some(pane) = hits.workspace_panes.into_iter().find(|pane| pane.id == id) {
+                    if let Some(target) = app.workspace.panes.iter_mut().find(|p| p.id == id) {
+                        *target = pane;
+                    }
+                }
                 Ok(())
             })();
             if let Err(error) = result {
                 failed.push((key, error));
             }
         }
-        for (key, error) in failed {
-            app.workspace.request_dock(key.1);
+        let errors = failed
+            .iter()
+            .map(|(key, error)| (key.1, error.to_string()))
+            .collect();
+        for (key, _) in failed {
             self.windows.remove(&key);
-            app.flash(format!("File window closed: {error}"));
         }
+        errors
     }
 }
 

@@ -8,6 +8,7 @@ const HISTORY_BYTES: usize = 4 * 1024 * 1024;
 const HISTORY_STEPS: usize = 1000;
 const MAX_LINES: usize = 50_000;
 
+#[derive(Clone)]
 struct Edit {
     start: usize,
     removed: String,
@@ -22,6 +23,7 @@ impl Edit {
     }
 }
 
+#[derive(Clone)]
 pub struct Document {
     text: String,
     baseline: String,

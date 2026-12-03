@@ -41,7 +41,6 @@ struct Job {
 #[derive(Default)]
 pub(super) struct State {
     pub native: bool,
-    native_draws: std::cell::RefCell<Vec<(Area, Arc<image::RgbaImage>)>>,
     view: Option<View>,
     job: Option<Job>,
     cache: std::collections::VecDeque<Arc<Thumbnail>>,
@@ -53,7 +52,6 @@ impl State {
     }
     pub fn close(&mut self) {
         self.view = None;
-        self.native_draws.borrow_mut().clear();
         if let Some(job) = &self.job {
             job.cancelled.store(true, Ordering::Relaxed);
         }
@@ -385,13 +383,24 @@ pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
     }
     true
 }
-pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
+
+pub(super) fn close_if_foreign(app: &mut App) {
+    if app
+        .raster
+        .view
+        .as_ref()
+        .is_some_and(|view| view.conversation != app.deleg.d.conversation_id())
+    {
+        app.raster.close();
+    }
+}
+
+pub(super) fn draw(f: &mut Frame, app: &App, hits: &mut Hits) {
     let Some(view) = &app.raster.view else { return };
     if view.conversation != app.deleg.d.conversation_id() {
-        app.raster.close();
         return;
     }
-    app.raster.native_draws.borrow_mut().clear();
+    hits.native_draws.clear();
     let area = f.area();
     f.render_widget(Clear, area);
     let block = Block::bordered().title(" File preview | Esc back | E system viewer ");
@@ -427,7 +436,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, hits: &mut Hits) {
             return;
         }
     };
-    paint_view(f, content, thumb, app);
+    paint_view(f, content, thumb, app, hits);
     let footer = format!(
         "{} × {} · SHA-256 {} · {}",
         thumb.width,
@@ -521,7 +530,7 @@ fn same_preview_path(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn draw_inline(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw_inline(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -550,6 +559,7 @@ pub(super) fn draw_inline(f: &mut Frame, area: Rect, app: &App) {
             ..content
         },
         app,
+        hits,
         image,
     );
 }
@@ -558,6 +568,7 @@ pub(super) fn draw_attachment(
     f: &mut Frame,
     area: Rect,
     app: &App,
+    hits: &mut Hits,
     image: &crate::attachments::Image,
 ) {
     if area.is_empty() {
@@ -569,7 +580,7 @@ pub(super) fn draw_attachment(
         .iter()
         .find(|cached| cached.hash == image.sha256)
     {
-        paint_view(f, area, thumb, app);
+        paint_view(f, area, thumb, app, hits);
     } else if let Some((_, error)) = app
         .raster
         .preview_errors
@@ -590,7 +601,13 @@ pub(super) fn draw_attachment(
     }
 }
 
-pub(super) fn draw_brand(f: &mut Frame, area: Rect, app: &App, pixels: Arc<image::RgbaImage>) {
+pub(super) fn draw_brand(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    hits: &mut Hits,
+    pixels: Arc<image::RgbaImage>,
+) {
     static BRAND: std::sync::OnceLock<Thumbnail> = std::sync::OnceLock::new();
     let thumb = BRAND.get_or_init(|| Thumbnail {
         page: 0,
@@ -601,10 +618,10 @@ pub(super) fn draw_brand(f: &mut Frame, area: Rect, app: &App, pixels: Arc<image
         pixels: (*pixels).clone(),
         original: pixels,
     });
-    paint_view(f, area, thumb, app);
+    paint_view(f, area, thumb, app, hits);
 }
 
-fn paint_view(f: &mut Frame, content: Rect, thumb: &Thumbnail, app: &App) {
+fn paint_view(f: &mut Frame, content: Rect, thumb: &Thumbnail, app: &App, hits: &mut Hits) {
     if app.raster.native && !app.no_color {
         let [red, green, blue] = super::theme::image_background();
         let marker = Color::Rgb(red, green, blue);
@@ -615,35 +632,25 @@ fn paint_view(f: &mut Frame, content: Rect, thumb: &Thumbnail, app: &App) {
             }
         }
         paint(f, content, thumb, false);
-        app.raster
-            .native_draws
-            .borrow_mut()
+        hits.native_draws
             .push((content.into(), thumb.original.clone()));
         return;
     }
     paint(f, content, thumb, app.no_color);
 }
 
-pub(super) fn begin_frame(app: &App) {
-    app.raster.native_draws.borrow_mut().clear();
+pub(super) fn begin_frame(hits: &mut Hits) {
+    hits.native_draws.clear();
 }
 
-pub(super) fn keep_clear_of(app: &App, overlay: Rect) {
-    keep_clear_of_state(&app.raster, overlay);
-}
-
-pub(super) fn keep_clear_of_state(raster: &State, overlay: Rect) {
-    raster
-        .native_draws
-        .borrow_mut()
+pub(super) fn keep_clear_of(hits: &mut Hits, overlay: Rect) {
+    hits.native_draws
         .retain(|(area, _)| !area.intersects(overlay.into()));
 }
 
 #[cfg(windows)]
-pub(super) fn native_images(f: &mut Frame, app: &App) -> Vec<super::native_window::RasterImage> {
-    app.raster
-        .native_draws
-        .borrow()
+pub(super) fn native_images(f: &mut Frame, hits: &Hits) -> Vec<super::native_window::RasterImage> {
+    hits.native_draws
         .iter()
         .filter_map(|(area, pixels)| {
             let area = *area;
@@ -818,9 +825,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         !app.raster.active(),
         "a composer thumbnail must not capture input"
     );
-    terminal
-        .draw(|f| super::draw_ui(f, app, &mut hits))
-        .unwrap();
+    super::draw_test_frame(&mut terminal, app, &mut hits);
     let screen: String = terminal
         .backend()
         .buffer()
@@ -839,7 +844,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     assert!(app.editor.text().contains("plus typing"));
     app.no_color = true;
     terminal
-        .draw(|f| draw_inline(f, Rect::new(0, 0, 60, 4), app))
+        .draw(|f| draw_inline(f, Rect::new(0, 0, 60, 4), app, &mut hits))
         .unwrap();
     assert!(
         (1..4).any(|y| (0..12).any(|x| {
@@ -854,24 +859,24 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         app.raster.native = true;
         terminal
             .draw(|f| {
-                begin_frame(app);
-                draw_inline(f, Rect::new(0, 0, 60, 4), app);
+                begin_frame(&mut hits);
+                draw_inline(f, Rect::new(0, 0, 60, 4), app, &mut hits);
                 let (themed, _) = crate::config::Config::parse("[ui]\ntheme='opifex'\n");
                 super::theme::install(&themed.ui);
                 super::theme::apply(f.buffer_mut(), false, true);
                 super::theme::install(&crate::config::Config::default().ui);
-                let overlay = native_images(f, app)
+                let overlay = native_images(f, &hits)
                     .pop()
                     .expect("native thumbnail uses original pixels");
                 assert_eq!(overlay.pixels.dimensions(), (12, 8));
                 f.render_widget(Clear, overlay.area);
                 assert!(
-                    native_images(f, app).is_empty(),
+                    native_images(f, &hits).is_empty(),
                     "a modal hides the image overlay"
                 );
-                begin_frame(app);
+                begin_frame(&mut hits);
                 assert!(
-                    native_images(f, app).is_empty(),
+                    native_images(f, &hits).is_empty(),
                     "a new frame cannot reuse an old overlay"
                 );
             })
@@ -912,7 +917,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         .iter()
         .any(|(hash, _)| hash == &broken.sha256));
     terminal
-        .draw(|f| draw_attachment(f, Rect::new(0, 0, 60, 3), app, &broken))
+        .draw(|f| draw_attachment(f, Rect::new(0, 0, 60, 3), app, &mut hits, &broken))
         .unwrap();
     let error_text: String = terminal
         .backend()
@@ -942,15 +947,14 @@ mod overlay_tests {
 
     #[test]
     fn clearing_an_overlay_keeps_non_intersecting_native_images() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = App::new(dir.path().to_path_buf(), dir.path().to_path_buf());
         let pixels = Arc::new(image::RgbaImage::new(2, 2));
-        app.raster.native_draws.borrow_mut().extend([
+        let mut hits = Hits::default();
+        hits.native_draws.extend([
             (Area::new(1, 1, 3, 3), pixels.clone()),
             (Area::new(20, 1, 3, 3), pixels),
         ]);
-        keep_clear_of(&app, Rect::new(0, 0, 5, 5));
-        let draws = app.raster.native_draws.borrow();
+        keep_clear_of(&mut hits, Rect::new(0, 0, 5, 5));
+        let draws = &hits.native_draws;
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].0, Area::new(20, 1, 3, 3));
     }

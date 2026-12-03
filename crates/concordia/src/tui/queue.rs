@@ -1,6 +1,6 @@
 use super::editor::Editor;
 use super::text::char_width;
-use super::{contains, App, Area, JobKind};
+use super::{contains, App, Area, Hits, JobKind};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -68,11 +68,7 @@ pub(super) struct Queue {
     pub sel: usize,
     pub focused: bool,
     pub edit: Option<Editing>,
-    pub(super) edit_scroll: usize,
-    pub(super) edit_rect: Option<(Area, usize)>,
-    pub rects: Vec<(Area, usize)>,
     pub(super) dispatch: Dispatch,
-    pub(super) send_targets: Vec<(Area, usize)>,
     pressed_send: Option<usize>,
 }
 
@@ -82,8 +78,6 @@ impl Queue {
             self.sel = 0;
             self.focused = false;
             self.edit = None;
-            self.edit_scroll = 0;
-            self.edit_rect = None;
             self.paused = false;
         } else {
             self.sel = self.sel.min(self.items.len() - 1);
@@ -93,8 +87,6 @@ impl Queue {
     fn unfocus(&mut self) {
         self.focused = false;
         self.edit = None;
-        self.edit_scroll = 0;
-        self.edit_rect = None;
     }
 }
 
@@ -180,16 +172,16 @@ pub(super) fn carve(transcript: &mut Rect, app: &App) -> Rect {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    app.queue.rects.clear();
-    app.queue.send_targets.clear();
-    app.queue.edit_rect = None;
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
+    hits.queue_rects.clear();
+    hits.queue_send_targets.clear();
+    hits.queue_edit_rect = None;
     if area.height == 0 || area.width == 0 || app.queue.items.is_empty() {
         return;
     }
     let w = area.width as usize;
     if app.queue.edit.is_some() {
-        draw_editor(f, area, app);
+        draw_editor(f, area, app, hits);
         return;
     }
     let plan = Plan::of(&app.queue);
@@ -259,12 +251,12 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     lines.truncate(area.height as usize);
     f.render_widget(Paragraph::new(lines), area);
     if w >= 28 {
-        app.queue.send_targets = rects
+        hits.queue_send_targets = rects
             .iter()
             .map(|(r, i)| (Area::new(r.right() - 12, r.y, 12, 1), *i))
             .collect();
     }
-    app.queue.rects = rects;
+    hits.queue_rects = rects;
 }
 
 fn edit_prefix(index: usize, width: usize) -> String {
@@ -282,7 +274,7 @@ fn display_width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }
 
-fn draw_editor(f: &mut Frame, area: Rect, app: &mut App) {
+fn draw_editor(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let (lines, rect, scroll, caret, rects) = {
         let q = &app.queue;
         let Some(edit) = q.edit.as_ref() else { return };
@@ -410,9 +402,9 @@ fn draw_editor(f: &mut Frame, area: Rect, app: &mut App) {
         (lines, rect, scroll, caret, rects)
     };
     f.render_widget(Paragraph::new(lines), area);
-    app.queue.edit_rect = rect.map(|(r, scroll)| (r.into(), scroll));
-    app.queue.edit_scroll = scroll;
-    app.queue.rects = rects;
+    hits.queue_edit_rect = rect.map(|(r, scroll)| (r.into(), scroll));
+    hits.queue_edit_scroll = scroll;
+    hits.queue_rects = rects;
     if let Some(p) = caret {
         if app.activity.detail.is_none()
             && app.picker.is_none()
@@ -469,7 +461,7 @@ pub(super) fn focus_on_up(app: &mut App) -> bool {
     true
 }
 
-pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
+pub(super) fn handle_key(app: &mut App, hits: &Hits, key: &KeyEvent) -> bool {
     if app.queue.focused
         && app.queue.edit.is_none()
         && key.code == KeyCode::Enter
@@ -493,9 +485,8 @@ pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     if app.queue.edit.is_some() {
-        let width = app
-            .queue
-            .edit_rect
+        let width = hits
+            .queue_edit_rect
             .map(|(r, _)| r.width as usize)
             .unwrap_or(1)
             .max(1);
@@ -625,10 +616,9 @@ pub(super) fn paste(app: &mut App, text: &str, continues: bool) -> bool {
     }
 }
 
-pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
-    let send_hit = app
-        .queue
-        .send_targets
+pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: &MouseEvent) -> bool {
+    let send_hit = hits
+        .queue_send_targets
         .iter()
         .find(|(r, _)| contains(*r, m.column, m.row))
         .map(|(_, i)| *i);
@@ -649,7 +639,7 @@ pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
         return false;
     }
     if app.queue.edit.is_some() {
-        if let (Some(edit), Some((r, scroll))) = (app.queue.edit.as_mut(), app.queue.edit_rect) {
+        if let (Some(edit), Some((r, scroll))) = (app.queue.edit.as_mut(), hits.queue_edit_rect) {
             if contains(r, m.column, m.row) {
                 let ed = &mut edit.editor;
                 let width = r.width.max(1) as usize;
@@ -662,9 +652,8 @@ pub(super) fn handle_mouse(app: &mut App, m: &MouseEvent) -> bool {
         app.flash("save with Enter or cancel with Esc/Ctrl+C before leaving the queued edit");
         return true;
     }
-    let hit = app
-        .queue
-        .rects
+    let hit = hits
+        .queue_rects
         .iter()
         .find(|(r, _)| contains(*r, m.column, m.row))
         .map(|(_, i)| *i);
@@ -693,14 +682,10 @@ impl App {
             editor,
             composer_images,
         });
-        self.queue.edit_scroll = 0;
-        self.queue.edit_rect = None;
     }
 
     pub(super) fn close_queue_edit(&mut self) -> Option<Vec<crate::attachments::Attachment>> {
         let edit = self.queue.edit.take()?;
-        self.queue.edit_scroll = 0;
-        self.queue.edit_rect = None;
         let images = std::mem::replace(&mut self.images, edit.composer_images);
         self.images.clear_targets();
         Some(images.draft)
