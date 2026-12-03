@@ -61,6 +61,26 @@ impl ProviderBinEnv {
 }
 
 #[cfg(test)]
+impl Default for ProviderBinEnv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+impl Drop for ProviderBinEnv {
+    fn drop(&mut self) {
+        for key in [
+            "CONCORDIA_CODEX_BIN",
+            "CONCORDIA_CLAUDE_BIN",
+            "CONCORDIA_AGENT_BIN",
+        ] {
+            std::env::remove_var(key);
+        }
+    }
+}
+
+#[cfg(test)]
 impl Drop for ProviderBinEnv {
     fn drop(&mut self) {
         for key in [
