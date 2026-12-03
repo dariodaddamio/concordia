@@ -235,7 +235,7 @@ pub fn refresh_at(
     provider: ProviderKind,
     account: &str,
 ) -> Result<RefreshedModels, String> {
-    let identity = selected_identity(&root, provider, account)
+    let identity = selected_identity(root, provider, account)
         .ok_or("selected model account/provider/home is unavailable")?;
     let models = match provider {
         ProviderKind::Claude => list_claude(&identity.home)?,
@@ -280,7 +280,7 @@ pub fn refresh_at(
             models
         }
     };
-    write_refresh_cache(&root, &identity, &models)
+    write_refresh_cache(root, &identity, &models)
         .map_err(|error| format!("model metadata cache was not saved: {error}"))?;
     Ok(RefreshedModels {
         home: identity.home,
@@ -324,10 +324,10 @@ pub fn needs_refresh_at(root: &Path, provider: ProviderKind, account: &str) -> b
     if provider == ProviderKind::Codex {
         return false;
     }
-    let Some(identity) = selected_identity(&root, provider, account) else {
+    let Some(identity) = selected_identity(root, provider, account) else {
         return false;
     };
-    read_refresh_cache(&root, &identity)
+    read_refresh_cache(root, &identity)
         .is_none_or(|cache| unix_now().saturating_sub(cache.fetched_at) > 24 * 3600)
 }
 

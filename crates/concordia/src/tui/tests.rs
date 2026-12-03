@@ -480,34 +480,6 @@ fn landing_harness() -> Harness {
     h
 }
 
-fn landing_with_work(output: &str) -> Harness {
-    let mut h = Harness::new(110, 24);
-    let here = h.app.cwd.clone();
-    std::fs::create_dir_all(here.join("docs/plans")).unwrap();
-    std::fs::write(here.join("docs/plans/active.md"), "# Active plan\n").unwrap();
-    let script = h.app.state_root.join("fake-harness.cmd");
-    std::fs::write(&script, format!("@echo off\r\necho {output}\r\n")).unwrap();
-    let program = script.to_string_lossy().into_owned();
-    landing::open_with(
-        &mut h.app,
-        vec![landing_session("acct-x", &here, "first", 1)],
-        Some(program),
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while h
-        .app
-        .landing
-        .as_ref()
-        .is_some_and(landing::Landing::work_pending)
-        && std::time::Instant::now() < deadline
-    {
-        landing::poll(&mut h.app);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    h.draw();
-    h
-}
-
 #[cfg(windows)]
 fn log_turn(h: &Harness, provider: &str, parts: (u64, u64, u64)) {
     let at = std::time::SystemTime::now()

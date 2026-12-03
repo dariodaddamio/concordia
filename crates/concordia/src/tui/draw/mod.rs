@@ -419,9 +419,14 @@ fn draw_settings(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         spans.push(Span::styled("… ", muted));
         x += marker_width as u16;
     }
-    for index in first..=last {
+    for (index, label) in labels
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take((last + 1).saturating_sub(first))
+    {
         let active = index == view.active && !filtering;
-        let text = format!(" {} ", labels[index]);
+        let text = format!(" {} ", label);
         let cells = text.chars().count() as u16;
         let style = if active {
             Style::default()

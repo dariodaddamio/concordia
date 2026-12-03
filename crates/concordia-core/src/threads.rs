@@ -546,7 +546,7 @@ fn read_event_page(root: &Path, path: &Path, after: Option<&str>) -> Result<Thre
             file.seek(SeekFrom::Start(cursor.offset - 1))?;
             let mut boundary = [0];
             file.read_exact(&mut boundary)?;
-            if boundary != [b'\n'] {
+            if boundary != *b"\n" {
                 bail!("thread cursor splits a journal record");
             }
         }

@@ -725,12 +725,6 @@ pub fn control_checkpoint(
     })
 }
 
-#[cfg(test)]
-fn literal_exec_patch(input: &str) -> Option<(String, usize)> {
-    let mut patches = literal_exec_patches(input)?;
-    (patches.len() == 1).then(|| patches.remove(0))
-}
-
 fn literal_exec_patches(input: &str) -> Option<Vec<(String, usize)>> {
     let calls = crate::tool_literals::literal_wrapper_calls(input)?;
     let mut patches = Vec::new();

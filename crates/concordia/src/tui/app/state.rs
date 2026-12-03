@@ -248,14 +248,7 @@ impl Picker {
             .collect()
     }
 
-    pub(in crate::tui) fn sync_typed_model(&mut self) {
-        if self.kind != PickerKind::Model {
-            return;
-        }
-    }
-
     pub(in crate::tui) fn select_clamp(&mut self) {
-        self.sync_typed_model();
         let n = self.filtered().len();
         if n == 0 {
             self.state.select(None);

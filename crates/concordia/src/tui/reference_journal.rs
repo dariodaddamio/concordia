@@ -669,6 +669,7 @@ impl super::App {
 }
 
 #[cfg(test)]
+#[test]
 pub(super) fn fixture_proof() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

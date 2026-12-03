@@ -957,6 +957,7 @@ pub(super) fn historical_scope(root: &Path, source_index: &str) -> Result<Captur
 }
 
 #[cfg(test)]
+#[test]
 pub(super) fn fixture_proof() {
     use crate::native_memory::tests::{append, fixture, message};
     use std::io::Write;

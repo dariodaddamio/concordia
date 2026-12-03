@@ -17,6 +17,13 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+type DelegateOptions<'a> = (
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<(&'a str, &'a str)>,
+);
+
 const MAX_STRIP_ROWS: usize = 4;
 const RECENT: Duration = Duration::from_secs(90);
 
@@ -324,7 +331,7 @@ fn draw_confirm(f: &mut Frame, over: Rect, app: &App, hits: &mut Hits, c: &Confi
         } else {
             "F7 focuses goal review; your message draft is preserved."
         };
-        let rows = wrap_plain(&format!("{prompt}"), over.width.saturating_sub(4) as usize);
+        let rows = wrap_plain(prompt, over.width.saturating_sub(4) as usize);
         let full = rows.len().saturating_add(2) <= over.height as usize;
         hits.worker_goal_visible = full;
         let lines = if full {
@@ -707,10 +714,7 @@ impl App {
             Origin::User,
             &[],
             &[],
-            Some(workspace),
-            None,
-            None,
-            None,
+            (Some(workspace), None, None, None),
         );
         self.push_system(result.unwrap_or_else(|error| format!("delegate failed - {error}")));
     }
@@ -853,7 +857,7 @@ impl App {
                 let job = self.deleg.d.get(id).ok_or("unknown worker run")?;
                 let declarations: Vec<_> = job.workspace.as_ref().map(|request| request.claims.iter().map(|claim| crate::workspaces::Declaration { path: claim.relative.clone(), access: claim.access }).collect()).unwrap_or_default();
                 let managed = job.workspace.as_ref().and_then(|request| request.binding.managed.as_ref()).map(|managed| managed.id.clone());
-                self.start_delegate_workspace(&account, &task, Origin::User, &[], &declarations, managed.as_deref(), None, None, None)
+                self.start_delegate_workspace(&account, &task, Origin::User, &[], &declarations, (managed.as_deref(), None, None, None))
             }),
             ["recover", id] => {
                 let request = id.parse::<u32>().map_err(|_| "invalid run id".to_string()).and_then(|id| self.deleg.d.recovery_source(id).map(|(root,source)| (id,root,source)));
@@ -1171,7 +1175,7 @@ impl App {
         origin: Origin,
         model: Option<&str>,
     ) -> Result<String, String> {
-        self.start_delegate_scoped_model_effort(target, task, origin, &[], &[], model, None)
+        self.start_delegate_scoped_model_effort(target, task, origin, &[], &[], (model, None))
     }
 
     fn start_delegate_proposal(
@@ -1188,10 +1192,12 @@ impl App {
             Origin::Protocol,
             &[],
             &[],
-            None,
-            proposal.model.as_deref(),
-            proposal.effort.as_deref(),
-            Some((&proposal.agent_id, parent_run)),
+            (
+                None,
+                proposal.model.as_deref(),
+                proposal.effort.as_deref(),
+                Some((&proposal.agent_id, parent_run)),
+            ),
         )
     }
 
@@ -1202,8 +1208,7 @@ impl App {
         origin: Origin,
         after: &[u32],
         declarations: &[crate::workspaces::Declaration],
-        model: Option<&str>,
-        effort: Option<&str>,
+        model_effort: (Option<&str>, Option<&str>),
     ) -> Result<String, String> {
         self.start_delegate_workspace(
             target,
@@ -1211,10 +1216,7 @@ impl App {
             origin,
             after,
             declarations,
-            None,
-            model,
-            effort,
-            None,
+            (None, model_effort.0, model_effort.1, None),
         )
     }
 
@@ -1225,11 +1227,9 @@ impl App {
         origin: Origin,
         after: &[u32],
         declarations: &[crate::workspaces::Declaration],
-        managed: Option<&str>,
-        model: Option<&str>,
-        effort: Option<&str>,
-        mcp_binding: Option<(&str, &str)>,
+        options: DelegateOptions<'_>,
     ) -> Result<String, String> {
+        let (managed, model, effort, mcp_binding) = options;
         #[cfg(not(test))]
         if !self.deleg.d.recovery_ready() {
             return Err("worker recovery storage is unavailable; no task was dispatched".into());

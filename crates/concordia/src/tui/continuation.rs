@@ -430,12 +430,8 @@ impl App {
         candidates
             .into_iter()
             .find_map(|(account, model)| {
-                let Some(def) = get_account(&self.state_root, &account) else {
-                    return None;
-                };
-                let Some(home) = def.home_path.as_ref() else {
-                    return None;
-                };
+                let def = get_account(&self.state_root, &account)?;
+                let home = def.home_path.as_ref()?;
                 if model.as_ref().is_some_and(|model| {
                     !crate::models::ids_at(&self.state_root, def.provider, &account, home)
                         .iter()
