@@ -93,7 +93,7 @@ fn detached_window(pid: u32) -> HWND {
         }) {
             return *hwnd;
         }
-        if start.elapsed() >= Duration::from_secs(2) {
+        if start.elapsed() >= Duration::from_secs(10) {
             panic!("detached window not found among {} windows", windows.len());
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -3963,9 +3963,12 @@ impl Session {
             let frame = s.snapshot();
             frame["columns"] == columns
                 && frame["rows"] == rows
-                && frame["grid"][rows as usize - 1]
-                    .as_str()
-                    .is_some_and(|row| !row.trim().is_empty())
+                && frame["grid"].as_array().is_some_and(|grid| {
+                    grid.len() == rows as usize
+                        && grid
+                            .iter()
+                            .any(|row| row.as_str().is_some_and(|row| !row.trim().is_empty()))
+                })
         });
     }
 

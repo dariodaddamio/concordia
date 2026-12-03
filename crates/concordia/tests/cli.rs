@@ -90,6 +90,19 @@ fn doctor_reports_and_its_exit_code_matches_its_findings() {
     let out = Command::new(CONCORDIA)
         .arg("doctor")
         .env("CONCORDIA_STATE_DIR", state.path())
+        .env(
+            "CONCORDIA_CODEX_BIN",
+            state.path().join("missing-codex.exe"),
+        )
+        .env(
+            "CONCORDIA_CLAUDE_BIN",
+            state.path().join("missing-claude.exe"),
+        )
+        .env(
+            "CONCORDIA_AGENT_BIN",
+            state.path().join("missing-agent.exe"),
+        )
+        .env("CONCORDIA_GROK_BIN", state.path().join("missing-grok.exe"))
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);

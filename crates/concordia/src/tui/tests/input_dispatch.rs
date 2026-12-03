@@ -369,6 +369,7 @@ fn an_unfinished_login_is_given_up_on_with_a_retry_hint() {
 fn missing_cli_is_reported_not_swallowed() {
     let _iso = Isolated::new();
     let mut h = Harness::new(80, 24);
+    h.app.cli_missing = |_| false;
     h.app.connect = Box::new(|root, provider| {
         add_account_with(
             root,

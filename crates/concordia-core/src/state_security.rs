@@ -277,10 +277,14 @@ fn sddl_is_owner_only_with_mode(sddl: &str, child: bool) -> bool {
         && principals.contains(&"SY")
         && principals
             .iter()
-            .any(|principal| principal.starts_with("S-1-5-21-"))
+            .any(|principal| is_account_principal(principal))
         && principals
             .iter()
-            .all(|principal| *principal == "SY" || principal.starts_with("S-1-5-21-"))
+            .all(|principal| *principal == "SY" || is_account_principal(principal))
+}
+
+fn is_account_principal(principal: &str) -> bool {
+    principal.starts_with("S-1-5-21-") || principal == "LA"
 }
 
 #[cfg(test)]
@@ -292,7 +296,11 @@ mod tests {
         let parent = tempfile::Builder::new().tempdir_in(target).unwrap();
         let dir = parent.path().join("state");
         crate::store::ensure_state_root(&dir).unwrap();
-        assert!(is_owner_only(&dir).unwrap());
+        assert!(
+            is_owner_only(&dir).unwrap(),
+            "{}",
+            security_descriptor_sddl(&dir).unwrap_or_default()
+        );
     }
 
     #[test]
@@ -303,7 +311,17 @@ mod tests {
         crate::store::ensure_state_root(&dir).unwrap();
         let file = dir.join("child");
         std::fs::write(&file, b"fixture").unwrap();
-        assert!(is_owner_only(&file).unwrap());
+        assert!(
+            is_owner_only(&file).unwrap(),
+            "{}",
+            security_descriptor_sddl(&file).unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn builtin_administrator_owner_is_owner_only() {
+        assert!(sddl_is_owner_only("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;LA)"));
+        assert!(!sddl_is_owner_only("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
     }
 
     #[test]

@@ -1136,6 +1136,7 @@ mod planning_tests {
 
     #[test]
     fn a_planned_claude_turn_keeps_plan_and_refuses_missing_plan_support() {
+        let _provider_env = crate::test_support::ProviderBinEnv::new();
         let cwd = std::env::temp_dir();
         let req = ProviderTurnRequest {
             images: &[],

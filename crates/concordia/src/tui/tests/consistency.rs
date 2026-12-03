@@ -479,6 +479,7 @@ fn home_keeps_chat_rows_clear_of_the_intro() {
 
 #[test]
 fn every_home_footer_hint_performs_its_action() {
+    let _iso = Isolated::new();
     for (width, height) in [(80, 24), (120, 36), (160, 45)] {
         for state in [
             "welcome",
