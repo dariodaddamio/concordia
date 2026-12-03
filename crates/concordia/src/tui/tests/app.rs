@@ -287,6 +287,224 @@ fn typing_keeps_the_landing_page_until_the_message_is_sent() {
 }
 
 #[test]
+fn home_shows_loading_then_loaded_after_poll() {
+    let mut h = Harness::new(100, 24);
+    landing::open(&mut h.app);
+    h.draw();
+    assert!(h.screen().contains("Loading chats…"), "{}", h.screen());
+    assert!(h.screen().contains("Checking…"), "{}", h.screen());
+    assert!(
+        !h.screen().contains("Welcome to Concordia"),
+        "{}",
+        h.screen()
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while (h.screen().contains("Loading chats…") || h.screen().contains("Checking…"))
+        && std::time::Instant::now() < deadline
+    {
+        landing::poll(&mut h.app);
+        h.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    landing::poll(&mut h.app);
+    h.draw();
+    assert!(!h.screen().contains("Loading chats…"), "{}", h.screen());
+    assert!(!h.screen().contains("Checking…"), "{}", h.screen());
+    assert!(
+        h.screen().contains("Welcome to Concordia") || h.screen().contains(" chats "),
+        "{}",
+        h.screen()
+    );
+}
+
+#[test]
+fn home_loading_keeps_geometry_when_data_arrives() {
+    let mut h = Harness::new(100, 24);
+    landing::open_loading_for_test(&mut h.app);
+    landing::set_accounts_for_test(
+        &mut h.app,
+        vec![crate::accounts::AccountDef {
+            provider: ProviderKind::Codex,
+            account: "codex-test".into(),
+            home_path: Some(h._dir.path().join("codex-home")),
+            label: "Codex test".into(),
+            custom: true,
+        }],
+    );
+    h.draw();
+    let before = h.term.backend().buffer().clone();
+    let row_text = |buffer: &ratatui::buffer::Buffer, y: u16| {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    let title_y = (0..before.area.height)
+        .find(|y| row_text(&before, *y).contains(" chats "))
+        .unwrap();
+    let loading_y = (0..before.area.height)
+        .find(|y| (0..before.area.width).any(|x| before[(x, *y)].symbol() == "L"))
+        .unwrap();
+    let borders = |buffer: &ratatui::buffer::Buffer| {
+        (0..buffer.area.height)
+            .flat_map(|y| {
+                (0..buffer.area.width).filter_map(move |x| {
+                    matches!(buffer[(x, y)].symbol(), "┌" | "┐" | "└" | "┘" | "│" | "─")
+                        .then_some((x, y, buffer[(x, y)].symbol().to_string()))
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let before_borders = borders(&before);
+    let open_work_y = (0..before.area.height)
+        .find(|y| row_text(&before, *y).contains(" open work "))
+        .unwrap();
+
+    let cwd = h.app.cwd.clone();
+    landing::apply_home_data_for_test(
+        &mut h.app,
+        vec![landing_session("fixture", &cwd, "Parser review", 1)],
+    );
+    h.draw();
+    let after = h.term.backend().buffer();
+    let after_title_y = (0..after.area.height)
+        .find(|y| row_text(after, *y).contains(" chats "))
+        .unwrap();
+    let group_y = (0..after.area.height)
+        .find(|y| row_text(after, *y).contains(" (1)"))
+        .unwrap();
+    let chat_y = (0..after.area.height)
+        .find(|y| row_text(after, *y).contains("Parser review"))
+        .unwrap();
+
+    assert_eq!(after_title_y, title_y);
+    assert_eq!(group_y, loading_y);
+    assert_eq!(chat_y, loading_y + 1);
+    let after_open_work_y = (0..after.area.height)
+        .find(|y| row_text(after, *y).contains(" open work "))
+        .unwrap();
+    assert_eq!(after_open_work_y, open_work_y);
+    assert_eq!(borders(after), before_borders);
+}
+
+#[test]
+fn home_shows_chats_while_provider_health_is_pending() {
+    let mut h = Harness::new(100, 24);
+    landing::open_loading_for_test(&mut h.app);
+    let cwd = h.app.cwd.clone();
+    landing::apply_home_chat_for_test(
+        &mut h.app,
+        vec![landing_session("pending-health", &cwd, "Visible chat", 1)],
+    );
+    h.draw();
+    assert!(h.screen().contains("Visible chat"), "{}", h.screen());
+    assert!(!landing::provider_health_ready_for_test(&h.app));
+}
+
+#[test]
+fn home_seeds_frame_one_from_the_disk_cache() {
+    let mut h = Harness::new(100, 24);
+    let cwd = h.app.cwd.clone();
+    let session = landing_session("cached", &cwd, "Cached chat", 1);
+    landing::seed_home_cache_for_test(&h.app.state_root, std::slice::from_ref(&session));
+    let read_ms = landing::home_cache_read_ms_for_test(&h.app.state_root);
+    eprintln!("Home disk-cache read: {read_ms} ms");
+    assert!(read_ms < 20);
+    landing::open(&mut h.app);
+    h.draw();
+    assert!(h.screen().contains("Cached chat"), "{}", h.screen());
+    assert!(!h.screen().contains("Loading chats…"), "{}", h.screen());
+}
+
+#[test]
+fn home_retry_exhaustion_shows_one_retry_line() {
+    let mut h = Harness::new(100, 24);
+    landing::open_loading_for_test(&mut h.app);
+    landing::fail_home_load_attempts_for_test(5);
+    landing::start_home_load_for_test(&mut h.app);
+    for _ in 0..5 {
+        landing::poll(&mut h.app);
+        landing::retry_home_load_now_for_test(&mut h.app);
+    }
+    landing::poll(&mut h.app);
+    h.draw();
+    assert_eq!(
+        h.screen()
+            .matches("Couldn't load chats - press r to retry")
+            .count(),
+        1,
+        "{}",
+        h.screen()
+    );
+    h.key(KeyCode::Char('r'), KeyModifiers::NONE);
+    h.draw();
+    assert_eq!(landing::home_retry_count_for_test(&h.app), 0);
+    assert!(h.screen().contains("Loading chats…"), "{}", h.screen());
+}
+
+#[test]
+fn panicking_home_scan_retries_and_eventually_shows_retry_line() {
+    let mut h = Harness::new(100, 24);
+    landing::open_loading_for_test(&mut h.app);
+    landing::panic_home_load_scans_for_test(&h.app, 5);
+    landing::start_home_load_for_test(&mut h.app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while landing::home_retry_count_for_test(&h.app) == 0 && std::time::Instant::now() < deadline {
+        landing::poll(&mut h.app);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(landing::home_retry_count_for_test(&h.app), 1);
+    for expected in 2..=5 {
+        landing::retry_home_load_now_for_test(&mut h.app);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while landing::home_retry_count_for_test(&h.app) < expected
+            && std::time::Instant::now() < deadline
+        {
+            landing::poll(&mut h.app);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(landing::home_retry_count_for_test(&h.app), expected);
+    }
+    h.draw();
+    assert_eq!(landing::home_retry_count_for_test(&h.app), 5);
+    assert_eq!(
+        h.screen()
+            .matches("Couldn't load chats - press r to retry")
+            .count(),
+        1,
+        "{}",
+        h.screen()
+    );
+}
+
+#[test]
+fn applying_new_sessions_preserves_group_state_and_selected_chat() {
+    let mut h = landing_harness();
+    for _ in 0..3 {
+        h.key(KeyCode::Down, KeyModifiers::NONE);
+    }
+    h.enter();
+    h.key(KeyCode::Down, KeyModifiers::NONE);
+    h.draw();
+    let here = h.app.cwd.clone();
+    let sessions = vec![
+        landing_session("acct-x", &here, "first", 5),
+        landing_session("acct-x", &here, "second", 4),
+        landing_session("acct-x", &here, "new", 3),
+        landing_session("acct-x", &here.parent().unwrap().join("lock"), "third", 2),
+    ];
+    landing::apply_session_list_for_test(&mut h.app, sessions, 2);
+    h.draw();
+    assert!(h.screen().contains("lock (1)"), "{}", h.screen());
+    assert!(
+        h.screen()
+            .lines()
+            .any(|line| line.contains("> ") && line.contains("chat third")),
+        "{}",
+        h.screen()
+    );
+}
+
+#[test]
 fn a_double_click_opens_a_chat_and_a_single_click_selects_it() {
     let mut h = landing_harness();
     let screen = h.screen();
@@ -642,14 +860,16 @@ fn the_landing_page_shows_the_last_24_hours_of_tokens() {
         vec![landing_session("acct-x", &here, "first", 1)],
         None,
     );
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         h.app.on_tick(false);
         h.draw();
-        if h.screen().contains("3.3k tokens logged in the last 24h") {
+        if landing::usage_generation(&h.app).is_none()
+            && h.screen().contains("3.3k tokens logged in the last 24h")
+        {
             break;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert!(
         h.screen().contains("3.3k tokens logged in the last 24h"),

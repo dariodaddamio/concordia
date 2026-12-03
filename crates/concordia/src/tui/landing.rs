@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
@@ -15,6 +15,11 @@ const RECENT_CHATS: usize = 40;
 const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
+const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
+    crate::store::ProviderKind::Codex,
+    crate::store::ProviderKind::Claude,
+    crate::store::ProviderKind::Cursor,
+];
 
 #[derive(Debug, Clone)]
 pub struct ChatGroup {
@@ -262,7 +267,17 @@ enum ChatRow {
 
 pub struct Landing {
     welcome: bool,
+    chats_ready: bool,
+    accounts_ready: bool,
+    accounts: Vec<crate::accounts::AccountDef>,
+    load_run: Option<u64>,
+    load_failures: u8,
+    load_data_received: bool,
+    provider_health_received: bool,
+    load_started: Instant,
+    load_retry_at: Option<Instant>,
     provider_health: Vec<(crate::store::ProviderKind, bool)>,
+    provider_health_ready: bool,
     from_chat: bool,
     all_sessions: Vec<SessionSummary>,
     hidden_total: usize,
@@ -275,6 +290,7 @@ pub struct Landing {
     chat_top: usize,
     pub(crate) work: Vec<ProjectWork>,
     work_rx: Option<mpsc::Receiver<ProjectWork>>,
+    work_area: Area,
     last_click: Option<(usize, Instant)>,
     tokens_24h: u64,
     tokens_all_time: u64,
@@ -286,6 +302,33 @@ pub struct Landing {
     pub(crate) meters: Vec<LandingMeter>,
     sessions_generation: Option<u64>,
 }
+
+struct HomeLoadRun {
+    run: u64,
+    chat_result: Option<HomeChatData>,
+    chat_failed: bool,
+    provider_health: Option<Vec<(crate::store::ProviderKind, bool)>>,
+    finished: bool,
+}
+
+#[derive(Clone)]
+struct HomeChatData {
+    sessions: Vec<SessionSummary>,
+    generation: u64,
+    program: Option<String>,
+    store_warning: Option<String>,
+}
+
+static HOME_LOAD_RUN: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, HomeLoadRun>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static HOME_LOAD_RUN_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+static HOME_LOAD_SPAWN_FAILURES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static HOME_LOAD_SCAN_PANICS: std::sync::LazyLock<
+    std::sync::Mutex<Option<(PathBuf, std::sync::atomic::AtomicUsize)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
 
 impl Landing {
     fn rows(&self) -> Vec<ChatRow> {
@@ -347,16 +390,94 @@ impl Landing {
 }
 
 pub(super) fn open(app: &mut App) {
-    let (sessions, generation) = scan_recent_chats(&app.state_root);
-    let program = harness_program(&app.state_root);
-    open_with(app, sessions, program);
+    let accounts = crate::accounts::accounts_with_auth(&app.state_root);
+    let cached = cached_recent_chats(&app.state_root);
+    let (sessions, generation) = cached.clone().unwrap_or_default();
+    if cached.is_some()
+        && sessions.is_empty()
+        && !accounts.is_empty()
+        && crate::store::store_read_error(&app.state_root).is_none()
+    {
+        start_home_refresh(&app.state_root);
+        return;
+    }
+    open_with_mode(app, sessions.clone(), None, false);
     if let Some(landing) = app.landing.as_mut() {
-        landing.sessions_generation = Some(generation);
+        landing.accounts = accounts;
+        landing.accounts_ready = true;
+        landing.chats_ready = cached.is_some();
+        landing.welcome = sessions.is_empty() && landing.accounts.is_empty();
+        landing.sessions_generation = cached.map(|_| generation);
+    }
+    refresh_meters(app);
+    start_home_load(app);
+}
+
+#[cfg(test)]
+pub(super) fn open_with(app: &mut App, sessions: Vec<SessionSummary>, program: Option<String>) {
+    if sessions.is_empty() {
+        let store = crate::store::load_store(&app.state_root);
+        if !store.accounts.is_empty() {
+            app.landing = None;
+            return;
+        }
+    }
+    open_with_mode(app, sessions, program, false);
+    if let Some(landing) = app.landing.as_mut() {
+        landing.chats_ready = true;
+        landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
+        landing.accounts_ready = true;
+        landing.provider_health = crate::doctor::fast_provider_status();
+        landing.provider_health_ready = true;
+        landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
     }
 }
 
-pub(super) fn open_with(app: &mut App, sessions: Vec<SessionSummary>, program: Option<String>) {
-    open_with_mode(app, sessions, program, false);
+#[cfg(test)]
+pub(crate) fn open_loading_for_test(app: &mut App) {
+    open_with_mode(app, Vec::new(), None, false);
+}
+
+#[cfg(test)]
+pub(crate) fn apply_home_data_for_test(app: &mut App, sessions: Vec<SessionSummary>) {
+    apply_home_chat(
+        app,
+        HomeChatData {
+            sessions,
+            generation: 1,
+            program: None,
+            store_warning: None,
+        },
+    );
+    apply_provider_health(
+        app,
+        HOME_PROVIDERS
+            .into_iter()
+            .map(|provider| (provider, false))
+            .collect(),
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn apply_home_chat_for_test(app: &mut App, sessions: Vec<SessionSummary>) {
+    apply_home_chat(
+        app,
+        HomeChatData {
+            sessions,
+            generation: 1,
+            program: None,
+            store_warning: None,
+        },
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn set_accounts_for_test(app: &mut App, accounts: Vec<crate::accounts::AccountDef>) {
+    if let Some(landing) = app.landing.as_mut() {
+        landing.accounts = accounts;
+        landing.accounts_ready = true;
+    }
+    refresh_meters(app);
 }
 
 #[cfg(test)]
@@ -378,6 +499,60 @@ pub(crate) fn set_hidden_temp_root(app: &mut App, root: PathBuf) {
             &app.cwd,
         );
     }
+}
+
+#[cfg(test)]
+pub(crate) fn seed_home_cache_for_test(state_root: &Path, sessions: &[SessionSummary]) {
+    write_home_cache(state_root, sessions);
+}
+
+#[cfg(test)]
+pub(crate) fn home_cache_read_ms_for_test(state_root: &Path) -> u128 {
+    let started = Instant::now();
+    let _ = read_home_cache(state_root);
+    started.elapsed().as_millis()
+}
+
+#[cfg(test)]
+pub(crate) fn fail_home_load_attempts_for_test(attempts: usize) {
+    HOME_LOAD_SPAWN_FAILURES.store(attempts, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn panic_home_load_scans_for_test(app: &App, attempts: usize) {
+    *HOME_LOAD_SCAN_PANICS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((
+        app.state_root.clone(),
+        std::sync::atomic::AtomicUsize::new(attempts),
+    ));
+}
+
+#[cfg(test)]
+pub(crate) fn start_home_load_for_test(app: &mut App) {
+    start_home_load(app);
+}
+
+#[cfg(test)]
+pub(crate) fn retry_home_load_now_for_test(app: &mut App) {
+    if let Some(landing) = app.landing.as_mut() {
+        landing.load_retry_at = Some(Instant::now());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn home_retry_count_for_test(app: &App) -> u8 {
+    app.landing
+        .as_ref()
+        .map(|landing| landing.load_failures)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn provider_health_ready_for_test(app: &App) -> bool {
+    app.landing
+        .as_ref()
+        .is_some_and(|landing| landing.provider_health_ready)
 }
 
 pub(super) fn open_home(app: &mut App) {
@@ -404,8 +579,6 @@ struct RecentChats {
     sessions: Vec<SessionSummary>,
     generation: u64,
     epoch: u64,
-    scanning: bool,
-    rescan_again: bool,
 }
 
 static RECENT_CHAT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -436,8 +609,6 @@ fn ensure_recent_chat_cache(
             sessions: Vec::new(),
             generation: epoch,
             epoch,
-            scanning: false,
-            rescan_again: false,
         });
     }
     cache
@@ -464,38 +635,53 @@ fn publish_recent_chats(state_root: &Path, generation: u64, sessions: Vec<Sessio
     true
 }
 
-struct RecentChatScanGuard {
-    state_root: PathBuf,
-    epoch: u64,
-}
-
-impl Drop for RecentChatScanGuard {
-    fn drop(&mut self) {
-        let again = {
-            let mut cache = recent_chat_cache();
-            let Some(entry) = cache
-                .as_mut()
-                .filter(|entry| entry.state_root == self.state_root && entry.epoch == self.epoch)
-            else {
-                return;
-            };
-            entry.scanning = false;
-            std::mem::take(&mut entry.rescan_again)
-        };
-        if again {
-            rescan_recent_chats(&self.state_root);
-        }
+fn scan_recent_chats_for_run(state_root: &Path, run: u64) -> Option<(Vec<SessionSummary>, u64)> {
+    #[cfg(test)]
+    if home_load_scan_should_panic(state_root) {
+        panic!("injected home scan panic");
     }
-}
-
-fn scan_recent_chats(state_root: &Path) -> (Vec<SessionSummary>, u64) {
     let generation = begin_recent_chat_scan(state_root);
     let sessions = scan_home_sessions(state_root);
-    if publish_recent_chats(state_root, generation, sessions.clone()) {
-        (sessions, generation)
-    } else {
-        cached_recent_chats(state_root).unwrap_or((sessions, generation))
+    let run_guard = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    let current = run_guard
+        .get(state_root)
+        .is_some_and(|state| state.run == run);
+    if !current || !publish_recent_chats(state_root, generation, sessions.clone()) {
+        return None;
     }
+    write_home_cache(state_root, &sessions);
+    Some((sessions, generation))
+}
+
+fn chat_scan_rejection_is_failure(state_root: &Path, run: u64) -> bool {
+    let shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    shared.get(state_root).is_some_and(|state| state.run == run)
+}
+
+#[cfg(test)]
+fn home_load_scan_should_panic(state_root: &Path) -> bool {
+    let shared = HOME_LOAD_SCAN_PANICS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some((target, remaining)) = shared.as_ref() else {
+        return false;
+    };
+    if target != state_root {
+        return false;
+    }
+    let mut remaining = remaining.load(std::sync::atomic::Ordering::SeqCst);
+    while remaining > 0 {
+        match shared.as_ref().unwrap().1.compare_exchange(
+            remaining,
+            remaining - 1,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => return true,
+            Err(current) => remaining = current,
+        }
+    }
+    false
 }
 
 fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
@@ -529,61 +715,202 @@ fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
 }
 
 fn cached_recent_chats(state_root: &Path) -> Option<(Vec<SessionSummary>, u64)> {
-    recent_chat_cache()
+    if let Some(cached) = recent_chat_cache()
         .as_ref()
         .filter(|cache| cache.state_root == state_root && cache.generation > cache.epoch)
-        .map(|cache| (cache.sessions.clone(), cache.generation))
+    {
+        return Some((cached.sessions.clone(), cached.generation));
+    }
+    let sessions = read_home_cache(state_root)?;
+    let mut cache = ensure_recent_chat_cache(state_root);
+    let generation = cache.as_ref().unwrap().epoch + 1;
+    cache.as_mut().unwrap().sessions = sessions.clone();
+    cache.as_mut().unwrap().generation = generation;
+    Some((sessions, generation))
 }
 
-fn rescan_recent_chats(state_root: &Path) {
-    let epoch = {
-        let mut cache = ensure_recent_chat_cache(state_root);
-        let entry = cache.as_mut().expect("ensure_recent_chat_cache");
-        if entry.scanning {
-            entry.rescan_again = true;
-            return;
-        }
-        entry.scanning = true;
-        entry.epoch
+#[derive(serde::Serialize, serde::Deserialize)]
+struct HomeCacheFile {
+    completed_at_ms: u128,
+    sessions: Vec<SessionSummary>,
+}
+
+fn home_cache_path(state_root: &Path) -> PathBuf {
+    state_root.join("cache").join("home-chats.json")
+}
+
+fn read_home_cache(state_root: &Path) -> Option<Vec<SessionSummary>> {
+    let path = home_cache_path(state_root);
+    let metadata = std::fs::metadata(&path).ok()?;
+    (metadata.len() <= 1024 * 1024).then_some(())?;
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice::<HomeCacheFile>(&bytes)
+        .ok()
+        .map(|cache| cache.sessions)
+}
+
+fn write_home_cache(state_root: &Path, sessions: &[SessionSummary]) {
+    let dir = state_root.join("cache");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = home_cache_path(state_root);
+    let temp = path.with_extension("json.tmp");
+    let cache = HomeCacheFile {
+        completed_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0),
+        sessions: sessions.to_vec(),
     };
-    let root = state_root.to_path_buf();
-    let spawned = std::thread::Builder::new()
-        .name("concordia-home-chats".into())
-        .spawn(move || {
-            let _guard = RecentChatScanGuard {
-                state_root: root.clone(),
-                epoch,
-            };
-            let generation = begin_recent_chat_scan(&root);
-            let sessions = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan_home_sessions(&root)
-            }));
-            if let Ok(sessions) = sessions {
-                let _ = publish_recent_chats(&root, generation, sessions);
-            }
-        });
-    if spawned.is_err() {
-        let _guard = RecentChatScanGuard {
-            state_root: state_root.to_path_buf(),
-            epoch,
-        };
+    let Ok(bytes) = serde_json::to_vec(&cache) else {
+        return;
+    };
+    if std::fs::write(&temp, bytes).is_ok() {
+        let _ = std::fs::rename(temp, path);
     }
 }
 
 pub(super) fn open_home_tab(app: &mut App) {
-    let program = harness_program(&app.state_root);
+    let accounts = crate::accounts::accounts_with_auth(&app.state_root);
     let cached = cached_recent_chats(&app.state_root);
-    let (sessions, generation) = match cached.clone() {
-        Some(cached) => cached,
-        None => scan_recent_chats(&app.state_root),
-    };
-    open_with_mode(app, sessions, program, true);
+    let (sessions, generation) = cached.clone().unwrap_or_default();
+    open_with_mode(app, sessions.clone(), None, true);
     if let Some(landing) = app.landing.as_mut() {
-        landing.sessions_generation = Some(generation);
+        landing.accounts = accounts;
+        landing.accounts_ready = true;
+        landing.chats_ready = cached.is_some();
+        landing.welcome = sessions.is_empty() && landing.accounts.is_empty();
+        landing.sessions_generation = cached.map(|_| generation);
     }
-    if cached.is_some() {
-        rescan_recent_chats(&app.state_root);
+    refresh_meters(app);
+    start_home_load(app);
+}
+
+fn start_home_load(app: &mut App) {
+    let Some(landing) = app.landing.as_mut() else {
+        return;
+    };
+    let root = app.state_root.clone();
+    let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(run) = shared.get(&root) {
+        if !run.finished {
+            landing.load_run = Some(run.run);
+            return;
+        }
     }
+    let run = HOME_LOAD_RUN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    shared.insert(
+        root.clone(),
+        HomeLoadRun {
+            run,
+            chat_result: None,
+            chat_failed: false,
+            provider_health: None,
+            finished: false,
+        },
+    );
+    landing.load_run = Some(run);
+    landing.load_started = Instant::now();
+    let worker_root = root.clone();
+    let spawned = if home_load_spawn_should_fail() {
+        Err(std::io::Error::other("injected home load spawn failure"))
+    } else {
+        std::thread::Builder::new()
+            .name("concordia-home-load".into())
+            .spawn(move || run_home_load(worker_root, run))
+    };
+    match spawned {
+        Ok(handle) => {
+            drop(handle);
+            landing.load_retry_at = None;
+        }
+        Err(_) => {
+            shared.remove(&root);
+            landing.load_run = None;
+            landing.load_failures = landing.load_failures.saturating_add(1);
+            landing.load_retry_at = (landing.load_failures < 5)
+                .then(|| Instant::now() + std::time::Duration::from_secs(1));
+        }
+    }
+}
+
+fn start_home_refresh(state_root: &Path) {
+    let root = state_root.to_path_buf();
+    let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.get(&root).is_some_and(|run| !run.finished) {
+        return;
+    }
+    let run = HOME_LOAD_RUN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    shared.insert(
+        root.clone(),
+        HomeLoadRun {
+            run,
+            chat_result: None,
+            chat_failed: false,
+            provider_health: None,
+            finished: false,
+        },
+    );
+    let spawned = std::thread::Builder::new()
+        .name("concordia-home-refresh".into())
+        .spawn(move || run_home_load(root, run));
+    if spawned.is_err() {
+        shared.remove(&state_root.to_path_buf());
+    }
+}
+
+fn run_home_load(root: PathBuf, run: u64) {
+    let chat_scan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (sessions, generation) = scan_recent_chats_for_run(&root, run)?;
+        let store_warning = crate::store::store_read_error(&root).map(|error| {
+            format!("Account and chat index unavailable: {error}. Original state kept; run concordia doctor.")
+        });
+        let program = harness_program(&root);
+        Some(HomeChatData {
+            sessions,
+            generation,
+            program,
+            store_warning,
+        })
+    }));
+    let chat_failed = chat_scan.is_err()
+        || (chat_scan.as_ref().is_ok_and(|result| result.is_none())
+            && chat_scan_rejection_is_failure(&root, run));
+    {
+        let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run_state) = shared.get_mut(&root).filter(|state| state.run == run) {
+            run_state.chat_failed = chat_failed;
+            run_state.chat_result = chat_scan.ok().flatten();
+        } else {
+            return;
+        }
+    }
+    let provider_health = crate::doctor::fast_provider_status();
+    let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(run_state) = shared.get_mut(&root).filter(|state| state.run == run) {
+        run_state.provider_health = Some(provider_health);
+        run_state.finished = true;
+    }
+}
+
+fn home_load_spawn_should_fail() -> bool {
+    #[cfg(test)]
+    {
+        let mut remaining = HOME_LOAD_SPAWN_FAILURES.load(std::sync::atomic::Ordering::SeqCst);
+        while remaining > 0 {
+            match HOME_LOAD_SPAWN_FAILURES.compare_exchange(
+                remaining,
+                remaining - 1,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            ) {
+                Ok(_) => return true,
+                Err(current) => remaining = current,
+            }
+        }
+    }
+    false
 }
 
 fn poll_recent_chats(app: &mut App) -> bool {
@@ -598,7 +925,21 @@ fn poll_recent_chats(app: &mut App) -> bool {
     else {
         return false;
     };
-    landing.sessions_generation = Some(generation);
+    apply_session_list(app, sessions, generation);
+    true
+}
+
+#[derive(Clone)]
+enum SelectedRow {
+    Session((crate::store::ProviderKind, String, String)),
+    Group(String),
+    Quick(String),
+}
+
+fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: u64) {
+    let Some(landing) = app.landing.as_mut() else {
+        return;
+    };
     let key = |session: &SessionSummary| {
         (
             session.provider,
@@ -607,11 +948,25 @@ fn poll_recent_chats(app: &mut App) -> bool {
         )
     };
     let selected = match landing.rows().get(landing.chat_sel).copied() {
-        Some(ChatRow::Chat(g, s)) => landing.groups[g].sessions.get(s).map(key),
-        Some(ChatRow::QuickChat(g, s)) => landing.groups[g].quick_sessions.get(s).map(key),
-        _ => None,
+        Some(ChatRow::Chat(g, s)) => landing.groups[g]
+            .sessions
+            .get(s)
+            .map(|session| SelectedRow::Session(key(session))),
+        Some(ChatRow::QuickChat(g, s)) => landing.groups[g]
+            .quick_sessions
+            .get(s)
+            .map(|session| SelectedRow::Session(key(session))),
+        Some(ChatRow::Group(g)) => landing
+            .groups
+            .get(g)
+            .map(|group| SelectedRow::Group(group.folder.clone())),
+        Some(ChatRow::Quick(g)) => landing
+            .groups
+            .get(g)
+            .map(|group| SelectedRow::Quick(group.folder.clone())),
+        None => None,
     };
-    let folders: BTreeMap<String, (bool, bool)> = landing
+    let state: BTreeMap<String, (bool, bool)> = landing
         .groups
         .iter()
         .map(|group| {
@@ -621,11 +976,11 @@ fn poll_recent_chats(app: &mut App) -> bool {
             )
         })
         .collect();
-    landing.welcome &= sessions.is_empty();
-    landing.hidden_total = hidden_count(&sessions, &app.cwd, landing.hidden_temp_root.as_deref());
+    let old_top = landing.chat_top;
+    landing.all_sessions = sessions;
     landing.groups = display_groups(
         landing_sessions(
-            sessions.clone(),
+            landing.all_sessions.clone(),
             &app.cwd,
             landing.show_all,
             landing.hidden_temp_root.as_deref(),
@@ -633,23 +988,94 @@ fn poll_recent_chats(app: &mut App) -> bool {
         &app.cwd,
     );
     for group in &mut landing.groups {
-        if let Some((expanded, quick)) = folders.get(&group.folder) {
+        if let Some((expanded, quick)) = state.get(&group.folder) {
             group.expanded = *expanded;
             group.quick_questions = *quick;
         }
     }
-    landing.all_sessions = sessions;
+    landing.hidden_total = hidden_count(
+        &landing.all_sessions,
+        &app.cwd,
+        landing.hidden_temp_root.as_deref(),
+    );
+    landing.sessions_generation = Some(generation);
     let rows = landing.rows();
     landing.chat_sel = selected
-        .and_then(|wanted| {
-            rows.iter().position(|row| match *row {
-                ChatRow::Chat(g, s) => key(&landing.groups[g].sessions[s]) == wanted,
-                ChatRow::QuickChat(g, s) => key(&landing.groups[g].quick_sessions[s]) == wanted,
+        .and_then(|selected| {
+            rows.iter().position(|row| match (&selected, *row) {
+                (SelectedRow::Session(wanted), ChatRow::Chat(g, s)) => {
+                    key(&landing.groups[g].sessions[s]) == *wanted
+                }
+                (SelectedRow::Session(wanted), ChatRow::QuickChat(g, s)) => {
+                    key(&landing.groups[g].quick_sessions[s]) == *wanted
+                }
+                (SelectedRow::Group(wanted), ChatRow::Group(g)) => {
+                    landing.groups[g].folder == *wanted
+                }
+                (SelectedRow::Quick(wanted), ChatRow::Quick(g)) => {
+                    landing.groups[g].folder == *wanted
+                }
                 _ => false,
             })
         })
         .unwrap_or_else(|| landing.chat_sel.min(rows.len().saturating_sub(1)));
-    true
+    landing.chat_top = old_top.min(rows.len().saturating_sub(1));
+}
+
+#[cfg(test)]
+pub(crate) fn apply_session_list_for_test(
+    app: &mut App,
+    sessions: Vec<SessionSummary>,
+    generation: u64,
+) {
+    apply_session_list(app, sessions, generation);
+}
+
+fn begin_work_load(program: String, groups: &[ChatGroup]) -> Option<mpsc::Receiver<ProjectWork>> {
+    let mut projects: Vec<PathBuf> = Vec::new();
+    for group in groups {
+        let Some(cwd) = group.sessions.iter().find_map(|s| s.cwd.as_deref()) else {
+            continue;
+        };
+        let path = PathBuf::from(cwd);
+        if path.join("docs/plans/active.md").is_file() && !projects.contains(&path) {
+            projects.push(path);
+        }
+    }
+    projects.truncate(WORK_PROJECTS);
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("concordia-open-work".into())
+        .spawn(move || {
+            for project in projects {
+                let argv = [
+                    program.clone(),
+                    "run".into(),
+                    "plan:open".into(),
+                    "--json".into(),
+                ];
+                let outcome = crate::harness::run::run_command(
+                    &argv,
+                    &project,
+                    crate::harness::run::DEFAULT_TIMEOUT,
+                );
+                let folder = project
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if tx
+                    .send(ProjectWork {
+                        folder,
+                        items: parse_open_work(&outcome.stdout),
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .ok()?;
+    Some(rx)
 }
 
 fn open_with_mode(
@@ -658,16 +1084,7 @@ fn open_with_mode(
     program: Option<String>,
     from_chat: bool,
 ) {
-    app.refresh_store_warning();
-    let welcome = sessions.is_empty()
-        && app.store_warning.is_none()
-        && crate::store::load_store(&app.state_root)
-            .accounts
-            .is_empty();
-    if sessions.is_empty() && !from_chat && !welcome {
-        app.landing = None;
-        return;
-    }
+    let welcome = false;
     let hidden_temp_root = if cfg!(test) {
         None
     } else {
@@ -682,49 +1099,25 @@ fn open_with_mode(
         ),
         &app.cwd,
     );
-    let work_rx = program.map(|program| {
-        let mut projects: Vec<PathBuf> = Vec::new();
-        for group in &groups {
-            let Some(cwd) = group.sessions.iter().find_map(|s| s.cwd.as_deref()) else {
-                continue;
-            };
-            let path = PathBuf::from(cwd);
-            if path.join("docs/plans/active.md").is_file() && !projects.contains(&path) {
-                projects.push(path);
-            }
-        }
-        projects.truncate(WORK_PROJECTS);
-        let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new()
-            .name("concordia-open-work".into())
-            .spawn(move || {
-                for project in projects {
-                    let argv = [
-                        program.clone(),
-                        "run".into(),
-                        "plan:open".into(),
-                        "--json".into(),
-                    ];
-                    let outcome = crate::harness::run::run_command(
-                        &argv,
-                        &project,
-                        crate::harness::run::DEFAULT_TIMEOUT,
-                    );
-                    let folder = project
-                        .file_name()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let items = parse_open_work(&outcome.stdout);
-                    if tx.send(ProjectWork { folder, items }).is_err() {
-                        return;
-                    }
-                }
-            });
-        rx
-    });
+    let work_rx = program
+        .as_ref()
+        .and_then(|program| begin_work_load(program.clone(), &groups));
     let landing = Landing {
         welcome,
-        provider_health: crate::doctor::fast_provider_status(),
+        chats_ready: !sessions.is_empty(),
+        accounts_ready: false,
+        accounts: Vec::new(),
+        load_run: None,
+        load_failures: 0,
+        load_data_received: false,
+        provider_health_received: false,
+        load_started: Instant::now(),
+        load_retry_at: None,
+        provider_health: HOME_PROVIDERS
+            .into_iter()
+            .map(|provider| (provider, false))
+            .collect(),
+        provider_health_ready: false,
         from_chat,
         hidden_total: hidden_count(&sessions, &app.cwd, hidden_temp_root.as_deref()),
         all_sessions: sessions,
@@ -737,6 +1130,7 @@ fn open_with_mode(
         chat_top: 0,
         work: Vec::new(),
         work_rx,
+        work_area: Area::default(),
         last_click: None,
         tokens_24h: 0,
         tokens_all_time: 0,
@@ -750,11 +1144,14 @@ fn open_with_mode(
     };
     app.footer_left = landing.hint(welcome, !app.editor.text().is_empty());
     app.landing = Some(landing);
-    refresh_meters(app);
 }
 
 fn refresh_meters(app: &mut App) {
-    let accounts = crate::accounts::accounts_with_auth(&app.state_root);
+    let accounts = app
+        .landing
+        .as_ref()
+        .map(|landing| landing.accounts.clone())
+        .unwrap_or_default();
     let meters = accounts
         .into_iter()
         .filter_map(|account| {
@@ -809,26 +1206,121 @@ pub(super) fn editing_goal(_app: &App) -> bool {
 
 pub(super) fn welcome_visible(app: &App) -> bool {
     visible(app)
-        && app.landing.as_ref().is_some_and(|landing| landing.welcome)
-        && crate::store::load_store(&app.state_root)
-            .accounts
-            .is_empty()
+        && app.landing.as_ref().is_some_and(|landing| {
+            landing.welcome
+                && landing.chats_ready
+                && landing.accounts_ready
+                && landing.provider_health_ready
+        })
 }
 
 pub(super) fn usage_box_visible(app: &App, width: u16) -> bool {
-    visible(app)
-        && app
-            .landing
-            .as_ref()
-            .is_some_and(|landing| !landing.meters.is_empty() && width >= TWO_PANES_MIN)
+    visible(app) && width >= TWO_PANES_MIN
 }
 
 pub(super) fn poll(app: &mut App) -> bool {
     if app.landing.is_none() {
         return false;
     }
+    let run = app.landing.as_ref().and_then(|landing| landing.load_run);
+    let completed = run.and_then(|run| {
+        let shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+        shared
+            .get(&app.state_root)
+            .filter(|state| state.run == run)
+            .map(|state| {
+                (
+                    state.finished,
+                    state.chat_result.clone(),
+                    state.chat_failed,
+                    state.provider_health.clone(),
+                )
+            })
+    });
+    let timed_out = app.landing.as_ref().is_some_and(|landing| {
+        landing.load_run == run
+            && landing.load_started.elapsed() >= std::time::Duration::from_secs(20)
+            && completed
+                .as_ref()
+                .is_some_and(|(finished, _, _, _)| !*finished)
+    });
+    let mut applied = false;
+    if timed_out {
+        applied = true;
+        let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+        if shared
+            .get(&app.state_root)
+            .is_some_and(|state| Some(state.run) == run)
+        {
+            shared.remove(&app.state_root);
+        }
+        if let Some(landing) = app.landing.as_mut() {
+            landing.load_run = None;
+            landing.load_failures = landing.load_failures.saturating_add(1);
+            landing.load_retry_at = (landing.load_failures < 5)
+                .then(|| Instant::now() + std::time::Duration::from_secs(1));
+        }
+    } else {
+        match completed {
+            Some((finished, chat_result, chat_failed, provider_health)) => {
+                if let Some(data) = chat_result {
+                    applied = true;
+                    apply_home_chat(app, data);
+                    if let Some(landing) = app.landing.as_mut() {
+                        landing.load_data_received = true;
+                    }
+                    let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(state) = shared
+                        .get_mut(&app.state_root)
+                        .filter(|state| Some(state.run) == run)
+                    {
+                        state.chat_result = None;
+                    }
+                }
+                if let Some(provider_health) = provider_health {
+                    applied = true;
+                    apply_provider_health(app, provider_health);
+                    if let Some(landing) = app.landing.as_mut() {
+                        landing.provider_health_received = true;
+                    }
+                    let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(state) = shared
+                        .get_mut(&app.state_root)
+                        .filter(|state| Some(state.run) == run)
+                    {
+                        state.provider_health = None;
+                    }
+                }
+                if finished {
+                    applied = true;
+                    if let Some(landing) = app.landing.as_mut() {
+                        landing.load_run = None;
+                        if chat_failed {
+                            landing.load_failures = landing.load_failures.saturating_add(1);
+                            landing.load_retry_at = (landing.load_failures < 5)
+                                .then(|| Instant::now() + std::time::Duration::from_secs(1));
+                        } else {
+                            landing.load_failures = 0;
+                            landing.load_retry_at = None;
+                        }
+                    }
+                }
+            }
+            _ if app.landing.as_ref().is_some_and(|landing| {
+                landing.load_run.is_none()
+                    && landing
+                        .load_retry_at
+                        .is_some_and(|retry| retry <= Instant::now())
+            }) =>
+            {
+                applied = true;
+                start_home_load(app)
+            }
+            _ => {}
+        }
+    }
     refresh_meters(app);
-    let mut changed = poll_recent_chats(app);
+    let mut changed = poll_recent_chats(app) || applied;
     let Some(landing) = app.landing.as_mut() else {
         return changed;
     };
@@ -847,6 +1339,61 @@ pub(super) fn poll(app: &mut App) -> bool {
                 return true;
             }
         }
+    }
+}
+
+fn apply_home_chat(app: &mut App, data: HomeChatData) {
+    let HomeChatData {
+        sessions,
+        generation,
+        program,
+        store_warning,
+    } = data;
+    {
+        let Some(landing) = app.landing.as_mut() else {
+            return;
+        };
+        landing.welcome =
+            sessions.is_empty() && landing.accounts.is_empty() && store_warning.is_none();
+        landing.chats_ready = true;
+    }
+    let skip_home = sessions.is_empty()
+        && store_warning.is_none()
+        && app
+            .landing
+            .as_ref()
+            .is_some_and(|landing| !landing.from_chat && !landing.accounts.is_empty());
+    if let Some(warning) = store_warning {
+        app.store_warning = Some(warning);
+    }
+    if skip_home {
+        close(app);
+        return;
+    }
+    let stale = app
+        .landing
+        .as_ref()
+        .and_then(|landing| landing.sessions_generation)
+        .is_some_and(|shown| generation < shown);
+    if !stale {
+        apply_session_list(app, sessions, generation);
+    }
+    if let Some(program) = program {
+        let Some(landing) = app.landing.as_mut() else {
+            return;
+        };
+        if landing.work_rx.is_none() {
+            let groups = landing.groups.clone();
+            landing.work_rx = begin_work_load(program, &groups);
+        }
+    }
+    refresh_meters(app);
+}
+
+fn apply_provider_health(app: &mut App, provider_health: Vec<(crate::store::ProviderKind, bool)>) {
+    if let Some(landing) = app.landing.as_mut() {
+        landing.provider_health = provider_health;
+        landing.provider_health_ready = true;
     }
 }
 
@@ -948,6 +1495,10 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         (KeyCode::Up, Pane::Chats) => landing.chat_sel = previous(landing.chat_sel, rows),
         (KeyCode::Down, Pane::Chats) => landing.chat_sel = next(landing.chat_sel, rows),
         (KeyCode::Enter, Pane::Chats) => activate_chat(app),
+        (KeyCode::Char('r'), Pane::Chats) if landing.load_failures >= 5 && plain => {
+            landing.load_failures = 0;
+            landing.load_retry_at = Some(Instant::now());
+        }
         (KeyCode::Char(' '), Pane::Chats)
             if matches!(
                 landing.rows().get(landing.chat_sel),
@@ -1003,19 +1554,18 @@ pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
         }
         let label = landing.pane == Pane::Chats
             && landing.hidden_total > 0
-            && hits.footer_left.find(" · h").is_some_and(|byte_start| {
-                let start = hits.footer_left[..byte_start].chars().count() as u16;
-                y == hits.areas.footer.y
-                    && x >= start
-                    && x < hits.footer_left.chars().count() as u16
+            && app.footer_left.find(" · h").is_some_and(|byte_start| {
+                let start = app.footer_left[..byte_start].chars().count() as u16;
+                y == hits.areas.footer.y && x >= start && x < app.footer_left.chars().count() as u16
             });
         if label {
             return true;
         }
     }
     app.landing.as_ref().is_some_and(|l| {
-        super::contains(hits.landing_chats_area, x, y)
-            && l.chat_top + ((y - hits.landing_chats_area.y) as usize) < l.rows().len()
+        (super::contains(hits.landing_chats_area, x, y)
+            && l.chat_top + ((y - hits.landing_chats_area.y) as usize) < l.rows().len())
+            || super::contains(l.work_area, x, y)
     })
 }
 
@@ -1056,9 +1606,9 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
         && landing.hidden_total > 0
         && inside(hits.areas.footer)
         && m.row == hits.areas.footer.y
-        && hits.footer_left.find(" · h").is_some_and(|byte_start| {
-            let start = hits.footer_left[..byte_start].chars().count() as u16;
-            m.column >= start && m.column < hits.footer_left.chars().count() as u16
+        && app.footer_left.find(" · h").is_some_and(|byte_start| {
+            let start = app.footer_left[..byte_start].chars().count() as u16;
+            m.column >= start && m.column < app.footer_left.chars().count() as u16
         });
     if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && footer_label {
         landing.show_all = !landing.show_all;
@@ -1241,45 +1791,15 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let titles_key: Vec<String> = app
-        .landing
-        .as_ref()
-        .map(|l| {
-            l.groups
-                .iter()
-                .enumerate()
-                .flat_map(|(index, group)| {
-                    group
-                        .sessions
-                        .iter()
-                        .map(move |session| format!("{index}|{}", session.session_id))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let titles_stale = app.landing.as_ref().is_some_and(|_| {
-        hits.landing_titles.as_ref().is_none_or(|(at, key, _)| {
-            at.elapsed() >= std::time::Duration::from_secs(2) || *key != titles_key
-        })
-    });
-    if titles_stale {
-        let mut homes = std::collections::HashMap::new();
-        let fresh: Vec<Vec<String>> = app
-            .landing
-            .as_ref()
-            .map(|l| {
-                l.groups
-                    .iter()
-                    .map(|g| {
-                        g.sessions
-                            .iter()
-                            .map(|s| chat_title(app, s, &mut homes))
-                            .collect()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        hits.landing_titles = Some((std::time::Instant::now(), titles_key, fresh));
+    if let Some(landing) = app.landing.as_ref() {
+        let key = titles_key(&landing.groups);
+        let stale = hits.landing_titles.as_ref().is_none_or(|(at, cached, _)| {
+            at.elapsed() >= std::time::Duration::from_secs(2) || *cached != key
+        });
+        if stale {
+            let (key, titles) = build_titles(&app.state_root, &landing.groups);
+            hits.landing_titles = Some((Instant::now(), key, titles));
+        }
     }
     let titles: Vec<Vec<String>> = hits
         .landing_titles
@@ -1291,6 +1811,15 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let chat_sel = landing.chat_sel;
     let mut chat_top = landing.chat_top;
+    let chats_loading = !landing.chats_ready;
+    let accounts_loading = !landing.accounts_ready;
+    let welcome_skeleton = landing.accounts_ready
+        && landing.accounts.is_empty()
+        && landing.chats_ready
+        && landing.welcome;
+    let chats_waiting = chats_loading
+        || (landing.groups.is_empty() && !landing.provider_health_ready)
+        || welcome_skeleton;
     let usage_status = if !landing.tokens_ready {
         Some(" reading usage… ")
     } else if landing.tokens_error.is_some() {
@@ -1298,32 +1827,8 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     } else {
         None
     };
-    let usage_content = if landing.meters.is_empty() && usage_status.is_none() {
-        0
-    } else {
-        meter_rows(
-            &landing.meters,
-            (area.width as usize * 45 / 100).saturating_sub(2),
-        ) + 7
-    };
-    let content = {
-        let chats = landing.rows().len();
-        let intro = if welcome_visible {
-            4 + landing.provider_health.len()
-        } else {
-            0
-        };
-        chats
-            .max(intro)
-            .max(usage_content)
-            .min(u16::MAX as usize - 2) as u16
-    };
-    let area = Rect {
-        height: (content + 2).clamp(3, area.height.max(3)).min(area.height),
-        ..area
-    };
     let narrow_goals = false;
-    let panes = if !welcome_visible && area.width >= TWO_PANES_MIN {
+    let panes = if area.width >= TWO_PANES_MIN {
         Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
@@ -1347,7 +1852,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if !narrow_goals {
         let mut block = Block::default()
             .borders(Borders::ALL)
-            .title(if welcome_visible {
+            .title(if welcome_visible || welcome_skeleton {
                 " Welcome to Concordia "
             } else {
                 " chats "
@@ -1381,18 +1886,28 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         }
         let inner = block.inner(panes[0]);
         f.render_widget(block, panes[0]);
-        if welcome_visible {
+        if welcome_skeleton || welcome_visible {
             let mut lines = vec![
                 Line::from("Connect an account to start chatting."),
                 Line::default(),
                 Line::from("Installed provider CLIs"),
             ];
+            if landing.load_failures >= 5 {
+                lines.push(Line::from("Couldn't load chats - press r to retry"));
+            } else if chats_loading {
+                lines.push(Line::from("Loading chats…"));
+            }
             for (provider, found) in &landing.provider_health {
-                lines.push(Line::from(format!(
-                    "  {} CLI: {}",
-                    provider.as_str(),
-                    if *found { "found" } else { "not found" }
-                )));
+                let status = if landing.provider_health_ready {
+                    if *found {
+                        "found"
+                    } else {
+                        "not found"
+                    }
+                } else {
+                    "Checking…"
+                };
+                lines.push(Line::from(format!("  {} CLI: {status}", provider.as_str())));
             }
             lines.push(Line::styled("[ Enter ] Add account", selected));
             hits.landing_chats_area = if lines.len() <= inner.height as usize {
@@ -1406,96 +1921,126 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 Area::default()
             };
             f.render_widget(Paragraph::new(lines), inner);
-            return;
-        }
-        let list_area = inner;
-        hits.landing_chats_area = list_area.into();
-        let rows = landing.rows();
-        let height = list_area.height as usize;
-        if chat_sel < chat_top {
-            chat_top = chat_sel;
-        } else if height > 0 && chat_sel >= chat_top + height {
-            chat_top = chat_sel + 1 - height;
-        }
-        let width = inner.width as usize;
-        let lines: Vec<Line> = rows
-            .iter()
-            .enumerate()
-            .skip(chat_top)
-            .take(height)
-            .map(|(i, row)| {
-                let focused = i == chat_sel && landing.pane == Pane::Chats;
-                let lead = if focused { "> " } else { "  " };
-                let (left, when, header) = match *row {
-                    ChatRow::Group(g) => {
-                        let group = &landing.groups[g];
-                        let mark = if group.expanded { "▾" } else { "▸" };
-                        (
-                            format!("{mark} {} ({})", group.folder, group.sessions.len()),
+        } else if chats_waiting {
+            let mut lines = vec![Line::from(if landing.load_failures >= 5 {
+                "Couldn't load chats - press r to retry"
+            } else {
+                "Loading chats…"
+            })];
+            lines.extend(landing.provider_health.iter().map(|(provider, found)| {
+                let status = if landing.provider_health_ready {
+                    if *found {
+                        "found"
+                    } else {
+                        "not found"
+                    }
+                } else {
+                    "Checking…"
+                };
+                Line::from(format!("  {} CLI: {status}", provider.as_str()))
+            }));
+            f.render_widget(Paragraph::new(lines), inner);
+        } else {
+            let list_area = inner;
+            hits.landing_chats_area = list_area.into();
+            let rows = landing.rows();
+            let height = list_area.height as usize;
+            if chat_sel < chat_top {
+                chat_top = chat_sel;
+            } else if height > 0 && chat_sel >= chat_top + height {
+                chat_top = chat_sel + 1 - height;
+            }
+            let width = inner.width as usize;
+            let lines: Vec<Line> = rows
+                .iter()
+                .enumerate()
+                .skip(chat_top)
+                .take(height)
+                .map(|(i, row)| {
+                    let focused = i == chat_sel && landing.pane == Pane::Chats;
+                    let lead = if focused { "> " } else { "  " };
+                    let (left, when, header) = match *row {
+                        ChatRow::Group(g) => {
+                            let group = &landing.groups[g];
+                            let mark = if group.expanded { "▾" } else { "▸" };
+                            (
+                                format!("{mark} {} ({})", group.folder, group.sessions.len()),
+                                format_relative_time(
+                                    group
+                                        .sessions
+                                        .first()
+                                        .or(group.quick_sessions.first())
+                                        .unwrap()
+                                        .modified_ms,
+                                    now,
+                                ),
+                                true,
+                            )
+                        }
+                        ChatRow::Chat(g, s) => (
+                            format!("  {}", titles[g][s]),
+                            format_relative_time(landing.groups[g].sessions[s].modified_ms, now),
+                            false,
+                        ),
+                        ChatRow::Quick(g) => {
+                            let group = &landing.groups[g];
+                            let mark = if group.quick_questions { "▾" } else { "▸" };
+                            (
+                                format!(
+                                    "  {mark} Quick questions ({})",
+                                    group.quick_sessions.len()
+                                ),
+                                format_relative_time(group.quick_sessions[0].modified_ms, now),
+                                false,
+                            )
+                        }
+                        ChatRow::QuickChat(g, s) => (
+                            format!(
+                                "    {}",
+                                crate::sessions::clean_preview(
+                                    landing.groups[g].quick_sessions[s].preview.as_deref(),
+                                    80
+                                )
+                            ),
                             format_relative_time(
-                                group
-                                    .sessions
-                                    .first()
-                                    .or(group.quick_sessions.first())
-                                    .unwrap()
-                                    .modified_ms,
+                                landing.groups[g].quick_sessions[s].modified_ms,
                                 now,
                             ),
-                            true,
-                        )
-                    }
-                    ChatRow::Chat(g, s) => (
-                        format!("  {}", titles[g][s]),
-                        format_relative_time(landing.groups[g].sessions[s].modified_ms, now),
-                        false,
-                    ),
-                    ChatRow::Quick(g) => {
-                        let group = &landing.groups[g];
-                        let mark = if group.quick_questions { "▾" } else { "▸" };
-                        (
-                            format!("  {mark} Quick questions ({})", group.quick_sessions.len()),
-                            format_relative_time(group.quick_sessions[0].modified_ms, now),
                             false,
-                        )
-                    }
-                    ChatRow::QuickChat(g, s) => (
-                        format!(
-                            "    {}",
-                            crate::sessions::clean_preview(
-                                landing.groups[g].quick_sessions[s].preview.as_deref(),
-                                80
-                            )
                         ),
-                        format_relative_time(landing.groups[g].quick_sessions[s].modified_ms, now),
-                        false,
-                    ),
-                };
-                let room = width.saturating_sub(lead.len() + when.chars().count() + 2);
-                let left: String = if left.chars().count() > room {
-                    let mut cut: String = left.chars().take(room.saturating_sub(1)).collect();
-                    cut.push('…');
-                    cut
-                } else {
-                    left
-                };
-                let gap =
-                    width.saturating_sub(lead.len() + left.chars().count() + when.chars().count());
-                let base = if focused {
-                    selected
-                } else if header {
-                    Style::default().add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
-                Line::from(vec![
-                    Span::styled(lead, base),
-                    Span::styled(left, base),
-                    Span::raw(" ".repeat(gap)),
-                    Span::styled(when, if focused { selected } else { dim }),
-                ])
-            })
-            .collect();
-        f.render_widget(Paragraph::new(lines), list_area);
+                    };
+                    let room = width.saturating_sub(lead.len() + when.chars().count() + 2);
+                    let left: String = if left.chars().count() > room {
+                        let mut cut: String = left.chars().take(room.saturating_sub(1)).collect();
+                        cut.push('…');
+                        cut
+                    } else {
+                        left
+                    };
+                    let gap = width
+                        .saturating_sub(lead.len() + left.chars().count() + when.chars().count());
+                    let base = if focused {
+                        selected
+                    } else if header {
+                        Style::default().add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default()
+                    };
+                    Line::from(vec![
+                        Span::styled(lead, base),
+                        Span::styled(left, base),
+                        Span::raw(" ".repeat(gap)),
+                        Span::styled(when, if focused { selected } else { dim }),
+                    ])
+                })
+                .collect();
+            let lines = if lines.is_empty() {
+                vec![Line::from("No chats yet.")]
+            } else {
+                lines
+            };
+            f.render_widget(Paragraph::new(lines), list_area);
+        }
     } else {
         hits.landing_chats_area = Area::default();
     }
@@ -1508,9 +2053,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let Some(right) = right else {
         return;
     };
-    let (usage_area, right) = if landing.meters.is_empty() && usage_status.is_none() {
-        (None, right)
-    } else {
+    let (usage_area, right) = {
         let usage_rows = meter_rows(&landing.meters, right.width.saturating_sub(2) as usize);
         let usage_height = (usage_rows as u16).max(1) + 2;
         if right.height <= usage_height.saturating_add(7) {
@@ -1549,12 +2092,10 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 });
             }
         }
-        let shown = all.len();
-        if shown < all.len() {
-            lines.push(Line::styled(
-                format!("+{} more accounts · /usage", all.len() - shown),
-                dim,
-            ));
+        if accounts_loading {
+            lines = vec![Line::from("Loading usage…")];
+        } else if all.is_empty() {
+            lines = vec![Line::from("No connected accounts.")];
         }
         f.render_widget(Paragraph::new(lines), inner);
     }
@@ -1665,21 +2206,49 @@ fn wrap_goal_line(line: Line<'_>, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
+fn titles_key(groups: &[ChatGroup]) -> Vec<String> {
+    groups
+        .iter()
+        .enumerate()
+        .flat_map(|(index, group)| {
+            group
+                .sessions
+                .iter()
+                .map(move |session| format!("{index}|{}", session.session_id))
+        })
+        .collect()
+}
+
+fn build_titles(state_root: &Path, groups: &[ChatGroup]) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut homes = std::collections::HashMap::new();
+    let key = titles_key(groups);
+    let titles = groups
+        .iter()
+        .map(|group| {
+            group
+                .sessions
+                .iter()
+                .map(|session| chat_title(state_root, session, &mut homes))
+                .collect()
+        })
+        .collect();
+    (key, titles)
+}
+
 fn chat_title(
-    app: &App,
+    state_root: &Path,
     session: &SessionSummary,
     homes: &mut std::collections::HashMap<String, Option<PathBuf>>,
 ) -> String {
     homes
         .entry(session.account.clone())
         .or_insert_with(|| {
-            crate::accounts::get_account(&app.state_root, &session.account)
-                .and_then(|a| a.home_path)
+            crate::accounts::get_account(state_root, &session.account).and_then(|a| a.home_path)
         })
         .clone()
         .and_then(|home| {
             crate::session_titles::get(
-                &app.state_root,
+                state_root,
                 session.provider,
                 &session.account,
                 &home,
