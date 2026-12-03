@@ -20,7 +20,7 @@ connect and verify scripts dropped. The audit found one capability those parts c
 | Habena enforcement | Hooks for Claude, Codex and Cursor, native Lock handlers and Codex hook trust are installed by `habena home install`, which Concordia never calls. They block protected and LOCKED edits, secret reads, direct PR creation and workflow runs, and they enforce the completion gates. They do not block raw `git push`. | Habena `home.ts:480-608`, `hook.ts`, `delivery-policy.mjs:9-13` |
 | Claude home path | Concordia uses its isolated Claude home as `CLAUDE_CONFIG_DIR`. Habena connect and home install look for `<home>/.claude/settings.json`, so a Concordia-owned Claude home probably reads as "hooks missing". This was inferred from the code and not run. | `provider/claude.rs:120-124`, Habena `connect.ts:22,74` |
 | Grok Build, opencode | Outside the harness. In a locked-code project their turns are always read-only, and Habena does not support them. | `harness/mod.rs:191-194` |
-| Other users | No other harness manifest was found. | Searched concordia, opifex, brain, slate and habena |
+| Other users | No other harness manifest was found. | Searched Concordia, Habena and the owner's other local projects |
 | Shared code | Managed Git in `managed_workspaces.rs:218` reuses the harness command runner. It must move, not be deleted. | `managed_workspaces.rs:218` |
 
 What the standard parts already cover: tools become MCP (which also makes them callable by the
