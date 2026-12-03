@@ -323,8 +323,8 @@ static HOME_LOAD_RUN: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, Home
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 static HOME_LOAD_RUN_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(test)]
-static HOME_LOAD_SPAWN_FAILURES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOME_LOAD_SPAWN_FAILURES: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 #[cfg(test)]
 static HOME_LOAD_SCAN_PANICS: std::sync::LazyLock<
     std::sync::Mutex<Option<(PathBuf, std::sync::atomic::AtomicUsize)>>,
@@ -509,8 +509,11 @@ pub(crate) fn home_cache_read_ms_for_test(state_root: &Path) -> u128 {
 }
 
 #[cfg(test)]
-pub(crate) fn fail_home_load_attempts_for_test(attempts: usize) {
-    HOME_LOAD_SPAWN_FAILURES.store(attempts, std::sync::atomic::Ordering::SeqCst);
+pub(crate) fn fail_home_load_attempts_for_test(app: &App, attempts: usize) {
+    HOME_LOAD_SPAWN_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(app.state_root.clone(), attempts);
 }
 
 #[cfg(test)]
@@ -808,7 +811,7 @@ fn start_home_load(app: &mut App) {
     landing.load_run = Some(run);
     landing.load_started = Instant::now();
     let worker_root = root.clone();
-    let spawned = if home_load_spawn_should_fail() {
+    let spawned = if home_load_spawn_should_fail(&root) {
         Err(std::io::Error::other("injected home load spawn failure"))
     } else {
         std::thread::Builder::new()
@@ -889,22 +892,19 @@ fn run_home_load(root: PathBuf, run: u64) {
     }
 }
 
-fn home_load_spawn_should_fail() -> bool {
+fn home_load_spawn_should_fail(root: &Path) -> bool {
     #[cfg(test)]
     {
-        let mut remaining = HOME_LOAD_SPAWN_FAILURES.load(std::sync::atomic::Ordering::SeqCst);
-        while remaining > 0 {
-            match HOME_LOAD_SPAWN_FAILURES.compare_exchange(
-                remaining,
-                remaining - 1,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            ) {
-                Ok(_) => return true,
-                Err(current) => remaining = current,
-            }
+        let mut failures = HOME_LOAD_SPAWN_FAILURES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(remaining) = failures.get_mut(root).filter(|remaining| **remaining > 0) {
+            *remaining -= 1;
+            return true;
         }
     }
+    #[cfg(not(test))]
+    let _ = root;
     false
 }
 

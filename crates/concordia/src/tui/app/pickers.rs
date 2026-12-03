@@ -943,7 +943,7 @@ impl App {
             }
             Err(e) => {
                 if let Some(command) = crate::connect::official_install_command(provider)
-                    .filter(|_| crate::connect::cli_missing(provider))
+                    .filter(|_| (self.cli_missing)(provider))
                 {
                     self.show_picker(
                         PickerKind::AddProvider,

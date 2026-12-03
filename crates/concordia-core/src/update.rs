@@ -1267,11 +1267,23 @@ pub struct ShortcutSpec {
 }
 
 pub fn shortcut_spec(concordia_exe: &Path, home: &Path) -> ShortcutSpec {
+    let canonical = |path: &Path| {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if let Some(path) = canonical
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+        {
+            PathBuf::from(path)
+        } else {
+            canonical
+        }
+    };
+    let target = canonical(concordia_exe);
     ShortcutSpec {
-        target: concordia_exe.to_path_buf(),
+        target: target.clone(),
         args: String::new(),
-        workdir: home.to_path_buf(),
-        icon: concordia_exe.to_path_buf(),
+        workdir: canonical(home),
+        icon: target,
     }
 }
 
@@ -1397,6 +1409,8 @@ pub fn owned_shortcut(desktop: bool) -> Result<Option<ShortcutSpec>> {
 #[cfg(windows)]
 fn shortcut_matches(actual: &ShortcutSpec, expected: &ShortcutSpec) -> bool {
     let same_path = |left: &Path, right: &Path| {
+        let left = shortcut_path_identity(left);
+        let right = shortcut_path_identity(right);
         left.to_string_lossy()
             .trim_end_matches(['\\', '/'])
             .eq_ignore_ascii_case(right.to_string_lossy().trim_end_matches(['\\', '/']))
@@ -1405,6 +1419,19 @@ fn shortcut_matches(actual: &ShortcutSpec, expected: &ShortcutSpec) -> bool {
         && actual.args == expected.args
         && same_path(&actual.workdir, &expected.workdir)
         && same_path(&actual.icon, &expected.icon)
+}
+
+#[cfg(windows)]
+fn shortcut_path_identity(path: &Path) -> PathBuf {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(path) = canonical
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+    {
+        PathBuf::from(path)
+    } else {
+        canonical
+    }
 }
 
 pub fn sync_owned_shortcuts() -> Result<()> {
