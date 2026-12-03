@@ -11,6 +11,8 @@ mod input_dispatch;
 mod polish;
 #[path = "tests/run.rs"]
 mod run;
+#[path = "tests/stable_geometry.rs"]
+mod stable_geometry;
 use crate::usage::picker_row;
 use ratatui::backend::TestBackend;
 
