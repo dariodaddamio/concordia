@@ -294,8 +294,10 @@ fn update_rebuilds_and_installs_from_any_directory_once_the_checkout_is_recorded
                 concordia::update::owned_shortcut(false)
                     .unwrap()
                     .unwrap()
-                    .target,
-                sb.concordia_exe()
+                    .target
+                    .canonicalize()
+                    .unwrap(),
+                sb.concordia_exe().canonicalize().unwrap()
             );
         }
         UpdateOutcome::UpToDate(m) => panic!("a source update always installs: {m}"),
