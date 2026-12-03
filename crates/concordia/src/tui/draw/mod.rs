@@ -45,17 +45,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         draw_picker(f, page[1], app, hits);
         draw_footer(f, page[2], app, hits);
     } else {
-        let (chat_screen, panel_screen) =
-            if worker_panel::visible(screen.width, app.worker_panel_open) {
-                let areas = Layout::horizontal([
-                    Constraint::Min(1),
-                    Constraint::Length(worker_panel::DEFAULT_WIDTH),
-                ])
-                .split(screen);
-                (areas[0], areas[1])
-            } else {
-                (screen, Rect::default())
-            };
+        let (chat_screen, panel_screen) = worker_panel::split(screen, app.worker_panel_open);
         let chat_area = workspace::draw_in(f, app, chat_screen, hits);
         let text_w = (chat_area.width as usize)
             .saturating_sub(2 + PROMPT_W)
@@ -805,10 +795,15 @@ fn draw_tab_strip(f: &mut Frame, app: &App, hits: &mut Hits) -> (Rect, Option<Po
             rect.y,
         )
     });
-    (
-        Rect::new(area.x, area.y + 1, area.width, area.height - 1),
-        cursor,
-    )
+    (screen_area(area, app), cursor)
+}
+
+pub(in crate::tui) fn screen_area(area: Rect, app: &App) -> Rect {
+    if app.tab_strip.len() < 2 && app.rename_editor.is_none() || area.height < 4 {
+        area
+    } else {
+        Rect::new(area.x, area.y + 1, area.width, area.height - 1)
+    }
 }
 
 fn draw_key_sheet(f: &mut Frame, area: Rect, app: &App) {
@@ -1727,7 +1722,6 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             decor_prefix: 0,
         });
     }
-    hits.transcript_view.scroll = app.view.scroll;
     hits.transcript_view.sel = app.view.sel;
     hits.transcript_view.dragging = app.view.dragging;
     if hits.transcript_view.link_root.as_deref() != Some(app.cwd.as_path()) {
@@ -1735,6 +1729,10 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     }
     hits.transcript_view
         .rebuild(&blocks, inner.width as usize, inner.height as usize);
+    hits.transcript_view.set_scroll_intent(app.view.scroll);
+    hits.transcript_content_height = hits.transcript_view.rows.len();
+    hits.transcript_viewport_height = hits.transcript_view.height();
+    hits.transcript_offset = hits.transcript_view.scroll;
     f.render_widget(
         Paragraph::new(hits.transcript_view.lines()).block(block),
         area,
@@ -2387,6 +2385,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         } else {
             picker.usage_scroll
         };
+        hits.usage_offset = usage_scroll;
         let visible_lines = cell_lines
             .iter()
             .enumerate()
@@ -2502,7 +2501,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             })
             .sum::<usize>();
         let compact = row_width < 24 || expanded_height > usize::from(available);
-        rows.into_iter()
+        rows.iter()
             .enumerate()
             .map(|(index, row)| {
                 let (label, current) = row
@@ -2678,10 +2677,8 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             )
             .highlight_style(Style::default().bg(Color::Indexed(235)))
             .highlight_symbol("> ");
-        let mut list_state = picker_list_state(PickerState::with_offset(
-            picker.state.selected(),
-            hits.picker_offset,
-        ));
+        let mut list_state =
+            picker_list_state(PickerState::with_offset(picker.state.selected(), 0));
         f.render_stateful_widget(list, popup, &mut list_state);
         hits.picker_offset = list_state.offset();
         let mut top = popup.y.saturating_add(1);
@@ -2828,10 +2825,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         )
         .highlight_style(highlight.add_modifier(Modifier::BOLD))
         .highlight_symbol("> ");
-    let mut list_state = picker_list_state(PickerState::with_offset(
-        picker.state.selected(),
-        hits.picker_offset,
-    ));
+    let mut list_state = picker_list_state(PickerState::with_offset(picker.state.selected(), 0));
     f.render_stateful_widget(list, popup, &mut list_state);
     hits.picker_offset = list_state.offset();
     let mut row_y = popup.y.saturating_add(1);

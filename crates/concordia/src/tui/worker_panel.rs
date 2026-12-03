@@ -1,6 +1,6 @@
 use super::App;
 use crate::delegate::{Job, WorkerState};
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
@@ -20,6 +20,18 @@ pub struct Row {
 
 pub fn visible(terminal_width: u16, open: bool) -> bool {
     open && terminal_width >= MIN_WIDTH
+}
+
+pub(super) fn split(screen: Rect, open: bool) -> (Rect, Rect) {
+    if visible(screen.width, open) {
+        let areas = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(1), Constraint::Length(DEFAULT_WIDTH)])
+            .split(screen);
+        (areas[0], areas[1])
+    } else {
+        (screen, Rect::default())
+    }
 }
 
 pub fn rows<'a>(jobs: impl IntoIterator<Item = &'a Job>) -> Vec<Row> {

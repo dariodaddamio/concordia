@@ -504,6 +504,7 @@ impl super::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::draw_test_frame;
     use std::fs;
 
     fn root() -> tempfile::TempDir {
@@ -658,9 +659,8 @@ mod tests {
         assert_eq!(app.keep.retries, MAX_RETRIES);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        terminal
-            .draw(|f| super::super::draw_ui(f, &app, &mut crate::tui::Hits::default()))
-            .unwrap();
+        let mut hits = crate::tui::Hits::default();
+        draw_test_frame(&mut terminal, &mut app, &mut hits);
         let screen = terminal
             .backend()
             .buffer()

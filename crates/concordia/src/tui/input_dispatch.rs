@@ -535,7 +535,7 @@ pub(super) fn handle_key(
                     picker.state.select(Some(i.saturating_sub(8)));
                 }
                 if picker.kind == PickerKind::Usage {
-                    picker.usage_scroll = picker.usage_scroll.saturating_sub(8);
+                    picker.usage_scroll = hits.usage_offset.saturating_sub(8);
                 }
             }
             KeyCode::PageDown => {
@@ -951,13 +951,13 @@ pub(super) fn handle_key(
             false
         }
         KeyCode::PageUp => {
-            let n = app.view.page();
-            app.view.scroll_up(n);
+            let n = hits.transcript_view.page();
+            scroll_transcript_up(app, hits, n);
             false
         }
         KeyCode::PageDown => {
-            let n = app.view.page();
-            app.view.scroll_down(n);
+            let n = hits.transcript_view.page();
+            scroll_transcript_down(app, hits, n);
             false
         }
         KeyCode::Char(c) if !ctrl || alt => {
@@ -1352,8 +1352,15 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         match m.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 let at = usize::from(y.saturating_sub(rail.y)) * 8 + pointer::sub_row();
-                app.view
-                    .drag_scroll_thumb(at.saturating_sub(usize::from(grab)), rail.height);
+                let track = usize::from(rail.height) * 8;
+                let (_, size) = hits.transcript_view.scroll_thumb_eighths(rail.height);
+                let travel = track.saturating_sub(size);
+                let max = hits
+                    .transcript_content_height
+                    .saturating_sub(hits.transcript_viewport_height);
+                let top = (at.saturating_sub(usize::from(grab)).min(travel) * max + travel / 2)
+                    / travel.max(1);
+                app.view.set_scroll_intent(max.saturating_sub(top));
             }
             MouseEventKind::Up(MouseButton::Left) => hits.drag = Drag::None,
             _ => {}
@@ -1361,14 +1368,14 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         return;
     }
     if m.kind == MouseEventKind::Down(MouseButton::Left) && contains(rail, x, y) {
-        let (offset, size) = app.view.scroll_thumb_eighths(rail.height);
+        let (offset, size) = hits.transcript_view.scroll_thumb_eighths(rail.height);
         let at = usize::from(y - rail.y) * 8 + pointer::sub_row();
         app.view.clear_selection();
         hits.file_click = None;
         if at < offset {
-            app.view.scroll_up(app.view.page());
+            scroll_transcript_up(app, hits, hits.transcript_view.page());
         } else if at >= offset + size {
-            app.view.scroll_down(app.view.page());
+            scroll_transcript_down(app, hits, hits.transcript_view.page());
         } else {
             hits.drag = Drag::Scrollbar((at - offset) as u16);
         }
@@ -1470,9 +1477,9 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             match hits.drag {
                 Drag::Transcript => {
                     if y < t.y {
-                        app.view.scroll_up(1);
+                        scroll_transcript_up(app, hits, 1);
                     } else if y >= t.y + t.height {
-                        app.view.scroll_down(1);
+                        scroll_transcript_down(app, hits, 1);
                     }
                     let rel_row = y as isize - t.y as isize;
                     let rel_col = x.saturating_sub(t.x) as usize;
@@ -1551,8 +1558,22 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         MouseEventKind::ScrollUp if contains(hits.areas.input, x, y) => app.scroll_input(hits, -3),
         MouseEventKind::ScrollDown if contains(hits.areas.input, x, y) => app.scroll_input(hits, 3),
-        MouseEventKind::ScrollUp => app.view.scroll_up(3),
-        MouseEventKind::ScrollDown => app.view.scroll_down(3),
+        MouseEventKind::ScrollUp => scroll_transcript_up(app, hits, 3),
+        MouseEventKind::ScrollDown => scroll_transcript_down(app, hits, 3),
         _ => {}
     }
+}
+
+fn scroll_transcript_up(app: &mut App, hits: &Hits, n: usize) {
+    app.view.set_scroll_intent(
+        app.view.scroll.saturating_add(n).min(
+            hits.transcript_content_height
+                .saturating_sub(hits.transcript_viewport_height),
+        ),
+    );
+}
+
+fn scroll_transcript_down(app: &mut App, _hits: &Hits, n: usize) {
+    app.view
+        .set_scroll_intent(app.view.scroll.saturating_sub(n));
 }

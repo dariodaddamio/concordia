@@ -346,7 +346,7 @@ pub(crate) struct App {
     pub(in crate::tui) pulse_on: bool,
     pub(in crate::tui) cancel_requested: bool,
     pub(in crate::tui) tick_count: u64,
-    model_label_cache: std::sync::Mutex<Option<(ProviderKind, String, String, Instant, String)>>,
+    model_label_cache: Option<(ProviderKind, String, String, String)>,
     pub(in crate::tui) should_quit: bool,
     pub(in crate::tui) provider: ProviderKind,
     pub(in crate::tui) account: String,
@@ -560,31 +560,30 @@ impl App {
         if self.model == "?" {
             return "choose model".into();
         }
-        let mut cache = self
-            .model_label_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some((provider, account, model, at, label)) = cache.as_ref() {
-            if *provider == self.provider
-                && *account == self.account
-                && *model == self.model
-                && at.elapsed() < Duration::from_secs(1)
-            {
+        if let Some((provider, account, model, label)) = self.model_label_cache.as_ref() {
+            if *provider == self.provider && *account == self.account && *model == self.model {
                 return label.clone();
             }
         }
-        let label =
+        crate::models::find_at(&self.state_root, self.provider, &self.account, &self.model)
+            .map(|entry| entry.display_name)
+            .unwrap_or_else(|| self.model.clone())
+    }
+
+    pub(in crate::tui) fn refresh_model_label(&mut self) {
+        let label = if self.model == "?" {
+            "choose model".into()
+        } else {
             crate::models::find_at(&self.state_root, self.provider, &self.account, &self.model)
                 .map(|entry| entry.display_name)
-                .unwrap_or_else(|| self.model.clone());
-        *cache = Some((
+                .unwrap_or_else(|| self.model.clone())
+        };
+        self.model_label_cache = Some((
             self.provider,
             self.account.clone(),
             self.model.clone(),
-            Instant::now(),
             label.clone(),
         ));
-        label
     }
 
     pub(in crate::tui) fn refresh_account_email(&mut self) {
@@ -1981,7 +1980,7 @@ impl App {
             pulse_on: false,
             cancel_requested: false,
             tick_count: 0,
-            model_label_cache: std::sync::Mutex::new(None),
+            model_label_cache: None,
             should_quit: false,
             provider: ProviderKind::Codex,
             account: "codex".into(),

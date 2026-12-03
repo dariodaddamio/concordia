@@ -1,5 +1,7 @@
 use super::*;
 use crate::threads::{self, ThreadMeta};
+#[cfg(test)]
+use crate::tui::draw_test_frame;
 
 pub const MAX_REFS: usize = 3;
 const LIST_TTL: Duration = Duration::from_secs(5);
@@ -235,6 +237,9 @@ enum View {
 
 impl App {
     pub(super) fn refresh_chat_view(&mut self) {
+        if reference_query(&self.editor.text()).is_some() {
+            self.request_related_files();
+        }
         let _ = self.chat_view();
     }
 
@@ -900,11 +905,7 @@ mod tests {
         }
 
         fn draw(&mut self) -> String {
-            self.app.refresh_chat_view();
-            let app = &mut self.app;
-            let hits = &mut self.hits;
-            self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
-            self.app.view = self.hits.transcript_view.clone();
+            draw_test_frame(&mut self.term, &mut self.app, &mut self.hits);
             let buf = self.term.backend().buffer().clone();
             (0..buf.area.height)
                 .map(|y| {
@@ -1118,6 +1119,13 @@ mod tests {
             }
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
+        }
+        if r.app
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.kind == PickerKind::Files)
+        {
+            r.app.build_related_files_picker();
         }
         r.draw();
     }

@@ -119,10 +119,9 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
             .count(),
         40
     );
-    let mut hits = Hits::default();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
-    app.view = hits.transcript_view.clone();
+    let mut hits = Hits::default();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
     let screen = |terminal: &Terminal<TestBackend>| {
         terminal
             .backend()
@@ -162,7 +161,7 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
             },
         );
     }
-    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
     assert!(screen(&terminal).contains("Thinking · Collapse"));
     assert!(screen(&terminal).contains("Provider reported inspection"));
     assert!(
@@ -178,11 +177,45 @@ fn explicit_resume_across_accounts_loads_scrollable_history_and_keeps_unsent_dra
         KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
         &tx,
     );
-    terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
     assert!(app.view.visible().start < old);
     assert!(!screen(&terminal).contains("message-79"));
     assert!(rx.try_recv().is_err());
     assert!(app.window_title().contains("message-0"));
+}
+
+#[test]
+fn resumed_history_page_up_renders_earlier_messages_without_dispatching() {
+    let (mut app, _dir, _home, _env_guard) = setup();
+    app.resume_session("synthetic", "target-session");
+    finish(&mut app);
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    let mut hits = Hits::default();
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
+    let screen = |terminal: &Terminal<TestBackend>| {
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    assert!(screen(&terminal).contains("message-79"));
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    handle_key(
+        &mut app,
+        &mut hits,
+        KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
+        &tx,
+    );
+    draw_test_frame(&mut terminal, &mut app, &mut hits);
+
+    assert!(!screen(&terminal).contains("message-79"));
+    assert!(screen(&terminal).contains("message-"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -227,9 +260,8 @@ fn resume_of_session_without_task_record_works() {
         assert!(!crate::tui::landing::visible(app));
         assert_eq!(app.model, "chosen-small-model");
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
-        terminal
-            .draw(|f| draw_ui(f, app, &mut Hits::default()))
-            .unwrap();
+        let mut hits = Hits::default();
+        draw_test_frame(&mut terminal, app, &mut hits);
         let text: String = terminal
             .backend()
             .buffer()

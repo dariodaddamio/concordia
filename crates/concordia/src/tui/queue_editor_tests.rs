@@ -19,7 +19,7 @@ fn open_edit(app: &mut App, text: &str) {
     app.begin_queue_edit(ed);
 }
 
-fn draw(app: &mut App, width: u16, height: u16) -> (Terminal<TestBackend>, Rect, Hits) {
+fn render_queue(app: &mut App, width: u16, height: u16) -> (Terminal<TestBackend>, Rect, Hits) {
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
     let mut hits = Hits::default();
     term.draw(|f| {
@@ -56,7 +56,7 @@ fn editor_layout_and_caret_remain_inside_clipped_panel_across_terminal_sizes() {
                 .unwrap()
                 .editor
                 .move_to(usize::MAX, false);
-            let (mut term, panel, hits) = draw(&mut a, width, height);
+            let (mut term, panel, hits) = render_queue(&mut a, width, height);
             if let Some((hit, _)) = hits.queue_edit_rect {
                 assert!(
                     panel.intersects(hit.rect()),
@@ -90,7 +90,7 @@ fn outside_and_other_row_clicks_keep_the_edit_and_only_editor_click_moves_caret(
     ed.set_text("first editable line\nsecond editable line");
     ed.move_to(0, false);
     a.begin_queue_edit(ed);
-    let (_term, panel, mut hits) = draw(&mut a, 100, 20);
+    let (_term, panel, mut hits) = render_queue(&mut a, 100, 20);
     let original = a.queue.edit.as_ref().unwrap().editor.text();
     let sibling = hits.queue_rects.first().expect("a sibling queue row").0;
     assert!(queue::handle_mouse(
@@ -121,7 +121,7 @@ fn fifth_selected_item_stays_visible_and_clearing_requires_resolving_edit() {
     let mut ed = Editor::default();
     ed.set_text("the fifth queued item remains selected");
     a.begin_queue_edit(ed);
-    let (term, _, _hits) = draw(&mut a, 80, 20);
+    let (term, _, _hits) = render_queue(&mut a, 80, 20);
     let buffer = term.backend().buffer();
     let screen = (0..buffer.area.height)
         .map(|y| {

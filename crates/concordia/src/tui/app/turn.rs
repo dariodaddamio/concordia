@@ -793,28 +793,29 @@ impl App {
         {
             self.request_related_files();
         }
-        if self.related_files.poll()
-            && self
+        if self.related_files.poll() {
+            visible_change = true;
+            if self
                 .picker
                 .as_ref()
                 .is_some_and(|p| p.kind == PickerKind::Files)
-        {
-            visible_change = true;
-            let old = self.picker.take().unwrap();
-            let selected = old
-                .state
-                .selected()
-                .and_then(|i| old.filtered().get(i).map(|r| r.label.clone()));
-            self.build_related_files_picker();
-            if let Some(picker) = &mut self.picker {
-                picker.filter = old.filter;
-                picker.state = old.state;
-                if let Some(label) = selected {
-                    if let Some(i) = picker.filtered().iter().position(|r| r.label == label) {
-                        picker.state.select(Some(i));
+            {
+                let old = self.picker.take().unwrap();
+                let selected = old
+                    .state
+                    .selected()
+                    .and_then(|i| old.filtered().get(i).map(|r| r.label.clone()));
+                self.build_related_files_picker();
+                if let Some(picker) = &mut self.picker {
+                    picker.filter = old.filter;
+                    picker.state = old.state;
+                    if let Some(label) = selected {
+                        if let Some(i) = picker.filtered().iter().position(|r| r.label == label) {
+                            picker.state.select(Some(i));
+                        }
                     }
+                    picker.select_clamp();
                 }
-                picker.select_clamp();
             }
         }
         visible_change |= self.poll_pending_login();

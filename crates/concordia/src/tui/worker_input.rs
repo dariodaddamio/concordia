@@ -22,6 +22,14 @@ pub(super) fn active(app: &App) -> bool {
     app.deleg.input.is_some()
 }
 
+pub(super) fn apply_measurement(app: &mut App, scroll: usize, max_scroll: usize) {
+    if let Some(review) = app.deleg.input.as_mut() {
+        review.max_scroll = max_scroll;
+        review.scroll = scroll;
+        review.follow_selection = false;
+    }
+}
+
 pub(super) fn open(app: &mut App, id: u32) {
     let Some(request) = app
         .deleg

@@ -69,6 +69,7 @@ mod diagrams;
 mod display_backend;
 mod editor;
 mod files;
+mod frame;
 mod geometry;
 pub(crate) use geometry::{Area, Contains};
 mod icons;
@@ -151,6 +152,10 @@ use draw::{detail_lines_parts, detail_scroll_target_parts};
 fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
     draw::draw_ui(f, app, hits);
 }
+
+#[cfg(test)]
+pub(in crate::tui) use frame::draw_test_frame;
+use frame::{apply_draw_state, prepare};
 
 fn provider_color(p: ProviderKind) -> Color {
     draw::provider_color(p)

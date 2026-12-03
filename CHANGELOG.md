@@ -1,15 +1,15 @@
 # Changelog
 
+### Changed (2026-12-03a, local source)
+
+- Drawing no longer changes application state: draw functions read `App` and write only frontend-owned measurements (`Hits`). A shared `tui/frame.rs` prepares each frame (settings refresh, layout, worker-panel area, stale preview close, model label) for the run loop and every test harness, so tests exercise the real frame order.
+- Scroll requests stay in `App.view`; measured offsets stay in `Hits`. Resumed sessions keep their scroll position, and usage details page back up after End.
+
 ### Fixed (2026-11-30a, local source)
 
 - Home folder and quick-question rows toggle on one click while chat rows keep double-click opening.
 - Menus and popups clear only their own box and only the images they cover; full panels such as /usage still cover the transcript.
 - Fixed the documentation workflow's npm cache path for the site lockfile.
-
-### Changed (2026-12-02b, local source)
-
-- Made the TUI draw path read-only over `App`; frontend geometry, rendered caches and raster overlays now live with `Hits`.
-- Added an explicit pre-draw update for provider attention, settings refresh and local-terminal sizing.
 
 ### Changed (2026-11-29d, local source)
 

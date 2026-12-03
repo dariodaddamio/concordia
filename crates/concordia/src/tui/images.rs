@@ -1,5 +1,7 @@
 use super::*;
 use crate::attachments::{Attachment, Document, Image, Message, PdfDocument};
+#[cfg(test)]
+use crate::tui::draw_test_frame;
 enum Paste {
     Image(Image),
     Document(Document),
@@ -787,7 +789,7 @@ mod tests {
             ]
         );
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        terminal.draw(|f| draw_ui(f, &app, &mut hits)).unwrap();
+        draw_test_frame(&mut terminal, &mut app, &mut hits);
         let screen: String = terminal
             .backend()
             .buffer()

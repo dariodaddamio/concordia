@@ -383,6 +383,18 @@ pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
     }
     true
 }
+
+pub(super) fn close_if_foreign(app: &mut App) {
+    if app
+        .raster
+        .view
+        .as_ref()
+        .is_some_and(|view| view.conversation != app.deleg.d.conversation_id())
+    {
+        app.raster.close();
+    }
+}
+
 pub(super) fn draw(f: &mut Frame, app: &App, hits: &mut Hits) {
     let Some(view) = &app.raster.view else { return };
     if view.conversation != app.deleg.d.conversation_id() {
@@ -813,9 +825,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         !app.raster.active(),
         "a composer thumbnail must not capture input"
     );
-    terminal
-        .draw(|f| super::draw_ui(f, app, &mut hits))
-        .unwrap();
+    super::draw_test_frame(&mut terminal, app, &mut hits);
     let screen: String = terminal
         .backend()
         .buffer()

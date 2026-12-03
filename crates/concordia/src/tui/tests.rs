@@ -101,19 +101,7 @@ impl Harness {
     }
 
     fn draw(&mut self) {
-        self.app.sync_needs_you();
-        self.app.refresh_chat_view();
-        workspace::layout(&mut self.app, self.term.backend().buffer().area);
-        let app = &mut self.app;
-        let hits = &mut self.hits;
-        self.term.draw(|f| draw_ui(f, app, hits)).unwrap();
-        self.app.view = self.hits.transcript_view.clone();
-        self.app.input_scroll = self.hits.input_scroll;
-        self.app.input_scroll_anchor = self.hits.input_scroll_anchor;
-        self.app.footer_left = self.hits.footer_left.clone();
-        if !self.hits.workspace_panes.is_empty() {
-            self.app.workspace.panes = self.hits.workspace_panes.clone();
-        }
+        draw_test_frame(&mut self.term, &mut self.app, &mut self.hits);
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {

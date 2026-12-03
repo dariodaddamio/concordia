@@ -128,15 +128,7 @@ impl Ui {
         }
     }
     fn draw(&mut self) -> String {
-        self.app.refresh_chat_view();
-        workspace::layout(&mut self.app, self.terminal.backend().buffer().area);
-        self.terminal
-            .draw(|f| draw_ui(f, &self.app, &mut self.hits))
-            .unwrap();
-        self.app.view = self.hits.transcript_view.clone();
-        if !self.hits.workspace_panes.is_empty() {
-            self.app.workspace.panes = self.hits.workspace_panes.clone();
-        }
+        draw_test_frame(&mut self.terminal, &mut self.app, &mut self.hits);
         self.terminal
             .backend()
             .buffer()

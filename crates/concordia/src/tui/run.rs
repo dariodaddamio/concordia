@@ -507,35 +507,13 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     execute!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
                 }
                 app.raster.native = use_window;
-                settings::refresh_if_stale(app);
-                app.sync_needs_you();
-                app.refresh_chat_view();
                 let draw_started = Instant::now();
                 #[cfg(windows)]
                 let mut image = Vec::new();
                 let drawn = terminal
                     .draw(|f| {
                         raster::begin_frame($hits);
-                        let mut layout = f.area();
-                        if (app.tab_strip.len() >= 2 || app.rename_editor.is_some())
-                            && layout.height >= 4
-                        {
-                            layout.y = layout.y.saturating_add(1);
-                            layout.height = layout.height.saturating_sub(1);
-                        }
-                        workspace::layout(app, layout);
-                        if app.local_terminal.visible() {
-                            let terminal_area = f.area();
-                            local_terminal::resize(
-                                app,
-                                Rect::new(
-                                    terminal_area.x,
-                                    terminal_area.y + 1,
-                                    terminal_area.width,
-                                    terminal_area.height.saturating_sub(1),
-                                ),
-                            );
-                        }
+                        prepare(f, app, $hits);
                         draw_ui(f, &*app, $hits);
                         #[cfg(windows)]
                         {
@@ -544,7 +522,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     })
                     .map(|_| ());
                 if drawn.is_ok() {
-                    app.view = $hits.transcript_view.clone();
+                    apply_draw_state(app, $hits);
                 }
                 #[cfg(windows)]
                 if drawn.is_ok() {
@@ -632,7 +610,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 });
                 for tab in &mut tabs.tabs {
                     windows.sync(tab.id, &mut tab.app);
-                    for (id, error) in windows.draw(tab.id, &tab.app) {
+                    for (id, error) in windows.draw(tab.id, &mut tab.app) {
                         tab.app.workspace.request_dock(id);
                         tab.app.flash(format!("File window closed: {error}"));
                     }

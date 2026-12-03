@@ -1,5 +1,7 @@
 use super::*;
 use crate::file_links;
+#[cfg(test)]
+use crate::tui::draw_test_frame;
 #[path = "artifacts_inline.rs"]
 mod inline;
 type ReadResult = Result<Vec<crate::artifacts::Record>, String>;
@@ -441,9 +443,8 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         .any(|row| row.label.contains("output.md")));
     choose(app, &revised[0].id);
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
-    terminal
-        .draw(|f| super::draw_ui(f, app, &mut Hits::default()))
-        .unwrap();
+    let mut hits = Hits::default();
+    draw_test_frame(&mut terminal, app, &mut hits);
     let screen = terminal
         .backend()
         .buffer()

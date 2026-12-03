@@ -732,9 +732,40 @@ fn read_lines(path: &Path) -> Result<Vec<String>, String> {
     display_lines(&read_text(path)?)
 }
 
-pub(super) fn draw(f: &mut Frame, app: &App) -> Rect {
-    let mut hits = Hits::default();
-    draw_in(f, app, f.area(), &mut hits)
+pub(super) fn draw(f: &mut Frame, app: &App, hits: &mut Hits) -> Rect {
+    draw_in(f, app, f.area(), hits)
+}
+
+fn content_area(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x.saturating_add(1),
+        rect.y.saturating_add(2),
+        rect.width.saturating_sub(2),
+        rect.height.saturating_sub(3),
+    )
+}
+
+fn rebuild_formatted(pane: &mut Pane, area: Rect) {
+    pane.view.link_root = pane.path.parent().map(Path::to_path_buf);
+    pane.view.rebuild(
+        &[TBlock {
+            identity: None,
+            gutter: "",
+            gutter_style: Style::default(),
+            style: Style::default(),
+            text: pane.formatted.as_deref().unwrap_or_default(),
+            linkify: true,
+            markdown: !pane
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json")),
+            runs: &[],
+            header_files: &[],
+            decor_prefix: 0,
+        }],
+        area.width.max(1) as usize,
+        area.height as usize,
+    );
 }
 
 pub(super) fn layout(app: &mut App, area: Rect) {
@@ -753,13 +784,15 @@ pub(super) fn layout(app: &mut App, area: Rect) {
         pane.area = Area::default();
         pane.horizontal_bar = Area::default();
     }
-    if count == 0
-        || area.width
-            < if state.standalone {
-                MIN_FILE
-            } else {
-                MIN_CHAT + MIN_FILE + 1
-            }
+    if count == 0 {
+        return;
+    }
+    if area.width
+        < if state.standalone {
+            MIN_FILE
+        } else {
+            MIN_CHAT + MIN_FILE + 1
+        }
         || area.height < count as u16 * MIN_HEIGHT
     {
         state.focused = None;
@@ -800,12 +833,10 @@ pub(super) fn layout(app: &mut App, area: Rect) {
         let rect = Area::new(files.x, area.y + previous, files.width, bottom - previous);
         previous = bottom;
         pane.area = rect;
-        let inner = Rect::new(
-            rect.x,
-            rect.y + 2,
-            rect.width,
-            rect.height.saturating_sub(3),
-        );
+        let inner = content_area(rect.rect());
+        if pane.formatted_mode && pane.formatted.is_some() {
+            rebuild_formatted(pane, inner);
+        }
         if (pane.raw() || pane.csv_formatted()) && inner.height > 1 {
             let gutter = if pane.document.is_some() { 5 } else { 0 };
             let width = inner.width.saturating_sub(gutter).max(1);
@@ -824,8 +855,6 @@ pub(super) fn draw_in(f: &mut Frame, app: &App, screen: Rect, hits: &mut Hits) -
     let show_caret = app.picker.is_none() && app.activity.detail.is_none();
     let state = &app.workspace;
     let mut panes = state.panes.clone();
-    let divider;
-    let files;
     for pane in &mut panes {
         pane.area = Area::default();
         if !pane.detached {
@@ -870,12 +899,12 @@ pub(super) fn draw_in(f: &mut Frame, app: &App, screen: Rect, hits: &mut Hits) -
         width: chat_w,
         ..area
     };
-    divider = if state.standalone {
+    let divider = if state.standalone {
         Area::default()
     } else {
         Area::new(area.x + chat_w, area.y, 1, area.height)
     };
-    files = if state.standalone {
+    let files = if state.standalone {
         area.into()
     } else {
         Area::new(
@@ -1009,7 +1038,7 @@ fn draw_pane(
         .borders(Borders::ALL)
         .border_style(style)
         .title(text);
-    let mut inner = block.inner(rect);
+    let inner = content_area(rect);
     f.render_widget(block, rect);
     if native_windows && !standalone && rect.width >= 26 {
         f.render_widget(
@@ -1044,8 +1073,7 @@ fn draw_pane(
         .style(style),
         pane.mode_button(),
     );
-    inner.y += 1;
-    inner.height = inner.height.saturating_sub(1);
+    let mut inner = inner;
     if (pane.raw() || pane.csv_formatted()) && !pane.loading {
         let gutter = if pane.document.is_some() { 5 } else { 0 };
         let width = inner.width.saturating_sub(gutter).max(1);
@@ -1079,26 +1107,7 @@ fn draw_pane(
             })
             .collect()
     } else if pane.formatted_mode && pane.formatted.is_some() {
-        pane.view.link_root = pane.path.parent().map(Path::to_path_buf);
-        pane.view.rebuild(
-            &[TBlock {
-                identity: None,
-                gutter: "",
-                gutter_style: Style::default(),
-                style: Style::default(),
-                text: pane.formatted.as_deref().unwrap_or_default(),
-                linkify: true,
-                markdown: !pane
-                    .path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("json")),
-                runs: &[],
-                header_files: &[],
-                decor_prefix: 0,
-            }],
-            inner.width.max(1) as usize,
-            inner.height as usize,
-        );
+        rebuild_formatted(pane, inner);
         pane.scroll = pane.scroll.min(pane.view.rows.len().saturating_sub(1));
         pane.view.follow_tail();
         pane.view.scroll_up(pane.view.rows.len());
@@ -1561,7 +1570,7 @@ pub(super) fn finish_tab_drag(app: &mut App, x: i32, y: i32) -> bool {
     false
 }
 
-pub(super) fn draw_window(f: &mut Frame, app: &App, id: u32) {
+pub(super) fn draw_window(f: &mut Frame, app: &App, id: u32, hits: &mut Hits) {
     let state = &app.workspace;
     if let Some(source) = state.panes.iter().find(|p| p.id == id && p.detached) {
         let mut pane = source.clone();
@@ -1572,6 +1581,7 @@ pub(super) fn draw_window(f: &mut Frame, app: &App, id: u32) {
             return;
         }
         pane.area = f.area().into();
+        pane.window_area = f.area().into();
         draw_pane(
             f,
             &mut pane,
@@ -1582,6 +1592,17 @@ pub(super) fn draw_window(f: &mut Frame, app: &App, id: u32) {
             state.editor.error.as_ref(),
         );
         pane.area = main_area;
+        hits.workspace_panes = state
+            .panes
+            .iter()
+            .map(|source| {
+                if source.id == id {
+                    pane.clone()
+                } else {
+                    source.clone()
+                }
+            })
+            .collect();
     }
 }
 

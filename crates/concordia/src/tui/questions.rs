@@ -1016,8 +1016,10 @@ fn choose(app: &mut App, index: usize) {
 }
 #[cfg(test)]
 pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
-    let mut hits = Hits::default();
-    hits.question_page = 1;
+    let hits = Hits {
+        question_page: 1,
+        ..Hits::default()
+    };
     handle_key_with_hits(app, &hits, key)
 }
 
@@ -2522,8 +2524,10 @@ mod tests {
             .join(" ")
     }
     fn press(app: &mut App, page: usize, code: KeyCode) {
-        let mut hits = Hits::default();
-        hits.question_page = page;
+        let hits = Hits {
+            question_page: page,
+            ..Hits::default()
+        };
         assert!(handle_key_with_hits(
             app,
             &hits,
