@@ -15,6 +15,7 @@ yanked = "deny"
 # All other maintenance advisories and all vulnerability advisories remain enforced.
 ignore = [
   { id = "RUSTSEC-2025-0141", reason = "syntect embedded syntax/theme assets only; no external dump loading; no patched upstream version (docs/quality/dependency-security.md)" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, not vulnerable; only reached through mermansi/merman diagram rendering; remove when merman drops chrono (docs/quality/dependency-security.md)" },
 ]
 
 [licenses]
