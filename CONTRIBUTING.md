@@ -12,8 +12,9 @@
    implementation without catching a real bug beyond the end-to-end flow.
 4. For an explicitly requested commit/PR/release qualification, run the full tests, Clippy,
    formatting and applicable delivery gates. Clippy checks Rust code without running the app.
-   The 48 opt-in PTY journeys run separately with
-   `cargo test -p concordia --test tui_journeys -- --ignored`.
+   The 50 opt-in PTY journeys run separately with
+   `cargo test -p concordia --test tui_journeys -- --ignored --test-threads=1`; the release
+   workflow does not run them, so run them locally before tagging a release.
 5. When installed-build qualification is requested, install the candidate with
    `powershell -NoProfile -File .\scripts\install-dev.ps1 -Install`, then run
    `powershell -NoProfile -File .\scripts\smoke-e2e-everyday.ps1`. Smoke checks the installed
