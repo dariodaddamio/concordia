@@ -172,26 +172,31 @@ pub(super) struct WindowBackend {
     stopped: Receiver<()>,
 }
 
-pub(super) fn open() -> io::Result<(WindowBackend, Receiver<NativeEvent>)> {
-    open_with_root(None)
+pub(super) fn open_named(title: String) -> io::Result<(WindowBackend, Receiver<NativeEvent>)> {
+    open_with_root(None, title)
 }
 
 pub(super) fn open_with_state_root(
     state_root: std::path::PathBuf,
 ) -> io::Result<(WindowBackend, Receiver<NativeEvent>)> {
-    open_with_root(Some(state_root))
+    open_with_root(Some(state_root), "Concordia".into())
 }
 
 fn open_with_root(
     attention_state_root: Option<std::path::PathBuf>,
+    title: String,
 ) -> io::Result<(WindowBackend, Receiver<NativeEvent>)> {
     let (events, receiver) = mpsc::sync_channel(4096);
-    Ok((open_with_sender(events, attention_state_root)?, receiver))
+    Ok((
+        open_with_sender(events, attention_state_root, title)?,
+        receiver,
+    ))
 }
 
 fn open_with_sender(
     events: SyncSender<NativeEvent>,
     attention_state_root: Option<std::path::PathBuf>,
+    title: String,
 ) -> io::Result<WindowBackend> {
     let shared = Arc::new(Shared {
         hwnd: AtomicIsize::new(0),
@@ -205,7 +210,7 @@ fn open_with_sender(
             cells: vec![Cell::default(); 120 * 42],
             cursor: Position::default(),
             cursor_visible: false,
-            title: "Concordia".into(),
+            title,
             images: Vec::new(),
             seq: 0,
         }),
@@ -2390,6 +2395,12 @@ unsafe fn window_thread(
     let initial_width = (1120 * dpi / 96).min((GetSystemMetrics(SM_CXSCREEN) * 9 / 10).max(400));
     let initial_height = (860 * dpi / 96).min((GetSystemMetrics(SM_CYSCREEN) * 9 / 10).max(280));
     let test_window = shared.test_control.is_some();
+    let title = shared
+        .screen
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .title
+        .clone();
     let hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES
             | if test_window {
@@ -2398,7 +2409,7 @@ unsafe fn window_thread(
                 0
             },
         class.as_ptr(),
-        wide("Concordia").as_ptr(),
+        wide(&title).as_ptr(),
         WS_OVERLAPPEDWINDOW,
         if test_window { -32000 } else { CW_USEDEFAULT },
         if test_window { -32000 } else { CW_USEDEFAULT },

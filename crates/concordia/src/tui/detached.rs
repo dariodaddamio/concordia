@@ -16,14 +16,15 @@ use std::{
 type WindowKey = (uuid::Uuid, u32);
 
 enum Message {
-    Input(WindowKey, native_window::NativeEvent),
-    Closed(WindowKey),
+    Input(WindowKey, u64, native_window::NativeEvent),
+    Closed(WindowKey, u64),
 }
 
 struct FileWindow {
     terminal: Terminal<native_window::WindowBackend>,
     stop: Arc<AtomicBool>,
     input: Option<JoinHandle<()>>,
+    generation: u64,
 }
 
 impl Drop for FileWindow {
@@ -40,6 +41,7 @@ pub(super) struct DetachedWindows {
     sender: SyncSender<Message>,
     receiver: Receiver<Message>,
     wake: WakeHandle,
+    next_generation: u64,
 }
 
 impl DetachedWindows {
@@ -50,11 +52,14 @@ impl DetachedWindows {
             sender,
             receiver,
             wake,
+            next_generation: 0,
         }
     }
 
-    fn open(&mut self, key: WindowKey) -> io::Result<()> {
-        let (backend, receiver) = native_window::open()?;
+    fn open(&mut self, key: WindowKey, title: String) -> io::Result<()> {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        let (backend, receiver) = native_window::open_named(title)?;
         let mut terminal = Terminal::new(backend)?;
         terminal.clear()?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -66,10 +71,10 @@ impl DetachedWindows {
             .spawn(move || {
                 while !stopped.load(Ordering::Acquire) {
                     let message = match receiver.recv_timeout(Duration::from_millis(25)) {
-                        Ok(event) => Message::Input(key, event),
+                        Ok(event) => Message::Input(key, generation, event),
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => {
-                            send(&sender, Message::Closed(key), &stopped, &wake);
+                            send(&sender, Message::Closed(key, generation), &stopped, &wake);
                             break;
                         }
                     };
@@ -84,6 +89,7 @@ impl DetachedWindows {
                 terminal,
                 stop,
                 input: Some(input),
+                generation,
             },
         );
         Ok(())
@@ -96,7 +102,11 @@ impl DetachedWindows {
         for id in ids {
             let key = (owner, id);
             if !self.windows.contains_key(&key) {
-                if let Err(error) = self.open(key) {
+                let title = app
+                    .workspace
+                    .detached_title(id, &app.cwd)
+                    .unwrap_or_else(|| "Concordia".into());
+                if let Err(error) = self.open(key, title) {
                     app.workspace.request_dock(id);
                     app.flash(format!("Could not open file window: {error}"));
                 }
@@ -117,30 +127,43 @@ impl DetachedWindows {
             let Ok(message) = self.receiver.try_recv() else {
                 break;
             };
-            let (key, event) = match message {
-                Message::Closed(key) => {
-                    if self.windows.contains_key(&key) {
+            let (key, generation, event) = match message {
+                Message::Closed(key, generation) => {
+                    if self
+                        .windows
+                        .get(&key)
+                        .is_some_and(|window| window.generation == generation)
+                    {
                         dispatch(key.0, key.1, None);
                     }
                     changed = true;
                     continue;
                 }
-                Message::Input(key, native_window::NativeEvent::Close) => (
+                Message::Input(key, generation, native_window::NativeEvent::Close) => (
                     key,
+                    generation,
                     Event::Key(crossterm::event::KeyEvent::new(
                         KeyCode::Char('w'),
                         KeyModifiers::CONTROL,
                     )),
                 ),
-                Message::Input(key, native_window::NativeEvent::Event(event)) => (key, event),
-                Message::Input(key, native_window::NativeEvent::MouseUp { event, .. }) => {
-                    (key, Event::Mouse(event))
+                Message::Input(key, generation, native_window::NativeEvent::Event(event)) => {
+                    (key, generation, event)
                 }
-                Message::Input(_key, native_window::NativeEvent::Attention(_)) => {
+                Message::Input(
+                    key,
+                    generation,
+                    native_window::NativeEvent::MouseUp { event, .. },
+                ) => (key, generation, Event::Mouse(event)),
+                Message::Input(_key, _generation, native_window::NativeEvent::Attention(_)) => {
                     continue;
                 }
             };
-            if !self.windows.contains_key(&key) {
+            if !self
+                .windows
+                .get(&key)
+                .is_some_and(|window| window.generation == generation)
+            {
                 continue;
             }
             dispatch(key.0, key.1, Some(event));
