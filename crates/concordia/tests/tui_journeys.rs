@@ -82,19 +82,36 @@ fn escape_window(hwnd: HWND) {
 }
 
 #[cfg(windows)]
-fn detached_window(pid: u32) -> HWND {
+fn find_detached_window(pid: u32) -> Option<HWND> {
+    process_windows(pid).into_iter().find(|hwnd| {
+        let mut title = [0u16; 512];
+        let len = unsafe { GetWindowTextW(*hwnd, title.as_mut_ptr(), title.len() as i32) };
+        String::from_utf16_lossy(&title[..len as usize]).contains("| Concordia")
+    })
+}
+
+#[cfg(windows)]
+fn detached_window(pid: u32, step: &str) -> HWND {
     let start = Instant::now();
     loop {
         let windows = process_windows(pid);
-        if let Some(hwnd) = windows.iter().find(|hwnd| {
-            let mut title = [0u16; 512];
-            let len = unsafe { GetWindowTextW(**hwnd, title.as_mut_ptr(), title.len() as i32) };
-            String::from_utf16_lossy(&title[..len as usize]).contains("| Concordia")
-        }) {
-            return *hwnd;
+        if let Some(hwnd) = find_detached_window(pid) {
+            return hwnd;
         }
         if start.elapsed() >= Duration::from_secs(10) {
-            panic!("detached window not found among {} windows", windows.len());
+            let titles = windows
+                .iter()
+                .map(|hwnd| {
+                    let mut title = [0u16; 512];
+                    let len =
+                        unsafe { GetWindowTextW(*hwnd, title.as_mut_ptr(), title.len() as i32) };
+                    String::from_utf16_lossy(&title[..len as usize])
+                })
+                .collect::<Vec<_>>();
+            panic!(
+                "{step}: detached window not found among {} windows: {titles:?}",
+                windows.len(),
+            );
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -2275,7 +2292,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     s.until("first detached window", |s| {
         process_windows(s.child.id()).len() == 2
     });
-    close_window(detached_window(s.child.id()));
+    close_window(detached_window(s.child.id(), "first close"));
     s.until("title-bar close keeps Concordia alive", |s| {
         process_windows(s.child.id()).len() == 1 && s.screen().contains("concordia")
     });
@@ -2293,7 +2310,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     s.until("file can be detached again", |s| {
         process_windows(s.child.id()).len() == 2
     });
-    close_window(detached_window(s.child.id()));
+    close_window(detached_window(s.child.id(), "reopened close"));
     s.until("reopened detached file closes cleanly", |s| {
         process_windows(s.child.id()).len() == 1
     });
@@ -2317,10 +2334,15 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
         process_windows(s.child.id()).len() == 4
     });
     while process_windows(s.child.id()).len() > 1 {
-        close_window(detached_window(s.child.id()));
-        s.until("one detached window closes", |s| {
-            !process_windows(s.child.id()).is_empty()
-        });
+        let before = process_windows(s.child.id()).len();
+        if let Some(hwnd) = find_detached_window(s.child.id()) {
+            close_window(hwnd);
+            s.until("one detached window closes", |s| {
+                process_windows(s.child.id()).len() < before
+            });
+        } else {
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
     assert_eq!(process_windows(s.child.id()).len(), 1);
     std::fs::write(artifact.join("check-3.txt"), s.screen()).unwrap();
@@ -2341,7 +2363,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     s.until("unsaved file detached", |s| {
         process_windows(s.child.id()).len() == 2
     });
-    close_window(detached_window(s.child.id()));
+    close_window(detached_window(s.child.id(), "unsaved close"));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
         process_windows(s.child.id()).len(),
@@ -2350,7 +2372,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     );
     std::fs::write(artifact.join("check-2.txt"), s.screen()).unwrap();
 
-    escape_window(detached_window(s.child.id()));
+    escape_window(detached_window(s.child.id(), "unsaved cancel"));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(
         process_windows(s.child.id()).len(),
