@@ -84,6 +84,9 @@ jobs:
       - name: Scan the release with current Defender intelligence
         shell: pwsh
         run: |
+          Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+          $status = Get-MpComputerStatus
+          Write-Host "AntivirusEnabled=$($status.AntivirusEnabled) RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled)"
           Update-MpSignature -ErrorAction Stop
           ./scripts/scan-release.ps1 -Exe ./target/dist/concordia.exe
 
