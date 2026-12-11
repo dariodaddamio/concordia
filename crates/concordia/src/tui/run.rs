@@ -513,8 +513,14 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 let drawn = terminal
                     .draw(|f| {
                         raster::begin_frame($hits);
+                        let phase = Instant::now();
                         prepare(f, app, $hits);
+                        let prepared = phase.elapsed();
                         draw_ui(f, &*app, $hits);
+                        let drawn_ms = phase.elapsed() - prepared;
+                        if prepared + drawn_ms >= Duration::from_millis(1000) {
+                            eprintln!("SLOW-FRAME prepare_ms={} draw_ms={} landing={}", prepared.as_millis(), drawn_ms.as_millis(), app.landing.is_some());
+                        }
                         #[cfg(windows)]
                         {
                             image = raster::native_images(f, $hits);
@@ -1668,7 +1674,11 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 }
 
                 if tick_due {
+                    let tick_started = Instant::now();
                     dirty |= app.on_tick(hits.card_header_pressed.is_some());
+                    if tick_started.elapsed() >= Duration::from_millis(1000) {
+                        eprintln!("SLOW-TICK ms={} landing={}", tick_started.elapsed().as_millis(), app.landing.is_some());
+                    }
                 }
             }
             if tick_due {

@@ -256,9 +256,17 @@ impl Session {
         cmd.env("FAKE_PROVIDER_JOURNAL", root.join("received.jsonl"));
         cmd.env("FAKE_PROVIDER_GATE", root.join("gate"));
         cmd.env("CONCORDIA_TEST_CONTROL", format!("{};{}", address, token));
+        let capture = std::path::PathBuf::from("D:/concordia-crash/target/journey-stderr");
+        std::fs::create_dir_all(&capture).unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let err_file = std::fs::File::create(capture.join(format!("{stamp}.err"))).unwrap();
+        cmd.env("RUST_BACKTRACE", "1");
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(err_file);
         let child = cmd.spawn().unwrap();
         let started = Instant::now();
         let control = loop {
@@ -406,7 +414,15 @@ impl Session {
         stream.flush().unwrap();
         let mut reader = BufReader::new(stream);
         let mut response = String::new();
-        reader.read_line(&mut response).unwrap();
+        if let Err(error) = reader.read_line(&mut response) {
+            panic!(
+                "control read failed: {error:?} child_pid={} local={:?} peer={:?} request={}",
+                self.child.id(),
+                self.control.local_addr(),
+                self.control.peer_addr(),
+                line.chars().take(120).collect::<String>()
+            );
+        }
         serde_json::from_str(response.trim()).unwrap()
     }
 
@@ -575,7 +591,15 @@ impl Session {
         value["token"] = Value::String(self.token.clone());
         writeln!(stream, "{value}").unwrap();
         let mut response = String::new();
-        BufReader::new(stream).read_line(&mut response).unwrap();
+        if let Err(error) = BufReader::new(stream).read_line(&mut response) {
+            panic!(
+                "control read failed: {error:?} child_pid={} local={:?} peer={:?} request={}",
+                self.child.id(),
+                self.control.local_addr(),
+                self.control.peer_addr(),
+                value.to_string().chars().take(120).collect::<String>()
+            );
+        }
         serde_json::from_str(response.trim()).unwrap()
     }
 
@@ -626,6 +650,13 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if let Ok(Some(status)) = self.child.try_wait() {
+            eprintln!(
+                "JOURNEY-CHILD-EXITED pid={} status={status:?} code={:?}",
+                self.child.id(),
+                status.code().map(|code| format!("{:#x}", code as u32))
+            );
+        }
         if self.child.try_wait().ok().flatten().is_none() {
             let pid = self.child.id();
             if pid != 0 {

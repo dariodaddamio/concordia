@@ -2355,7 +2355,7 @@ unsafe fn window_thread(
     let window_class = WNDCLASSW {
         lpszClassName: class.as_ptr(),
         style: CS_DBLCLKS,
-        lpfnWndProc: Some(window_proc),
+        lpfnWndProc: Some(timed_window_proc),
         hInstance: instance,
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
         ..mem::zeroed()
@@ -2509,6 +2509,24 @@ fn start_test_control(shared: &Arc<Shared>, hwnd: HWND) {
         .spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
+                {
+                    use std::os::windows::io::AsRawSocket;
+                    let raw = stream.as_raw_socket() as windows_sys::Win32::Foundation::HANDLE;
+                    let mut flags = 0u32;
+                    let ok = unsafe { windows_sys::Win32::Foundation::GetHandleInformation(raw, &mut flags) };
+                    eprintln!("CONTROL-HANDLE ok={ok} inherit={}", flags & windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT);
+                    if std::env::var_os("JOURNEY_NO_INHERIT").is_some() {
+                        unsafe {
+                            windows_sys::Win32::Foundation::SetHandleInformation(raw, windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT, 0);
+                        }
+                    }
+                }
+                eprintln!(
+                    "CONTROL-ACCEPT pid={} local={:?} peer={:?}",
+                    std::process::id(),
+                    stream.local_addr(),
+                    stream.peer_addr()
+                );
                 let shared = shared.clone();
                 let token = token.to_owned();
                 thread::spawn(move || test_control_client(stream, shared, hwnd, &token));
@@ -2522,8 +2540,16 @@ fn test_control_client(stream: TcpStream, shared: Arc<Shared>, hwnd: isize, toke
     let mut reader = BufReader::new(stream);
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line).is_err() || line.is_empty() {
-            break;
+        match reader.read_line(&mut line) {
+            Err(error) => {
+                eprintln!("CONTROL-READ-ERROR {error:?}");
+                break;
+            }
+            Ok(0) => {
+                eprintln!("CONTROL-EOF");
+                break;
+            }
+            Ok(_) => {}
         }
         let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
@@ -2546,9 +2572,11 @@ fn test_control_client(stream: TcpStream, shared: Arc<Shared>, hwnd: isize, toke
             PostMessageW(hwnd as HWND, TEST_CONTROL, 0, 0);
         }
         let Ok(reply) = reply_rx.recv_timeout(Duration::from_secs(5)) else {
+            eprintln!("CONTROL-TIMEOUT op={:?}", line.trim().chars().take(160).collect::<String>());
             break;
         };
-        if reader.get_mut().write_all(reply.as_bytes()).is_err() {
+        if let Err(error) = reader.get_mut().write_all(reply.as_bytes()) {
+            eprintln!("CONTROL-WRITE-ERROR {error:?} reply_len={}", reply.len());
             break;
         }
         if reader.get_mut().write_all(b"\n").is_err() {
@@ -2556,6 +2584,21 @@ fn test_control_client(stream: TcpStream, shared: Arc<Shared>, hwnd: isize, toke
         }
         let _ = reader.get_mut().flush();
     }
+}
+
+unsafe extern "system" fn timed_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let started = std::time::Instant::now();
+    let result = window_proc(hwnd, message, wparam, lparam);
+    let elapsed = started.elapsed();
+    if elapsed >= Duration::from_millis(1000) {
+        eprintln!("SLOW-WINDOW-MSG msg={message:#x} ms={}", elapsed.as_millis());
+    }
+    result
 }
 
 unsafe extern "system" fn window_proc(
