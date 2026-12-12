@@ -2437,10 +2437,7 @@ fn build_resume_picker_payload(state_root: &Path, cwd: &Path) -> (String, Vec<Pi
         };
         if let Some(diagnostic) = diagnostics.iter().find(|d| d.task_id == task_id) {
             if let Some(cause) = diagnostic.cause() {
-                row.detail = format!(
-                    "unopenable · {} · Enter to repair (or run chat repair; draft kept)",
-                    cause.label()
-                );
+                row.detail = format!("can't open: {} · Enter repairs", cause.label());
             }
         }
     }
