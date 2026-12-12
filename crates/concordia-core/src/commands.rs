@@ -11,6 +11,7 @@ pub enum SlashCommand {
     Model,
     ModelSet(String),
     Effort(Option<String>),
+    Fast(Option<String>),
     Usage,
     UsageAll,
     UsageRefresh,
@@ -74,6 +75,10 @@ pub fn parse_slash(line: &str) -> Option<(SlashCommand, bool)> {
         },
         "model" if rest.is_empty() => Some((SlashCommand::Model, false)),
         "model" => Some((SlashCommand::ModelSet(rest.to_string()), false)),
+        "fast" => Some((
+            SlashCommand::Fast((!rest.is_empty()).then(|| rest.to_ascii_lowercase())),
+            false,
+        )),
         "effort" => Some((
             SlashCommand::Effort((!rest.is_empty()).then(|| rest.to_string())),
             false,
@@ -143,7 +148,7 @@ pub fn is_provider_passthrough(line: &str) -> bool {
     matches!(parse_slash(line), Some((SlashCommand::Unknown(_), _)))
 }
 
-const REUSES_PROVIDER: &[&str] = &["/model", "/effort"];
+const REUSES_PROVIDER: &[&str] = &["/model", "/effort", "/fast"];
 
 pub fn shared_command_name(
     line: &str,
@@ -249,6 +254,11 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     command!(
         "/effort", [], "[LEVEL]", "choose reasoning effort",
         "Choose a provider-reported effort for the active model.",
+        true, CommandCategory::Settings, None, None
+    ),
+    command!(
+        "/fast", [], "[on|off]", "turn fast mode on or off",
+        "Run turns in the provider's fast mode: Claude fastMode or the Codex priority tier. Fast turns use more of your plan or extra usage.",
         true, CommandCategory::Settings, None, None
     ),
     command!(
@@ -563,7 +573,8 @@ pub fn dispatch_slash(
         SlashCommand::Mode(_)
         | SlashCommand::UseAccount(_)
         | SlashCommand::ModelSet(_)
-        | SlashCommand::Effort(_) => (CommandOutcome::Ok, Vec::new()),
+        | SlashCommand::Effort(_)
+        | SlashCommand::Fast(_) => (CommandOutcome::Ok, Vec::new()),
         SlashCommand::Use => (CommandOutcome::OpenUse, Vec::new()),
         SlashCommand::UseAdd(None) => (CommandOutcome::OpenAddProvider, Vec::new()),
         SlashCommand::UseRemove(_) => (CommandOutcome::OpenRemovePicker, Vec::new()),

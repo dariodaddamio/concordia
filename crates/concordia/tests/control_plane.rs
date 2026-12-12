@@ -53,8 +53,11 @@ fn codex_workspace_argv_is_stable() {
         prompt: "hello world",
         cwd: &cwd,
         codex_home: Some(&home),
-        model: Some("gpt-5.6-sol"),
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: Some("gpt-5.6-sol"),
+            effort: None,
+            fast: false,
+        },
         native_session_id: Some("sess-1"),
         trust: TrustMode::Edit,
         standing_context: None,
@@ -89,8 +92,11 @@ fn codex_full_and_ask_trust_flags() {
         prompt: "hi",
         cwd: &cwd,
         codex_home: None,
-        model: None,
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: None,
+            effort: None,
+            fast: false,
+        },
         native_session_id: None,
         trust: TrustMode::Full,
         standing_context: None,
@@ -105,8 +111,11 @@ fn codex_full_and_ask_trust_flags() {
         prompt: "hi",
         cwd: &cwd,
         codex_home: None,
-        model: None,
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: None,
+            effort: None,
+            fast: false,
+        },
         native_session_id: None,
         trust: TrustMode::Ask,
         standing_context: None,
@@ -126,8 +135,11 @@ fn standing_context_uses_native_claude_and_codex_channels_once() {
         prompt: "hello",
         cwd: &cwd,
         config_dir: None,
-        model: None,
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: None,
+            effort: None,
+            fast: false,
+        },
         native_session_id: None,
         trust: TrustMode::Edit,
         standing_context: Some(context),
@@ -143,8 +155,11 @@ fn standing_context_uses_native_claude_and_codex_channels_once() {
         prompt: "hello",
         cwd: &cwd,
         codex_home: None,
-        model: None,
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: None,
+            effort: None,
+            fast: false,
+        },
         native_session_id: None,
         trust: TrustMode::Edit,
         standing_context: Some(context),
@@ -260,8 +275,11 @@ fn claude_workspace_argv_and_resume() {
         prompt: "hi",
         cwd: &cwd,
         config_dir: Some(&home),
-        model: Some("sonnet"),
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: Some("sonnet"),
+            effort: None,
+            fast: false,
+        },
         native_session_id: Some("sess-claude"),
         trust: TrustMode::Edit,
         standing_context: None,
@@ -289,8 +307,11 @@ fn cursor_print_argv_requires_explicit_resume() {
         prompt: "hi",
         cwd: &cwd,
         home_path: None,
-        model: None,
-        effort: None,
+        options: concordia::provider::turn_options::TurnOptions {
+            model: None,
+            effort: None,
+            fast: false,
+        },
         native_session_id: Some("chat-1"),
         trust: TrustMode::Edit,
     })
@@ -312,8 +333,11 @@ fn cursor_trust_modes_have_explicit_safe_argv() {
             prompt: "hi",
             cwd: &cwd,
             home_path: None,
-            model: None,
-            effort: None,
+            options: concordia::provider::turn_options::TurnOptions {
+                model: None,
+                effort: None,
+                fast: false,
+            },
             native_session_id: Some("chat-1"),
             trust,
         })
@@ -367,6 +391,7 @@ fn unified_planner_never_emits_last() {
             home_path: None,
             model: None,
             effort: None,
+            fast: false,
             native_session_id: Some("id-1"),
             trust: TrustMode::Edit,
             context_prefix: None,
@@ -375,6 +400,61 @@ fn unified_planner_never_emits_last() {
         })
         .unwrap();
         assert!(!plan.argv.iter().any(|a| a == "--last" || a == "--continue"));
+    }
+}
+
+#[test]
+fn selected_model_effort_and_fast_reach_each_provider_before_the_prompt() {
+    use concordia::provider::turn_options::{cli_args, supports_fast, TurnOptions};
+    let cwd = PathBuf::from(".");
+    for provider in [
+        ProviderKind::Codex,
+        ProviderKind::Claude,
+        ProviderKind::Cursor,
+    ] {
+        for bits in 0..8u8 {
+            let options = TurnOptions {
+                model: (bits & 1 != 0).then_some("m1"),
+                effort: (bits & 2 != 0).then_some("high"),
+                fast: bits & 4 != 0,
+            };
+            let planned = plan_provider_turn(&ProviderTurnRequest {
+                images: &[],
+                provider,
+                prompt: "x",
+                cwd: &cwd,
+                home_path: None,
+                model: options.model,
+                effort: options.effort,
+                fast: options.fast,
+                native_session_id: Some("id-1"),
+                trust: TrustMode::Edit,
+                context_prefix: None,
+                local_time: None,
+                compaction: Default::default(),
+            });
+            if options.fast && !supports_fast(provider) {
+                assert!(planned.is_err(), "{provider:?} accepted fast mode");
+                continue;
+            }
+            let plan = planned.unwrap();
+            assert_eq!(
+                plan.argv.last(),
+                Some(&plan.prompt),
+                "{provider:?} {options:?}"
+            );
+            let flags = cli_args(provider, &options).unwrap();
+            let before_prompt = &plan.argv[..plan.argv.len() - 1];
+            assert!(
+                flags.is_empty()
+                    || before_prompt
+                        .windows(flags.len())
+                        .any(|w| w == flags.as_slice()),
+                "{provider:?} {options:?}: {:?}",
+                plan.argv
+            );
+            concordia::provider::launch::prepare(&plan).unwrap();
+        }
     }
 }
 
@@ -412,8 +492,11 @@ fn claude_first_turn_names_a_session_and_later_turns_resume_it() {
             prompt: "hi",
             cwd: &cwd,
             config_dir: None,
-            model: None,
-            effort: None,
+            options: concordia::provider::turn_options::TurnOptions {
+                model: None,
+                effort: None,
+                fast: false,
+            },
             native_session_id: sid,
             trust: TrustMode::Edit,
             standing_context: None,

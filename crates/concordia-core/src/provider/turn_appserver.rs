@@ -751,7 +751,7 @@ pub(super) async fn run(
         }
         conn.write(json!({"jsonrpc":"2.0","method":"initialized","params":{}})).await?;
         let mut params=json!({"cwd":plan.cwd,"sandbox":sandbox,"approvalPolicy":approval,"approvalsReviewer":"user"});
-        if let Some(model)=req.model {params["model"]=json!(model);}
+        if let Some(model)=req.options().model() {params["model"]=json!(model);}
         let method=if let Some(id)=req.native_session_id {params["threadId"]=json!(id);params["excludeTurns"]=json!(true);"thread/resume"} else {"thread/start"};
         let thread=tokio::time::timeout(Duration::from_secs(12),conn.rpc(2,method,params)).await??;
         protocol_failure = false;
@@ -787,10 +787,7 @@ pub(super) async fn run(
             return conn.listen().await;
         }
         let mut params=json!({"threadId":id,"input":content,"cwd":plan.cwd,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":policy});
-        if let Some(model)=req.model {params["model"]=json!(model);}
-        if let Some(effort)=req.effort.filter(|effort| !effort.trim().is_empty()) {
-            params["effort"] = json!(effort);
-        }
+        crate::provider::turn_options::codex_turn_params(&req.options(), &mut params)?;
         prompt_sent = true;
         let turn=tokio::time::timeout(Duration::from_secs(12),conn.rpc(3,"turn/start",params)).await??;
         conn.turn=Some(turn["turn"]["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=4096).context("Native turn ID missing")?.into());

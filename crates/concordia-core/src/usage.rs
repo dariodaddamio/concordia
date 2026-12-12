@@ -2711,6 +2711,7 @@ mod profile_row_tests {
             provider: crate::store::ProviderKind::Claude,
             home_path: "fixture".into(),
             login: Some("member@example.invalid".into()),
+            account_id: None,
             team: Some("Fixture Team".into()),
             plan: Some("pro".into()),
             model: None,

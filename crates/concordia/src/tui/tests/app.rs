@@ -631,6 +631,7 @@ fn signed_out_account_blocks_the_turn_and_keeps_the_prompt() {
             home_path: h.app.home_path.as_ref().map(|p| p.to_string_lossy().into()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: "test".into(),
         },
     )
@@ -665,6 +666,7 @@ fn signed_out_warning_never_duplicates_the_draft() {
             home_path: h.app.home_path.as_ref().map(|p| p.to_string_lossy().into()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: "test".into(),
         },
     )

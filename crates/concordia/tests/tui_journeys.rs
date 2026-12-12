@@ -161,6 +161,7 @@ fn setup(root: &Path, provider: ProviderKind) {
             ),
             model: Some("synthetic-model".into()),
             effort: None,
+            fast: false,
             updated_at: "0".into(),
         }),
         accounts: [

@@ -346,6 +346,7 @@ pub(crate) struct App {
     pub(in crate::tui) home_path: Option<PathBuf>,
     pub(in crate::tui) model: String,
     pub(in crate::tui) effort: Option<String>,
+    pub(in crate::tui) fast: bool,
     effort_fallback_notice: Option<(String, String)>,
     pub(in crate::tui) trust: TrustMode,
     pub(in crate::tui) native_session_id: Option<String>,
@@ -478,6 +479,7 @@ impl App {
             }
             self.provider = sel.provider;
             self.account = sel.account.clone();
+            self.fast = sel.fast && crate::provider::turn_options::supports_fast(sel.provider);
             self.home_path = sel.home_path.as_ref().map(PathBuf::from);
             let stored = sel
                 .model
@@ -1981,6 +1983,7 @@ impl App {
             home_path: None,
             model: "?".into(),
             effort: None,
+            fast: false,
             effort_fallback_notice: None,
             trust: TrustMode::Edit,
             native_session_id: None,
@@ -2096,6 +2099,7 @@ pub(in crate::tui) fn select_account(state_root: &Path, account_id: &str) -> any
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
             model: prior.as_ref().and_then(|selection| selection.model.clone()),
+            fast: prior.as_ref().is_some_and(|selection| selection.fast),
             effort: prior.and_then(|selection| selection.effort),
             updated_at: now_stamp(),
         },

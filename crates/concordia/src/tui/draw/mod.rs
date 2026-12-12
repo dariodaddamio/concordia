@@ -1156,11 +1156,12 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         return;
     }
     let provider_x = left.iter().map(Span::width).sum::<usize>();
-    let effort_text = app
-        .effort
-        .as_deref()
-        .filter(|_| effort_allowed)
-        .map(|effort| format!("  Effort {effort} \u{25be}"));
+    let effort_text = match (app.effort.as_deref().filter(|_| effort_allowed), app.fast) {
+        (Some(effort), true) => Some(format!("  Effort {effort} \u{b7} fast \u{25be}")),
+        (Some(effort), false) => Some(format!("  Effort {effort} \u{25be}")),
+        (None, true) if !model_unset => Some("  Fast \u{25be}".to_owned()),
+        _ => None,
+    };
     let effort_width = effort_text
         .as_deref()
         .map_or(0, |text| Line::from(text).width());

@@ -7,8 +7,7 @@ pub struct GrokTurnRequest<'a> {
     pub prompt: &'a str,
     pub cwd: &'a Path,
     pub home_path: Option<&'a Path>,
-    pub model: Option<&'a str>,
-    pub effort: Option<&'a str>,
+    pub options: super::turn_options::TurnOptions<'a>,
     pub native_session_id: Option<&'a str>,
     pub trust: TrustMode,
 }
@@ -21,9 +20,10 @@ pub fn find_grok_bin() -> Result<String, String> {
 
 pub fn plan_grok_turn(req: &GrokTurnRequest<'_>) -> Result<super::cursor::CursorPlan> {
     let mut argv = vec!["agent".into(), "stdio".into()];
-    if let Some(model) = req.model.map(str::trim).filter(|m| !m.is_empty()) {
-        argv.extend(["--model".into(), model.to_owned()]);
-    }
+    argv.extend(super::turn_options::cli_args(
+        ProviderKind::Grok,
+        &req.options,
+    )?);
     if req.trust == TrustMode::Full {
         argv.push("--always-approve".into());
     }

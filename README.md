@@ -54,6 +54,7 @@ When the prompt queue is focused, its edit/selection acknowledgement stays visib
 | `/use` | `ACCOUNT\|add PROVIDER\|remove ACCOUNT` | switch, add or remove accounts | everyday |
 | `/model` | `[MODEL]` | choose the model | everyday |
 | `/effort` | `[LEVEL]` | choose reasoning effort | everyday |
+| `/fast` | `[on\|off]` | turn fast mode on or off | everyday |
 | `/rename` | `[TITLE]` | rename the current chat | advanced |
 | `/config` | `[KEY VALUE]` | settings: display, permissions, accounts and behavior | everyday |
 | `/mode` | `[plan\|ask\|edit\|full]` | how much the agent may do without asking | everyday |
@@ -79,6 +80,14 @@ reported level directly. The header model and effort controls have dropdown arro
 Codex sends the standard `model_reasoning_effort` setting and app-server `effort` field, Claude
 uses native cached `--effort` capability (with the provider's supported-value cap), while Cursor and Grok retain the
 provider's model-variant IDs. This is a projection of provider catalogs, not a universal effort API.
+
+`/fast` switches the provider's own fast mode for the selected account: Claude runs with
+`--settings '{"fastMode":true}'`, which Claude bills to extra usage, and Codex asks for the `priority`
+service tier (the tier its model catalog names Fast) through `-c service_tier="priority"` or the
+app-server `serviceTier` field. Cursor and Grok have no fast switch; they offer fast model variants in
+`/model`. The header effort control shows `fast` while it is on, and the effort dropdown has a row to
+switch it. Every provider's model, effort and fast flags are built in one place,
+`provider/turn_options.rs`.
 
 In `/config` under Models and roles, choose a role to set its model and reported effort for the
 current provider account. Worker result delivery is saved directly from its General setting;

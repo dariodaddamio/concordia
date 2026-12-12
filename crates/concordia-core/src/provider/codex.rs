@@ -10,8 +10,7 @@ pub struct TurnRequest<'a> {
     pub prompt: &'a str,
     pub cwd: &'a Path,
     pub codex_home: Option<&'a Path>,
-    pub model: Option<&'a str>,
-    pub effort: Option<&'a str>,
+    pub options: super::turn_options::TurnOptions<'a>,
     pub native_session_id: Option<&'a str>,
     pub trust: TrustMode,
     pub standing_context: Option<&'a str>,
@@ -47,17 +46,10 @@ pub fn plan_turn_argv(req: &TurnRequest<'_>) -> Result<TurnPlan> {
 
 pub fn plan_turn_argv_with(req: &TurnRequest<'_>, env: &super::LocateEnv) -> Result<TurnPlan> {
     let mut argv = vec!["exec".into(), "--json".into()];
-    if let Some(model) = req.model.map(str::trim).filter(|m| !m.is_empty()) {
-        argv.push("-m".into());
-        argv.push(model.to_string());
-    }
-    if let Some(effort) = req.effort.map(str::trim).filter(|e| !e.is_empty()) {
-        anyhow::ensure!(
-            crate::text_safe::valid_effort(effort),
-            "unsupported Codex effort value"
-        );
-        argv.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
-    }
+    argv.extend(super::turn_options::cli_args(
+        super::ProviderKind::Codex,
+        &req.options,
+    )?);
     match req.trust {
         TrustMode::Plan | TrustMode::Ask => {
             argv.push("--skip-git-repo-check".into());

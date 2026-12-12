@@ -1156,7 +1156,22 @@ impl App {
                     String::new()
                 },
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let mut rows = rows;
+        if self.role_editing.is_none()
+            && crate::provider::turn_options::supports_fast(self.provider)
+        {
+            rows.push(PickerRow {
+                id: "fast:toggle".into(),
+                label: if self.fast {
+                    "Fast mode: on"
+                } else {
+                    "Fast mode: off"
+                }
+                .into(),
+                detail: "Enter to switch \u{b7} faster turns, more usage".into(),
+            });
+        }
         self.show_picker_at(
             PickerKind::Effort,
             format!("{} \u{b7} Choose effort", model.display_name),
@@ -1182,6 +1197,51 @@ impl App {
         if let Err(error) = self.commit_model_effort(&model, Some(effort)) {
             self.push_system(error);
         }
+    }
+
+    pub(in crate::tui) fn choose_fast(&mut self, wanted: Option<&str>) {
+        if self.busy {
+            self.push_system("Finish or cancel the current turn before changing fast mode.");
+            return;
+        }
+        let on = match wanted {
+            None => !self.fast,
+            Some("on") => true,
+            Some("off") => false,
+            Some(other) => {
+                self.push_system(format!(
+                    "Use /fast, /fast on or /fast off (not \"{other}\")."
+                ));
+                return;
+            }
+        };
+        if on && !crate::provider::turn_options::supports_fast(self.provider) {
+            self.push_system(crate::provider::turn_options::fast_unavailable(
+                self.provider,
+            ));
+            return;
+        }
+        let Some(mut selection) = get_use_selection(&self.state_root).filter(|selection| {
+            selection.provider == self.provider && selection.account == self.account
+        }) else {
+            self.push_system("Choose an account with /use before turning fast mode on.");
+            return;
+        };
+        selection.fast = on;
+        selection.updated_at = now_stamp();
+        if let Err(error) = set_use_selection(&self.state_root, selection) {
+            self.push_system(format!("Fast mode was not changed: {error}"));
+            return;
+        }
+        self.fast = on;
+        self.push_system(if !on {
+            "Fast mode off.".to_owned()
+        } else if self.provider == ProviderKind::Claude {
+            "Fast mode on. Claude bills fast turns to extra usage, not to your plan limits."
+                .to_owned()
+        } else {
+            "Fast mode on. Codex fast turns use your plan limits faster.".to_owned()
+        });
     }
 
     fn commit_model_effort(
@@ -1211,6 +1271,7 @@ impl App {
                 .map(|home| home.to_string_lossy().into_owned()),
             model: Some(selected_model.clone()),
             effort: effort.map(str::to_owned),
+            fast: self.fast,
             updated_at: now_stamp(),
         };
         set_use_selection(&self.state_root, selection)
@@ -2260,7 +2321,9 @@ impl App {
                 }
             }
             PickerKind::Effort => {
-                if let Some(effort) = id.strip_prefix("effort:") {
+                if id == "fast:toggle" {
+                    self.choose_fast(None);
+                } else if let Some(effort) = id.strip_prefix("effort:") {
                     let model_id = effort_model.as_deref().unwrap_or(&self.model);
                     if let Some(model) = crate::models::find_at(&self.state_root, self.provider, &self.account, model_id) {
                         if let Some(role) = self.role_editing.clone() {

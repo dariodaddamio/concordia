@@ -1107,6 +1107,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         &model,
                         preferred.as_deref(),
                     );
+                    let fast = app.fast;
                     let trust = app.trust;
                     let owner = crate::provider::interaction::InteractionOwner {
                         conversation_id: app.deleg.d.conversation_id().to_owned(),
@@ -1473,6 +1474,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                 Some(model.as_str())
                             },
                             effort: effort.as_deref(),
+                            fast,
                             native_session_id: session_out.as_deref(),
                             trust,
                             context_prefix: prefix.as_deref(),

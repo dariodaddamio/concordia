@@ -447,6 +447,7 @@ fn usage() -> String {
             provider,
             home_path: "synthetic".into(),
             login: Some("member@example.invalid".into()),
+            account_id: None,
             plan: Some(
                 if provider == ProviderKind::Codex {
                     "plus"

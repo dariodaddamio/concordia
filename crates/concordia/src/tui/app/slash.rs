@@ -492,6 +492,10 @@ impl App {
             self.apply_picker_selection(None, None);
             return true;
         }
+        if let SlashCommand::Fast(wanted) = &cmd {
+            self.choose_fast(wanted.as_deref());
+            return true;
+        }
         if let SlashCommand::Effort(level) = &cmd {
             if let Some(level) = level {
                 self.choose_effort(level.trim());
