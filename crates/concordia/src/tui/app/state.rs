@@ -1222,12 +1222,10 @@ impl App {
                 id: format!("needs:{}", item.id),
                 label: format!("{} · {}", item.project, item.title),
                 detail: format!(
-                    "{} · {} · {} · waiting {}s · {}",
+                    "{} · {} · waiting {}s",
                     item.chat,
                     item.agent,
-                    item.kind.label(),
-                    item.created.elapsed().as_secs(),
-                    item.source
+                    item.created.elapsed().as_secs()
                 ),
             })
             .collect();
@@ -1342,7 +1340,11 @@ impl App {
                     .as_mut()
                     .filter(|picker| picker.kind == PickerKind::Model)
                 {
-                    picker.rows.clear();
+                    picker.rows = vec![PickerRow {
+                        id: "model:unavailable".into(),
+                        label: "No models to show".into(),
+                        detail: "R tries again".into(),
+                    }];
                     picker.state.select(None);
                     picker.title = "model · refresh unavailable".into();
                 }

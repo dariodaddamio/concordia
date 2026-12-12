@@ -162,6 +162,11 @@ pub fn lines(
             let groups = breakdown(week.iter().copied(), key);
             let omitted = groups.len().saturating_sub(64);
             for (name, t) in groups.into_iter().take(64) {
+                let name = if name.chars().count() > 23 {
+                    format!("{}…", name.chars().take(22).collect::<String>())
+                } else {
+                    name
+                };
                 out.push(PreviewLine::Bullet(format!("{name:<24}{}", summary(&t))));
             }
             if omitted > 0 {

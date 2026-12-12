@@ -151,6 +151,7 @@ impl PickerRow {
             || self.id == "resume:loading"
             || self.id == "doctor:loading"
             || self.id == "files:hint"
+            || self.id == "model:unavailable"
             || self.id == "agents-empty"
     }
 }
