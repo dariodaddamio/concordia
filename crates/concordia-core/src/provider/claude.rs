@@ -152,8 +152,13 @@ pub(crate) fn add_effort_if_supported(argv: &mut Vec<String>, effort: Option<&st
         caps.known && caps.effort,
         "Claude CLI does not advertise native --effort"
     );
-    argv.extend(["--effort".into(), effort.into()]);
+    insert_before_prompt(argv, ["--effort".into(), effort.into()]);
     Ok(())
+}
+
+fn insert_before_prompt<const N: usize>(argv: &mut Vec<String>, flags: [String; N]) {
+    let at = argv.len().saturating_sub(1);
+    argv.splice(at..at, flags);
 }
 
 pub fn assert_safe_claude_argv(argv: &[String], allow_bypass: bool) -> Result<()> {
@@ -184,6 +189,16 @@ pub fn assert_safe_claude_argv(argv: &[String], allow_bypass: bool) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_flags_keep_the_prompt_last() {
+        let mut argv: Vec<String> = ["-p", "--model", "opus", "hello"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        super::insert_before_prompt(&mut argv, ["--effort".into(), "medium".into()]);
+        assert_eq!(argv, ["-p", "--model", "opus", "--effort", "medium", "hello"]);
+    }
 
     #[test]
     fn profile_reads_only_routing_variables_from_settings() {
