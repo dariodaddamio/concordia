@@ -5,8 +5,11 @@ use tokio::sync::mpsc;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
 
+static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer() {
+    let _env = ENV.lock().await;
     use concordia::{
         native_input::Mode,
         provider::{
@@ -108,6 +111,7 @@ async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer(
 
 #[tokio::test]
 async fn closed_started_receiver_cancels_the_provider() {
+    let _env = ENV.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("work");
     std::fs::create_dir_all(&cwd).unwrap();
