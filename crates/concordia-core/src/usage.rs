@@ -127,6 +127,7 @@ pub struct UsageSnapshot {
     pub weekly_pct: Option<f64>,
     pub windows: Vec<UsageWindow>,
     pub limit_hit: bool,
+    pub stale: Option<String>,
 }
 
 pub const NO_USAGE_DATA: &str = "no usage data";
@@ -135,6 +136,7 @@ pub const RESET_UNKNOWN: &str = "reset time unavailable";
 impl UsageSnapshot {
     pub fn no_data(summary: impl Into<String>, detail: impl Into<String>) -> Self {
         UsageSnapshot {
+            stale: None,
             credits: None,
             plan: None,
             summary: summary.into(),
@@ -485,6 +487,7 @@ fn snapshot_from_windows(
         .filter(|w| !w.expired())
         .map(|w| w.used_pct);
     UsageSnapshot {
+        stale: None,
         credits: None,
         plan: None,
         summary: parts.join(" · "),
@@ -727,6 +730,9 @@ pub fn profiled_picker_row(
         .filter(|team| !team.trim().is_empty())
     {
         label.push_str(&format!("\nWorkspace: {workspace}"));
+    }
+    if let Some(age) = snap.stale.as_deref() {
+        label.push_str(&format!("\nCouldn't refresh \u{b7} values from {age} ago"));
     }
     if !limits.is_empty() {
         label.push('\n');
@@ -1420,7 +1426,7 @@ impl UsageFetcher {
         let cache_state = if e.pending {
             None
         } else if e.error.is_some() {
-            Some("cached; refresh failed")
+            Some("couldn't refresh")
         } else {
             None
         };
@@ -1459,9 +1465,10 @@ impl UsageFetcher {
                         .push_str(&format!(" \u{b7} {} old", format_age_minutes(age / 60)));
                 }
                 if let Some(state) = cache_state {
+                    snap.stale = Some(format_age_minutes(age / 60));
                     snap.summary.push_str(&format!(" · {state}"));
                     snap.detail.push_str(&format!(
-                        "\n{state}; the displayed values are the last successful reading"
+                        "\nCouldn't refresh; these values are from the last successful reading"
                     ));
                 }
                 if let Some(error) = refresh_error {
@@ -1542,7 +1549,13 @@ impl UsageFetcher {
                 } else {
                     parse_claude_usage(&text).map(|s| (s.windows, String::new()))
                 }
-                .ok_or_else(|| "unrecognised /usage output".to_string())?;
+                .ok_or_else(|| {
+                    if !codex && !cursor && text.contains("What's contributing") {
+                        "Claude reported no plan limits for this login; sign in to this account again".to_string()
+                    } else {
+                        "unrecognised /usage output".to_string()
+                    }
+                })?;
                 Ok(CachedUsage {
                     fetched_at: unix_now(),
                     windows,
@@ -2690,7 +2703,7 @@ mod tests {
         let after = f.snapshot(ProviderKind::Claude, "claude-test", &home);
         assert!(after.summary.contains("5h 93% left"), "{}", after.summary);
         assert!(
-            after.summary.contains("cached; refresh failed"),
+            after.summary.contains("couldn't refresh"),
             "{}",
             after.summary
         );

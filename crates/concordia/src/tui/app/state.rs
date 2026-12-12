@@ -498,12 +498,24 @@ impl App {
                 self.effort = sel.effort.clone();
                 self.effort_fallback_notice = None;
             } else {
+                let claude_alias = |candidate: &str| {
+                    (sel.provider == ProviderKind::Claude
+                        && ["opus", "sonnet", "haiku", "fable"]
+                            .contains(&candidate.to_ascii_lowercase().as_str()))
+                    .then(|| format!("claude-{}-", candidate.to_ascii_lowercase()))
+                };
                 let offered = |candidate: &str| {
                     catalog
                         .iter()
                         .find(|entry| {
                             entry.id.eq_ignore_ascii_case(candidate)
                                 || entry.display_name.eq_ignore_ascii_case(candidate)
+                        })
+                        .or_else(|| {
+                            let prefix = claude_alias(candidate)?;
+                            catalog
+                                .iter()
+                                .find(|entry| entry.id.to_ascii_lowercase().starts_with(&prefix))
                         })
                         .map(|entry| entry.id.clone())
                 };

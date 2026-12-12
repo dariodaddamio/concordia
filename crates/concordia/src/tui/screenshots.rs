@@ -405,6 +405,7 @@ fn snap(windows: &[(&str, f64, &str)]) -> crate::usage::UsageSnapshot {
         })
         .collect();
     crate::usage::UsageSnapshot {
+        stale: None,
         credits: None,
         plan: None,
         summary: String::new(),

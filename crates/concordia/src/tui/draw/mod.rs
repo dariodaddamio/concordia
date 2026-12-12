@@ -972,8 +972,12 @@ fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mut H
     let items: Vec<ListItem> = entries
         .iter()
         .map(|e| {
+            let shared = format!(
+                "  also {}'s",
+                crate::accounts::display_provider_name(app.provider)
+            );
             let source = if e.shared {
-                "  shared · choose"
+                shared.as_str()
             } else if e.provider {
                 "  provider"
             } else if e.custom {

@@ -742,10 +742,10 @@ pub(super) async fn run(
             "{INCOMPATIBLE}: {protocol_version}; the draft and session were preserved"
         );
         conn.interactions.initialized_codex(&protocol_version);
-        if let Some(progress) = conn.progress.as_ref() {
+        if let Some(progress) = conn.progress.as_ref().filter(|_| protocol_version != QUALIFIED_CLI_VERSION) {
             let _ = progress
                 .send(TurnProgress::Notice(format!(
-                    "Codex app-server protocol {protocol_version}; Concordia's qualified schema is {QUALIFIED_CLI_VERSION}."
+                    "Codex {protocol_version} is newer than {QUALIFIED_CLI_VERSION}, the version Concordia was tested with."
                 )))
                 .await;
         }

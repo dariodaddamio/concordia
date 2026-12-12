@@ -1,5 +1,13 @@
 # Changelog
 
+### Fixed (2026-12-12a, local source)
+
+- Claude turns with an effort level start again, and `/fast` turns on each provider's fast mode (Claude extra usage, Codex priority tier).
+- Model, effort and fast settings for every provider are built in one place, so a turn always runs on the model, effort and speed shown in the header.
+- Two Claude accounts signed in to the same login are marked "same login as" in `/use`, instead of looking like two accounts with identical usage. Concordia reads the signed-in account from the credentials, not from a profile file that can be out of date.
+- Usage that couldn't refresh says so and shows how old it is on Home and in `/usage`. When Claude reports no plan limits for a login, the reason says to sign in again.
+- A Claude model set as `opus`, `sonnet`, `haiku` or `fable` maps to its catalog entry, so its effort choices are available.
+
 ### Fixed (2026-12-04a, 0.0.4)
 
 - First published Windows release, so `/update` on release installs has a build to download.

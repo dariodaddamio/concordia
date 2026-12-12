@@ -1680,6 +1680,9 @@ fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<String> {
     if snapshot.limit_hit {
         heading.push_str(" · limit reached");
     }
+    if let Some(stale) = snapshot.stale.as_deref() {
+        heading.push_str(&format!(" · from {stale} ago"));
+    }
     let cells = if width < 32 {
         3
     } else if width < 48 {
