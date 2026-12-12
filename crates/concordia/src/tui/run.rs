@@ -373,6 +373,9 @@ fn confirm_and_close_tab(
 }
 
 async fn run_chat_ui(use_window: bool) -> Result<()> {
+    if use_window {
+        theme::set_native_window();
+    }
     let state_root = default_store_root();
     let _ = std::thread::Builder::new()
         .name("concordia-shortcut-check".into())

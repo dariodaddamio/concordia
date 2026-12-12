@@ -240,8 +240,16 @@ fn current() -> Palette {
     TEST_PALETTE.with(|slot| *slot.borrow())
 }
 
+static NATIVE_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_native_window() {
+    NATIVE_WINDOW.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub(crate) fn env_no_color() -> bool {
-    !cfg!(test) && std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+    !cfg!(test)
+        && !NATIVE_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+        && std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
 }
 
 pub(super) fn install(ui: &Ui) {
