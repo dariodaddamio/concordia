@@ -318,12 +318,15 @@ pub fn tasks_to_picker_rows(tasks: &[crate::store::TaskRecord]) -> Vec<PickerRow
                 id: format!("task:{}", task.id),
                 label: task.title.clone(),
                 detail: format!(
-                    "{} / {} · {} session{} · {}",
-                    latest.provider.as_str(),
-                    latest.account,
+                    "{} · {} session{}{}",
+                    crate::accounts::display_account_name(latest.provider, &latest.account),
                     task.sessions.len(),
                     if task.sessions.len() == 1 { "" } else { "s" },
-                    task.state.as_str()
+                    if task.state.as_str() == "active" {
+                        String::new()
+                    } else {
+                        format!(" · {}", task.state.as_str())
+                    }
                 ),
             })
         })

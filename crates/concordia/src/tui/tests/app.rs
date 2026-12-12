@@ -939,3 +939,15 @@ fn picker_state_matches_list_state_when_selection_changes() {
         );
     }
 }
+
+#[test]
+fn a_provider_error_repeated_as_the_reply_is_shown_once() {
+    let mut h = Harness::new(100, 24);
+    h.app.push_user("hello".into());
+    h.app
+        .push_system("You've hit your 5-hour limit · resets 8:10am (America/Phoenix)");
+    h.app
+        .push_assistant("You've hit your 5-hour limit · resets 8:10am (America/Phoenix)".into());
+    h.draw();
+    assert_eq!(h.screen().matches("hit your 5-hour limit").count(), 1);
+}

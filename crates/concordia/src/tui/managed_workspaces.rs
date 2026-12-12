@@ -201,7 +201,7 @@ impl App {
                     for record in registry.records.iter().filter(|record| Some(&record.owner) == owner.as_ref()) {
                         lines.push(format!("{} {:?} / base {} /worktree inspect {}", record.id, record.phase, record.base, record.id));
                     }
-                    if lines.len() == 1 { lines.push("No managed workspaces for this chat. /worktree create BASE makes one from a clean commit.".into()); }
+                    if lines.len() == 1 { lines = vec!["No managed workspaces for this chat. /worktree create BASE makes one from a clean commit.".into()]; }
                     lines.join("\n")
                 }),
             };
