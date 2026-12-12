@@ -350,7 +350,7 @@ pub fn next_action(row: &Check) -> Option<String> {
         "binary" if row.detail.contains("this process is") => {
             "close this terminal and open a new one".into()
         }
-        _ => "review the diagnostic details and address the reported condition".into(),
+        _ => return None,
     };
     Some(action)
 }

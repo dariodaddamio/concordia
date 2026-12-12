@@ -106,6 +106,7 @@ async fn turn_with(
         home_path: Some(home),
         model: Some(&model),
         effort: None,
+        fast: false,
         native_session_id: session,
         trust: match std::env::var("CONCORDIA_LIVE_TRUST").as_deref() {
             Ok("ask") => TrustMode::Ask,

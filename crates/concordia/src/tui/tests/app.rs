@@ -631,6 +631,7 @@ fn signed_out_account_blocks_the_turn_and_keeps_the_prompt() {
             home_path: h.app.home_path.as_ref().map(|p| p.to_string_lossy().into()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: "test".into(),
         },
     )
@@ -665,6 +666,7 @@ fn signed_out_warning_never_duplicates_the_draft() {
             home_path: h.app.home_path.as_ref().map(|p| p.to_string_lossy().into()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: "test".into(),
         },
     )
@@ -936,4 +938,16 @@ fn picker_state_matches_list_state_when_selection_changes() {
             (list.selected(), list.offset())
         );
     }
+}
+
+#[test]
+fn a_provider_error_repeated_as_the_reply_is_shown_once() {
+    let mut h = Harness::new(100, 24);
+    h.app.push_user("hello".into());
+    h.app
+        .push_system("You've hit your 5-hour limit · resets 8:10am (America/Phoenix)");
+    h.app
+        .push_assistant("You've hit your 5-hour limit · resets 8:10am (America/Phoenix)".into());
+    h.draw();
+    assert_eq!(h.screen().matches("hit your 5-hour limit").count(), 1);
 }

@@ -261,7 +261,8 @@ pub fn identity_key(provider: ProviderKind, home: &Path) -> Option<String> {
     if !id.logged_in {
         return None;
     }
-    id.login
+    id.account_id
+        .or(id.login)
         .map(|l| l.trim().to_ascii_lowercase())
         .filter(|l| !l.is_empty())
 }

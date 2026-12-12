@@ -941,6 +941,7 @@ impl Delegates {
                 home_path: spec.home.as_deref(),
                 model: spec.model.as_deref(),
                 effort: spec.effort.as_deref(),
+                fast: false,
                 native_session_id: None,
                 trust: spec.trust,
                 context_prefix: Some(&standing_prefix),

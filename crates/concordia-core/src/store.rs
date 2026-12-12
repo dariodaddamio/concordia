@@ -127,6 +127,8 @@ pub struct UseSelection {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fast: bool,
     pub updated_at: String,
 }
 
@@ -861,6 +863,7 @@ pub fn ensure_default_selection(root: &Path) -> Result<()> {
             home_path: Some(codex_home.to_string_lossy().into_owned()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: chrono_now(),
         },
     )

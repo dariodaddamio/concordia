@@ -7,6 +7,7 @@ pub struct ProviderIdentity {
     pub provider: ProviderKind,
     pub home_path: PathBuf,
     pub login: Option<String>,
+    pub account_id: Option<String>,
     pub team: Option<String>,
     pub plan: Option<String>,
     pub model: Option<String>,
@@ -116,6 +117,7 @@ pub fn inspect_codex_home(home: &Path) -> ProviderIdentity {
         provider: ProviderKind::Codex,
         home_path: home.to_path_buf(),
         login,
+        account_id: None,
         team: None,
         plan: id_token
             .and_then(jwt_claims)
@@ -154,9 +156,21 @@ pub fn inspect_claude_home(home: &Path) -> ProviderIdentity {
         .and_then(|t| t.as_str())
         .filter(|t| *t != "unknown")
         .map(|s| s.to_string());
+    let account_id = oauth
+        .and_then(|o| o.get("accountUuid"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     let mut team = None;
     if let Some(raw) = read_json(&home.join(".claude.json")) {
-        if let Some(oa) = raw.get("oauthAccount") {
+        let profile = raw.get("oauthAccount").filter(|oa| {
+            let profile_id = oa.get("accountUuid").and_then(Value::as_str);
+            match (&account_id, profile_id) {
+                (Some(signed_in), Some(profile_id)) => signed_in == profile_id,
+                _ => true,
+            }
+        });
+        if let Some(oa) = profile {
             if let Some(e) = oa.get("emailAddress").and_then(|x| x.as_str()) {
                 login = Some(e.to_string());
             }
@@ -183,6 +197,7 @@ pub fn inspect_claude_home(home: &Path) -> ProviderIdentity {
         provider: ProviderKind::Claude,
         home_path: home.to_path_buf(),
         login,
+        account_id,
         team,
         plan,
         model,
@@ -232,6 +247,7 @@ pub fn inspect_cursor_home(home: &Path) -> ProviderIdentity {
         provider: ProviderKind::Cursor,
         home_path: home.to_path_buf(),
         login: email.or_else(|| key.map(|_| "api-key".into())),
+        account_id: None,
         team: None,
         plan: None,
         model,
@@ -247,6 +263,7 @@ pub fn inspect_grok_home(home: &Path) -> ProviderIdentity {
         provider: ProviderKind::Grok,
         home_path: home.to_path_buf(),
         login: logged_in.then(|| "cached-token".into()),
+        account_id: None,
         team: None,
         plan: None,
         model,
@@ -265,6 +282,7 @@ pub fn inspect_provider(provider: ProviderKind, home: &Path) -> ProviderIdentity
             provider,
             home_path: home.to_path_buf(),
             login: crate::provider::opencode::home_ready(home).then(|| "configured".into()),
+            account_id: None,
             team: None,
             plan: None,
             model: crate::provider::opencode::inspect_model(home),
@@ -317,5 +335,23 @@ mod profile_tests {
         assert_eq!(profile.plan.as_deref(), Some("pro"));
         assert_eq!(profile.team.as_deref(), Some("Fixture Team"));
         assert_eq!(profile.login.as_deref(), Some("member@example.invalid"));
+    }
+
+    #[test]
+    fn claude_identity_comes_from_the_signed_in_credentials_not_a_stale_profile() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"fixture","subscriptionType":"max","accountUuid":"acct-new"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"old@example.invalid","accountUuid":"acct-old"}}"#,
+        )
+        .unwrap();
+        let profile = inspect_claude_home(root.path());
+        assert_eq!(profile.account_id.as_deref(), Some("acct-new"));
+        assert_eq!(profile.login, None);
     }
 }

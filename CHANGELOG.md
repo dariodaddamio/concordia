@@ -1,5 +1,22 @@
 # Changelog
 
+### Fixed (2026-12-12a, local source)
+
+- Claude turns with an effort level start again, and `/fast` turns on each provider's fast mode (Claude extra usage, Codex priority tier).
+- Model, effort and fast settings for every provider are built in one place, so a turn always runs on the model, effort and speed shown in the header.
+- Two Claude accounts signed in to the same login are marked "same login as" in `/use`, instead of looking like two accounts with identical usage. Concordia reads the signed-in account from the credentials, not from a profile file that can be out of date.
+- Usage that couldn't refresh says so and shows how old it is on Home and in `/usage`. When Claude reports no plan limits for a login, the reason says to sign in again.
+- A Claude model set as `opus`, `sonnet`, `haiku` or `fable` maps to its catalog entry, so its effort choices are available.
+
+### Fixed (2026-12-04a, 0.0.4)
+
+- First published Windows release, so `/update` on release installs has a build to download.
+- A popped-out file window no longer closes itself when the same file is reopened: close events from an old window cannot reach a newer one.
+- An up-to-date Start Menu shortcut is no longer rewritten when its path uses a Windows short name (for example `RUNNER~1`).
+- The owner-only check for Concordia's state folder recognises the built-in Administrator account.
+- Dependencies: `url` 2.5.9 (RUSTSEC-2026-0592) and `pin-project-lite` 0.2.19 (the old version was yanked); `chrono` keeps a documented exception because only diagram rendering uses it.
+- Release builds turn on Defender real-time protection before the release scan and no longer run the slow window journeys; those run locally before tagging.
+
 ### Fixed (2026-12-03b, local source)
 
 - Home opens immediately from a small disk cache of the last chat list (about 7 ms) instead of waiting about 4 s for the chat scan and provider check. Chats appear as soon as the scan finishes, provider health fills in separately, only one scan runs at a time, selection and expansion are kept, and after five failed loads Home shows a retry line.

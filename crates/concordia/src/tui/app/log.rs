@@ -197,6 +197,11 @@ impl App {
             let full = std::mem::take(&mut text);
             crate::provider::turn::append_visible_text(&mut text, &full);
         }
+        if self.messages.last().is_some_and(|last| {
+            last.role == MsgRole::System && last.card.is_none() && last.text.trim() == text.trim()
+        }) {
+            self.messages.pop();
+        }
         let meta = Some(self.reply_meta());
         self.messages.push(ChatLine {
             role: MsgRole::Assistant,

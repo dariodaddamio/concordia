@@ -151,6 +151,7 @@ impl PickerRow {
             || self.id == "resume:loading"
             || self.id == "doctor:loading"
             || self.id == "files:hint"
+            || self.id == "model:unavailable"
             || self.id == "agents-empty"
     }
 }
@@ -318,12 +319,15 @@ pub fn tasks_to_picker_rows(tasks: &[crate::store::TaskRecord]) -> Vec<PickerRow
                 id: format!("task:{}", task.id),
                 label: task.title.clone(),
                 detail: format!(
-                    "{} / {} · {} session{} · {}",
-                    latest.provider.as_str(),
-                    latest.account,
+                    "{} · {} session{}{}",
+                    crate::accounts::display_account_name(latest.provider, &latest.account),
                     task.sessions.len(),
                     if task.sessions.len() == 1 { "" } else { "s" },
-                    task.state.as_str()
+                    if task.state.as_str() == "active" {
+                        String::new()
+                    } else {
+                        format!(" · {}", task.state.as_str())
+                    }
                 ),
             })
         })
@@ -337,9 +341,8 @@ pub fn native_session_picker_rows(sessions: &[SessionSummary]) -> Vec<PickerRow>
             id: format!("resume:{}:{}", session.account, session.session_id),
             label: clean_preview(session.preview.as_deref(), 60),
             detail: format!(
-                "{} / {} · native session",
-                session.provider.as_str(),
-                session.account
+                "{} chat",
+                crate::accounts::display_account_name(session.provider, &session.account)
             ),
         })
         .collect()

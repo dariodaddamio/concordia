@@ -346,6 +346,7 @@ pub(crate) struct App {
     pub(in crate::tui) home_path: Option<PathBuf>,
     pub(in crate::tui) model: String,
     pub(in crate::tui) effort: Option<String>,
+    pub(in crate::tui) fast: bool,
     effort_fallback_notice: Option<(String, String)>,
     pub(in crate::tui) trust: TrustMode,
     pub(in crate::tui) native_session_id: Option<String>,
@@ -478,6 +479,7 @@ impl App {
             }
             self.provider = sel.provider;
             self.account = sel.account.clone();
+            self.fast = sel.fast && crate::provider::turn_options::supports_fast(sel.provider);
             self.home_path = sel.home_path.as_ref().map(PathBuf::from);
             let stored = sel
                 .model
@@ -496,12 +498,24 @@ impl App {
                 self.effort = sel.effort.clone();
                 self.effort_fallback_notice = None;
             } else {
+                let claude_alias = |candidate: &str| {
+                    (sel.provider == ProviderKind::Claude
+                        && ["opus", "sonnet", "haiku", "fable"]
+                            .contains(&candidate.to_ascii_lowercase().as_str()))
+                    .then(|| format!("claude-{}-", candidate.to_ascii_lowercase()))
+                };
                 let offered = |candidate: &str| {
                     catalog
                         .iter()
                         .find(|entry| {
                             entry.id.eq_ignore_ascii_case(candidate)
                                 || entry.display_name.eq_ignore_ascii_case(candidate)
+                        })
+                        .or_else(|| {
+                            let prefix = claude_alias(candidate)?;
+                            catalog
+                                .iter()
+                                .find(|entry| entry.id.to_ascii_lowercase().starts_with(&prefix))
                         })
                         .map(|entry| entry.id.clone())
                 };
@@ -1208,12 +1222,10 @@ impl App {
                 id: format!("needs:{}", item.id),
                 label: format!("{} · {}", item.project, item.title),
                 detail: format!(
-                    "{} · {} · {} · waiting {}s · {}",
+                    "{} · {} · waiting {}s",
                     item.chat,
                     item.agent,
-                    item.kind.label(),
-                    item.created.elapsed().as_secs(),
-                    item.source
+                    item.created.elapsed().as_secs()
                 ),
             })
             .collect();
@@ -1328,7 +1340,11 @@ impl App {
                     .as_mut()
                     .filter(|picker| picker.kind == PickerKind::Model)
                 {
-                    picker.rows.clear();
+                    picker.rows = vec![PickerRow {
+                        id: "model:unavailable".into(),
+                        label: "No models to show".into(),
+                        detail: "R tries again".into(),
+                    }];
                     picker.state.select(None);
                     picker.title = "model · refresh unavailable".into();
                 }
@@ -1981,6 +1997,7 @@ impl App {
             home_path: None,
             model: "?".into(),
             effort: None,
+            fast: false,
             effort_fallback_notice: None,
             trust: TrustMode::Edit,
             native_session_id: None,
@@ -2096,6 +2113,7 @@ pub(in crate::tui) fn select_account(state_root: &Path, account_id: &str) -> any
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
             model: prior.as_ref().and_then(|selection| selection.model.clone()),
+            fast: prior.as_ref().is_some_and(|selection| selection.fast),
             effort: prior.and_then(|selection| selection.effort),
             updated_at: now_stamp(),
         },

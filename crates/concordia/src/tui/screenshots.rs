@@ -405,6 +405,7 @@ fn snap(windows: &[(&str, f64, &str)]) -> crate::usage::UsageSnapshot {
         })
         .collect();
     crate::usage::UsageSnapshot {
+        stale: None,
         credits: None,
         plan: None,
         summary: String::new(),
@@ -447,6 +448,7 @@ fn usage() -> String {
             provider,
             home_path: "synthetic".into(),
             login: Some("member@example.invalid".into()),
+            account_id: None,
             plan: Some(
                 if provider == ProviderKind::Codex {
                     "plus"

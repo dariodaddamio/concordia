@@ -15,6 +15,7 @@ pub mod standing_context;
 pub mod stream_cards;
 pub mod stream_json;
 pub mod turn;
+pub mod turn_options;
 
 use crate::store::ProviderKind;
 use std::path::PathBuf;
@@ -649,8 +650,7 @@ mod tests {
                 prompt: "x",
                 cwd: cwd.path(),
                 codex_home: None,
-                model: None,
-                effort: None,
+                options: Default::default(),
                 native_session_id: None,
                 trust: crate::store::TrustMode::Plan,
                 standing_context: None,
@@ -662,8 +662,7 @@ mod tests {
                 prompt: "x",
                 cwd: cwd.path(),
                 config_dir: None,
-                model: None,
-                effort: None,
+                options: Default::default(),
                 native_session_id: None,
                 trust: crate::store::TrustMode::Plan,
                 standing_context: None,
@@ -675,8 +674,7 @@ mod tests {
                 prompt: "x",
                 cwd: cwd.path(),
                 home_path: None,
-                model: None,
-                effort: None,
+                options: Default::default(),
                 native_session_id: None,
                 trust: crate::store::TrustMode::Plan,
             },

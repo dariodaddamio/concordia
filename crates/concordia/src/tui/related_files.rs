@@ -428,8 +428,7 @@ impl App {
         rows.push(PickerRow {
             id: "artifact-catalog".into(),
             label: "Reported file changes".into(),
-            detail: "Structured native output records · inspect source and current-file actions"
-                .into(),
+            detail: "files the provider changed in this chat".into(),
         });
         let select = rows.iter().position(|row| !row.disabled()).unwrap_or(0);
         self.show_picker_at(

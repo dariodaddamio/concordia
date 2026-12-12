@@ -53,7 +53,7 @@ An entry with a future timestamp is not used by the fetcher and causes a new fet
 
 The fetcher TTL is 120 seconds. A cached value is rendered with age; when expired it is marked
 old. If a refresh is pending, the UI-facing summary/detail says `cached; refreshing` and states
-that the values are the last successful reading. If refresh fails, it says `cached; refresh failed`
+that the values are the last successful reading. If refresh fails, it says `couldn't refresh`
 and keeps the last successful values with their age. With no prior value, failure reports
 unavailable/not shown. A forced refresh does not erase the last successful cache. The separate
 TUI warning helper handles its own account-scoped refresh status; this audit does not assert every

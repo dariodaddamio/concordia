@@ -6,8 +6,7 @@ pub struct ClaudeTurnRequest<'a> {
     pub prompt: &'a str,
     pub cwd: &'a std::path::Path,
     pub config_dir: Option<&'a std::path::Path>,
-    pub model: Option<&'a str>,
-    pub effort: Option<&'a str>,
+    pub options: super::turn_options::TurnOptions<'a>,
     pub native_session_id: Option<&'a str>,
     pub trust: TrustMode,
     pub standing_context: Option<&'a str>,
@@ -76,10 +75,10 @@ pub fn plan_claude_turn_with(
         "stream-json".into(),
         "--verbose".into(),
     ];
-    if let Some(model) = req.model.map(str::trim).filter(|m| !m.is_empty()) {
-        argv.push("--model".into());
-        argv.push(model.to_string());
-    }
+    argv.extend(super::turn_options::cli_args(
+        super::ProviderKind::Claude,
+        &req.options,
+    )?);
     match req.trust {
         TrustMode::Plan => {
             argv.push("--permission-mode".into());
@@ -136,24 +135,6 @@ pub fn plan_claude_turn_with(
         cwd: req.cwd.to_string_lossy().into_owned(),
         new_session_id,
     })
-}
-
-pub(crate) fn add_effort_if_supported(argv: &mut Vec<String>, effort: Option<&str>) -> Result<()> {
-    let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) else {
-        return Ok(());
-    };
-    anyhow::ensure!(
-        crate::text_safe::valid_effort(effort),
-        "unsupported Claude effort value"
-    );
-    let caps = crate::provider::compat::caps_for(crate::store::ProviderKind::Claude)
-        .ok_or_else(|| anyhow::anyhow!("Claude CLI capabilities are not cached; run compatibility detection before selecting effort"))?;
-    anyhow::ensure!(
-        caps.known && caps.effort,
-        "Claude CLI does not advertise native --effort"
-    );
-    argv.extend(["--effort".into(), effort.into()]);
-    Ok(())
 }
 
 pub fn assert_safe_claude_argv(argv: &[String], allow_bypass: bool) -> Result<()> {

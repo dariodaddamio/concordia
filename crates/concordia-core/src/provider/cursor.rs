@@ -8,8 +8,7 @@ pub struct CursorTurnRequest<'a> {
     pub prompt: &'a str,
     pub cwd: &'a Path,
     pub home_path: Option<&'a Path>,
-    pub model: Option<&'a str>,
-    pub effort: Option<&'a str>,
+    pub options: super::turn_options::TurnOptions<'a>,
     pub native_session_id: Option<&'a str>,
     pub trust: TrustMode,
 }
@@ -46,10 +45,10 @@ pub fn plan_cursor_turn_with(
         "stream-json".into(),
         "--stream-partial-output".into(),
     ];
-    if let Some(model) = req.model.map(str::trim).filter(|m| !m.is_empty()) {
-        argv.push("--model".into());
-        argv.push(model.to_string());
-    }
+    argv.extend(super::turn_options::cli_args(
+        super::ProviderKind::Cursor,
+        &req.options,
+    )?);
     match req.trust {
         TrustMode::Full => {
             argv.push("--force".into());

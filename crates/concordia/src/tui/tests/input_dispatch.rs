@@ -1605,6 +1605,7 @@ fn model_argument_completion_uses_the_account_catalog_and_can_apply_it() {
             home_path: Some(home.to_string_lossy().into_owned()),
             model: None,
             effort: None,
+            fast: false,
             updated_at: "fixture".into(),
         },
     )

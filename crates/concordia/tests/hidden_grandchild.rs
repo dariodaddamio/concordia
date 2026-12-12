@@ -29,6 +29,7 @@ async fn hidden_provider_grandchild_has_no_visible_console() {
         home_path: None,
         model: None,
         effort: None,
+        fast: false,
         native_session_id: None,
         trust: TrustMode::Edit,
         context_prefix: None,

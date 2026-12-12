@@ -578,6 +578,7 @@ fn validate_argv(
             "--permission-mode" if provider == ProviderKind::Claude => !caps.permission_mode,
             "--stream-partial-output" | "--include-partial-messages" => !caps.partial_messages,
             "-s" | "--sandbox" => !caps.sandbox,
+            "--effort" => !caps.effort,
             _ => false,
         };
         anyhow::ensure!(
@@ -1146,6 +1147,7 @@ mod planning_tests {
             home_path: None,
             model: None,
             effort: None,
+            fast: false,
             native_session_id: None,
             trust: TrustMode::Plan,
             context_prefix: None,

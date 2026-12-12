@@ -179,23 +179,19 @@ impl App {
                         (
                             "status",
                             "Inspect native transport",
-                            "reads the saved transport state; undo: not needed",
+                            "shows whether native input is on",
                         ),
                         (
                             "on",
                             "Enable native transport",
-                            "uses the provider native interface; undo: choose Disable",
+                            "turns use the provider's own interface",
                         ),
-                        (
-                            "off",
-                            "Disable native transport",
-                            "uses print mode; undo: choose Enable",
-                        ),
+                        ("off", "Disable native transport", "turns use print mode"),
                     ] {
                         rows.push(PickerRow {
                             id: format!("native:{}:{}", account.account, action),
                             label: format!("{} · {}", account.label, label),
-                            detail: format!("For account {}; {effect}", account.account),
+                            detail: effect.to_owned(),
                         });
                     }
                 }
@@ -234,6 +230,28 @@ impl App {
             self.push_command(line);
             self.push_system("/threads is now /resume");
             self.open_resume_picker();
+            return true;
+        }
+        if let Some(name) = trimmed
+            .strip_prefix('/')
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|name| {
+                matches!(
+                    *name,
+                    "workers"
+                        | "worker"
+                        | "delegate"
+                        | "delegates"
+                        | "crew"
+                        | "worker-panel"
+                        | "scope"
+                )
+            })
+        {
+            self.push_command(line);
+            self.push_system(format!(
+                "/{name} was removed. Ctrl+G shows agents; /worktree delegate hands work to another account."
+            ));
             return true;
         }
         if trimmed == "/agents" {
@@ -490,6 +508,10 @@ impl App {
                 false,
             );
             self.apply_picker_selection(None, None);
+            return true;
+        }
+        if let SlashCommand::Fast(wanted) = &cmd {
+            self.choose_fast(wanted.as_deref());
             return true;
         }
         if let SlashCommand::Effort(level) = &cmd {
