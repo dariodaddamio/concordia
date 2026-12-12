@@ -337,9 +337,8 @@ pub fn native_session_picker_rows(sessions: &[SessionSummary]) -> Vec<PickerRow>
             id: format!("resume:{}:{}", session.account, session.session_id),
             label: clean_preview(session.preview.as_deref(), 60),
             detail: format!(
-                "{} / {} · native session",
-                session.provider.as_str(),
-                session.account
+                "{} chat",
+                crate::accounts::display_account_name(session.provider, &session.account)
             ),
         })
         .collect()

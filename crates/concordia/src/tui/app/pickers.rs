@@ -774,11 +774,11 @@ impl App {
             .iter()
             .map(|r| {
                 let what = if r.owned {
-                    "created by Concordia · its login folder can be deleted"
+                    "Concordia login · folder can be deleted"
                 } else if r.stored {
-                    "registered with Concordia · its files stay where they are"
+                    "added to Concordia · files are kept"
                 } else {
-                    "your own login · it can only be hidden, never deleted"
+                    "your own login · can only be hidden"
                 };
                 let who = r
                     .home

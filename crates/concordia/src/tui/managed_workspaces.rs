@@ -197,11 +197,11 @@ impl App {
                 }),
                 _ => managed::load(&root).map(|registry| {
                     let owner = owner.canonicalize().ok();
-                    let mut lines = vec![format!("Managed workspaces revision {} (up to 64 retained records)", registry.revision)];
+                    let mut lines = vec!["Managed workspaces for this chat:".to_owned()];
                     for record in registry.records.iter().filter(|record| Some(&record.owner) == owner.as_ref()) {
                         lines.push(format!("{} {:?} / base {} /worktree inspect {}", record.id, record.phase, record.base, record.id));
                     }
-                    if lines.len() == 1 { lines.push("No managed workspaces for this owner. /worktree create BASE explicitly creates one from a clean committed base.".into()); }
+                    if lines.len() == 1 { lines.push("No managed workspaces for this chat. /worktree create BASE makes one from a clean commit.".into()); }
                     lines.join("\n")
                 }),
             };
@@ -211,9 +211,7 @@ impl App {
                     .collect()
             }));
         });
-        self.push_system(
-            "Managed workspace operation started; native provider turns were not requested",
-        );
+        self.push_system("Checking managed workspaces…");
     }
 
     pub(super) fn poll_managed_workspaces(&mut self) -> bool {

@@ -1671,7 +1671,7 @@ fn meter_window(window: &crate::usage::UsageWindow, cells: usize) -> String {
     format!("{} [{bar}] {left}%", window.label)
 }
 
-fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<String> {
+fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<(String, Option<Color>)> {
     let snapshot = &meter.snapshot;
     let mut heading = crate::accounts::display_account_name(meter.provider, &meter.account);
     if let Some(plan) = snapshot.plan.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -1690,32 +1690,37 @@ fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<String> {
     } else {
         10
     };
-    let mut lines = vec![clipped(heading, width)];
+    let mut lines = vec![(clipped(heading, width), None)];
     for window in &snapshot.windows {
         if let Some(billing) = window.billing_text() {
-            lines.push(clipped(format!("  {billing}"), width));
+            lines.push((clipped(format!("  {billing}"), width), None));
             continue;
         }
         let reset = window.reset_text();
         if window.expired_for_ui() {
-            lines.push(clipped(
-                format!(
-                    "  {} [{}] usage unknown  {reset}",
-                    window.label,
-                    "░".repeat(cells)
+            lines.push((
+                clipped(
+                    format!(
+                        "  {} [{}] usage unknown  {reset}",
+                        window.label,
+                        "░".repeat(cells)
+                    ),
+                    width,
                 ),
-                width,
+                None,
             ));
             continue;
         }
+        let used = (100.0 - window.left_pct()).round() as i64;
+        let tone = Some(super::usage_style::tone_color(used, snapshot.limit_hit));
         let meter = format!("  {}", meter_window(window, cells));
         let full = format!("{meter}  {reset}");
         if full.chars().count() <= width {
-            lines.push(full);
+            lines.push((full, tone));
             continue;
         }
-        lines.push(clipped(meter, width));
-        lines.push(clipped(format!("    {reset}"), width));
+        lines.push((clipped(meter, width), tone));
+        lines.push((clipped(format!("    {reset}"), width), None));
     }
     if snapshot.windows.is_empty() {
         let state = snapshot.summary.trim();
@@ -1724,7 +1729,7 @@ fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<String> {
         } else {
             state
         };
-        lines.push(clipped(format!("  {state}"), width));
+        lines.push((clipped(format!("  {state}"), width), None));
     }
     lines
 }
@@ -2075,16 +2080,28 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         let inner = block.inner(usage_area);
         f.render_widget(block, usage_area);
         let width = inner.width as usize;
-        let all: Vec<Vec<String>> = landing
+        let all: Vec<Vec<(String, Option<Color>)>> = landing
             .meters
             .iter()
             .map(|meter| meter_lines(meter, width))
             .collect();
         let mut lines: Vec<Line> = Vec::new();
         for meter in &all {
-            for (row, text) in meter.iter().enumerate() {
+            for (row, (text, tone)) in meter.iter().enumerate() {
                 lines.push(if row == 0 {
                     Line::styled(text.clone(), Style::default().add_modifier(Modifier::BOLD))
+                } else if let (Some(tone), Some(open), Some(close)) =
+                    (tone, text.find('['), text.find(']'))
+                {
+                    let bar = &text[open + 1..close];
+                    let filled: String = bar.chars().filter(|c| *c == '█').collect();
+                    let empty: String = bar.chars().filter(|c| *c != '█').collect();
+                    Line::from(vec![
+                        Span::styled(text[..=open].to_owned(), dim),
+                        Span::styled(filled, Style::default().fg(*tone)),
+                        Span::styled(empty, dim),
+                        Span::styled(text[close..].to_owned(), Style::default().fg(*tone)),
+                    ])
                 } else {
                     Line::styled(text.clone(), dim)
                 });

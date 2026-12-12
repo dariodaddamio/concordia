@@ -2614,7 +2614,7 @@ fn resuming_a_native_session_restores_recent_messages_without_dispatching_a_prov
     s.submit("/resume");
     s.until("resume list finished loading", |s| {
         let screen = s.screen();
-        !screen.contains("Loading chats") && screen.contains("native session")
+        !screen.contains("Loading chats") && screen.contains("Codex chat")
     });
     s.enter();
     s.until("last restored reply", |s| {

@@ -1506,7 +1506,7 @@ impl UsageFetcher {
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
                 format!(
-                    "could not read {} limits ({err}); /usage tries again",
+                    "Couldn't read {} limits: {err}. /usage tries again.",
                     crate::accounts::display_account_name(provider, provider.as_str())
                 ),
             ),
@@ -1553,7 +1553,7 @@ impl UsageFetcher {
                     if !codex && !cursor && text.contains("What's contributing") {
                         "Claude reported no plan limits for this login; sign in to this account again".to_string()
                     } else {
-                        "unrecognised /usage output".to_string()
+                        "its usage report had no limits Concordia recognises".to_string()
                     }
                 })?;
                 Ok(CachedUsage {
