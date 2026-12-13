@@ -312,24 +312,26 @@ pub(super) fn fit_label_detail(
     if width == 0 {
         return (String::new(), None);
     }
-    let label_w = cell_width(label);
     if detail.is_empty() {
         return (ellipsis(label, width), None);
     }
     let gap = 2;
+    let detail_w = cell_width(detail);
+    // Prefer a short whole detail over a long label: shrink the label first.
+    if detail_w <= width / 3 && width.saturating_sub(detail_w + gap) >= 8 {
+        let label_room = width - detail_w - gap;
+        if cell_width(label) <= label_room {
+            return (label.to_owned(), Some(detail.to_owned()));
+        }
+        return (ellipsis(label, label_room), Some(detail.to_owned()));
+    }
+    let label_w = cell_width(label);
     if label_w + gap >= width {
         return (ellipsis(label, width), None);
     }
     let detail_room = width.saturating_sub(label_w + gap);
-    let detail_w = cell_width(detail);
     if detail_w <= detail_room {
         return (label.to_owned(), Some(detail.to_owned()));
-    }
-    if detail_w <= width / 3 && width.saturating_sub(detail_w + gap) >= 8 {
-        return (
-            ellipsis(label, width - detail_w - gap),
-            Some(detail.to_owned()),
-        );
     }
     if detail_room < 4 {
         return (ellipsis(label, width), None);
