@@ -1,5 +1,13 @@
 # Changelog
 
+### Fixed (2026-12-12c, local source)
+
+- File panes keep the file name readable at narrow widths, and text that does not fit ends with "…" at a word instead of being cut mid-word (pane labels, chat titles, the run status).
+- `/doctor` shows each finding in full under its name, in plain words; `/native` now says "interactive mode" and "standard mode".
+- The @ list shows chat titles instead of ids, short picker details such as "Codex 3 · 3 sessions" stay whole, and the activity detail covers the chat behind it.
+- Home says how to list a project's to-dos, and an unknown usage window keeps its reset time on its own line.
+- Usage meters keep distinct success, warning and error colours in every theme, including Opifex Studio.
+
 ### Fixed (2026-12-12b, local source)
 
 - A long chat stays responsive: a new message or a streaming reply lays out only that message instead of the whole folded history (one new message in a 4,000-turn chat went from about 9 s to about 25 ms in a debug build), and an unchanged frame no longer copies every message.

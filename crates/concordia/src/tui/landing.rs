@@ -1698,17 +1698,14 @@ fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<(String, Option<Color>
         }
         let reset = window.reset_text();
         if window.expired_for_ui() {
-            lines.push((
-                clipped(
-                    format!(
-                        "  {} [{}] usage unknown  {reset}",
-                        window.label,
-                        "░".repeat(cells)
-                    ),
-                    width,
-                ),
-                None,
-            ));
+            let meter = format!("  {} [{}] usage unknown", window.label, "░".repeat(cells));
+            let full = format!("{meter}  {reset}");
+            if full.chars().count() <= width {
+                lines.push((full, None));
+            } else {
+                lines.push((clipped(meter, width), None));
+                lines.push((clipped(format!("    {reset}"), width), None));
+            }
             continue;
         }
         let used = (100.0 - window.left_pct()).round() as i64;
@@ -2131,7 +2128,10 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             ("", dim),
-            ("Open work from the connected Harness appears here.", dim),
+            (
+                "To-dos from projects you connect with /harness show up here.",
+                dim,
+            ),
             (
                 "Use the chat and repository files for task objectives.",
                 dim,
@@ -2168,7 +2168,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 None => {
                     lines.push(Line::styled(project.folder.clone(), dim));
                     lines.push(Line::styled(
-                        "  Harness here is too old to list open work",
+                        "  Update this project's /harness setup to list its to-dos",
                         dim,
                     ));
                 }

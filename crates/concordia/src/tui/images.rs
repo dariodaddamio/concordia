@@ -418,6 +418,9 @@ fn capture(root: &Path, clipboard: bool) -> Result<Paste, String> {
     if clipboard {
         return capture_native_clipboard(root);
     }
+    if std::env::var_os("CONCORDIA_TEST_CONTROL").is_some() {
+        return Err("The attach dialog is off in test windows".into());
+    }
     let temp = root
         .join("attachments")
         .join(format!("capture-{}.png", uuid::Uuid::new_v4()));

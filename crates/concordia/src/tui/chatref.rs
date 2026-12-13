@@ -584,13 +584,12 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mu
                         Reference::Chat(index) => index,
                     };
                     let m = &app.chatref.list[i];
-                    let id = short_id(&app.chatref.list, &m.id);
                     let tail = format!(
                         "  {}{}",
                         threads::age_label(m.started),
                         m.account
                             .as_deref()
-                            .map(|a| format!(" {a}"))
+                            .map(|a| format!(" · {}", crate::accounts::display_name(a)))
                             .unwrap_or_default()
                     );
                     let title = if m.title.is_empty() {
@@ -598,14 +597,11 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mu
                     } else {
                         &m.title
                     };
-                    let room = width.saturating_sub(id.len() + tail.len() + 6).max(8);
+                    let room = width
+                        .saturating_sub(tail.chars().count() + 10)
+                        .max(8);
                     ListItem::new(Line::from(vec![
-                        Span::styled(
-                            format!("@{id}  "),
-                            Style::default()
-                                .fg(Color::Cyan)
-                                .add_modifier(Modifier::BOLD),
-                        ),
+                        Span::styled("chat  ", Style::default().fg(Color::Cyan)),
                         Span::raw(clip(title, room)),
                         Span::styled(tail, Style::default().fg(Color::DarkGray)),
                     ]))
@@ -953,6 +949,10 @@ mod tests {
         assert!(screen.contains("Tab/Enter completes"), "{screen}");
         assert!(
             screen.contains("fix the login redirect") && screen.contains("refactor the parser")
+        );
+        assert!(
+            !screen.contains("@c0ffee00") && !screen.contains("@3f9a1b2c"),
+            "chat rows show titles, not ids: {screen}"
         );
         assert!(screen.contains("claude-2"));
         r.type_str("c0f");

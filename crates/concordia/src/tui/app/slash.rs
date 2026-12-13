@@ -178,15 +178,19 @@ impl App {
                     for (action, label, effect) in [
                         (
                             "status",
-                            "Inspect native transport",
-                            "shows whether native input is on",
+                            "Show turn mode",
+                            "shows which mode new turns use",
                         ),
                         (
                             "on",
-                            "Enable native transport",
-                            "turns use the provider's own interface",
+                            "Use interactive mode",
+                            "new turns keep one live provider session",
                         ),
-                        ("off", "Disable native transport", "turns use print mode"),
+                        (
+                            "off",
+                            "Use standard mode",
+                            "each new turn runs the provider once",
+                        ),
                     ] {
                         rows.push(PickerRow {
                             id: format!("native:{}:{}", account.account, action),
