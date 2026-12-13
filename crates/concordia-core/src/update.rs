@@ -2035,6 +2035,9 @@ mod tests {
 
     #[test]
     fn cancelling_stops_a_long_build_promptly() {
+        let _guard = crate::accounts::TEST_ENV
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let ctl = JobControl::default();
         let c2 = ctl.clone();
         let t = std::thread::spawn(move || {
@@ -2061,7 +2064,7 @@ mod tests {
         let (finished_tx, finished_rx) = std::sync::mpsc::channel();
         let peer = std::thread::spawn(move || {
             let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(40) {
+            while start.elapsed() < Duration::from_secs(180) {
                 if let Ok((mut stream, _)) = listener.accept() {
                     stream
                         .set_read_timeout(Some(Duration::from_secs(20)))
