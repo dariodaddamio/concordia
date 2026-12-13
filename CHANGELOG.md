@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-12b, local source)
+
+- A long chat stays responsive: a new message or a streaming reply lays out only that message instead of the whole folded history (one new message in a 4,000-turn chat went from about 9 s to about 25 ms in a debug build), and an unchanged frame no longer copies every message.
+- The window's test control waits for a slow reply instead of dropping the connection after 5 seconds, so window journeys no longer fail on a busy machine.
+
 ### Fixed (2026-12-12a, local source)
 
 - Claude turns with an effort level start again, and `/fast` turns on each provider's fast mode (Claude extra usage, Codex priority tier).

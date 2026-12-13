@@ -1545,6 +1545,14 @@ unsafe fn handle_test_control(window: &mut Window) {
             state.paints.clear();
         }
         match request.request.get("op").and_then(|v| v.as_str()) {
+            Some("stall") => {
+                let ms = request
+                    .request
+                    .get("ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                thread::sleep(Duration::from_millis(ms.min(30_000)));
+            }
             Some("deactivate") => {
                 let hwnd = window.shared.hwnd.load(Ordering::Acquire) as HWND;
                 SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE as WPARAM, 0);
@@ -2545,7 +2553,7 @@ fn test_control_client(stream: TcpStream, shared: Arc<Shared>, hwnd: isize, toke
         unsafe {
             PostMessageW(hwnd as HWND, TEST_CONTROL, 0, 0);
         }
-        let Ok(reply) = reply_rx.recv_timeout(Duration::from_secs(5)) else {
+        let Ok(reply) = reply_rx.recv() else {
             break;
         };
         if reader.get_mut().write_all(reply.as_bytes()).is_err() {
