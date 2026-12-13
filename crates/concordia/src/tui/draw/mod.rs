@@ -317,7 +317,6 @@ pub(super) fn fit_label_detail(
     }
     let gap = 2;
     let detail_w = cell_width(detail);
-    // Prefer a short whole detail over a long label: shrink the label first.
     if detail_w <= width / 3 && width.saturating_sub(detail_w + gap) >= 8 {
         let label_room = width - detail_w - gap;
         if cell_width(label) <= label_room {
