@@ -4253,9 +4253,12 @@ fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
     let journal = dir.path().join("file-launch.json");
     let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
     s.open_home();
+    s.until("documentation link on Home", |s| s.find("Documentation").is_some());
     for size in [(160, 45), (120, 36)] {
         let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
+        // Resize can redraw Home before the hero link is painted again.
+        s.until("documentation link after resize", |s| s.find("Documentation").is_some());
         let link = s.locate("Documentation");
         s.mouse_at("move", (link.0 + 3, link.1));
         s.until("hand over Documentation", |s| s.pointer() == "pointer");
