@@ -454,8 +454,7 @@ impl TranscriptView {
         let fingerprint = (self.folded && !exact_fold)
             .then(|| projection_signature(blocks, self.link_root.as_deref()));
         let unchanged = if exact_fold {
-            self.folded_signature == super::diagrams::revision()
-                && self.folded_link_root == self.link_root
+            self.folded_link_root == self.link_root
                 && self.keys.len() == blocks.len()
                 && self
                     .keys

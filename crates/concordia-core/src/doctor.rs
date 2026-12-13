@@ -1073,6 +1073,13 @@ pub fn format_not_found_turn_error(
 }
 
 pub fn probe_version(program: &Path) -> Result<String, String> {
+    probe_version_within(program, std::time::Duration::from_secs(8))
+}
+
+pub fn probe_version_within(
+    program: &Path,
+    hang_limit: std::time::Duration,
+) -> Result<String, String> {
     let native = crate::provider::npm::codex(&program.to_string_lossy());
     let mut command =
         crate::process_ui::command(native.as_ref().map_or(program, |n| n.program.as_path()));
@@ -1080,8 +1087,7 @@ pub fn probe_version(program: &Path) -> Result<String, String> {
         command.envs(native.env);
     }
     command.arg("--version").stdin(std::process::Stdio::null());
-    let output =
-        crate::process_lifetime::capture(command, std::time::Duration::from_secs(8), 64 * 1024)?;
+    let output = crate::process_lifetime::capture(command, hang_limit, 64 * 1024)?;
     if !output.status.success() {
         return Err(format!("version probe exited {}", output.status));
     }
