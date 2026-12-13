@@ -1,5 +1,9 @@
 # Changelog
 
+### Added (2026-12-13a, local source)
+
+- Agents can put an item in a review inbox through a new `inbox` tool on `concordia mcp`: a question, a decision with options, a PR, a report or a screenshot, each with a severity (urgent, blocking, soon, whenever). Items are stored as files and an agent sees only its own. The inbox screens come next.
+
 ### Fixed (2026-12-12b, local source)
 
 - A long chat stays responsive: a new message or a streaming reply lays out only that message instead of the whole folded history (one new message in a 4,000-turn chat went from about 9 s to about 25 ms in a debug build), and an unchanged frame no longer copies every message.

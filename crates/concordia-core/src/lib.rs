@@ -22,6 +22,7 @@ pub mod fs_safe;
 pub mod grok_bot;
 pub mod harness;
 pub mod identity;
+pub mod inbox;
 pub mod install_watch;
 pub mod integration;
 pub mod interaction;
