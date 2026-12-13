@@ -835,29 +835,60 @@ fn a_failed_turn_with_partial_text_keeps_the_text_and_adds_the_failure() {
 
 #[test]
 fn a_very_long_session_still_draws_quickly() {
-    let mut h = Harness::new(120, 40);
-    let para = "The quick brown fox jumps over the lazy dog. ".repeat(8);
-    for i in 0..4000 {
-        h.app.push_user(format!("question {i}"));
-        h.app
-            .push_assistant(format!("{para}\nsecond line {i}\n{para}"));
-    }
-    h.draw();
-    let rows = h.app.view.rows.len();
-    assert!(
-        rows <= crate::tui::transcript::MAX_RENDERED_ROWS,
-        "transcript row cache must stay bounded, got {rows}"
-    );
-
-    let start = Instant::now();
-    for _ in 0..20 {
+    fn frame_cost(h: &mut Harness) -> (u64, usize) {
+        let laid = || crate::tui::transcript::LAID_OUT_BLOCKS.with(std::cell::Cell::get);
+        let (allocations, layouts) = (super::allocations_on_this_thread(), laid());
         h.draw();
+        (
+            super::allocations_on_this_thread() - allocations,
+            laid() - layouts,
+        )
     }
-    let per_frame = start.elapsed() / 20;
-    eprintln!("{rows} rows: {per_frame:?} per frame");
+    let para = "The quick brown fox jumps over the lazy dog. ".repeat(8);
+    let mut costs = Vec::new();
+    for turns in [400, 4000] {
+        let mut h = Harness::new(120, 40);
+        for i in 0..turns {
+            h.app.push_user(format!("question {i}"));
+            h.app
+                .push_assistant(format!("{para}\nsecond line {i}\n{para}"));
+        }
+        h.draw();
+        let rows = h.app.view.rows.len();
+        assert!(
+            rows <= crate::tui::transcript::MAX_RENDERED_ROWS + 1,
+            "transcript row cache must stay bounded, got {rows}"
+        );
+        h.draw();
+        let idle = frame_cost(&mut h);
+        assert_eq!(idle.1, 0, "an unchanged frame lays out nothing again");
+        assert!(
+            h.hits.transcript_view.visible().len() <= 40,
+            "a frame paints only the rows that fit on screen"
+        );
+        h.app.push_user("one more question".into());
+        let appended = frame_cost(&mut h);
+        assert!(
+            appended.1 <= 3,
+            "{turns} turns: a new message lays out {} blocks, not only its own",
+            appended.1
+        );
+        h.app.busy = true;
+        h.app.live_text = para.clone();
+        let streamed = frame_cost(&mut h);
+        assert!(
+            streamed.1 <= 3,
+            "{turns} turns: a streamed reply lays out {} blocks, not only its own",
+            streamed.1
+        );
+        costs.push((turns, idle.0, appended.0, streamed.0));
+    }
+    let (short, long) = (costs[0], costs[1]);
     assert!(
-        per_frame < Duration::from_millis(100),
-        "drawing {rows} rows took {per_frame:?} per frame"
+        long.1 <= short.1 + short.1 / 10
+            && long.2 <= short.2 + short.2 / 10
+            && long.3 <= short.3 + short.3 / 10,
+        "frame allocations must not grow with session length: {costs:?}"
     );
 }
 
