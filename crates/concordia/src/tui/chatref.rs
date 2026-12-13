@@ -589,7 +589,17 @@ pub(super) fn draw(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mu
                         threads::age_label(m.started),
                         m.account
                             .as_deref()
-                            .map(|a| format!(" · {}", crate::accounts::display_name(a)))
+                            .map(|a| {
+                                let shown = crate::accounts::get_account(&app.state_root, a)
+                                    .map(|def| {
+                                        crate::accounts::display_account_name(
+                                            def.provider,
+                                            &def.account,
+                                        )
+                                    })
+                                    .unwrap_or_else(|| a.to_string());
+                                format!(" · {shown}")
+                            })
                             .unwrap_or_default()
                     );
                     let title = if m.title.is_empty() {
