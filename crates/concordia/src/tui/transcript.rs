@@ -316,20 +316,25 @@ impl BlockKey {
     }
 
     fn matches(&self, b: &Block) -> bool {
-        let candidate = Self::of(b);
         self.identity == b.identity
             && self.markdown == b.markdown
             && self.linkify == b.linkify
             && self
                 .diagram_revision
                 .is_none_or(|revision| revision == super::diagrams::revision())
-            && self.style == candidate.style
-            && self.gutter_style == candidate.gutter_style
-            && self.gutter == candidate.gutter
-            && self.text == candidate.text
-            && self.runs == candidate.runs
-            && self.header_files == candidate.header_files
-            && self.decor_prefix == candidate.decor_prefix
+            && self.style == StoredStyle::from_style(b.style)
+            && self.gutter_style == StoredStyle::from_style(b.gutter_style)
+            && self.gutter == b.gutter
+            && self.text == b.text
+            && self.runs.len() == b.runs.len()
+            && self.runs.iter().zip(b.runs).all(
+                |(&(line, start, end, style), &(b_line, b_start, b_end, b_style))| {
+                    (line, start, end, style)
+                        == (b_line, b_start, b_end, StoredStyle::from_style(b_style))
+                },
+            )
+            && self.header_files == b.header_files
+            && self.decor_prefix == b.decor_prefix
     }
 }
 
@@ -370,12 +375,61 @@ pub struct TranscriptView {
     folded_signature: u64,
     folded_link_root: Option<std::path::PathBuf>,
     folded_head: bool,
+    fold_hidden: usize,
+    revision: u64,
+}
+
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn fold_label(hidden: usize) -> String {
+    format!("Earlier messages folded ({hidden} rows) - scroll up to rehydrate")
 }
 
 impl TranscriptView {
     pub fn replace_content_from(&mut self, other: &Self) {
         let scroll = self.scroll;
-        *self = other.clone();
+        let Self {
+            rows,
+            keys: _,
+            row_blocks,
+            scroll: _,
+            sel,
+            dragging,
+            width,
+            height,
+            first,
+            link_root,
+            folded,
+            rehydrate_fold,
+            folded_blocks,
+            folded_signature,
+            folded_link_root,
+            folded_head,
+            fold_hidden,
+            revision,
+        } = other;
+        if self.revision != *revision {
+            self.rows.clone_from(rows);
+            self.row_blocks.clone_from(row_blocks);
+            self.keys = Vec::new();
+            self.revision = *revision;
+        }
+        self.sel = *sel;
+        self.dragging = *dragging;
+        self.width = *width;
+        self.height = *height;
+        self.first = *first;
+        self.link_root.clone_from(link_root);
+        self.folded = *folded;
+        self.rehydrate_fold = *rehydrate_fold;
+        self.folded_blocks = *folded_blocks;
+        self.folded_signature = *folded_signature;
+        self.folded_link_root.clone_from(folded_link_root);
+        self.folded_head = *folded_head;
+        self.fold_hidden = *fold_hidden;
         self.set_scroll_intent(scroll);
     }
 
@@ -421,6 +475,17 @@ impl TranscriptView {
             self.clamp_scroll();
             return;
         }
+        if self.folded
+            && !rehydrate_fold
+            && !width_changed
+            && exact_fold
+            && self.folded_link_root == self.link_root
+            && self.extend_folded_tail(blocks, height)
+        {
+            self.revision = next_revision();
+            return;
+        }
+        let was_folded = self.folded;
         if self.folded {
             self.rows.clear();
             self.row_blocks.clear();
@@ -445,6 +510,9 @@ impl TranscriptView {
             .zip(blocks)
             .take_while(|((key, _), b)| key.matches(b))
             .count();
+        if was_folded || width_changed || keep < self.keys.len() || keep < blocks.len() {
+            self.revision = next_revision();
+        }
         let mut reusable = Vec::new();
         if keep < self.keys.len() {
             let cut = self.keys[keep].1;
@@ -489,7 +557,7 @@ impl TranscriptView {
             let label = if rehydrate_fold {
                 format!("Earlier messages rehydrated ({hidden} newer rows folded)")
             } else {
-                format!("Earlier messages folded ({hidden} rows) - scroll up to rehydrate")
+                fold_label(hidden)
             };
             let stub = Row {
                 identity: None,
@@ -523,7 +591,9 @@ impl TranscriptView {
                     .len()
                     .saturating_sub(1 + target_first.saturating_sub(window_start) + height);
                 self.folded_head = window_end < blocks.len();
+                self.fold_hidden = 0;
             } else {
+                self.fold_hidden = hidden;
                 self.rows.drain(..hidden);
                 self.row_blocks.drain(..hidden);
                 self.rows.insert(0, stub);
@@ -531,6 +601,7 @@ impl TranscriptView {
             }
             self.rows.shrink_to_fit();
             self.row_blocks.shrink_to_fit();
+            self.revision = next_revision();
             self.folded = true;
             self.folded_blocks = blocks.len();
             self.folded_head = rehydrate_fold;
@@ -558,22 +629,84 @@ impl TranscriptView {
         self.height = height;
         self.clamp_scroll();
         if let Some(anchor) = anchor {
-            if let Some(row) = self
-                .row_blocks
-                .iter()
-                .position(|b| *b == anchor)
-                .or_else(|| {
-                    self.row_blocks
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, b)| b.0 == anchor.0)
-                        .min_by_key(|(_, b)| b.1.abs_diff(anchor.1))
-                        .map(|(i, _)| i)
-                })
-            {
-                self.scroll = self.rows.len().saturating_sub(row + height);
-                self.clamp_scroll();
+            self.restore_anchor(anchor, height);
+        }
+    }
+
+    fn extend_folded_tail(&mut self, blocks: &[Block], height: usize) -> bool {
+        if self.keys.len() != self.folded_blocks || self.rows.is_empty() {
+            return false;
+        }
+        let hidden = self.fold_hidden;
+        let keep = self
+            .keys
+            .iter()
+            .zip(blocks)
+            .take_while(|((key, _), block)| key.matches(block))
+            .count();
+        let cut = match self.keys.get(keep) {
+            Some(&(_, start)) => start,
+            None => hidden + self.rows.len() - 1,
+        };
+        if cut < hidden || keep < blocks.len() && !folded_keys_fit(blocks) {
+            return false;
+        }
+        let anchor = (self.scroll > 0)
+            .then(|| self.row_blocks.get(self.first).copied())
+            .flatten()
+            .filter(|x| x.0.is_some());
+        let local = cut - hidden + 1;
+        self.rows.truncate(local);
+        self.row_blocks.truncate(local);
+        self.keys.truncate(keep);
+        for b in &blocks[keep..] {
+            let start = self.rows.len();
+            let revision = super::diagrams::revision();
+            let pending = wrap_block(b, self.width, self.link_root.as_deref(), &mut self.rows);
+            let mut key = BlockKey::of(b);
+            key.diagram_revision = pending.then_some(revision);
+            self.keys.push((key, hidden + start - 1));
+            for row in &self.rows[start..] {
+                self.row_blocks.push((b.identity, row.source_offset));
             }
+        }
+        let retained = MAX_RENDERED_ROWS.saturating_sub(1);
+        let tail = self.rows.len() - 1;
+        if tail > retained {
+            let extra = tail - retained;
+            self.rows.drain(1..=extra);
+            self.row_blocks.drain(1..=extra);
+            self.fold_hidden += extra;
+        } else if tail < retained / 2 {
+            return false;
+        }
+        self.rows[0].text = fold_label(self.fold_hidden).chars().collect();
+        self.folded_blocks = blocks.len();
+        self.folded_signature = super::diagrams::revision();
+        self.height = height;
+        self.clamp_scroll();
+        if let Some(anchor) = anchor {
+            self.restore_anchor(anchor, height);
+        }
+        true
+    }
+
+    fn restore_anchor(&mut self, anchor: (Option<usize>, usize), height: usize) {
+        if let Some(row) = self
+            .row_blocks
+            .iter()
+            .position(|b| *b == anchor)
+            .or_else(|| {
+                self.row_blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.0 == anchor.0)
+                    .min_by_key(|(_, b)| b.1.abs_diff(anchor.1))
+                    .map(|(i, _)| i)
+            })
+        {
+            self.scroll = self.rows.len().saturating_sub(row + height);
+            self.clamp_scroll();
         }
     }
 
@@ -821,12 +954,19 @@ fn row_spans(r: &Row, selection: Option<(usize, usize)>) -> Vec<Span<'static>> {
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static LAID_OUT_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn wrap_block(
     b: &Block,
     width: usize,
     link_root: Option<&std::path::Path>,
     rows: &mut Vec<Row>,
 ) -> bool {
+    #[cfg(test)]
+    LAID_OUT_BLOCKS.with(|count| count.set(count.get() + 1));
     let gw = b.gutter.chars().count();
     let (clean, offsets) = super::text::terminal_text(b.text);
     let diff = !b.markdown && is_diff(&clean);
@@ -1111,6 +1251,68 @@ mod tests {
                 .collect::<String>()
                 .contains(&format!("message {MAX_RENDERED_ROWS}"))
         }));
+    }
+
+    #[test]
+    fn a_folded_session_lays_out_only_what_changed_and_keeps_the_same_rows() {
+        fn shown(v: &TranscriptView) -> Vec<(String, String, Option<usize>, usize)> {
+            v.rows
+                .iter()
+                .map(|r| {
+                    (
+                        r.gutter.clone(),
+                        r.text.iter().collect(),
+                        r.identity,
+                        r.source_offset,
+                    )
+                })
+                .collect()
+        }
+        let laid = || LAID_OUT_BLOCKS.with(std::cell::Cell::get);
+        let mut texts: Vec<String> = (0..MAX_RENDERED_ROWS / 2 + 100)
+            .map(|i| format!("message {i} with enough words to wrap onto a second row here"))
+            .collect();
+        fn blocks_of(texts: &[String]) -> Vec<Block<'_>> {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| Block {
+                    identity: Some(i),
+                    ..blk("> ", text)
+                })
+                .collect()
+        }
+        let mut v = view(&blocks_of(&texts), 40, 12);
+        assert!(v.folded);
+        let mut steps = vec![(texts.len() - 1, "streamed".to_string())];
+        for n in 1..6 {
+            steps.push((texts.len() - 1, "streamed reply grows ".repeat(n * 3)));
+        }
+        steps.push((texts.len() - 1, "final reply".to_string()));
+        steps.push((texts.len(), "a new question".to_string()));
+        steps.push((texts.len() + 1, "a second answer ".repeat(40)));
+        for (index, text) in steps {
+            texts.truncate(index);
+            texts.push(text);
+            let blocks = blocks_of(&texts);
+            let before = laid();
+            v.rebuild(&blocks, 40, 12);
+            assert!(laid() - before <= 1, "only the changed block is laid out");
+            let fresh = view(&blocks, 40, 12);
+            let (incremental, full) = (shown(&v), shown(&fresh));
+            assert!(incremental.len() <= MAX_RENDERED_ROWS + 1);
+            assert!(incremental.len() > MAX_RENDERED_ROWS / 2);
+            assert_eq!(
+                incremental[1..],
+                full[full.len() - (incremental.len() - 1)..],
+                "kept rows are exactly the newest rows of a full layout"
+            );
+            let all_rows = fresh.fold_hidden + fresh.rows.len() - 1;
+            assert_eq!(
+                incremental[0].1,
+                fold_label(all_rows - (incremental.len() - 1))
+            );
+        }
     }
 
     #[test]

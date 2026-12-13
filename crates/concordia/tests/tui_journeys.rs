@@ -272,6 +272,9 @@ impl Session {
                 Err(error) => panic!("native test control did not start: {error}"),
             }
         };
+        control
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
         let session = Self {
             child,
             control,
@@ -399,16 +402,21 @@ impl Session {
         self.request(serde_json::json!({"op":"key","code":code,"modifiers":modifiers}));
     }
 
-    fn request(&self, mut value: Value) -> Value {
+    fn request(&self, value: Value) -> Value {
+        let op = value["op"].clone();
+        self.try_request(value).unwrap_or_else(|error| {
+            panic!("the window did not answer the {op} request on its control connection: {error}")
+        })
+    }
+
+    fn try_request(&self, mut value: Value) -> std::io::Result<Value> {
         value["token"] = Value::String(self.token.clone());
-        let line = format!("{}\n", value);
-        let mut stream = self.control.try_clone().unwrap();
-        stream.write_all(line.as_bytes()).unwrap();
-        stream.flush().unwrap();
-        let mut reader = BufReader::new(stream);
+        let mut stream = &self.control;
+        writeln!(stream, "{value}")?;
+        stream.flush()?;
         let mut response = String::new();
-        reader.read_line(&mut response).unwrap();
-        serde_json::from_str(response.trim()).unwrap()
+        BufReader::new(stream).read_line(&mut response)?;
+        serde_json::from_str(response.trim()).map_err(std::io::Error::other)
     }
 
     fn paste(&mut self, text: &str) {
@@ -505,7 +513,7 @@ impl Session {
     }
 
     fn screen(&self) -> String {
-        let response = self.clone_request(serde_json::json!({"op":"snapshot"}));
+        let response = self.request(serde_json::json!({"op":"snapshot"}));
         response["grid"]
             .as_array()
             .unwrap()
@@ -515,27 +523,27 @@ impl Session {
     }
 
     fn status_dot(&self) -> String {
-        self.clone_request(serde_json::json!({"op":"snapshot"}))["status_dot"]
+        self.request(serde_json::json!({"op":"snapshot"}))["status_dot"]
             .as_str()
             .unwrap_or_default()
             .into()
     }
 
     fn focused_tab(&self) -> String {
-        self.clone_request(serde_json::json!({"op":"snapshot"}))["focused_tab"]
+        self.request(serde_json::json!({"op":"snapshot"}))["focused_tab"]
             .as_str()
             .unwrap_or_default()
             .into()
     }
 
     fn notification_count(&self) -> u64 {
-        self.clone_request(serde_json::json!({"op":"snapshot"}))["notification_count"]
+        self.request(serde_json::json!({"op":"snapshot"}))["notification_count"]
             .as_u64()
             .unwrap_or_default()
     }
 
     fn notification_texts(&self) -> Vec<String> {
-        self.clone_request(serde_json::json!({"op":"snapshot"}))["notification_texts"]
+        self.request(serde_json::json!({"op":"snapshot"}))["notification_texts"]
             .as_array()
             .into_iter()
             .flatten()
@@ -571,15 +579,6 @@ impl Session {
         std::fs::write(folder.join(format!("{name}.txt")), self.screen()).unwrap();
     }
 
-    fn clone_request(&self, mut value: Value) -> Value {
-        let mut stream = self.control.try_clone().unwrap();
-        value["token"] = Value::String(self.token.clone());
-        writeln!(stream, "{value}").unwrap();
-        let mut response = String::new();
-        BufReader::new(stream).read_line(&mut response).unwrap();
-        serde_json::from_str(response.trim()).unwrap()
-    }
-
     fn until(&self, label: &str, check: impl Fn(&Self) -> bool) {
         self.until_with_timeout(label, Duration::from_secs(12), check);
     }
@@ -609,17 +608,27 @@ impl Session {
         self.send("\x01");
         self.send("\x08");
         let start = Instant::now();
+        let mut control_open = true;
         loop {
             if self.child.try_wait().unwrap().is_some() {
                 break;
             }
-            assert!(
-                start.elapsed() < Duration::from_secs(8),
-                "TUI would not exit; draft={:?}, screen={}",
-                self.draft(),
-                self.screen()
-            );
-            self.send("\x03");
+            if control_open {
+                assert!(
+                    start.elapsed() < Duration::from_secs(8),
+                    "TUI would not exit; draft={:?}, screen={}",
+                    self.draft(),
+                    self.screen()
+                );
+                control_open = self
+                    .try_request(serde_json::json!({"op":"key","code":"c","modifiers":["CTRL"]}))
+                    .is_ok();
+            } else {
+                assert!(
+                    start.elapsed() < Duration::from_secs(8),
+                    "TUI closed its control connection but did not exit"
+                );
+            }
             std::thread::sleep(Duration::from_millis(150));
         }
     }
@@ -2742,7 +2751,7 @@ fn usage_profiles_and_account_model_completion_work_in_the_real_terminal() {
     let x = header[..header.find("Effort").unwrap()].chars().count();
     s.request(serde_json::json!({"op":"mouse","kind":"move","x":x,"y":0}));
     s.until("effort control uses hand pointer", |s| {
-        s.clone_request(serde_json::json!({"op":"snapshot"}))["pointer"] == "pointer"
+        s.request(serde_json::json!({"op":"snapshot"}))["pointer"] == "pointer"
     });
     s.submit("/effort");
     s.until("effort command opens current model choices", |s| {
@@ -3923,7 +3932,7 @@ fn ui_batch_session(dir: &Path, envs: &[(&str, &str)]) -> Session {
 
 impl Session {
     fn snapshot(&self) -> Value {
-        self.clone_request(serde_json::json!({"op":"snapshot"}))
+        self.request(serde_json::json!({"op":"snapshot"}))
     }
 
     fn grid(&self) -> Vec<String> {
@@ -4222,15 +4231,33 @@ fn account_email_preview_is_in_the_header_and_reveals_on_click() {
 }
 
 #[test]
+fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connection() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    let started = Instant::now();
+    let reply = s.request(serde_json::json!({"op":"stall","ms":6000}));
+    assert_eq!(reply["ok"], true, "slow request lost its reply: {reply}");
+    assert!(started.elapsed() >= Duration::from_secs(6));
+    assert!(
+        s.screen().contains("concordia"),
+        "the control connection must stay usable after a slow request"
+    );
+    s.exit();
+}
+
+#[test]
 fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let journal = dir.path().join("file-launch.json");
     let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
     s.open_home();
+    s.until("documentation link on Home", |s| s.find("Documentation").is_some());
     for size in [(160, 45), (120, 36)] {
         let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
+        s.until("documentation link after resize", |s| s.find("Documentation").is_some());
         let link = s.locate("Documentation");
         s.mouse_at("move", (link.0 + 3, link.1));
         s.until("hand over Documentation", |s| s.pointer() == "pointer");

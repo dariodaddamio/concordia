@@ -1467,9 +1467,9 @@ impl UsageFetcher {
                 if let Some(state) = cache_state {
                     snap.stale = Some(format_age_minutes(age / 60));
                     snap.summary.push_str(&format!(" · {state}"));
-                    snap.detail.push_str(&format!(
-                        "\nCouldn't refresh; these values are from the last successful reading"
-                    ));
+                    snap.detail.push_str(
+                        "\nCouldn't refresh; these values are from the last successful reading",
+                    );
                 }
                 if let Some(error) = refresh_error {
                     snap.detail.push_str(&format!(
