@@ -250,7 +250,6 @@ fn fake_appserver() {
     let mut approval_sent = false;
     let mut repeat_after_answer = None;
     let confirm_retransmissions = |thread: &str| {
-        // The client handles frames in order and writes the rejection before the turn can end.
         emit(json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}));
     };
     let large_tool = |thread: &str| {
