@@ -46,7 +46,10 @@ Ctrl+N open pending questions, approvals, queued work, worker results or account
 When the review inbox holds items, Ctrl+N opens it instead: a list sorted by severity and grouped by
 project (`f` kind, `p` project, `/` search, `c` closed items), and an item view with the body, text,
 Markdown, diff and image previews, links and options (`[` `]` step images, `d` dismisses, Esc goes
-back). Design: [inbox](plans/inbox.md).
+back). On an open item, `1`-`9` answers with an option, `r` writes a reply (Ctrl+Enter or Ctrl+S
+sends), and dragging over text or the image then `q` adds it to the reply as a quote. The answer goes
+to the chat that asked as a queued message, so an idle chat starts a turn with it. Design:
+[inbox](plans/inbox.md).
 
 While a turn runs, Enter first preserves the draft and explains the interrupt action. A second
 Enter within five seconds interrupts and sends after settlement; Tab queues instead. Editing,

@@ -519,6 +519,33 @@ pub(super) fn draw_file_pane(f: &mut Frame, area: Rect, app: &App, path: &Path) 
     }
 }
 
+/// Where `paint` puts the finished preview of `path` inside `content`, and the image's own pixel size.
+pub(super) fn painted_rect(app: &App, path: &Path, content: Rect) -> Option<(Rect, u32, u32)> {
+    let view = app.raster.view.as_ref()?;
+    if !view.inline || !same_preview_path(&view.path, path) {
+        return None;
+    }
+    let thumb = view.result.as_ref()?.as_ref().ok()?;
+    let (pw, ph) = (thumb.pixels.width(), thumb.pixels.height());
+    if pw == 0 || ph == 0 || content.width == 0 || content.height == 0 {
+        return None;
+    }
+    let scale = (f64::from(content.width) / f64::from(pw))
+        .min(f64::from(content.height) * 2.0 / f64::from(ph));
+    let w = ((f64::from(pw) * scale).floor() as u16).min(content.width);
+    let h = ((f64::from(ph) * scale / 2.0).floor() as u16).min(content.height);
+    Some((
+        Rect::new(
+            content.x + (content.width - w) / 2,
+            content.y + (content.height - h) / 2,
+            w,
+            h,
+        ),
+        thumb.width,
+        thumb.height,
+    ))
+}
+
 fn same_preview_path(left: &Path, right: &Path) -> bool {
     fn normalized(path: &Path) -> String {
         path.to_string_lossy()

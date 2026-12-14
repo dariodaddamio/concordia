@@ -1077,6 +1077,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     dirty = true;
                 }
 
+                inbox_ui::deliver(app);
                 app.queue_advance(turn_tx);
                 while let Ok(prompt) = turn_rx.try_recv() {
                     dirty = true;

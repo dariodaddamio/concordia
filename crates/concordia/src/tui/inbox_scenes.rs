@@ -44,7 +44,8 @@ fn png(path: &Path, rgb: [u8; 3], accent: [u8; 3]) {
 fn seed(s: &Shot) -> (PathBuf, PathBuf) {
     let root = s.app.state_root.clone();
     let work = s._dir.path().join("work");
-    let a = caller(&work, "concordia", "chat-a");
+    let chat = s.app.deleg.d.conversation_id().to_owned();
+    let a = caller(&work, "concordia", &chat);
     let b = caller(&work, "habena-site", "chat-b");
     let shots = a.workspace.join("shots");
     std::fs::create_dir_all(&shots).unwrap();
@@ -90,6 +91,40 @@ fn wait_for_image(s: &mut Shot) {
         assert!(Instant::now() < deadline, "inbox image did not appear");
         std::thread::yield_now();
     }
+}
+
+fn mouse(s: &mut Shot, kind: MouseEventKind, column: u16, row: u16) {
+    handle_mouse(
+        &mut s.app,
+        &mut s.hits,
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    s.draw();
+}
+
+/// Drags over `needle` in the item column, the way the owner would.
+fn select_text(s: &mut Shot, needle: &str) {
+    let area = s.hits.inbox_detail.area;
+    let scroll = s.hits.inbox_detail.scroll;
+    let (line, col) = s
+        .hits
+        .inbox_detail
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(n, text)| text.find(needle).map(|at| (n, text[..at].chars().count())))
+        .unwrap_or_else(|| panic!("no column line contains {needle:?}"));
+    let y = area.y + (line - scroll) as u16;
+    let x = area.x + col as u16;
+    let end = x + needle.chars().count() as u16 - 1;
+    mouse(s, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(s, MouseEventKind::Drag(MouseButton::Left), end, y);
+    mouse(s, MouseEventKind::Up(MouseButton::Left), end, y);
 }
 
 fn open_inbox(s: &mut Shot) {
@@ -165,6 +200,68 @@ pub(super) fn scenes() -> Vec<(&'static str, String)> {
     out.push((
         "inbox-item-decision",
         s.svg("concordia \u{2014} inbox item, decision"),
+    ));
+    press(&mut s, KeyCode::Esc);
+    move_to_title(&mut s, "layout for the review inbox");
+    press(&mut s, KeyCode::Enter);
+    select_text(&mut s, "A fits 80 columns");
+    out.push((
+        "inbox-item-selected",
+        s.svg("concordia \u{2014} inbox item, text selected"),
+    ));
+    press(&mut s, KeyCode::Char('q'));
+    type_text(&mut s, "Yes, B. The asking agent line helps.");
+    out.push((
+        "inbox-reply",
+        s.svg("concordia \u{2014} inbox reply with a quote"),
+    ));
+    press(&mut s, KeyCode::Esc);
+    press(&mut s, KeyCode::Char('2'));
+    press(&mut s, KeyCode::Char('r'));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    handle_key(
+        &mut s.app,
+        &mut s.hits,
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    s.draw();
+    assert!(
+        s.app.inbox_view.as_ref().is_some_and(|v| v.is_listing()),
+        "sending returns to the list"
+    );
+    out.push((
+        "inbox-after-send",
+        s.svg("concordia \u{2014} inbox after sending"),
+    ));
+    // Delivery: the asking chat takes the answer into its queue and the item is marked delivered.
+    s.app.inbox_polled = None;
+    inbox_ui::deliver(&mut s.app);
+    let queued = s
+        .app
+        .queue
+        .items
+        .first()
+        .cloned()
+        .expect("the answer was queued");
+    for needle in [
+        "Re: inbox item \"Which layout for the review inbox rows?\"",
+        "> [line",
+        "A fits 80 columns",
+        "Chosen option 2: B: two rows per item",
+        "Yes, B.",
+    ] {
+        assert!(queued.contains(needle), "{needle:?} missing from {queued}");
+    }
+    assert!(crate::inbox::list_all(&s.app.state_root)
+        .iter()
+        .any(
+            |i| i.title.starts_with("Which layout") && i.status == crate::inbox::Status::Delivered
+        ));
+    press(&mut s, KeyCode::Esc);
+    out.push((
+        "inbox-answer-queued",
+        s.svg("concordia \u{2014} answer queued for the asking chat"),
     ));
     out
 }

@@ -7,7 +7,8 @@ use std::path::PathBuf;
 pub(super) const LIST_FOOTER: &str =
     "↑↓ move · Enter open · f kind · p project · / search · c closed · Esc close";
 pub(super) const ITEM_FOOTER: &str =
-    "↑↓ PgUp PgDn scroll · [ ] image · o open link · d dismiss · Esc back to list";
+    "1-9 answer with option · r reply · drag to select, q quotes it · [ ] image · d dismiss · Esc back";
+const TYPING_FOOTER: &str = "Ctrl+Enter or Ctrl+S send · Enter new line · Esc stop typing";
 
 /// Image rows reserved in the item column for the painted preview.
 const IMAGE_ROWS: usize = 12;
@@ -28,7 +29,17 @@ struct Detail {
     image: usize,
     started: Option<PathBuf>,
     bodies: Vec<Body>,
+    reply: String,
+    /// Typing goes to the reply box; otherwise letters are commands.
+    typing: bool,
+    chosen: Option<usize>,
+    quotes: Vec<inbox::Quote>,
+    selection: Option<(Cell, Cell)>,
+    dragging: bool,
 }
+
+/// A position in the item column: line index and display column.
+type Cell = (usize, usize);
 
 pub(super) struct InboxView {
     items: Vec<Item>,
@@ -42,10 +53,16 @@ pub(super) struct InboxView {
 }
 
 /// Where the image slot of the open item was drawn this frame, and how far the column scrolls.
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 pub(super) struct DetailGeometry {
     pub max_scroll: usize,
     pub page: usize,
+    pub area: Rect,
+    pub scroll: usize,
+    /// Where the image is painted on screen, with its pixel size, when one is visible.
+    pub image: Option<(Rect, u32, u32)>,
+    pub options: Vec<(Rect, usize)>,
+    pub lines: Vec<String>,
 }
 
 fn pill(severity: Severity) -> Span<'static> {
@@ -95,6 +112,11 @@ impl InboxView {
             })
             .unwrap_or_else(|| self.first_item_row());
         self.loaded = Instant::now();
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_listing(&self) -> bool {
+        self.detail.is_none()
     }
 
     #[cfg(test)]
@@ -216,6 +238,43 @@ pub(super) fn sync(app: &mut App) {
     }
 }
 
+/// Hands answers the owner gave in the inbox to the chat that asked: each one becomes a queued
+/// message, so an idle chat starts a turn with it and a busy chat sends it when its turn ends.
+/// The item is marked delivered only after the message is in the persisted queue.
+pub(super) fn deliver(app: &mut App) {
+    if app
+        .inbox_polled
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+    {
+        return;
+    }
+    app.inbox_polled = Some(Instant::now());
+    let conversation = app.deleg.d.conversation_id().to_owned();
+    if conversation.is_empty() {
+        return;
+    }
+    let root = app.state_root.clone();
+    for item in inbox::answered_for(&root, &conversation) {
+        let Some(text) = inbox::delivery_text(&item) else {
+            continue;
+        };
+        app.queue.items.push(
+            crate::attachments::Message {
+                text,
+                attachments: Vec::new(),
+                invalid: None,
+            }
+            .encode(),
+        );
+        app.queue.dispatch.set_automatic();
+        app.queue_changed();
+        match inbox::mark_delivered(&root, &item.id) {
+            Ok(()) => app.push_system(format!("Inbox answer queued: {}", item.title)),
+            Err(error) => app.flash(format!("Inbox answer queued but not marked: {error}")),
+        }
+    }
+}
+
 fn open_item(app: &mut App) {
     let Some(view) = app.inbox_view.as_mut() else {
         return;
@@ -244,6 +303,12 @@ fn open_item(app: &mut App) {
         image: 0,
         started: None,
         bodies,
+        reply: String::new(),
+        typing: false,
+        chosen: None,
+        quotes: Vec::new(),
+        selection: None,
+        dragging: false,
     });
     app.footer_left = ITEM_FOOTER.into();
     sync(app);
@@ -339,15 +404,49 @@ pub(super) fn key(app: &mut App, hits: &Hits, key: KeyEvent) {
 }
 
 fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
-    let geometry = hits.inbox_detail;
+    let geometry = hits.inbox_detail.clone();
     let Some(view) = app.inbox_view.as_mut() else {
         return;
     };
+    let open = view
+        .detail
+        .as_ref()
+        .and_then(|d| view.items.iter().find(|i| i.id == d.id))
+        .is_some_and(|item| item.status == Status::Open);
     let Some(detail) = view.detail.as_mut() else {
         return;
     };
     let page = geometry.page.max(1);
+    detail.scroll = detail.scroll.min(geometry.max_scroll);
+    if detail.typing {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
+                detail.typing = false;
+                app.footer_left = ITEM_FOOTER.into();
+            }
+            KeyCode::Enter if ctrl => send_reply(app),
+            KeyCode::Char('s') if ctrl => send_reply(app),
+            KeyCode::Enter => detail.reply.push('\n'),
+            KeyCode::Backspace => {
+                detail.reply.pop();
+            }
+            KeyCode::Char(c) if !ctrl => detail.reply.push(c),
+            _ => {}
+        }
+        if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
+            detail.scroll = usize::MAX;
+        }
+        return;
+    }
     match key.code {
+        KeyCode::Char(c @ '1'..='9') if open => choose_option(app, (c as u8 - b'0') as usize),
+        KeyCode::Char('r') if open => {
+            detail.typing = true;
+            detail.scroll = usize::MAX;
+            app.footer_left = TYPING_FOOTER.into();
+        }
+        KeyCode::Char('q') => quote_selection(app, hits),
         KeyCode::Esc => back_to_list(app),
         KeyCode::Up => detail.scroll = detail.scroll.saturating_sub(1),
         KeyCode::Down => detail.scroll = (detail.scroll + 1).min(geometry.max_scroll),
@@ -374,6 +473,173 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         _ => {}
     }
     sync(app);
+}
+
+fn choose_option(app: &mut App, number: usize) {
+    let Some(view) = app.inbox_view.as_mut() else {
+        return;
+    };
+    let count = view
+        .detail
+        .as_ref()
+        .and_then(|d| view.items.iter().find(|i| i.id == d.id))
+        .map_or(0, |item| item.options.len());
+    let Some(detail) = view.detail.as_mut() else {
+        return;
+    };
+    if number > count {
+        app.flash(format!("This item has {count} options."));
+        return;
+    }
+    detail.chosen = Some(number);
+    if detail.reply.trim().is_empty() && detail.quotes.is_empty() {
+        send_reply(app);
+    }
+}
+
+/// Stores the answer; the chat that asked takes it from the store (see `deliver`).
+fn send_reply(app: &mut App) {
+    let root = app.state_root.clone();
+    let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) else {
+        return;
+    };
+    let result = inbox::answer(
+        &root,
+        &detail.id,
+        detail.reply.trim_end(),
+        detail.chosen,
+        std::mem::take(&mut detail.quotes),
+    );
+    match result {
+        Ok(item) => {
+            if let Some(view) = app.inbox_view.as_mut() {
+                view.reload(&root);
+            }
+            back_to_list(app);
+            app.flash(format!(
+                "Answer sent to the agent that asked: {}",
+                item.title
+            ));
+        }
+        Err(error) => app.flash(format!("Not sent: {error}")),
+    }
+}
+
+/// Plain text of `from..to` display columns of one column line.
+fn slice_cells(line: &str, from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for c in line.chars() {
+        let w = text::char_width(c);
+        if at >= from && at < to {
+            out.push(c);
+        }
+        at += w;
+    }
+    out
+}
+
+fn ordered(selection: (Cell, Cell)) -> (Cell, Cell) {
+    let (a, b) = selection;
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+fn selected_text(lines: &[String], selection: (Cell, Cell)) -> String {
+    let ((first, from), (last, to)) = ordered(selection);
+    let mut out = Vec::new();
+    for line in first..=last.min(lines.len().saturating_sub(1)) {
+        let text = lines.get(line).map_or("", String::as_str);
+        let start = if line == first { from } else { 0 };
+        let end = if line == last { to + 1 } else { usize::MAX };
+        out.push(slice_cells(text, start, end).trim_end().to_owned());
+    }
+    out.join("\n").trim().to_owned()
+}
+
+fn quote_selection(app: &mut App, hits: &Hits) {
+    let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) else {
+        return;
+    };
+    let Some(selection) = detail.selection else {
+        app.flash("Drag over text or the image first, then press q.");
+        return;
+    };
+    let ((first, _), (last, _)) = ordered(selection);
+    let quote = match (&hits.inbox_detail.image, &detail.started) {
+        (Some((area, width, height)), Some(path)) if image_selection(selection, hits) => {
+            let (x0, y0, x1, y1) = image_box(selection, hits, *area, *width, *height);
+            inbox::Quote {
+                source: format!(
+                    "image {}",
+                    path.display().to_string().trim_start_matches(r"\\?\")
+                ),
+                text: format!("pixel box x {x0}-{x1}, y {y0}-{y1} of {width}x{height}"),
+            }
+        }
+        _ => inbox::Quote {
+            source: if first == last {
+                format!("line {}", first + 1)
+            } else {
+                format!("lines {}-{}", first + 1, last + 1)
+            },
+            text: selected_text(&hits.inbox_detail.lines, selection),
+        },
+    };
+    if quote.text.is_empty() {
+        app.flash("Nothing selected.");
+        return;
+    }
+    detail.quotes.push(quote);
+    detail.selection = None;
+    detail.typing = true;
+    detail.scroll = usize::MAX;
+    app.footer_left = TYPING_FOOTER.into();
+}
+
+fn on_screen(cell: Cell, hits: &Hits, area: Rect) -> Position {
+    Position::new(
+        area.x + cell.1 as u16,
+        area.y + cell.0.saturating_sub(hits.inbox_detail.scroll) as u16,
+    )
+}
+
+fn image_selection(selection: (Cell, Cell), hits: &Hits) -> bool {
+    let Some((area, _, _)) = &hits.inbox_detail.image else {
+        return false;
+    };
+    let (a, _) = ordered(selection);
+    area.contains(on_screen(a, hits, hits.inbox_detail.area))
+}
+
+/// Pixel box of the selected cells inside the painted image, clamped to the picture.
+fn image_box(
+    selection: (Cell, Cell),
+    hits: &Hits,
+    painted: Rect,
+    width: u32,
+    height: u32,
+) -> (u32, u32, u32, u32) {
+    let (a, b) = ordered(selection);
+    let area = hits.inbox_detail.area;
+    let p = on_screen(a, hits, area);
+    let q = on_screen(b, hits, area);
+    let (left, right) = (p.x.min(q.x), p.x.max(q.x));
+    let (top, bottom) = (p.y.min(q.y), p.y.max(q.y));
+    let scale_x = |x: u16| {
+        let rel = x.saturating_sub(painted.x).min(painted.width) as u32;
+        rel * width / u32::from(painted.width.max(1))
+    };
+    let scale_y = |y: u16| {
+        let rel = y.saturating_sub(painted.y).min(painted.height) as u32;
+        rel * height / u32::from(painted.height.max(1))
+    };
+    let x1 = scale_x(right + 1).min(width);
+    let y1 = scale_y(bottom + 1).min(height);
+    (scale_x(left), scale_y(top), x1, y1)
 }
 
 fn open_first_link(app: &mut App) {
@@ -426,6 +692,50 @@ pub(super) fn mouse(app: &mut App, hits: &Hits, event: MouseEvent) {
                 };
             } else {
                 view.step(!up);
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) if view.detail.is_some() => {
+            let at = Position::new(event.column, event.row);
+            if let Some(&(_, number)) = hits
+                .inbox_detail
+                .options
+                .iter()
+                .find(|(area, _)| area.contains(at))
+            {
+                choose_option(app, number);
+                return;
+            }
+            if hits.inbox_detail.area.contains(at) {
+                if let Some(detail) = view.detail.as_mut() {
+                    let cell = (
+                        hits.inbox_detail.scroll + (at.y - hits.inbox_detail.area.y) as usize,
+                        (at.x - hits.inbox_detail.area.x) as usize,
+                    );
+                    detail.selection = Some((cell, cell));
+                    detail.dragging = true;
+                }
+            }
+        }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if let Some(detail) = view.detail.as_mut().filter(|d| d.dragging) {
+                let area = hits.inbox_detail.area;
+                let x = event.column.clamp(area.x, area.right().saturating_sub(1));
+                let y = event.row.clamp(area.y, area.bottom().saturating_sub(1));
+                let cell = (
+                    hits.inbox_detail.scroll + (y - area.y) as usize,
+                    (x - area.x) as usize,
+                );
+                if let Some((start, _)) = detail.selection {
+                    detail.selection = Some((start, cell));
+                }
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => {
+            if let Some(detail) = view.detail.as_mut() {
+                detail.dragging = false;
+                if detail.selection.is_some_and(|(a, b)| a == b) {
+                    detail.selection = None;
+                }
             }
         }
         MouseEventKind::Down(MouseButton::Left) if view.detail.is_none() => {
@@ -522,6 +832,8 @@ fn diff_lines(text: &str, width: usize) -> Vec<Line<'static>> {
 
 struct Column {
     lines: Vec<Line<'static>>,
+    /// Column line of each option, for clicks.
+    option_lines: Vec<(usize, usize)>,
     /// First line and height of the painted image slot, when there is one.
     image_slot: Option<(usize, usize)>,
 }
@@ -628,20 +940,28 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
         }
         lines.push(Line::default());
     }
+    let mut option_lines = Vec::new();
     if !item.options.is_empty() {
         lines.push(rule("options", width));
         for (n, option) in item.options.iter().enumerate() {
+            option_lines.push((lines.len(), n + 1));
+            let picked = detail.chosen == Some(n + 1);
             let tag = if option.recommended {
                 "  (recommended)"
             } else {
                 ""
             };
+            let style = if picked {
+                Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
             lines.push(Line::from(vec![
                 Span::styled(
-                    format!("  {}  ", n + 1),
+                    format!("{}{}  ", if picked { "▶ " } else { "  " }, n + 1),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(format!("{}{tag}", option.label)),
+                Span::styled(format!("{}{tag}", option.label), style),
             ]));
         }
         lines.push(Line::default());
@@ -653,8 +973,43 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
             lines.push(Line::from(format!("  Option {n}: {label}")));
         }
         lines.extend(wrap_plain(&answer.text, width, Style::default(), 2));
+        if item.status == Status::Answered {
+            lines.push(Line::from(Span::styled(
+                "  waiting for the chat that asked to take it",
+                muted,
+            )));
+        }
     }
-    Column { lines, image_slot }
+    if item.status == Status::Open {
+        lines.push(rule("reply", width));
+        for quote in &detail.quotes {
+            lines.extend(wrap_plain(
+                &format!("[{}] {}", quote.source, quote.text.replace('\n', " ")),
+                width,
+                Style::default().fg(Color::Cyan),
+                2,
+            ));
+        }
+        if detail.reply.is_empty() && !detail.typing {
+            lines.push(Line::from(Span::styled(
+                "  r writes a reply · 1-9 answers with an option · drag over text, then q quotes it",
+                muted,
+            )));
+        } else {
+            let cursor = if detail.typing { "▏" } else { "" };
+            lines.extend(wrap_plain(
+                &format!("{}{cursor}", detail.reply),
+                width,
+                Style::default(),
+                2,
+            ));
+        }
+    }
+    Column {
+        lines,
+        option_lines,
+        image_slot,
+    }
 }
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
@@ -811,6 +1166,25 @@ fn draw_detail(
     hits.inbox_detail = DetailGeometry {
         max_scroll,
         page: height.saturating_sub(1),
+        area: inner,
+        scroll,
+        image: None,
+        options: column
+            .option_lines
+            .iter()
+            .filter(|(line, _)| *line >= scroll && *line < scroll + height)
+            .map(|&(line, number)| {
+                (
+                    Rect::new(inner.x, inner.y + (line - scroll) as u16, inner.width, 1),
+                    number,
+                )
+            })
+            .collect(),
+        lines: column
+            .lines
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect(),
     };
     let visible: Vec<Line<'static>> = column
         .lines
@@ -836,6 +1210,18 @@ fn draw_detail(
                 slot.height + 4,
             );
             raster::draw_file_pane(f, pane, app, path);
+            hits.inbox_detail.image = raster::painted_rect(app, path, slot);
+        }
+    }
+    if let Some(((first, from), (last, to))) = detail.selection.map(ordered) {
+        for line in first.max(scroll)..=last.min(scroll + height - 1) {
+            let y = inner.y + (line - scroll) as u16;
+            let start = if line == first { from } else { 0 };
+            let end = if line == last { to } else { width - 1 };
+            for x in start..=end.min(width - 1) {
+                let cell = &mut f.buffer_mut()[(inner.x + x as u16, y)];
+                cell.modifier.insert(Modifier::REVERSED);
+            }
         }
     }
 }
