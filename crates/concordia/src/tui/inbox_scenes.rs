@@ -157,6 +157,27 @@ fn move_to_title(s: &mut Shot, needle: &str) {
 pub(super) fn scenes() -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     {
+        // What a chat is waiting on shows in the same list as stored items.
+        let mut live = Shot::new(W, H);
+        seed(&live);
+        live.app.queue.items.push("run the release check".into());
+        live.app.queue.paused = true;
+        open_inbox(&mut live);
+        out.push((
+            "inbox-with-needs-you",
+            live.svg("concordia \u{2014} inbox with what chats wait on"),
+        ));
+        move_to_title(&mut live, "resume paused prompt queue");
+        press(&mut live, KeyCode::Enter);
+        out.push((
+            "inbox-item-live",
+            live.svg("concordia \u{2014} a waiting chat as an inbox item"),
+        ));
+        press(&mut live, KeyCode::Enter);
+        assert!(live.app.inbox_view.is_none(), "Enter goes to the chat");
+        assert!(live.app.queue.focused, "the paused queue is focused");
+    }
+    {
         let mut narrow = Shot::new(80, 24);
         seed(&narrow);
         open_inbox(&mut narrow);

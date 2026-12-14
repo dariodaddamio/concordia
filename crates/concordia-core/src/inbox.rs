@@ -662,6 +662,68 @@ pub fn badge_count(items: &[Item]) -> usize {
         .count()
 }
 
+/// A live "needs you" entry (a question, approval, paused queue, worker result or sign-in notice
+/// that a chat holds in memory) shown as an inbox item. It is never stored: it answers through the
+/// chat's own panel and disappears when that panel closes.
+pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
+    use crate::needs_you::ItemKind;
+    let (kind, severity) = match live.kind {
+        ItemKind::Approval => (Kind::Approval, Severity::Blocking),
+        ItemKind::Question => (Kind::Question, Severity::Blocking),
+        ItemKind::SignedOut => (Kind::Notice, Severity::Blocking),
+        ItemKind::WorkerResult => (Kind::Report, Severity::Soon),
+        ItemKind::PausedQueue | ItemKind::InterruptedRequest | ItemKind::IdleNotice => {
+            (Kind::Notice, Severity::Soon)
+        }
+    };
+    let created = at.saturating_sub(live.created.elapsed().as_secs());
+    let mut body = format!(
+        "{} in chat **{}** ({}).",
+        live.kind.label(),
+        live.chat,
+        live.agent
+    );
+    for part in [&live.request, &live.context] {
+        if !part.trim().is_empty() {
+            body.push_str("\n\n");
+            body.push_str(part.trim());
+        }
+    }
+    Item {
+        id: format!("live:{}", live.id),
+        project: live.project.clone(),
+        kind,
+        severity,
+        title: live.title.clone(),
+        body,
+        previews: Vec::new(),
+        links: Vec::new(),
+        options: Vec::new(),
+        status: Status::Open,
+        conversation: live.session_id.clone(),
+        run: String::new(),
+        answer: None,
+        created,
+        updated: created,
+    }
+}
+
+pub fn is_live(item: &Item) -> bool {
+    item.id.starts_with("live:")
+}
+
+/// Stored items plus the live ones, in the order of [`list_all`].
+pub fn with_live(mut items: Vec<Item>, live: impl Iterator<Item = Item>) -> Vec<Item> {
+    items.extend(live);
+    items.sort_by(|a, b| {
+        a.severity
+            .cmp(&b.severity)
+            .then(a.created.cmp(&b.created))
+            .then(a.id.cmp(&b.id))
+    });
+    items
+}
+
 pub fn age_label(created: u64, at: u64) -> String {
     let secs = at.saturating_sub(created);
     match secs {

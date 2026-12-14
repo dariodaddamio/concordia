@@ -13,13 +13,10 @@ fn attention_badge_opens_and_selects_the_paused_queue() {
         .header_attention
         .expect("clickable attention badge");
     h.click(badge.x + 2, badge.y);
-    assert!(h
-        .app
-        .picker
-        .as_ref()
-        .is_some_and(|p| p.kind == PickerKind::NeedsYou));
+    assert!(h.app.inbox_view.is_some(), "the badge opens the inbox");
     h.key(KeyCode::Enter, KeyModifiers::NONE);
-    assert!(h.app.picker.is_none());
+    h.key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(h.app.inbox_view.is_none());
     assert!(h.app.queue.focused);
     assert!(
         h.app.queue.paused,
@@ -36,14 +33,15 @@ fn home_picker_owns_navigation_and_preserves_the_composer() {
     h.app.queue.items.push("queued prompt".into());
     h.app.queue.paused = true;
     h.key(KeyCode::Char('n'), KeyModifiers::CONTROL);
-    assert_eq!(h.app.picker.as_ref().unwrap().kind, PickerKind::NeedsYou);
+    assert!(h.app.inbox_view.is_some());
     h.key(KeyCode::Esc, KeyModifiers::NONE);
-    assert!(h.app.picker.is_none());
+    assert!(h.app.inbox_view.is_none());
     assert!(landing::visible(&h.app));
     assert_eq!(h.app.editor.text(), "unsent home draft");
     h.key(KeyCode::Char('n'), KeyModifiers::CONTROL);
     h.key(KeyCode::Enter, KeyModifiers::NONE);
-    assert!(h.app.picker.is_none());
+    h.key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(h.app.inbox_view.is_none());
     assert!(h.app.queue.focused);
     assert!(h.app.queue.paused);
     assert!(!h.app.busy);
@@ -56,7 +54,7 @@ fn empty_paused_queue_has_no_attention_badge() {
     h.draw();
     assert!(h.hits.areas.header_attention.is_none());
     h.key(KeyCode::Char('n'), KeyModifiers::CONTROL);
-    assert!(h.app.picker.is_none());
+    assert!(h.app.inbox_view.is_some(), "Ctrl+N opens the (empty) inbox");
 }
 
 #[test]

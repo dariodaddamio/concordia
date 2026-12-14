@@ -43,7 +43,9 @@ multiple older orphaned records remain retained and are restored into their own 
 Open modal controls own their keys. Esc dismisses saved-draft offers for the saved revision
 without deleting work. Attention and
 Ctrl+N open pending questions, approvals, queued work, worker results or account controls.
-When the review inbox holds items, Ctrl+N opens it instead: a list sorted by severity and grouped by
+Ctrl+N and the Attention badge open the review inbox, the one place for both: what chats wait on
+(questions, approvals, paused queues, worker results; Enter on one goes to that chat) and items agents
+add with the `inbox` tool. It is a list sorted by severity and grouped by
 project (`f` kind, `p` project, `/` search, `c` closed items), and an item view with the body, text,
 Markdown, diff and image previews, links and options (`[` `]` step images, `d` dismisses, Esc goes
 back). On an open item, `1`-`9` answers with an option, `r` writes a reply (Ctrl+Enter or Ctrl+S

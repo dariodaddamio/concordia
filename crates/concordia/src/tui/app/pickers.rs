@@ -2061,11 +2061,6 @@ impl App {
                     self.inspect_worker(id);
                 }
             }
-            PickerKind::NeedsYou => {
-                if let Some(item_id) = id.strip_prefix("needs:") {
-                    self.focus_needs_you_item(item_id);
-                }
-            }
             PickerKind::Resume => {
                 if id == "none" {
                     return;

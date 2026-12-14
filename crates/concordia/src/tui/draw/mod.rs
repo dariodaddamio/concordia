@@ -1359,7 +1359,7 @@ fn draw_header_attention(
     spans: &mut Vec<Span<'_>>,
     style: Style,
 ) {
-    let count = app.needs_you.len();
+    let count = app.needs_you.len() + app.inbox_badge;
     let used = spans.iter().map(Span::width).sum::<usize>();
     if count > 0 {
         let badge = format!("  Attention {count} (Ctrl+N)");

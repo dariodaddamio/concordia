@@ -629,9 +629,7 @@ pub(super) fn handle_key(
         return false;
     }
     if ctrl && !alt && matches!(key.code, KeyCode::Char('n' | 'N')) {
-        if !inbox_ui::open(app) {
-            app.open_needs_you_picker();
-        }
+        inbox_ui::open(app);
         return false;
     }
     let tw = hits.areas.input_text_w.max(1);
@@ -1130,9 +1128,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         && std::mem::take(&mut hits.header_attention_pressed)
     {
         if attention_hit {
-            if !inbox_ui::open(app) {
-                app.open_needs_you_picker();
-            }
+            inbox_ui::open(app);
         }
         return;
     }

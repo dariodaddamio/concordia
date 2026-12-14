@@ -8,6 +8,7 @@ pub(super) const LIST_FOOTER: &str =
     "↑↓ move · Enter open · f kind · p project · / search · c closed · Esc close";
 pub(super) const ITEM_FOOTER: &str =
     "1-9 answer with option · r reply · drag to select, q quotes it · [ ] image · d dismiss · Esc back";
+const LIVE_FOOTER: &str = "Enter go to the chat that is waiting · Esc back to list";
 const TYPING_FOOTER: &str = "Ctrl+Enter or Ctrl+S send · Enter new line · Esc stop typing";
 
 /// Image rows reserved in the item column for the painted preview.
@@ -100,9 +101,16 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 impl InboxView {
-    fn reload(&mut self, state_root: &Path) {
+    fn reload(&mut self, state_root: &Path, waiting: &crate::needs_you::Queue) {
         let keep = self.selected_item().map(|item| item.id.clone());
-        self.items = inbox::list_all(state_root);
+        let at = inbox::unix_now();
+        self.items = inbox::with_live(
+            inbox::list_all(state_root),
+            waiting
+                .items()
+                .filter(|item| item.is_actionable())
+                .map(|item| inbox::live_item(item, at)),
+        );
         self.rows = inbox::rows(&self.items, &self.filter);
         self.selected = keep
             .and_then(|id| {
@@ -180,8 +188,9 @@ impl InboxView {
     }
 }
 
-/// Opens the inbox on the list. Returns false when there is nothing in the store to show.
-pub(super) fn open(app: &mut App) -> bool {
+/// Opens the inbox on the list: stored items plus what chats are waiting on.
+pub(super) fn open(app: &mut App) {
+    app.sync_needs_you();
     let mut view = InboxView {
         items: Vec::new(),
         filter: Filter::default(),
@@ -192,13 +201,9 @@ pub(super) fn open(app: &mut App) -> bool {
         detail: None,
         loaded: Instant::now(),
     };
-    view.reload(&app.state_root);
-    if view.open_count() == 0 {
-        return false;
-    }
+    view.reload(&app.state_root, &app.needs_you);
     app.inbox_view = Some(view);
     app.footer_left = LIST_FOOTER.into();
-    true
 }
 
 pub(super) fn close(app: &mut App) {
@@ -214,7 +219,7 @@ pub(super) fn sync(app: &mut App) {
         return;
     };
     if view.loaded.elapsed() >= RELOAD {
-        view.reload(&root);
+        view.reload(&root, &app.needs_you);
     }
     let wanted = view.detail.as_ref().and_then(|detail| {
         let paths: Vec<&PathBuf> = detail
@@ -249,11 +254,12 @@ pub(super) fn deliver(app: &mut App) {
         return;
     }
     app.inbox_polled = Some(Instant::now());
+    let root = app.state_root.clone();
+    app.inbox_badge = inbox::badge_count(&inbox::list_all(&root));
     let conversation = app.deleg.d.conversation_id().to_owned();
     if conversation.is_empty() {
         return;
     }
-    let root = app.state_root.clone();
     for item in inbox::answered_for(&root, &conversation) {
         let Some(text) = inbox::delivery_text(&item) else {
             continue;
@@ -282,6 +288,7 @@ fn open_item(app: &mut App) {
     let Some(item) = view.selected_item().cloned() else {
         return;
     };
+    let live = inbox::is_live(&item);
     let bodies = item
         .previews
         .iter()
@@ -310,7 +317,11 @@ fn open_item(app: &mut App) {
         selection: None,
         dragging: false,
     });
-    app.footer_left = ITEM_FOOTER.into();
+    app.footer_left = if live {
+        LIVE_FOOTER.into()
+    } else {
+        ITEM_FOOTER.into()
+    };
     sync(app);
 }
 
@@ -412,7 +423,16 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         .detail
         .as_ref()
         .and_then(|d| view.items.iter().find(|i| i.id == d.id))
-        .is_some_and(|item| item.status == Status::Open);
+        .is_some_and(|item| item.status == Status::Open && !inbox::is_live(item));
+    let live_id = view
+        .detail
+        .as_ref()
+        .filter(|d| d.id.starts_with("live:"))
+        .map(|d| d.id.clone());
+    if let (Some(id), KeyCode::Enter) = (live_id, key.code) {
+        go_to_chat(app, &id);
+        return;
+    }
     let Some(detail) = view.detail.as_mut() else {
         return;
     };
@@ -475,6 +495,17 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     sync(app);
 }
 
+/// A live entry answers in the chat that holds it: close the inbox and focus its panel.
+fn go_to_chat(app: &mut App, id: &str) {
+    let live = id.strip_prefix("live:").unwrap_or(id).to_owned();
+    if app.needs_you.items().any(|item| item.id == live) {
+        close(app);
+        app.focus_needs_you_item(&live);
+    } else {
+        app.flash("That chat is in another tab; switch to it to answer.");
+    }
+}
+
 fn choose_option(app: &mut App, number: usize) {
     let Some(view) = app.inbox_view.as_mut() else {
         return;
@@ -513,7 +544,7 @@ fn send_reply(app: &mut App) {
     match result {
         Ok(item) => {
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root);
+                view.reload(&root, &app.needs_you);
             }
             back_to_list(app);
             app.flash(format!(
@@ -656,6 +687,15 @@ fn open_first_link(app: &mut App) {
 }
 
 fn dismiss(app: &mut App) {
+    if app
+        .inbox_view
+        .as_ref()
+        .and_then(|view| view.detail.as_ref())
+        .is_some_and(|detail| detail.id.starts_with("live:"))
+    {
+        app.flash("This entry closes when its chat is answered.");
+        return;
+    }
     let Some(id) = app
         .inbox_view
         .as_ref()
@@ -668,7 +708,7 @@ fn dismiss(app: &mut App) {
         Ok(_) => {
             let root = app.state_root.clone();
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root);
+                view.reload(&root, &app.needs_you);
             }
             back_to_list(app);
             app.flash("Item dismissed.");
@@ -980,7 +1020,13 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
             )));
         }
     }
-    if item.status == Status::Open {
+    if item.status == Status::Open && inbox::is_live(item) {
+        lines.push(rule("answer", width));
+        lines.push(Line::from(Span::styled(
+            "  Answer this in its chat: press Enter to go there.",
+            muted,
+        )));
+    } else if item.status == Status::Open {
         lines.push(rule("reply", width));
         for quote in &detail.quotes {
             lines.extend(wrap_plain(
@@ -1060,7 +1106,7 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
     if view.rows.is_empty() {
         f.render_widget(
             Paragraph::new(
-                "Nothing matches. Agents add items here with the inbox tool; c shows closed ones, f and p clear their filters by cycling.",
+                "Nothing needs you. Agents add items here with the inbox tool; c shows closed ones, f and p cycle the filters.",
             )
             .style(muted)
             .wrap(ratatui::widgets::Wrap { trim: true }),

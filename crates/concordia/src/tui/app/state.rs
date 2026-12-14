@@ -127,7 +127,6 @@ pub(in crate::tui) enum PickerKind {
     HandoffSettings,
     ResumeDeleteConfirm,
     Update,
-    NeedsYou,
 }
 
 #[derive(Default)]
@@ -360,6 +359,8 @@ pub(crate) struct App {
     pub(in crate::tui) settings_view: Option<SettingsView>,
     pub(in crate::tui) inbox_view: Option<inbox_ui::InboxView>,
     pub(in crate::tui) inbox_polled: Option<Instant>,
+    /// Open Urgent and Blocking inbox items on disk, refreshed with the delivery poll.
+    pub(in crate::tui) inbox_badge: usize,
     pub(in crate::tui) repair_task: Option<String>,
     pub(in crate::tui) doctor: Option<DoctorUi>,
     pub(in crate::tui) doctor_applier: Box<dyn crate::doctor::FixApplier>,
@@ -1211,29 +1212,6 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn open_needs_you_picker(&mut self) {
-        self.sync_needs_you();
-        if self.needs_you.is_empty() {
-            self.flash("No questions, approvals or results need your attention.");
-            return;
-        }
-        let rows = self
-            .needs_you
-            .items()
-            .map(|item| PickerRow {
-                id: format!("needs:{}", item.id),
-                label: format!("{} · {}", item.project, item.title),
-                detail: format!(
-                    "{} · {} · waiting {}s",
-                    item.chat,
-                    item.agent,
-                    item.created.elapsed().as_secs()
-                ),
-            })
-            .collect();
-        self.show_picker(PickerKind::NeedsYou, "needs you".into(), rows, false);
-    }
-
     pub(in crate::tui) fn focus_needs_you_item(&mut self, item_id: &str) {
         self.sync_needs_you();
         let Some(item) = self
@@ -2013,6 +1991,7 @@ impl App {
             settings_view: None,
             inbox_view: None,
             inbox_polled: None,
+            inbox_badge: 0,
             repair_task: None,
             doctor: None,
             doctor_applier: Box::new(crate::doctor::DoctorAppliers),
