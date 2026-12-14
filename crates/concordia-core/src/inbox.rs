@@ -77,8 +77,6 @@ pub enum PreviewKind {
     Markdown,
     Diff,
     Image,
-    /// A video file. The character-grid renderer cannot play it; the item shows a card and `v`
-    /// opens it in the system player.
     Video,
 }
 
@@ -324,7 +322,6 @@ fn check_previews(previews: &mut [Preview], workspace: &Path) -> Result<(), Stri
             if !full.starts_with(&workspace) {
                 return Err("a preview path must be inside the project".into());
             }
-            // Stored absolute so the viewer can open it later, from any directory.
             preview.path = Some(full);
         }
     }
@@ -606,25 +603,20 @@ pub const ALL_KINDS: [Kind; 7] = [
     Kind::Notice,
 ];
 
-/// What the list view shows. `None` and empty mean "everything".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub kind: Option<Kind>,
     pub project: Option<String>,
     pub query: String,
-    /// Include answered, delivered, dismissed and withdrawn items (the decision log).
     pub closed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     Header(String),
-    /// Index into the item slice given to [`rows`].
     Item(usize),
 }
 
-/// Rows for the list: one header per project, projects ordered by their most urgent item, items
-/// inside a project by severity then age. Items are expected in [`list_all`] order.
 pub fn rows(items: &[Item], filter: &Filter) -> Vec<Row> {
     let query = filter.query.trim().to_lowercase();
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
@@ -653,7 +645,6 @@ pub fn rows(items: &[Item], filter: &Filter) -> Vec<Row> {
     out
 }
 
-/// Projects that have at least one item, for the project filter to cycle through.
 pub fn projects(items: &[Item]) -> Vec<String> {
     let mut names: Vec<String> = items.iter().map(|i| i.project.clone()).collect();
     names.sort();
@@ -661,7 +652,6 @@ pub fn projects(items: &[Item]) -> Vec<String> {
     names
 }
 
-/// Open Urgent and Blocking items: the number on the header badge (design note, question 6).
 pub fn badge_count(items: &[Item]) -> usize {
     items
         .iter()
@@ -669,9 +659,6 @@ pub fn badge_count(items: &[Item]) -> usize {
         .count()
 }
 
-/// A live "needs you" entry (a question, approval, paused queue, worker result or sign-in notice
-/// that a chat holds in memory) shown as an inbox item. It is never stored: it answers through the
-/// chat's own panel and disappears when that panel closes.
 pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
     use crate::needs_you::ItemKind;
     let (kind, severity) = match live.kind {
@@ -727,7 +714,6 @@ pub fn is_live(item: &Item) -> bool {
     item.id.starts_with("live:")
 }
 
-/// Stored items plus the live ones, in the order of [`list_all`].
 pub fn with_live(mut items: Vec<Item>, live: impl Iterator<Item = Item>) -> Vec<Item> {
     items.extend(live);
     items.sort_by(|a, b| {
@@ -753,7 +739,6 @@ pub fn unix_now() -> u64 {
     now()
 }
 
-/// Reads a text preview that lives in a file, bounded so a huge file cannot stall the view.
 pub fn read_text_file(path: &Path) -> Result<String, String> {
     const LIMIT: u64 = 256 * 1024;
     let file =
@@ -909,7 +894,6 @@ mod tests {
         let whenever = make(root.path(), &a, "whenever");
         let items = list_all(root.path());
         let all = rows(&items, &Filter::default());
-        // Project b first (it has the urgent item), then project a's two items by severity.
         assert!(matches!(all[0], Row::Header(_)) && matches!(all[2], Row::Header(_)));
         let ids: Vec<_> = all
             .iter()

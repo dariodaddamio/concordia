@@ -121,10 +121,8 @@ impl Drop for State {
     }
 }
 
-/// Most GIF frames read; longer animations show their first frames only.
 const GIF_FRAMES: usize = 120;
 
-/// Frame number `page` of a GIF, composed to full size, and the number of frames (capped).
 fn gif_frame(
     bytes: &[u8],
     page: u32,
@@ -361,8 +359,6 @@ impl App {
     }
 }
 impl App {
-    /// Moves the inline preview to the previous or next page or GIF frame, wrapping. The picture
-    /// on screen stays until the next one is ready, so playing does not flicker.
     pub(super) fn step_inline_page(&mut self, delta: i64) -> bool {
         if self.raster.job.is_some() {
             return false;
@@ -391,7 +387,6 @@ impl App {
         true
     }
 
-    /// Page (or GIF frame) now on screen, and how many there are.
     pub(super) fn inline_page(&self) -> Option<(u32, u32)> {
         let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
         Some((thumb.page, thumb.pages))
@@ -599,7 +594,6 @@ pub(super) fn draw_file_pane(f: &mut Frame, area: Rect, app: &App, path: &Path) 
     }
 }
 
-/// Where `paint` puts the finished preview of `path` inside `content`, and the image's own pixel size.
 pub(super) fn painted_rect(app: &App, path: &Path, content: Rect) -> Option<(Rect, u32, u32)> {
     let view = app.raster.view.as_ref()?;
     if !view.inline || !same_preview_path(&view.path, path) {

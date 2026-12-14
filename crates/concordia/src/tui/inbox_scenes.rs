@@ -1,5 +1,3 @@
-//! Real-screen captures of the inbox. `write_inbox_shots` writes one SVG per scene into the folder
-//! named by `CONCORDIA_INBOX_SHOTS`; a headless browser turns them into PNG files.
 use super::*;
 use crate::inbox::Caller;
 use serde_json::json;
@@ -107,7 +105,6 @@ fn mouse(s: &mut Shot, kind: MouseEventKind, column: u16, row: u16) {
     s.draw();
 }
 
-/// Drags over `needle` in the item column, the way the owner would.
 fn select_text(s: &mut Shot, needle: &str) {
     let area = s.hits.inbox_detail.area;
     let scroll = s.hits.inbox_detail.scroll;
@@ -140,7 +137,6 @@ fn wait_for_frame(s: &mut Shot, page: u32) {
     }
 }
 
-/// An item that carries a GIF, a video and two stills, the way an agent would attach them.
 fn media_item(s: &Shot) {
     use image::codecs::gif::GifEncoder;
     use image::{Delay, Frame, Rgba, RgbaImage};
@@ -250,7 +246,6 @@ pub(super) fn scenes() -> Vec<(&'static str, String)> {
         ));
     }
     {
-        // What a chat is waiting on shows in the same list as stored items.
         let mut live = Shot::new(W, H);
         seed(&live);
         live.app.queue.items.push("run the release check".into());
@@ -348,7 +343,6 @@ pub(super) fn scenes() -> Vec<(&'static str, String)> {
         "inbox-after-send",
         s.svg("concordia \u{2014} inbox after sending"),
     ));
-    // Delivery: the asking chat takes the answer into its queue and the item is marked delivered.
     s.app.inbox_polled = None;
     inbox_ui::deliver(&mut s.app);
     let queued = s

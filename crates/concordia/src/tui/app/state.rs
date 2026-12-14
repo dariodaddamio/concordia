@@ -359,7 +359,6 @@ pub(crate) struct App {
     pub(in crate::tui) settings_view: Option<SettingsView>,
     pub(in crate::tui) inbox_view: Option<inbox_ui::InboxView>,
     pub(in crate::tui) inbox_polled: Option<Instant>,
-    /// Open Urgent and Blocking inbox items on disk, refreshed with the delivery poll.
     pub(in crate::tui) inbox_badge: usize,
     pub(in crate::tui) repair_task: Option<String>,
     pub(in crate::tui) doctor: Option<DoctorUi>,
