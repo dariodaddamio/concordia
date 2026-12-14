@@ -717,17 +717,22 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
     s.save_check(1);
 
     s.send("\x0e");
-    s.until("needs attention panel lists the question details", |s| {
+    s.until("the inbox lists the waiting question", |s| {
         let screen = s.screen();
-        screen.contains("needs you")
+        screen.contains("Inbox")
             && screen.contains("workspace")
-            && screen.contains("Inspect the synthetic app-server request")
-            && screen.contains("codex")
+            && screen.contains("BLOCKING")
             && screen.contains("question")
-            && screen.contains("waiting")
     });
     s.save_check(2);
     assert_eq!(s.status_dot(), "needs_attention");
+    s.enter();
+    s.until("the inbox item shows the question details", |s| {
+        let screen = s.screen();
+        screen.contains("Inspect the synthetic app-server request")
+            && screen.contains("codex")
+            && screen.contains("Enter to go there")
+    });
     s.save_check(5);
     s.enter();
     s.request(serde_json::json!({"op":"key","code":"1"}));
