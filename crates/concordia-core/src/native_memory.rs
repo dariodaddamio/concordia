@@ -440,7 +440,7 @@ fn read_at(file: &mut Source, offset: u64, len: usize) -> Result<Vec<u8>, String
 use crate::file_identity::of as identity;
 
 fn message_role(value: &Value, provider: ProviderKind, session: &str) -> Option<(String, bool)> {
-    if provider == ProviderKind::Cursor {
+    if provider == ProviderKind::GrokBuild {
         if value["method"] != "session/update"
             || value.pointer("/params/sessionId").and_then(Value::as_str) != Some(session)
         {
@@ -528,12 +528,12 @@ fn message_role(value: &Value, provider: ProviderKind, session: &str) -> Option<
 }
 
 pub fn cursor_text(root: &Path, binding: &Binding) -> Result<Vec<(String, String)>, String> {
-    if binding.provider != ProviderKind::Cursor {
-        return Err("Cursor history requires a Cursor binding".into());
+    if binding.provider != ProviderKind::GrokBuild {
+        return Err("Grok Build history requires a Grok Build binding".into());
     }
     let source = cursor_history::open(root, binding)?;
     let Source::Replay(replay) = source else {
-        return Err("invalid Cursor history transport".into());
+        return Err("invalid Grok Build history transport".into());
     };
     let mut messages: Vec<(String, String)> = Vec::new();
     let mut previous = None;
@@ -541,7 +541,7 @@ pub fn cursor_text(root: &Path, binding: &Binding) -> Result<Vec<(String, String
         let Ok(value) = serde_json::from_slice::<Value>(raw) else {
             continue;
         };
-        let Some((role, _)) = message_role(&value, ProviderKind::Cursor, &binding.session_id)
+        let Some((role, _)) = message_role(&value, ProviderKind::GrokBuild, &binding.session_id)
         else {
             continue;
         };
@@ -1069,7 +1069,7 @@ pub fn verify_source(root: &Path, id: &str) -> Result<Summary, String> {
             return Err("native source changed since indexing".into());
         }
     }
-    if index.binding.provider != ProviderKind::Cursor {
+    if index.binding.provider != ProviderKind::GrokBuild {
         let _ = open_index_source(root, &index)?;
     }
     Ok(summary(id, &index))
@@ -1088,7 +1088,7 @@ pub fn assistant_text(root: &Path, id: &str) -> Result<String, String> {
         let payload = match index.binding.provider {
             ProviderKind::Codex => &value["payload"],
             ProviderKind::Claude => &value["message"],
-            ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+            ProviderKind::GrokBuild | ProviderKind::Opencode => {
                 &value["params"]["update"]
             }
         };
@@ -1111,11 +1111,11 @@ pub fn assistant_text(root: &Path, id: &str) -> Result<String, String> {
             return Err("worker result exceeds display budget; inspect exact source chunks".into());
         }
         text.push_str(&rendered);
-        if index.binding.provider != ProviderKind::Cursor {
+        if index.binding.provider != ProviderKind::GrokBuild {
             text.push('\n');
         }
     }
-    if index.binding.provider != ProviderKind::Cursor {
+    if index.binding.provider != ProviderKind::GrokBuild {
         let _ = open_index_source(root, &index)?;
     }
     if text.trim().is_empty() {
@@ -1204,7 +1204,7 @@ pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
 }
 
 fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
-    if binding.provider == ProviderKind::Cursor {
+    if binding.provider == ProviderKind::GrokBuild {
         let home = binding.account_home(root)?;
         let mut source = cursor_history::open(root, binding)?;
         let source_len = source.len()?;
@@ -1311,7 +1311,7 @@ fn summary(id: &str, index: &SourceIndex) -> Summary {
             complete: page.next.is_none() && page.skipped_records == 0,
             parent: page.parent.clone(),
         }),
-        native_protocol: (index.binding.provider == ProviderKind::Cursor)
+        native_protocol: (index.binding.provider == ProviderKind::GrokBuild)
             .then(|| "acp/session.load".into()),
     }
 }
@@ -1517,13 +1517,13 @@ fn open_index_source(root: &Path, index: &SourceIndex) -> Result<Source, String>
     {
         return Err("unsafe native source path in pointer".into());
     }
-    let mut file = if index.binding.provider == ProviderKind::Cursor {
+    let mut file = if index.binding.provider == ProviderKind::GrokBuild {
         index
             .binding
             .account_home(root)
             .map_err(|error| format!("account home changed or is unavailable: {error}"))?;
         if index.relative_file != Path::new("acp-history") {
-            return Err("invalid Cursor protocol source".into());
+            return Err("invalid Grok Build protocol source".into());
         }
         cursor_history::open(root, &index.binding)?
     } else {
@@ -1606,7 +1606,7 @@ pub fn read(
     if digest(&bytes) != span.sha256 {
         return Err("native source is stale: indexed message changed or was compacted".into());
     }
-    if index.binding.provider != ProviderKind::Cursor
+    if index.binding.provider != ProviderKind::GrokBuild
         && open_index_source(root, &index)?.identity()? != index.file_identity
     {
         return Err("native source replaced during read".into());
@@ -1636,7 +1636,7 @@ pub fn read(
 
 pub fn command(root: &Path, args: &[String]) -> Result<String, String> {
     let Some(operation) = args.first().map(String::as_str) else {
-        return Err("usage: chat index SESSION --account ID --provider codex|claude|cursor [--scope recent|whole --cursor INDEX] | chat excerpt INDEX [--message N --offset N --max-bytes N] | chat sources INDEX [--from-message N --limit N]".into());
+        return Err("usage: chat index SESSION --account ID --provider codex|claude|grok-build [--scope recent|whole --cursor INDEX] | chat excerpt INDEX [--message N --offset N --max-bytes N] | chat sources INDEX [--from-message N --limit N]".into());
     };
     let positional = args
         .get(1)

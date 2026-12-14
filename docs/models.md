@@ -16,7 +16,7 @@ Cursor's local config contributes
 only an explicitly stored model ID. It no longer invents `auto` when metadata is absent or invalid.
 An explicitly reported or configured `auto` remains valid native data.
 
-Cursor's explicit refresh uses its supported `agent models` command, bounded to 30 seconds and 1 MiB
+Grok Build refresh uses `cursor-agent models`, bounded to 30 seconds and 1 MiB
 of combined output with owned process-tree cleanup. Extra account homes use their existing native
 API-key handoff. Without a key, only the real default Cursor home can be refreshed; Concordia does
 not assume an undocumented profile-selection environment variable or query another account instead.
@@ -51,7 +51,7 @@ Model-tier classification remains a separate local routing/display heuristic; it
 selectable IDs nor establishes price, availability or native context capacity.
 
 Provider sources are explicit. Codex reads its account-bound `models_cache.json`; Claude reads the
-official initialize response; Cursor runs `agent models`; Grok Build and opencode currently expose
-no native complete model catalog, so Concordia shows no configured defaults as selectable account
-models and adds no invented choices. The selected provider remains the authority on whether a
+official initialize response. Grok Build runs `cursor-agent models` for the selected account.
+Accounts using the `grok` executable and opencode have no supported complete catalog in Concordia.
+The picker includes model IDs returned by a supported account source. The selected provider remains the authority on whether a
 request succeeds.

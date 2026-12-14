@@ -43,7 +43,7 @@ fn header_color(line: &str) -> Color {
     let p = match line.split_whitespace().next().unwrap_or("") {
         "Codex" => crate::store::ProviderKind::Codex,
         "Claude" => crate::store::ProviderKind::Claude,
-        "Cursor" => crate::store::ProviderKind::Cursor,
+        "Grok" => crate::store::ProviderKind::GrokBuild,
         _ => return Color::Indexed(252),
     };
     super::provider_color(p)

@@ -268,8 +268,8 @@ fn sync_mcp_for_account(
     match provider {
         ProviderKind::Claude => sync_claude_json(home, want, exe, state_root, account, write),
         ProviderKind::Codex => sync_codex_toml(home, want, exe, state_root, account, write),
-        ProviderKind::Cursor => Outcome::Blocked("not supported for this provider".into()),
-        ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild => Outcome::Blocked("not supported for this provider".into()),
+        ProviderKind::Opencode => {
             Outcome::Blocked("ACP provider integrations are provider-owned".into())
         }
     }
@@ -654,7 +654,7 @@ mod tests {
         assert!(matches!(
             sync_mcp(
                 tmp.path(),
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 true,
                 Path::new("c"),
                 Path::new("s"),

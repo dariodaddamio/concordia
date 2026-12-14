@@ -6,8 +6,7 @@ pub(super) fn provider(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Codex => "⬡",
         ProviderKind::Claude => "✻",
-        ProviderKind::Cursor => "➤",
-        ProviderKind::Grok => "⊘",
+        ProviderKind::GrokBuild => "➤",
         ProviderKind::Opencode => "◇",
     }
 }
@@ -16,8 +15,7 @@ pub(super) fn provider_name(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Codex => "Codex",
         ProviderKind::Claude => "Claude Code",
-        ProviderKind::Cursor => "Cursor",
-        ProviderKind::Grok => "Grok",
+        ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
     }
 }
@@ -79,8 +77,7 @@ pub(super) fn legend() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
             [
                 ProviderKind::Codex,
                 ProviderKind::Claude,
-                ProviderKind::Cursor,
-                ProviderKind::Grok,
+                ProviderKind::GrokBuild,
                 ProviderKind::Opencode,
             ]
             .into_iter()

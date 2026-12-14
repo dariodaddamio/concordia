@@ -74,7 +74,7 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
         }
     }
     if cfg!(windows)
-        && plan.provider == ProviderKind::Cursor
+        && plan.provider == ProviderKind::GrokBuild
         && is_batch_shim(&launch.program)
         && launch
             .args
@@ -114,10 +114,10 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
             launch.args.pop();
             launch.stdin = Some(plan.prompt.clone());
         }
-        ProviderKind::Cursor => {
+        ProviderKind::GrokBuild => {
             if plan.prompt.starts_with('-') {
                 bail!(
-                    "this prompt starts with '-', which the Cursor CLI would read as an option; reword it"
+                    "this prompt starts with '-', which cursor-agent would read as an option; reword it"
                 );
             }
             let shim = Path::new(&plan.command);
@@ -133,7 +133,7 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
                 None => {}
             }
         }
-        ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::Opencode => {
             if plan.prompt.starts_with('-') {
                 bail!(
                     "this prompt starts with '-', which Grok Build would read as an option; reword it"
@@ -254,13 +254,13 @@ mod tests {
     #[test]
     fn cursor_without_a_beside_script_refuses_instead_of_corrupting_the_prompt() {
         let e = prepare(&plan(
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             r"C:\nowhere\agent.cmd",
             "two\nlines",
         ))
         .unwrap_err();
         assert!(e.to_string().contains("cannot be passed safely"), "{e}");
-        let e = prepare(&plan(ProviderKind::Cursor, r"C:\nowhere\agent.exe", "-x")).unwrap_err();
+        let e = prepare(&plan(ProviderKind::GrokBuild, r"C:\nowhere\agent.exe", "-x")).unwrap_err();
         assert!(e.to_string().contains("starts with '-'"), "{e}");
     }
 
@@ -270,7 +270,7 @@ mod tests {
         std::fs::write(dir.path().join("cursor-agent.ps1"), "").unwrap();
         let shim = dir.path().join("agent.cmd");
         let l = prepare(&plan(
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             &shim.to_string_lossy(),
             "two\nlines",
         ))
@@ -287,7 +287,7 @@ mod tests {
             [("CURSOR_INVOKED_AS".to_string(), "agent.cmd".to_string())]
         );
         assert_eq!(l.stdin, None);
-        let mut with_plugin = plan(ProviderKind::Cursor, &shim.to_string_lossy(), "two\nlines");
+        let mut with_plugin = plan(ProviderKind::GrokBuild, &shim.to_string_lossy(), "two\nlines");
         with_plugin.argv.splice(
             1..1,
             [

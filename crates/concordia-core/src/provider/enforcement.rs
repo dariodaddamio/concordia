@@ -151,11 +151,11 @@ fn receipt_matches(
     store: &Path,
     root: &Path,
     slot: &Path,
-    provider: ProviderKind,
+    key: &str,
     home: Option<&Path>,
     revision: &str,
 ) -> bool {
-    let path = slot.join(format!("{}.json", provider.as_str()));
+    let path = slot.join(format!("{key}.json"));
     if has_reparse_component(store, &path) {
         return false;
     }
@@ -177,7 +177,7 @@ fn receipt_matches(
         Some(value) => value.as_str().map(Some),
         None => None,
     };
-    value.get("provider").and_then(|v| v.as_str()) == Some(provider.as_str())
+    value.get("provider").and_then(|v| v.as_str()) == Some(key)
         && value.get("result").and_then(|v| v.as_str()) == Some(PROVEN)
         && value.get("policyRevision").and_then(|v| v.as_str()) == Some(revision)
         && recorded_home == home.map(path_key)
@@ -188,7 +188,7 @@ fn receipt_matches(
                         crate::harness::connections::identity_matches(
                             store,
                             &crate::harness::connections::ReceiptTarget {
-                                provider: provider.as_str(),
+                                provider: key,
                                 project: root,
                                 home,
                             },
@@ -258,7 +258,26 @@ pub fn gate(cwd: &Path, provider: ProviderKind, home: Option<&Path>) -> Gate {
 }
 
 pub fn gate_in(store: &Path, cwd: &Path, provider: ProviderKind, home: Option<&Path>) -> Gate {
-    let name = provider.as_str();
+    gate_for_key(
+        store,
+        cwd,
+        provider.as_str(),
+        provider.native_key(home),
+        home,
+    )
+}
+
+pub(super) fn gate_for_grok_without_home(cwd: &Path) -> Gate {
+    gate_for_key(
+        &store_root(),
+        cwd,
+        ProviderKind::GrokBuild.as_str(),
+        "grok",
+        None,
+    )
+}
+
+fn gate_for_key(store: &Path, cwd: &Path, name: &str, key: &str, home: Option<&Path>) -> Gate {
     for directory in cwd.ancestors() {
         match std::fs::symlink_metadata(directory.join(POLICY_FILE)) {
             Ok(metadata) if !metadata.is_file() || is_reparse(&metadata) => {
@@ -292,7 +311,7 @@ pub fn gate_in(store: &Path, cwd: &Path, provider: ProviderKind, home: Option<&P
             "{name}: the provider home is inside the project, so it is not isolated and this turn is read-only (plan)."
         ));
     }
-    if !revision.is_empty() && receipt_matches(store, &root, &slot, provider, home, &revision) {
+    if !revision.is_empty() && receipt_matches(store, &root, &slot, key, home, &revision) {
         return Gate::Open;
     }
     Gate::ReadOnly(format!(
@@ -332,9 +351,9 @@ pub fn is_read_only_argv(provider: ProviderKind, argv: &[String]) -> bool {
     };
     match provider {
         ProviderKind::Claude => pair(&["--permission-mode"], "plan"),
-        ProviderKind::Cursor => pair(&["--mode"], "plan"),
+        ProviderKind::GrokBuild => pair(&["--mode"], "plan"),
         ProviderKind::Codex => pair(&["-s", "--sandbox"], "read-only"),
-        ProviderKind::Grok | ProviderKind::Opencode => pair(&[], "ACP permission mode"),
+        ProviderKind::Opencode => pair(&[], "ACP permission mode"),
     }
 }
 
@@ -565,6 +584,28 @@ mod tests {
     }
 
     #[test]
+    fn home_less_grok_cli_cannot_inherit_the_cursor_edit_gate() {
+        let (store, project) = dirs2();
+        locked_project(project.path());
+        receipt(
+            store.path(),
+            project.path(),
+            "cursor",
+            None,
+            &revision(),
+            PROVEN,
+        );
+        assert_eq!(
+            gate_in(store.path(), project.path(), ProviderKind::GrokBuild, None),
+            Gate::Open
+        );
+        assert!(matches!(
+            gate_for_key(store.path(), project.path(), "grok-build", "grok", None),
+            Gate::ReadOnly(_)
+        ));
+    }
+
+    #[test]
     fn a_receipt_for_another_home_does_not_carry_over() {
         let (store, dir) = dirs2();
         locked_project(dir.path());
@@ -727,7 +768,7 @@ mod tests {
 
     #[test]
     fn only_a_provable_read_only_command_line_passes() {
-        use ProviderKind::{Claude, Codex, Cursor};
+        use ProviderKind::{Claude, Codex, GrokBuild as Cursor};
         assert!(is_read_only_argv(
             Claude,
             &argv(&["-p", "--permission-mode", "plan", "hi"])
@@ -758,12 +799,12 @@ mod tests {
 
     #[test]
     fn ensure_read_only_refuses_a_weaker_command_line_with_a_clear_error() {
-        let err = ensure_read_only(ProviderKind::Cursor, &argv(&["hi"])).unwrap_err();
+        let err = ensure_read_only(ProviderKind::GrokBuild, &argv(&["hi"])).unwrap_err();
         let text = err.to_string();
         assert!(
-            text.contains("cursor") && text.contains("read-only"),
+            text.contains("grok-build") && text.contains("read-only"),
             "{text}"
         );
-        assert!(ensure_read_only(ProviderKind::Cursor, &argv(&["--mode", "plan", "hi"])).is_ok());
+        assert!(ensure_read_only(ProviderKind::GrokBuild, &argv(&["--mode", "plan", "hi"])).is_ok());
     }
 }

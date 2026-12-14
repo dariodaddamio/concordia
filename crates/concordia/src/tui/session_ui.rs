@@ -49,17 +49,35 @@ fn history_source_access_notice(
     provider: ProviderKind,
     older: bool,
 ) -> String {
-    let provider = provider.as_str();
+    let binding = format!("{}/{account}/{session}", provider.as_str());
     let tool_limit = "Tool history remains bounded by the native tool-card display policy; the original native tool history is unchanged.";
     let source = if older {
-        format!("Older source messages for {provider}/{account}/{session}: press Ctrl+E to open the bounded native-source reader.")
+        format!("Older source messages for {binding}: press Ctrl+E to open the bounded native-source reader.")
     } else {
-        format!("Native source for {provider}/{account}/{session}.")
+        format!("Native source for {binding}.")
     };
-    if provider == "cursor" {
-        format!("{source} Cursor restoration is text-only; tool calls/details are not reconstructed. {tool_limit}")
+    if provider == ProviderKind::GrokBuild {
+        format!("{source} Grok Build restoration is text-only; tool calls/details are not reconstructed. {tool_limit}")
     } else {
         format!("{source} {tool_limit}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grok_build_history_source_notice_describes_text_only_restoration() {
+        for older in [false, true] {
+            let notice =
+                history_source_access_notice("account", "session", ProviderKind::GrokBuild, older);
+            assert!(notice.contains("grok-build/account/session"), "{notice}");
+            assert!(
+                notice.contains("Grok Build restoration is text-only"),
+                "{notice}"
+            );
+        }
     }
 }
 
@@ -467,13 +485,13 @@ impl App {
                 match job.rx.try_recv() {
                     Ok(Ok(history)) => {
                         let meta = Some(self.reply_meta());
-                        let cursor = self.provider == ProviderKind::Cursor;
+                        let cursor = self.provider == ProviderKind::GrokBuild;
                         let loaded = history.messages.len();
                         for message in history.messages.into_iter().rev() {
                             let text = if cursor
                                 && matches!(message.role.as_str(), "user" | "assistant")
                             {
-                                format!("[Cursor restored history · text-only; tool history not reconstructed]\n{}", message.text)
+                                format!("[Grok Build restored history · text-only; tool history not reconstructed]\n{}", message.text)
                             } else {
                                 message.text
                             };
@@ -675,7 +693,7 @@ impl App {
                             job.provider,
                             older,
                         ));
-                    } else if job.provider == ProviderKind::Cursor {
+                    } else if job.provider == ProviderKind::GrokBuild {
                         self.push_system(history_source_access_notice(
                             &job.account,
                             self.native_session_id.as_deref().unwrap_or_default(),
@@ -693,11 +711,11 @@ impl App {
                     let meta = Some(self.reply_meta());
                     for message in history.messages {
                         let mut text = message.text;
-                        if job.provider == ProviderKind::Cursor
+                        if job.provider == ProviderKind::GrokBuild
                             && matches!(message.role.as_str(), "user" | "assistant")
                         {
                             text = format!(
-                                "[Cursor restored history · text-only; tool history not reconstructed]\n{text}"
+                                "[Grok Build restored history · text-only; tool history not reconstructed]\n{text}"
                             );
                         }
                         self.messages.push(ChatLine {

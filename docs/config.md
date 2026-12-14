@@ -42,7 +42,7 @@ The model picker is also available from the clickable header model control. Afte
 with multiple reported effort levels, choose an effort and press Enter to persist both; Esc keeps
 the previous model/effort pair. `/effort` or the header effort control opens the current model's
 choices; `/effort LEVEL` accepts only a reported level. Codex sends `model_reasoning_effort` through app-server; Claude
-passes native `--effort` only when cached CLI capability says it is supported; Cursor and Grok use
+passes native `--effort` only when cached CLI capability says it is supported; Grok Build uses
 their provider-owned model-variant IDs. Unsupported or stale provider options are not invented.
 
 `fresh` uses only the provider's reported current-turn context usage and rotates at a turn

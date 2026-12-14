@@ -26,7 +26,7 @@ pub fn structured_usage_limit(provider: ProviderKind, input: &str) -> bool {
             "insufficient_quota",
             "usage_limit_exceeded",
         ],
-        ProviderKind::Cursor | ProviderKind::Grok => &[
+        ProviderKind::GrokBuild => &[
             "rate_limit_exceeded",
             "quota_exceeded",
             "usage_limit_reached",
@@ -169,7 +169,7 @@ mod tests {
             FailureKind::None
         );
         assert_eq!(
-            classify_failure_text(ProviderKind::Cursor, "unrelated", Some(0)),
+            classify_failure_text(ProviderKind::GrokBuild, "unrelated", Some(0)),
             FailureKind::None
         );
     }
@@ -186,10 +186,10 @@ mod tests {
                 r#"{"error":{"codexErrorInfo":{"UsageLimitExceeded":{}}}}"#,
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 r#"{"error":{"code":"rate_limit_exceeded"}}"#,
             ),
-            (ProviderKind::Grok, r#"{"error":{"code":"quota_exceeded"}}"#),
+            (ProviderKind::GrokBuild, r#"{"error":{"code":"quota_exceeded"}}"#),
             (ProviderKind::Opencode, r#"{"error":{"type":"rate_limit"}}"#),
         ];
         for (provider, fixture) in fixtures {
@@ -228,7 +228,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            classify_failure(ProviderKind::Cursor, &outcome),
+            classify_failure(ProviderKind::GrokBuild, &outcome),
             FailureKind::Usage
         );
     }

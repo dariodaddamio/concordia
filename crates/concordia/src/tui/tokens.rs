@@ -113,7 +113,13 @@ pub fn lines(
             )));
         }
         let sections: [Section; 8] = [
-            ("By provider", Box::new(|e: &Entry| e.provider.clone())),
+            ("By provider", Box::new(|entry: &Entry| {
+                if crate::commands::parse_provider(&entry.provider) == Some(crate::store::ProviderKind::GrokBuild) {
+                    "Grok Build".into()
+                } else {
+                    entry.provider.clone()
+                }
+            })),
             (
                 "By origin",
                 Box::new(|e: &Entry| match e.attribution.as_ref().map(|a| a.origin) {
@@ -216,7 +222,7 @@ pub fn lines(
 fn chat_key(entry: &Entry) -> String {
     format!(
         "{}\u{1f}{}\u{1f}{}\u{1f}{}",
-        entry.provider,
+        crate::commands::parse_provider(&entry.provider).map_or(entry.provider.as_str(), |provider| provider.as_str()),
         entry.account,
         entry
             .attribution

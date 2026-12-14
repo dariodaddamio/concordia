@@ -25,31 +25,23 @@ struct Saved {
     policy: Policy,
 }
 
-fn key(binding: &Binding) -> String {
+fn policy_path(root: &Path, binding: &Binding, provider_key: &str) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
-    format!(
-        "{:x}",
-        Sha256::digest(format!(
-            "{}\n{}\n{}",
-            binding.provider.as_str(),
-            binding.account,
-            binding.home.display()
-        ))
-    )
+    let key = Sha256::digest(format!(
+        "{provider_key}\n{}\n{}",
+        binding.account,
+        binding.home.display()
+    ));
+    root.join(".ao/context-policy")
+        .join(format!("{key:x}.json"))
 }
 
-fn validate(provider: ProviderKind, policy: &Policy) -> Result<(), String> {
+fn validate_saved(provider: ProviderKind, policy: &Policy) -> Result<(), String> {
     if policy
         .rollover_percent
         .is_some_and(|n| !(50..=95).contains(&n))
     {
         return Err("rollover percentage must be 50..95".into());
-    }
-    if policy.rollover_percent.is_some() && provider == ProviderKind::Cursor {
-        return Err(format!(
-            "proactive capacity unavailable: {}",
-            unavailable_reason(provider)
-        ));
     }
     match (&policy.compaction, provider) {
         (Compaction::Native, _) | (Compaction::ClaudeAutomaticOff, ProviderKind::Claude) => Ok(()),
@@ -60,12 +52,31 @@ fn validate(provider: ProviderKind, policy: &Policy) -> Result<(), String> {
     }
 }
 
+fn validate(provider: ProviderKind, policy: &Policy) -> Result<(), String> {
+    validate_saved(provider, policy)?;
+    if policy.rollover_percent.is_some() && provider == ProviderKind::GrokBuild {
+        return Err(format!(
+            "proactive capacity unavailable: {}",
+            unavailable_reason(provider)
+        ));
+    }
+    Ok(())
+}
+
 pub fn load(root: &Path, binding: &Binding) -> Result<Policy, String> {
     use std::io::Read;
-    let path = root
-        .join(".ao/context-policy")
-        .join(format!("{}.json", key(binding)));
-    let file = match std::fs::File::open(path) {
+    let current = policy_path(root, binding, binding.provider.as_str());
+    let file = std::fs::File::open(current).or_else(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound
+            && binding.provider == ProviderKind::GrokBuild
+        {
+            let legacy = binding.provider.native_key(Some(&binding.home));
+            std::fs::File::open(policy_path(root, binding, legacy))
+        } else {
+            Err(error)
+        }
+    });
+    let file = match file {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
         Err(e) => return Err(e.to_string()),
@@ -84,8 +95,12 @@ pub fn load(root: &Path, binding: &Binding) -> Result<Policy, String> {
     {
         return Err("context policy account/home mismatch".into());
     }
-    validate(binding.provider, &saved.policy)?;
-    Ok(saved.policy)
+    let mut policy = saved.policy;
+    validate_saved(binding.provider, &policy)?;
+    if binding.provider == ProviderKind::GrokBuild {
+        policy.rollover_percent = None;
+    }
+    Ok(policy)
 }
 
 pub fn set(root: &Path, binding: &Binding, command: &str) -> Result<String, String> {
@@ -111,9 +126,7 @@ pub fn set(root: &Path, binding: &Binding, command: &str) -> Result<String, Stri
         })
         .map_err(|e| e.to_string())?;
         crate::state_io::write_atomic(
-            &root
-                .join(".ao/context-policy")
-                .join(format!("{}.json", key(binding))),
+            &policy_path(root, binding, binding.provider.as_str()),
             &bytes,
         )
         .map_err(|e| e.to_string())?;
@@ -169,8 +182,7 @@ pub fn unavailable_reason(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Codex => "no fresh, exact-turn Codex rollout last_token_usage/model_context_window evidence",
         ProviderKind::Claude => "requires native stdio on the qualified Claude CLI and a fresh exact-session/model get_context_usage response",
-        ProviderKind::Cursor => "no negotiated current-context/window signal from the selected Cursor transport; schema fields alone are not capability evidence",
-        ProviderKind::Grok => "Grok ACP does not currently expose a supported current-context/window usage signal",
+        ProviderKind::GrokBuild => "no negotiated current-context/window signal from the selected Grok Build transport; schema fields alone are not capability evidence",
         ProviderKind::Opencode => "opencode ACP does not currently expose a supported current-context/window usage signal",
     }
 }
@@ -229,6 +241,34 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_context_policy_is_checked_at_the_bound_home() {
+        let root = tempfile::tempdir().unwrap();
+        for (key, name) in [("cursor", ".cursor"), ("grok", ".grok")] {
+            let home = root.path().join(name);
+            std::fs::create_dir(&home).unwrap();
+            let binding = Binding::new(ProviderKind::GrokBuild, key, &home, "session").unwrap();
+            let path = policy_path(root.path(), &binding, key);
+            let mut saved = serde_json::json!({"binding":binding,"policy":{"rollover_percent": null,"compaction":"Native"}});
+            saved["binding"]["provider"] = key.into();
+            saved["binding"]["account"] = "different-account".into();
+            crate::state_io::write_atomic(&path, &serde_json::to_vec(&saved).unwrap()).unwrap();
+            assert!(
+                matches!(load(root.path(), &binding), Err(error) if error.contains("account/home mismatch"))
+            );
+            saved["binding"]["account"] = binding.account.clone().into();
+            if key == "grok" {
+                saved["policy"]["rollover_percent"] = 80.into();
+            }
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            crate::state_io::write_atomic(&path, &bytes).unwrap();
+            let policy = load(root.path(), &binding).unwrap();
+            assert_eq!(policy.compaction, Compaction::Native);
+            assert_eq!(policy.rollover_percent, None);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
     #[test]
     fn unknown_and_cumulative_usage_never_trigger_policy_and_controls_are_provider_bound() {
         let policy = Policy {
@@ -248,7 +288,7 @@ mod tests {
             used: u64::MAX,
             window: 0
         })));
-        assert!(validate(ProviderKind::Cursor, &policy).is_err());
+        assert!(validate(ProviderKind::GrokBuild, &policy).is_err());
         assert!(validate(
             ProviderKind::Claude,
             &Policy {
@@ -282,6 +322,6 @@ mod tests {
             compaction: Compaction::Native,
         };
         assert!(!policy.rollover(None));
-        assert!(unavailable_reason(ProviderKind::Cursor).contains("no negotiated"));
+        assert!(unavailable_reason(ProviderKind::GrokBuild).contains("no negotiated"));
     }
 }

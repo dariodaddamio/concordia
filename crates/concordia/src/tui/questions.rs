@@ -1617,7 +1617,7 @@ mod tests {
             execution_cwd: dir.path().into(),
             run_id: uuid::Uuid::new_v4().to_string(),
             attempt_id: uuid::Uuid::new_v4().to_string(),
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             account: "fixture".into(),
             home: Some(dir.path().into()),
         };
@@ -1758,7 +1758,7 @@ mod tests {
         app.editor.set_text("keep this worker-review draft");
         let worker = app.deleg.d.push_test_job(
             "fixture-worker",
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             crate::delegate::WorkerState::Thinking,
             "synthetic worker",
             0,
@@ -2259,7 +2259,7 @@ mod tests {
         for provider in [
             ProviderKind::Codex,
             ProviderKind::Claude,
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
         ] {
             let dir = tempfile::tempdir().unwrap();
             let mut app = App::new(dir.path().join("state"), dir.path().join("workspace"));
@@ -2302,7 +2302,7 @@ mod tests {
                         }),
                     )
                 }
-                ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+                ProviderKind::GrokBuild | ProviderKind::Opencode => {
                     connection.initialized_cursor(&serde_json::json!({"protocolVersion":1}));
                     (
                         "cursor/ask_question",
@@ -2390,7 +2390,7 @@ mod tests {
                 serde_json::json!({"outcome":{"outcome":"answered","answers":[{"questionId":"route","selectedOptionIds":["Direct"]}]}}),
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 serde_json::json!({"outcome":{"outcome":"answered","answers":[{"questionId":"route","selectedOptionIds":["Direct"]}]}}),
             ),
         ] {
@@ -2428,7 +2428,7 @@ mod tests {
                         serde_json::json!({"sessionId":session,"toolCall":{"toolCallId":"ask"},"questions":[{"id":"route","prompt":"Route?","options":[{"id":"Direct","label":"Direct"},{"id":"Review","label":"Review"}]}]}),
                     )
                 }
-                ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+                ProviderKind::GrokBuild | ProviderKind::Opencode => {
                     connection.initialized_cursor(&serde_json::json!({"protocolVersion":1}));
                     (
                         "cursor/ask_question",

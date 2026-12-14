@@ -503,8 +503,8 @@ fn find_run(tokens: &[String], depth: usize) -> Option<Run> {
                 .iter()
                 .any(|t| t == "-p" || t == "--print")
                 .then(|| parse_args("Claude", &rest)),
-            "cursor-agent" => Some(parse_args("Cursor", &rest)),
-            "grok" if !rest.is_empty() => Some(parse_args("Grok", &rest)),
+            "cursor-agent" => Some(parse_args("Grok Build", &rest)),
+            "grok" if !rest.is_empty() => Some(parse_args("Grok Build", &rest)),
             "opencode" if !rest.is_empty() => Some(parse_args("opencode", &rest)),
             _ => None,
         };
@@ -1449,7 +1449,7 @@ mod tests {
         );
         assert_eq!(
             run("cursor-agent -p --model auto \"go\"").provider,
-            "Cursor"
+            "Grok Build"
         );
         assert_eq!(
             run("opencode run --model openai/gpt-5 \"review it\"").provider,

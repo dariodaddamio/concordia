@@ -127,10 +127,10 @@ pub fn read_bound_page(
 ) -> Result<History, String> {
     let message_limit = usize::MAX;
     let byte_limit = HISTORY_NATIVE_BYTES as usize;
-    let history = if provider == ProviderKind::Cursor {
+    let history = if provider == ProviderKind::GrokBuild {
         let home = crate::accounts::get_account(root, account)
             .and_then(|a| a.home_path)
-            .ok_or("Cursor account home is unavailable")?;
+            .ok_or("Grok Build account home is unavailable")?;
         let binding = crate::native_memory::Binding::new(provider, account, &home, session_id)?;
         let mut buffer = HistoryBuffer::with_limits(false, message_limit, byte_limit);
         for (role, text) in crate::native_memory::cursor_text(root, &binding)? {
@@ -205,10 +205,10 @@ pub fn probe_bound(
     session_id: &str,
     path: &Path,
 ) -> Result<(), String> {
-    if provider == ProviderKind::Cursor {
+    if provider == ProviderKind::GrokBuild {
         let home = crate::accounts::get_account(root, account)
             .and_then(|a| a.home_path)
-            .ok_or("Cursor account home is unavailable")?;
+            .ok_or("Grok Build account home is unavailable")?;
         crate::native_memory::Binding::new(provider, account, &home, session_id)?;
         return Ok(());
     }

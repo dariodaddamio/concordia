@@ -37,7 +37,7 @@ fn owner(cwd: &Path, home: &Path) -> InteractionOwner {
         execution_cwd: cwd.into(),
         run_id: id(),
         attempt_id: id(),
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         account: "live-cursor".into(),
         home: Some(home.into()),
     }
@@ -50,7 +50,7 @@ async fn turn(
     images: &[attachments::Image],
     session: Option<&str>,
 ) -> (TurnOutcome, Vec<String>) {
-    turn_with(home, cwd, prompt, images, session, Mode::CursorAcp).await
+    turn_with(home, cwd, prompt, images, session, Mode::GrokBuildAcp).await
 }
 
 async fn turn_with(
@@ -100,7 +100,7 @@ async fn turn_with(
     let model = std::env::var("CONCORDIA_LIVE_MODEL").unwrap_or_else(|_| "auto".into());
     let req = ProviderTurnRequest {
         images,
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         prompt,
         cwd,
         home_path: Some(home),

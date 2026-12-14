@@ -94,7 +94,7 @@ impl Record {
         if self
             .provider
             .as_deref()
-            .is_some_and(|p| p != binding.provider.as_str())
+            .is_some_and(|p| crate::commands::parse_provider(p) != Some(binding.provider))
             || self
                 .account
                 .as_deref()
@@ -204,7 +204,7 @@ impl Record {
             Source::Metadata => return Ok(ev),
             Source::Unavailable { scope, reason } => {
                 let owner_matches = scope.as_ref().is_none_or(|s| {
-                    ev.provider.as_deref() == Some(s.binding().provider.as_str())
+                    ev.provider.as_deref().and_then(crate::commands::parse_provider) == Some(s.binding().provider)
                         && ev.account.as_deref() == Some(s.binding().account.as_str())
                 });
                 let reason = if owner_matches {
@@ -220,8 +220,8 @@ impl Record {
                 } else {
                     ev.k.as_str()
                 };
-                let owner_matches = ev.provider.as_deref()
-                    == Some(reference.binding().provider.as_str())
+                let owner_matches = ev.provider.as_deref().and_then(crate::commands::parse_provider)
+                    == Some(reference.binding().provider)
                     && ev.account.as_deref() == Some(reference.binding().account.as_str());
                 if !reference.current_format() {
                     "[native source unavailable: unsupported reference format; original source retained; re-index and explicitly select it again]".to_owned()

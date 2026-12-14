@@ -8,7 +8,7 @@ intended direction so the site does not promise unfinished work.
 
 ## Provider coordination
 
-- Run Claude Code, Codex, Cursor, Grok Build and opencode through their supported interfaces.
+- Run Claude Code, Codex, Grok Build and opencode through their supported interfaces.
 - Configure explicit provider, account, model and effort defaults for delegation roles.
 - Delegate work through the `agents` MCP tool and inspect provider-native and delegated runs in
   the Agents view.
@@ -62,7 +62,7 @@ intended direction so the site does not promise unfinished work.
 - Show usage loading in the Home usage pane. The `/usage` view covers the transcript while open.
 - Clear covered rows across the chat pane when account, model or effort menus open from the header.
 - Open quiet-turn options beside the visible notice, or near the composer when the notice is offscreen.
-- Show countdowns for quota resets less than 24 hours away and dates for later resets. For Cursor,
+- Show countdowns for quota resets less than 24 hours away and dates for later resets. For Grok Build,
   show API usage as usage-based when on-demand billing is enabled.
 - Support `@chat` references and the `/model` command for active provider models.
 - Connect local Harness and memory extensions through `/harness`, `/skills` and `/hooks`.

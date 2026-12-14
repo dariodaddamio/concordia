@@ -35,8 +35,7 @@ pub fn display_provider_name(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Codex => "Codex",
         ProviderKind::Claude => "Claude",
-        ProviderKind::Cursor => "Cursor",
-        ProviderKind::Grok => "Grok Build",
+        ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
     }
 }
@@ -44,13 +43,25 @@ pub fn display_provider_name(provider: ProviderKind) -> &'static str {
 pub fn display_account_name(provider: ProviderKind, account: &str) -> String {
     let cap = display_provider_name(provider);
     let id = normalize_account_id(account);
-    if id == provider.as_str() {
+    if provider == ProviderKind::GrokBuild && id == "grok" {
+        return format!("{cap} (grok CLI)");
+    }
+    if id == provider.as_str() || (provider == ProviderKind::GrokBuild && id == "cursor") {
         return cap.to_string();
     }
-    if let Some(n) = id.strip_prefix(&format!("{}-", provider.as_str())) {
-        if n.chars().all(|c| c.is_ascii_digit()) {
-            return format!("{cap} {n}");
+    let numbered = id.strip_prefix(&format!("{}-", provider.as_str()));
+    let (number, suffix) = if provider == ProviderKind::GrokBuild {
+        if let Some(number) = id.strip_prefix("grok-").filter(|_| numbered.is_none()) {
+            (Some(number), " (grok CLI)")
+        } else {
+            (numbered.or_else(|| id.strip_prefix("cursor-")), "")
         }
+    } else {
+        (numbered, "")
+    };
+    if let Some(number) = number.filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return format!("{cap} {number}{suffix}");
     }
     id
 }
@@ -109,10 +120,10 @@ fn dir_logged_in(provider: ProviderKind, home: &Path) -> bool {
                 .map(|m| m.is_file() && m.len() > 20)
                 .unwrap_or(false)
         }
-        ProviderKind::Cursor => cursor_home_ready(home),
-        ProviderKind::Grok => {
+        ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => {
             home.join("config.toml").is_file() && home.join("auth.json").is_file()
         }
+        ProviderKind::GrokBuild => cursor_home_ready(home),
         ProviderKind::Opencode => crate::provider::opencode::home_ready(home),
     }
 }
@@ -182,25 +193,25 @@ pub fn builtin_accounts() -> Vec<AccountDef> {
             custom: false,
         },
         AccountDef {
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             account: "cursor".into(),
             home_path: Some(
                 std::env::var("AO_CURSOR_HOME")
                     .map(PathBuf::from)
                     .unwrap_or_else(|_| home.join(".cursor")),
             ),
-            label: "Cursor".into(),
+            label: "Grok Build".into(),
             custom: false,
         },
         AccountDef {
-            provider: ProviderKind::Grok,
+            provider: ProviderKind::GrokBuild,
             account: "grok".into(),
             home_path: Some(
                 std::env::var("AO_GROK_HOME")
                     .map(PathBuf::from)
                     .unwrap_or_else(|_| home.join(".grok")),
             ),
-            label: "Grok Build".into(),
+            label: "Grok Build (grok CLI)".into(),
             custom: false,
         },
         AccountDef {

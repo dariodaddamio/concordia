@@ -6,7 +6,7 @@ export default defineConfig({
   base: '/concordia',
   integrations: [starlight({
     title: 'Concordia',
-    description: 'Run Claude Code, Codex, Cursor, Grok Build and opencode chats in one Windows app.',
+    description: 'Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.',
     customCss: ['./src/styles/opifex/theme.css'],
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/concordia-project/concordia' }],
     sidebar: [

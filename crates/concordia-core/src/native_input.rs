@@ -10,8 +10,8 @@ use std::{
 pub enum Mode {
     #[default]
     Standard,
-    CursorAcp,
-    GrokAcp,
+    #[serde(alias = "CursorAcp", alias = "GrokAcp")]
+    GrokBuildAcp,
     OpencodeAcp,
     CodexAppServer,
     ClaudeStdio,
@@ -25,13 +25,13 @@ struct Saved {
     mode: Mode,
 }
 
-fn path(root: &Path, binding: &Binding) -> PathBuf {
+fn path(root: &Path, binding: &Binding, provider_key: &str) -> PathBuf {
     use sha2::{Digest, Sha256};
     let key = format!(
         "{:x}",
         Sha256::digest(format!(
             "{}\n{}\n{}",
-            binding.provider.as_str(),
+            provider_key,
             binding.account,
             binding.home.display()
         ))
@@ -50,10 +50,12 @@ fn regular(path: &Path) -> Result<bool, String> {
     }
 }
 
-fn default_for(provider: ProviderKind) -> Mode {
+fn default_for(provider: ProviderKind, home: Option<&Path>) -> Mode {
     match provider {
-        ProviderKind::Cursor => Mode::Standard,
-        ProviderKind::Grok => Mode::GrokAcp,
+        ProviderKind::GrokBuild if home.is_some_and(crate::provider::grok::uses_grok_home) => {
+            Mode::GrokBuildAcp
+        }
+        ProviderKind::GrokBuild => Mode::Standard,
         ProviderKind::Opencode => Mode::OpencodeAcp,
         ProviderKind::Claude => Mode::ClaudeStdio,
         ProviderKind::Codex => Mode::Standard,
@@ -61,12 +63,27 @@ fn default_for(provider: ProviderKind) -> Mode {
 }
 
 pub fn load(root: &Path, binding: &Binding) -> Result<Mode, String> {
-    let path = path(root, binding);
-    if !regular(&path)? {
-        return Ok(default_for(binding.provider));
+    let mut file = path(root, binding, binding.provider.as_str());
+    if !regular(&file)? {
+        if binding.provider != ProviderKind::GrokBuild {
+            return Ok(default_for(binding.provider, Some(&binding.home)));
+        }
+        let legacy_key = binding.provider.native_key(Some(&binding.home));
+        let other_key = if legacy_key == "grok" {
+            "cursor"
+        } else {
+            "grok"
+        };
+        file = path(root, binding, legacy_key);
+        if !regular(&file)? {
+            file = path(root, binding, other_key);
+            if !regular(&file)? {
+                return Ok(default_for(binding.provider, Some(&binding.home)));
+            }
+        }
     }
     let mut bytes = Vec::new();
-    fs::File::open(path)
+    fs::File::open(file)
         .map_err(|error| error.to_string())?
         .take(16385)
         .read_to_end(&mut bytes)
@@ -80,13 +97,18 @@ pub fn load(root: &Path, binding: &Binding) -> Result<Mode, String> {
         || saved.binding.provider != binding.provider
         || saved.binding.account != binding.account
         || saved.binding.home != binding.home
-        || saved.mode == Mode::CursorAcp && binding.provider != ProviderKind::Cursor
-        || saved.mode == Mode::GrokAcp && binding.provider != ProviderKind::Grok
+        || saved.mode == Mode::GrokBuildAcp && binding.provider != ProviderKind::GrokBuild
         || saved.mode == Mode::OpencodeAcp && binding.provider != ProviderKind::Opencode
         || saved.mode == Mode::CodexAppServer && binding.provider != ProviderKind::Codex
         || saved.mode == Mode::ClaudeStdio && binding.provider != ProviderKind::Claude
     {
         return Err("native-input preference version/account/home mismatch; original kept".into());
+    }
+    if saved.mode == Mode::Standard {
+        let default = default_for(binding.provider, Some(&binding.home));
+        if binding.provider == ProviderKind::GrokBuild && default == Mode::GrokBuildAcp {
+            return Ok(default);
+        }
     }
     Ok(saved.mode)
 }
@@ -102,7 +124,7 @@ pub fn for_home(
             root,
             &Binding::new(provider, account, home, "native-input-policy")?,
         ),
-        None => Ok(default_for(provider)),
+        None => Ok(default_for(provider, None)),
     }
 }
 
@@ -117,16 +139,21 @@ pub fn command(root: &Path, account: &str, command: &str) -> Result<String, Stri
     let current = load(root, &binding)?;
     let mode = match command {
         "status" => current,
-        "on" if registered.provider == ProviderKind::Cursor => Mode::CursorAcp,
-        "on" if registered.provider == ProviderKind::Grok => Mode::GrokAcp,
+        "on" if registered.provider == ProviderKind::GrokBuild => Mode::GrokBuildAcp,
         "on" if registered.provider == ProviderKind::Opencode => Mode::OpencodeAcp,
         "on" if registered.provider == ProviderKind::Codex => Mode::CodexAppServer,
         "on" if registered.provider == ProviderKind::Claude => Mode::ClaudeStdio,
+        "off"
+            if registered.provider == ProviderKind::GrokBuild
+                && crate::provider::grok::uses_grok_home(&binding.home) =>
+        {
+            return Err("This Grok Build account uses the grok CLI, which requires ACP".into());
+        }
         "off" => Mode::Standard,
         _ => return Err("/native ACCOUNT on|off|status".into()),
     };
     if command != "status" {
-        let file = path(root, &binding);
+        let file = path(root, &binding, binding.provider.as_str());
         let directory = file
             .parent()
             .ok_or("native-input directory is unavailable")?;

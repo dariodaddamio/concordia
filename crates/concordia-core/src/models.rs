@@ -239,7 +239,12 @@ pub fn refresh_at(
         .ok_or("selected model account/provider/home is unavailable")?;
     let models = match provider {
         ProviderKind::Claude => list_claude(&identity.home)?,
-        ProviderKind::Cursor => list_cursor(&identity.home)?,
+        ProviderKind::GrokBuild => {
+            if crate::provider::grok::uses_grok_home(&identity.home) {
+                return Err("The grok CLI has no supported model listing for this account".into());
+            }
+            list_cursor(&identity.home)?
+        }
         ProviderKind::Codex => {
             let models = native_entries(
                 provider,
@@ -254,18 +259,6 @@ pub fn refresh_at(
                 home: identity.home,
                 models,
             });
-        }
-        ProviderKind::Grok => {
-            let models = catalog::list_model_details(provider, &identity.home)
-                .into_iter()
-                .map(native_entry)
-                .collect::<Vec<_>>();
-            if models.is_empty() {
-                return Err(
-                    "Grok Build model metadata is unavailable; no listing was invented".into(),
-                );
-            }
-            models
         }
         ProviderKind::Opencode => {
             let models = catalog::list_model_details(provider, &identity.home)
@@ -342,7 +335,7 @@ fn list_cursor(home: &Path) -> Result<Vec<ModelEntry>, String> {
         cwd: home.to_string_lossy().into_owned(),
         prompt: "models".into(),
         new_session_id: None,
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         standing_context: None,
     };
     let launch = crate::provider::launch::prepare(&plan).map_err(|error| error.to_string())?;
@@ -358,14 +351,14 @@ fn list_cursor(home: &Path) -> Result<Vec<ModelEntry>, String> {
     let output = crate::process_lifetime::capture(command, REFRESH_TIMEOUT, 1024 * 1024)?;
     if !output.status.success() {
         return Err(format!(
-            "Cursor model listing failed (exit {:?})",
+            "Grok Build model listing failed (exit {:?})",
             output.status.code()
         ));
     }
     let models = parse_list_output(&String::from_utf8_lossy(&output.stdout));
     if models.is_empty() {
         return Err(
-            "Cursor returned no model metadata; previous observations were not refreshed".into(),
+            "Grok Build returned no model metadata; previous observations were not refreshed".into(),
         );
     }
     Ok(models)
@@ -648,7 +641,7 @@ fn cache_path(root: &Path, identity: &ModelIdentity) -> PathBuf {
     use sha2::{Digest, Sha256};
     root.join("cache").join(format!(
         "models-{}-{}-{:x}.json",
-        identity.provider.as_str(),
+        identity.provider.native_key(Some(&identity.home)),
         safe(&identity.account),
         Sha256::digest(identity.home.to_string_lossy().as_bytes())
     ))
@@ -756,7 +749,7 @@ mod tests {
         for provider in [
             ProviderKind::Codex,
             ProviderKind::Claude,
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
         ] {
             assert!(available_at(root.path(), provider, "missing-fixture-account").is_empty());
             assert!(catalog::list_model_details(provider, root.path()).is_empty());

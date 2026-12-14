@@ -1465,7 +1465,7 @@ fn two_tabs_draw_a_clickable_strip_on_the_top_row_above_the_header() {
             ProviderKind::Claude,
             icons::TabStatus::Failed,
         ),
-        chip("Docs", ProviderKind::Cursor, icons::TabStatus::Waiting),
+        chip("Docs", ProviderKind::GrokBuild, icons::TabStatus::Waiting),
     ];
     h.app.tab_index = 1;
     h.draw();

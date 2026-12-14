@@ -11,7 +11,7 @@ use std::time::Duration;
 pub const OBSERVED_INTERFACES: &[(ProviderKind, &[&str])] = &[
     (ProviderKind::Claude, &["2.1.319"]),
     (ProviderKind::Codex, &["0.166.0"]),
-    (ProviderKind::Cursor, &["2026.11.05-86047df"]),
+    (ProviderKind::GrokBuild, &["2026.11.05-86047df"]),
 ];
 
 const PARSER_REV: u32 = 3;
@@ -69,6 +69,7 @@ pub struct Compat {
     pub version: String,
     pub comparison: VersionComparison,
     pub caps: Caps,
+    native_key: &'static str,
 }
 
 pub type Runner<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<String, String>;
@@ -159,21 +160,12 @@ pub fn parse_help(provider: ProviderKind, help: &str) -> Option<Caps> {
             effort: false,
             known: true,
         },
-        ProviderKind::Cursor => Caps {
+        ProviderKind::GrokBuild => Caps {
             stream_json: has("--output-format") && has("stream-json"),
             permission_mode: false,
             plan_mode: has("--mode") && has("plan") || has("--plan"),
             partial_messages: has("--stream-partial-output"),
             sandbox: has("--sandbox"),
-            effort: false,
-            known: true,
-        },
-        ProviderKind::Grok => Caps {
-            stream_json: false,
-            permission_mode: false,
-            plan_mode: false,
-            partial_messages: false,
-            sandbox: false,
             effort: false,
             known: true,
         },
@@ -275,7 +267,10 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
                 modified.subsec_nanos()
             ))
         }
-        ProviderKind::Cursor => {
+        ProviderKind::GrokBuild => {
+            if key_for_binary(provider, bin) == "grok" {
+                return Some("grok".into());
+            }
             let versions = bin.parent()?.join("versions");
             let newest = std::fs::read_dir(&versions)
                 .ok()?
@@ -296,7 +291,6 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
                 modified.subsec_nanos()
             ))
         }
-        ProviderKind::Grok => Some("grok".into()),
         ProviderKind::Opencode => Some("opencode".into()),
     }
 }
@@ -333,8 +327,33 @@ pub fn cache_version_probe(state_root: &Path, provider: ProviderKind, bin: &Path
     );
 }
 
-fn cache_key(provider: ProviderKind, version: &str) -> String {
-    format!("{}@{version}@r{PARSER_REV}", provider.as_str())
+fn key_for_binary(provider: ProviderKind, bin: &Path) -> &'static str {
+    if provider == ProviderKind::GrokBuild
+        && (bin
+            .file_stem()
+            .is_some_and(|name| name.eq_ignore_ascii_case("grok"))
+            || std::env::var_os("CONCORDIA_GROK_BIN").is_some_and(|path| Path::new(&path) == bin))
+    {
+        "grok"
+    } else {
+        provider.native_key(None)
+    }
+}
+
+pub(crate) fn compare_binary_version(
+    provider: ProviderKind,
+    bin: &Path,
+    version: &str,
+) -> VersionComparison {
+    if key_for_binary(provider, bin) == "grok" {
+        VersionComparison::Unknown
+    } else {
+        compare_version(provider, version)
+    }
+}
+
+fn cache_key(native_key: &str, version: &str) -> String {
+    format!("{native_key}@{version}@r{PARSER_REV}")
 }
 
 fn load_cache(state_root: &Path) -> BTreeMap<String, Caps> {
@@ -390,9 +409,18 @@ pub fn detect_with_mode(
             }
             Some(version)
         })?;
+    let native_key = key_for_binary(provider, bin);
+    if native_key == "grok" {
+        return Some(Compat {
+            version,
+            comparison: VersionComparison::Unknown,
+            caps: Caps::unknown(),
+            native_key,
+        });
+    }
     let comparison = compare_version(provider, &version);
     let token = version_token(&version).unwrap_or_else(|| version.clone());
-    let key = cache_key(provider, &token);
+    let key = cache_key(native_key, &token);
     let mut cache = state_root.map(load_cache).unwrap_or_default();
     let caps = match cache.get(&key) {
         Some(c) => *c,
@@ -416,6 +444,7 @@ pub fn detect_with_mode(
         version,
         comparison,
         caps,
+        native_key,
     })
 }
 
@@ -486,7 +515,7 @@ pub fn start_real_detection(state_root: PathBuf) -> Receiver<(ProviderKind, Comp
     let bins = [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ]
     .into_iter()
     .filter_map(|p| {
@@ -502,38 +531,45 @@ static CAPS: Mutex<Vec<(&'static str, Caps)>> = Mutex::new(Vec::new());
 static VERSIONS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
 
 pub fn set_caps(provider: ProviderKind, caps: Caps) {
+    store_caps(provider.native_key(None), caps);
+}
+
+fn store_caps(key: &'static str, caps: Caps) {
     if let Ok(mut v) = CAPS.lock() {
-        v.retain(|(p, _)| *p != provider.as_str());
-        v.push((provider.as_str(), caps));
+        v.retain(|(p, _)| *p != key);
+        v.push((key, caps));
     }
 }
 
-pub fn set_compat(provider: ProviderKind, compat: &Compat) {
-    set_caps(provider, compat.caps);
+pub fn set_compat(compat: &Compat) {
+    store_caps(compat.native_key, compat.caps);
     if let Ok(mut v) = VERSIONS.lock() {
-        v.retain(|(p, _)| *p != provider.as_str());
-        v.push((provider.as_str(), compat.version.clone()));
+        v.retain(|(p, _)| *p != compat.native_key);
+        v.push((compat.native_key, compat.version.clone()));
     }
 }
 
 pub(super) fn version_for(provider: ProviderKind) -> String {
+    version_for_key(provider.native_key(None))
+}
+
+pub(super) fn version_for_binary(provider: ProviderKind, bin: &Path) -> String {
+    version_for_key(key_for_binary(provider, bin))
+}
+
+fn version_for_key(key: &str) -> String {
     VERSIONS
         .lock()
         .ok()
-        .and_then(|v| {
-            v.iter()
-                .find(|(p, _)| *p == provider.as_str())
-                .map(|(_, s)| s.clone())
-        })
+        .and_then(|v| v.iter().find(|(p, _)| *p == key).map(|(_, s)| s.clone()))
         .unwrap_or_else(|| "unknown version".into())
 }
 
 fn plan_enforcement_error(provider: ProviderKind) -> String {
     let (cli, flag) = match provider {
         ProviderKind::Claude => ("Claude Code", "--permission-mode plan"),
-        ProviderKind::Cursor => ("Cursor", "--mode plan"),
+        ProviderKind::GrokBuild => ("Grok Build", "--mode plan"),
         ProviderKind::Codex => ("Codex", "--sandbox read-only"),
-        ProviderKind::Grok => ("Grok Build", "ACP permission mode"),
         ProviderKind::Opencode => ("opencode", "ACP permission mode"),
     };
     format!(
@@ -554,10 +590,18 @@ fn ensure_plan_supported(
 }
 
 pub fn caps_for(provider: ProviderKind) -> Option<Caps> {
+    caps_for_key(provider.native_key(None))
+}
+
+pub(crate) fn caps_for_binary(provider: ProviderKind, bin: &Path) -> Option<Caps> {
+    caps_for_key(key_for_binary(provider, bin))
+}
+
+fn caps_for_key(key: &str) -> Option<Caps> {
     CAPS.lock()
         .ok()?
         .iter()
-        .find(|(p, _)| *p == provider.as_str())
+        .find(|(p, _)| *p == key)
         .map(|(_, c)| *c)
 }
 
@@ -614,7 +658,7 @@ pub fn support_summary(provider: ProviderKind, caps: &Caps) -> String {
     if provider == ProviderKind::Claude && !caps.permission_mode {
         missing.push("explicit permission mode");
     }
-    if provider == ProviderKind::Cursor && !caps.partial_messages {
+    if provider == ProviderKind::GrokBuild && !caps.partial_messages {
         missing.push("partial streaming");
     }
     if !caps.plan_mode {
@@ -677,15 +721,15 @@ mod tests {
             VersionComparison::Newer
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "2026.11.05-abcdef0"),
+            compare_version(ProviderKind::GrokBuild, "2026.11.05-abcdef0"),
             VersionComparison::Unknown
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "2026.11.06-abcdef0"),
+            compare_version(ProviderKind::GrokBuild, "2026.11.06-abcdef0"),
             VersionComparison::Newer
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "garbage"),
+            compare_version(ProviderKind::GrokBuild, "garbage"),
             VersionComparison::Unknown
         );
         assert_eq!(
@@ -701,7 +745,7 @@ mod tests {
         let no_plan = CLAUDE_HELP.replace("\"plan\"", "\"auto\"");
         let c = parse_help(ProviderKind::Claude, &no_plan).unwrap();
         assert!(c.permission_mode && !c.plan_mode);
-        let c = parse_help(ProviderKind::Cursor, CURSOR_HELP).unwrap();
+        let c = parse_help(ProviderKind::GrokBuild, CURSOR_HELP).unwrap();
         assert!(c.stream_json && c.plan_mode && c.partial_messages && c.sandbox);
         let c = parse_help(ProviderKind::Codex, CODEX_EXEC_HELP).unwrap();
         assert!(c.stream_json && c.sandbox && !c.permission_mode);
@@ -709,6 +753,37 @@ mod tests {
     }
 
     type FakeRun = RefCell<Vec<Vec<String>>>;
+
+    #[test]
+    fn legacy_cursor_capabilities_are_reused_only_for_cursor_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let version = "2026.11.05-86047df";
+        let caps = parse_help(ProviderKind::GrokBuild, CURSOR_HELP).unwrap();
+        let saved = BTreeMap::from([(format!("cursor@{version}@r{PARSER_REV}"), caps)]);
+        save_cache(root.path(), &saved);
+        let calls = RefCell::new(Vec::new());
+        let run = fake(&calls, version, CURSOR_HELP);
+        let probe = |name| {
+            detect(
+                ProviderKind::GrokBuild,
+                Path::new(name),
+                &run,
+                Some(root.path()),
+            )
+            .unwrap()
+        };
+        let cursor = probe("cursor-agent.exe");
+        assert_eq!(cursor.caps, caps);
+        let grok = probe("grok.exe");
+        assert!(!grok.caps.known);
+        assert_eq!(grok.comparison, VersionComparison::Unknown);
+        assert_eq!(
+            compare_binary_version(ProviderKind::GrokBuild, Path::new("grok.exe"), version),
+            VersionComparison::Unknown
+        );
+        assert_eq!(*calls.borrow(), [["--version"], ["--version"]]);
+        assert_ne!(cursor.native_key, grok.native_key);
+    }
 
     fn fake<'a>(
         calls: &'a FakeRun,
@@ -856,12 +931,12 @@ mod tests {
                 Ok(CURSOR_HELP.into())
             }
         };
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         std::thread::sleep(Duration::from_millis(20));
         std::fs::create_dir(versions.join("2026.11.01-new")).unwrap();
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
@@ -901,7 +976,7 @@ mod tests {
                 CLAUDE_HELP,
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 "agent.exe",
                 "2026.11.05-86047df",
                 CURSOR_HELP,
@@ -980,10 +1055,10 @@ mod tests {
                 Err("timed out".to_string())
             }
         };
-        let c = detect(ProviderKind::Cursor, Path::new("agent"), &broken, None).unwrap();
+        let c = detect(ProviderKind::GrokBuild, Path::new("agent"), &broken, None).unwrap();
         assert!(!c.caps.known && !c.caps.stream_json && !c.caps.plan_mode);
         let none = |_: &Path, _: &[&str]| Err("not found".to_string());
-        assert!(detect(ProviderKind::Cursor, Path::new("agent"), &none, None).is_none());
+        assert!(detect(ProviderKind::GrokBuild, Path::new("agent"), &none, None).is_none());
     }
 
     fn argv(v: &[&str]) -> Vec<String> {
@@ -1015,7 +1090,7 @@ mod tests {
     fn cursor_and_codex_require_structured_output_and_unknown_stays_unverified() {
         for (provider, help, args) in [
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 CURSOR_HELP,
                 vec![
                     "--output-format",
@@ -1051,7 +1126,7 @@ mod tests {
                 "--permission-mode",
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 CURSOR_HELP.replace("plan", "review"),
                 "--mode",
             ),

@@ -98,7 +98,7 @@ fn confirm_logged_in(
         cmd.env(key, value);
     }
     let output = crate::process_lifetime::capture_with_input(cmd, STATUS_TIMEOUT, 64 * 1024, None)
-        .map_err(|error| format!("could not check the Cursor login: {error}"))?;
+        .map_err(|error| format!("could not check the Grok Build login: {error}"))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -182,7 +182,7 @@ pub fn run_usage_in_pty(spec: &PtySpec, timeout: Duration) -> Result<String, Str
     let mut child = pair
         .slave
         .spawn_command(cmd)
-        .map_err(|e| format!("could not start the Cursor agent: {e}"))?;
+        .map_err(|e| format!("could not start cursor-agent: {e}"))?;
     let tree = match crate::process_lifetime::own_pty_process(child.as_ref()) {
         Ok(tree) => tree,
         Err(error) => {
@@ -251,12 +251,15 @@ fn drive(
     let mut visible: Option<Instant> = None;
     loop {
         if start.elapsed() >= timeout {
-            return Err(format!("Cursor changed its usage screen or did not respond within {}s; usage is unavailable", timeout.as_secs()));
+            return Err(format!(
+                "Grok Build did not show a recognizable usage screen within {}s; usage is unavailable",
+                timeout.as_secs()
+            ));
         }
         let (bytes, last) = {
             let s = shared.lock().map_err(|_| "poisoned")?;
             if s.overflow {
-                return Err("Cursor usage output exceeds 1 MiB".into());
+                return Err("Grok Build usage output exceeds 1 MiB".into());
             }
             (s.buf.clone(), s.last)
         };
@@ -276,7 +279,7 @@ fn drive(
             return Ok(screen_text(&bytes[base.min(bytes.len())..]));
         }
         if let Ok(Some(_)) = child.try_wait() {
-            return Err("the Cursor agent exited before showing usage".into());
+            return Err("cursor-agent exited before showing usage".into());
         }
         if is_login_prompt(&text) {
             return Err(NOT_LOGGED_IN.into());
@@ -317,7 +320,7 @@ fn count_sub(hay: &[u8], needle: &[u8]) -> usize {
     hay.windows(needle.len()).filter(|w| *w == needle).count()
 }
 
-pub const NOT_LOGGED_IN: &str = "Cursor is not logged in; run `agent login` to see usage";
+pub const NOT_LOGGED_IN: &str = "Grok Build is signed out. Run `cursor-agent login` to see usage.";
 
 fn is_login_prompt(text: &str) -> bool {
     let t = text.to_ascii_lowercase();

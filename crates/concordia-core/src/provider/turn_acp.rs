@@ -13,6 +13,7 @@ impl Drop for QuestionListener {
 }
 
 struct Connection {
+    provider_name: &'static str,
     input: tokio::process::ChildStdin,
     output: BufReader<tokio::process::ChildStdout>,
     handle: Arc<RunningTurn>,
@@ -40,6 +41,7 @@ impl Connection {
         Ok(())
     }
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
+        let provider_name = self.provider_name;
         self.write(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
         loop {
@@ -54,8 +56,8 @@ impl Connection {
                 next=read_line_bounded(&mut self.output,&mut bytes)=>next,
             };
             let received = next?;
-            anyhow::ensure!(received > 0, "Cursor ACP closed before replying");
-            anyhow::ensure!(received <= LINE_MAX, "Cursor ACP response line too large");
+            anyhow::ensure!(received > 0, "{provider_name} ACP closed before replying");
+            anyhow::ensure!(received <= LINE_MAX, "{provider_name} ACP response line too large");
             let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
                 continue;
             };
@@ -69,9 +71,8 @@ impl Connection {
             }
             if value["id"] == id {
                 if let Some(error) = value.get("error") {
-                    let message = error["message"]
-                        .as_str()
-                        .unwrap_or("Cursor ACP request failed");
+                    let fallback = format!("{provider_name} ACP request failed");
+                    let message = error["message"].as_str().unwrap_or(&fallback);
                     let structured = serde_json::to_string(error).unwrap_or_else(|_| "{}".into());
                     anyhow::bail!(
                         "{}\n{}",
@@ -82,7 +83,7 @@ impl Connection {
                 return value
                     .get("result")
                     .cloned()
-                    .context("Cursor ACP response missing result");
+                    .with_context(|| format!("{provider_name} ACP response missing result"));
             }
         }
     }
@@ -401,7 +402,12 @@ fn tool_input_detail(raw: &Value) -> String {
     args.to_string()
 }
 
-pub(super) const SESSION_NOT_IN_ACP: &str = "Cursor ACP has no session with this id";
+pub(super) fn session_not_in_acp(provider: ProviderKind) -> String {
+    format!(
+        "{} ACP has no session with this id",
+        crate::accounts::display_provider_name(provider)
+    )
+}
 
 fn standing_prompt_request(id: u64, session: &str, context: &str) -> Value {
     json!({
@@ -502,7 +508,10 @@ fn model_config_value(provider: ProviderKind, model: &str) -> Value {
     }
 }
 
-fn acp_argv(provider: ProviderKind, print_argv: &[String]) -> Vec<String> {
+fn acp_argv(print_argv: &[String]) -> Vec<String> {
+    if crate::provider::grok::uses_stdio(print_argv) {
+        return print_argv.to_vec();
+    }
     let mut argv = Vec::new();
     if planned_options(print_argv).any(|(flag, _)| flag == "--force") {
         argv.push("--force".into());
@@ -512,11 +521,7 @@ fn acp_argv(provider: ProviderKind, print_argv: &[String]) -> Vec<String> {
     {
         argv.extend([flag.into(), value.into()]);
     }
-    if provider == ProviderKind::Grok {
-        argv.extend(["agent".into(), "stdio".into()]);
-    } else {
-        argv.push("acp".into());
-    }
+    argv.push("acp".into());
     argv
 }
 
@@ -547,8 +552,9 @@ pub(super) async fn run(
         env.push(("CONCORDIA_ASK_ENDPOINT".into(), endpoint.clone()));
         env.push(("CONCORDIA_ASK_TOKEN".into(), token));
     }
+    let grok_stdio = req.provider == ProviderKind::GrokBuild && crate::provider::grok::uses_stdio(&plan.argv);
     let launch = crate::provider::launch::prepare(&PlannedTurn {
-        argv: acp_argv(plan.provider, &plan.argv),
+        argv: acp_argv(&plan.argv),
         prompt: "acp".into(),
         ..plan.clone()
     })?;
@@ -578,17 +584,21 @@ pub(super) async fn run(
     let _process_tree =
         crate::process_lifetime::own_tokio_process(&child).map_err(anyhow::Error::msg)?;
     handle.pid.store(child.id().unwrap_or(0), Ordering::SeqCst);
-    let input = child.stdin.take().context("Cursor ACP stdin unavailable")?;
+    let provider_name = crate::accounts::display_provider_name(req.provider);
+    let input = child
+        .stdin
+        .take()
+        .with_context(|| format!("{provider_name} ACP stdin unavailable"))?;
     let output = BufReader::new(
         child
             .stdout
             .take()
-            .context("Cursor ACP stdout unavailable")?,
+            .with_context(|| format!("{provider_name} ACP stdout unavailable"))?,
     );
     let stderr = child
         .stderr
         .take()
-        .context("Cursor ACP stderr unavailable")?;
+        .with_context(|| format!("{provider_name} ACP stderr unavailable"))?;
     let mut stderr_task = tokio::spawn(read_stderr_tail(stderr, || {}));
     *handle.child.lock().await = Some(child);
     if let Some(tx) = started {
@@ -597,6 +607,7 @@ pub(super) async fn run(
         }
     }
     let mut conn = Connection {
+        provider_name,
         input,
         output,
         handle: handle.clone(),
@@ -616,7 +627,7 @@ pub(super) async fn run(
         let init=tokio::time::timeout(Duration::from_secs(12),conn.rpc(1,"initialize",json!({"protocolVersion":1,"clientCapabilities":{"auth":{"terminal":true},"elicitation":{"form":true},"session":{"compaction":true}},"clientInfo":{"name":"concordia","version":crate::version::VERSION}}))).await??;
         conn.interactions.initialized_cursor(&init);
         anyhow::ensure!(init["protocolVersion"] == 1, "Installed ACP provider did not negotiate protocol version 1");
-        if req.provider == ProviderKind::Grok {
+        if grok_stdio {
             if let Some(method_id) = init.pointer("/authMethods")
                 .and_then(Value::as_array)
                 .and_then(|methods| methods.iter().find(|method| method["id"] == "cached_token"))
@@ -625,7 +636,7 @@ pub(super) async fn run(
                 tokio::time::timeout(Duration::from_secs(12), conn.rpc(101, "authenticate", json!({"methodId": method_id, "_meta": {"headless": true}}))).await??;
             }
         }
-        anyhow::ensure!(req.images.is_empty() || init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool)==Some(true),"Installed Cursor ACP does not advertise image input. Images are retained; update the native CLI or select a compatible provider.");
+        anyhow::ensure!(req.images.is_empty() || init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool)==Some(true),"Installed {provider_name} ACP does not advertise image input. Images are retained; update the native CLI or select a compatible provider.");
         let mcp_servers = ask_server_config(
             &endpoint,
             &bridge_token,
@@ -634,7 +645,7 @@ pub(super) async fn run(
             ask_server_executable,
         );
         let (method,mut params)=if let Some(id)=req.native_session_id{
-            anyhow::ensure!(init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool)==Some(true),"Cursor ACP cannot load this exact session; start a new conversation explicitly");
+            anyhow::ensure!(init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool)==Some(true),"{provider_name} ACP cannot load this exact session; start a new conversation explicitly");
             ("session/load",json!({"sessionId":id,"cwd":plan.cwd,"mcpServers":mcp_servers}))
         }else{("session/new",json!({"cwd":plan.cwd,"mcpServers":mcp_servers}))};
         let system_prompt_supported = plan.standing_context.is_some() && (init.pointer("/agentCapabilities/sessionCapabilities/systemPrompt").is_some()
@@ -644,21 +655,21 @@ pub(super) async fn run(
         if let Some(system_prompt) = system_prompt {
             params["systemPrompt"] = system_prompt;
         }
-        if req.provider == ProviderKind::Grok && req.trust == TrustMode::Full {
+        if grok_stdio && req.trust == TrustMode::Full {
             params["_meta"] = json!({"yoloMode": true});
         }
         let session=match tokio::time::timeout(Duration::from_secs(12),conn.rpc(2,method,params)).await?{
-            Err(error) if req.native_session_id.is_some() && format!("{error:#}").contains("not found") => anyhow::bail!(SESSION_NOT_IN_ACP),
+            Err(error) if req.native_session_id.is_some() && format!("{error:#}").contains("not found") => anyhow::bail!(session_not_in_acp(req.provider)),
             other => other?,
         };
-        anyhow::ensure!(!session.get("sessionId").is_some_and(|id| req.native_session_id.is_some_and(|expected| id.as_str()!=Some(expected))), "Cursor ACP loaded a different native session; prompt withheld");
-        let sid=req.native_session_id.map(str::to_owned).or_else(||session["sessionId"].as_str().map(str::to_owned)).context("Cursor ACP returned no session id")?;
+        anyhow::ensure!(!session.get("sessionId").is_some_and(|id| req.native_session_id.is_some_and(|expected| id.as_str()!=Some(expected))), "{provider_name} ACP loaded a different native session; prompt withheld");
+        let sid=req.native_session_id.map(str::to_owned).or_else(||session["sessionId"].as_str().map(str::to_owned)).with_context(|| format!("{provider_name} ACP returned no session id"))?;
         conn.out.session_id=Some(sid.clone());conn.session_id=Some(sid.clone());conn.emit(TurnProgress::Session(sid.clone())).await;
         conn.session_ready = true;
         conn.available_commands.retain(|id, _| id == &sid);
         conn.emit_commands().await;
         // Honor the final plan after locked-code enforcement, rather than the requested trust.
-        if req.provider == ProviderKind::Cursor {
+        if req.provider == ProviderKind::GrokBuild && !grok_stdio {
             let mode=if planned_options(&plan.argv).any(|(flag,value)|flag=="--mode"&&value==Some("plan")){"plan"}else{"agent"};
             tokio::time::timeout(Duration::from_secs(12),conn.rpc(3,"session/set_mode",json!({"sessionId":sid,"modeId":mode}))).await??;
         }
@@ -666,7 +677,7 @@ pub(super) async fn run(
             let available:Vec<String>=session.pointer("/models/availableModels").and_then(Value::as_array).into_iter().flatten()
                 .filter_map(|m|m["modelId"].as_str().map(str::to_owned)).collect();
             let model=acp_model_id(model,&available).unwrap_or_else(||model.to_owned());
-            let (method, params) = if matches!(req.provider, ProviderKind::Grok | ProviderKind::Opencode) {
+            let (method, params) = if grok_stdio || req.provider == ProviderKind::Opencode {
                 ("session/set_config_option", json!({"sessionId":sid,"configId":"model","value":model_config_value(req.provider, &model)}))
             } else {
                 ("session/set_model", json!({"sessionId":sid,"modelId":model}))
@@ -682,7 +693,7 @@ pub(super) async fn run(
     conn.out.cancelled |= handle.cancel_flag.load(Ordering::SeqCst);
     if let Err(error) = result {
         let message = format!("{error:#}");
-        if message == SESSION_NOT_IN_ACP {
+        if message == session_not_in_acp(req.provider) {
             conn.out.stderr_tail = message;
             conn.out.failed = true;
         } else if !conn.out.cancelled {
@@ -764,11 +775,10 @@ mod tests {
         let context =
             "You are running inside Concordia. Registered Concordia tools: agents, ask_user.";
         for provider in [
-            ProviderKind::Cursor,
-            ProviderKind::Grok,
+            ProviderKind::GrokBuild,
             ProviderKind::Opencode,
         ] {
-            let launch = acp_argv(provider, &[]);
+            let launch = acp_argv(&[]);
             assert!(
                 !launch.is_empty(),
                 "{provider:?} has no ACP launch arguments"
@@ -845,7 +855,7 @@ mod tests {
             serde_json::json!("deepseek/deepseek-chat")
         );
         assert_eq!(
-            model_config_value(ProviderKind::Grok, "grok-4"),
+            model_config_value(ProviderKind::GrokBuild, "grok-4"),
             serde_json::json!({"value": "grok-4"})
         );
     }
@@ -854,15 +864,15 @@ mod tests {
     fn trust_flags_precede_the_acp_subcommand() {
         let print = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            acp_argv(ProviderKind::Cursor, &print(&["--print", "--force", "hi"])),
+            acp_argv(&print(&["--print", "--force", "hi"])),
             ["--force", "acp"]
         );
         assert_eq!(
             acp_argv(
-                ProviderKind::Cursor,
                 &print(&["--print", "--mode", "plan", "hi"])
             ),
             ["acp"]
         );
+        assert_eq!(acp_argv(&print(&["agent", "stdio"])), ["agent", "stdio"]);
     }
 }

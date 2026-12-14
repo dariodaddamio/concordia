@@ -39,7 +39,7 @@ pub fn supports_fast(provider: ProviderKind) -> bool {
 
 pub fn fast_unavailable(provider: ProviderKind) -> String {
     match provider {
-        ProviderKind::Cursor | ProviderKind::Grok => format!(
+        ProviderKind::GrokBuild => format!(
             "{} has no fast mode switch; pick a fast model with /model instead",
             crate::accounts::display_provider_name(provider)
         ),
@@ -81,7 +81,7 @@ pub fn cli_args(provider: ProviderKind, options: &TurnOptions<'_>) -> Result<Vec
                 argv.extend(["-c".into(), format!("service_tier=\"{CODEX_FAST_TIER}\"")]);
             }
         }
-        ProviderKind::Cursor | ProviderKind::Grok => {
+        ProviderKind::GrokBuild => {
             if let Some(model) = options.model() {
                 argv.extend(["--model".into(), model.to_owned()]);
             }
@@ -108,11 +108,10 @@ pub fn codex_turn_params(options: &TurnOptions<'_>, params: &mut Value) -> Resul
 mod tests {
     use super::*;
 
-    const PROVIDERS: [ProviderKind; 5] = [
+    const PROVIDERS: [ProviderKind; 4] = [
         ProviderKind::Claude,
         ProviderKind::Codex,
-        ProviderKind::Cursor,
-        ProviderKind::Grok,
+        ProviderKind::GrokBuild,
         ProviderKind::Opencode,
     ];
 
@@ -146,7 +145,7 @@ mod tests {
                     argv.extend(["-c", "service_tier=\"priority\""]);
                 }
             }
-            ProviderKind::Cursor | ProviderKind::Grok => {
+            ProviderKind::GrokBuild => {
                 if model {
                     argv.extend(["--model", "m1"]);
                 }

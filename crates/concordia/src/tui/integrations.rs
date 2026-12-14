@@ -54,7 +54,11 @@ pub(super) fn review_lines(review: &Review) -> Vec<PreviewLine> {
     let target = &review.target;
     vec![
         PreviewLine::Title("Review integration action".into()),
-        PreviewLine::Kind(format!("{} · {}", target.name, target.provider)),
+        PreviewLine::Kind(format!(
+            "{} · {}",
+            target.name,
+            crate::harness::display_provider_key(&target.provider)
+        )),
         PreviewLine::Field("Project", target.project.clone()),
         PreviewLine::Field(
             "Home",
@@ -386,7 +390,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
                             name: manifest.name.clone(),
                             manifest_path,
                             manifest_sha256: sha,
-                            provider: app.provider.as_str().into(),
+                            provider: app.provider.native_key(app.home_path.as_deref()).into(),
                             home: app
                                 .home_path
                                 .as_ref()
@@ -394,7 +398,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
                             project: app.cwd.to_string_lossy().into_owned(),
                         };
                         let mut reviewed = review(Action::NewConnect, target);
-                        if let Some(commands) = manifest.providers.get(app.provider.as_str()) {
+                        if let Some(commands) = manifest.providers.get(&reviewed.target.provider) {
                             if let Ok(mut argv) = crate::harness::expand(
                                 &commands.connect,
                                 &crate::harness::Context {
@@ -486,7 +490,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
         crate::harness::catalog::action_target(
             &app.state_root,
             &id,
-            app.provider.as_str(),
+            app.provider.native_key(app.home_path.as_deref()),
             &app.cwd,
             app.home_path.as_deref(),
         )
@@ -511,17 +515,16 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
             &selected_review.target.manifest_path,
             &app.cwd,
         ) {
-            let commands = if action == Action::Verify {
-                manifest
-                    .providers
-                    .get(app.provider.as_str())
-                    .and_then(|p| p.verify.as_ref())
-            } else {
-                manifest
-                    .providers
-                    .get(app.provider.as_str())
-                    .map(|p| &p.connect)
-            };
+            let commands = manifest
+                .providers
+                .get(&selected_review.target.provider)
+                .and_then(|provider| {
+                    if action == Action::Verify {
+                        provider.verify.as_ref()
+                    } else {
+                        Some(&provider.connect)
+                    }
+                });
             if let Some(mut argv) = commands.and_then(|argv| {
                 crate::harness::expand(
                     argv,
@@ -561,15 +564,13 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
 }
 
 fn connect_result(entry: crate::harness::connections::Entry) -> Result<String, String> {
+    let provider = crate::harness::display_provider_key(&entry.provider);
     if entry.connect_ok && entry.connect_note == "ok" {
-        Ok(format!(
-            "Connected {} and recorded its receipt",
-            entry.provider
-        ))
+        Ok(format!("Connected {provider} and recorded its receipt"))
     } else {
         Err(format!(
-            "Connect {}: {}. Changes may already exist; refresh and reconcile before retrying.",
-            entry.provider, entry.connect_note
+            "Connect {provider}: {}. Changes may already exist; refresh and reconcile before retrying.",
+            entry.connect_note
         ))
     }
 }
@@ -584,7 +585,7 @@ fn start_action(app: &mut App) {
         .map(|path| path.to_string_lossy().into_owned());
     if review.conversation != app.deleg.d.conversation_id()
         || review.account != app.account
-        || review.target.provider != app.provider.as_str()
+        || review.target.provider != app.provider.native_key(app.home_path.as_deref())
         || review.target.home != current_home
         || review.target.project != app.cwd.to_string_lossy()
         || review.directory_id.is_empty()
@@ -686,7 +687,10 @@ fn start_action(app: &mut App) {
                                 &run,
                             )
                             .map(|verdict| {
-                                format!("verify {}: {:?}", worker_review.target.provider, verdict)
+                                format!(
+                                    "verify {}: {verdict:?}",
+                                    crate::harness::display_provider_key(&worker_review.target.provider)
+                                )
                             })
                         }
                     });
@@ -718,7 +722,7 @@ pub(super) fn poll_action(app: &mut App) -> bool {
         && job.generation == app.integrations.generation
         && !job.cancel.load(Ordering::Relaxed)
         && job.review.account == app.account
-        && job.review.target.provider == app.provider.as_str()
+        && job.review.target.provider == app.provider.native_key(app.home_path.as_deref())
         && job.review.target.project == app.cwd.to_string_lossy()
         && job.review.target.home.as_deref()
             == app.home_path.as_deref().and_then(|path| path.to_str())

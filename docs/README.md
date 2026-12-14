@@ -1,6 +1,6 @@
-﻿# Concordia documentation
+# Concordia documentation
 
-Concordia is a local Windows application around the official Codex, Claude Code and Cursor
+Concordia is a local Windows application around the official Codex, Claude Code and Grok Build
 CLIs. The [work plan](../PLAN.md) records the active documentation rewrite and product interview.
 Feature implementation is paused; purpose and scope are being settled with the owner.
 

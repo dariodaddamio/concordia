@@ -140,9 +140,9 @@ pub fn recall(
             break;
         }
         candidates += 1;
-        if session.provider == ProviderKind::Cursor {
+        if session.provider == ProviderKind::GrokBuild {
             report.unavailable.push(format!(
-                "{} / {}: index this Cursor session explicitly through ACP",
+                "{} / {}: index this Grok Build session explicitly through ACP",
                 session.account, session.session_id
             ));
             report.incomplete = true;

@@ -1,5 +1,22 @@
 # Changelog
 
+### Fixed (2026-12-14e, local source)
+
+- A Harness that declares `grok` can verify a standalone Grok CLI home and open the edit gate on a locked project. Its receipt and binding use `grok`, so verification and disconnect preserve the existing `cursor` receipt for cursor-agent.
+- Grok Build retains legacy session titles, context policies, open-chat leases, cursor-agent capability caches, and MCP credential references.
+
+### Fixed (2026-12-14d, local source)
+
+- Grok Build can connect, verify, and disconnect Harness integrations using the existing `cursor` manifest key and saved bindings.
+
+### Fixed (2026-12-14c, local source)
+
+- `/mcp` and doctor show one Grok Build row per server. Grok Build diagnostics use the current provider name, and restored history explains that tool calls and details are omitted.
+
+### Changed (2026-12-14b, local source)
+
+- Cursor and Grok Build share one Grok Build provider in `/use`, `/usage` and the model picker. Concordia prefers `cursor-agent`, uses `grok` for accounts with Grok CLI homes, and keeps saved account IDs, homes and session IDs.
+
 ### Fixed (2026-12-14a, local source)
 
 - Inbox replies that are waiting for their original session let later prompts through. Deleting a queued reply returns it to the inbox, and reopening the conversation in another pane preserves its delivery receipt.

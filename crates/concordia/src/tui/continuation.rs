@@ -441,6 +441,14 @@ impl App {
                 }
                 let pair = format!("{} {}", account, model.as_deref().unwrap_or(&self.model));
                 if self.continuation.automatic
+                    && self.provider == ProviderKind::GrokBuild
+                    && def.provider == self.provider
+                    && self.home_path.as_deref().is_some_and(crate::provider::grok::uses_grok_home)
+                        != crate::provider::grok::uses_grok_home(home)
+                {
+                    return None;
+                }
+                if self.continuation.automatic
                     && account != self.account
                     && ((def.provider == self.provider
                         && (!crate::store::same_provider_automatic(&self.state_root)

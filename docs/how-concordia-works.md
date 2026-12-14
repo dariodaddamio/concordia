@@ -1,6 +1,6 @@
 # How Concordia works
 
-Concordia is one local Rust application around the official Codex, Claude Code and Cursor CLIs.
+Concordia is one local Rust application around the official Codex, Claude Code and Grok Build CLIs.
 It provides a shared interface, original-source retrieval and worker coordination across your
 accounts. The provider still owns its login, model session, tools and approvals.
 
@@ -19,8 +19,8 @@ accounts. The provider still owns its login, model session, tools and approvals.
 
 Source owners: [TUI runner](../crates/concordia/src/tui/run.rs),
 [input submission](../crates/concordia/src/tui/input.rs),
-[provider runner](../crates/concordia/src/provider/turn.rs),
-[context planner](../crates/concordia/src/context.rs),
+[provider runner](../crates/concordia-core/src/provider/turn.rs),
+[context planner](../crates/concordia-core/src/context.rs),
 [continuation](../crates/concordia/src/tui/continuation.rs).
 
 ## Processes and data

@@ -56,18 +56,13 @@ pub fn list_model_details(provider: ProviderKind, home: &Path) -> Vec<NativeMode
     match provider {
         ProviderKind::Codex => list_codex_models(home),
         ProviderKind::Claude => Vec::new(),
-        ProviderKind::Cursor => list_cursor_models(home),
-        ProviderKind::Grok => list_grok_models(home),
+        ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => Vec::new(),
+        ProviderKind::GrokBuild => list_cursor_models(home),
         ProviderKind::Opencode => {
             let _ = home;
             Vec::new()
         }
     }
-}
-
-fn list_grok_models(home: &Path) -> Vec<NativeModel> {
-    let _ = home;
-    Vec::new()
 }
 
 fn list_codex_models(home: &Path) -> Vec<NativeModel> {
@@ -196,6 +191,6 @@ mod tests {
             "[models]\ndefault = \"grok-build\"\n",
         )
         .unwrap();
-        assert!(list_models(ProviderKind::Grok, d.path()).is_empty());
+        assert!(list_models(ProviderKind::GrokBuild, d.path()).is_empty());
     }
 }

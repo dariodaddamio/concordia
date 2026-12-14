@@ -357,6 +357,73 @@ mod role_tests {
     }
 
     #[test]
+    fn loads_and_saves_accounts_and_settings_from_both_legacy_build_providers() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(store_dir(root.path())).unwrap();
+        let saved = serde_json::json!({
+            "version": 1,
+            "accounts": [
+                {"id":"cursor-4","provider":"cursor","homePath":"homes/cursor-4","label":"Cursor work","createdAt":"1"},
+                {"id":"grok-1","provider":"grok","homePath":"homes/grok-1","label":"Grok work","createdAt":"2"}
+            ],
+            "accountNicknames": {"cursor-4":"First","grok-1":"Second"},
+            "hiddenAccounts": ["grok-1"],
+            "settings": {
+                "trust": "ask",
+                "roles": {
+                    "implementer":{"provider":"cursor","account":"cursor-4","model":"auto"},
+                    "reviewer":{"provider":"grok","account":"grok-1","model":"saved-model"}
+                },
+                "acceptedTermsProviders":["cursor","grok"]
+            },
+            "selection": {"provider":"grok","account":"grok-1","homePath":"homes/grok-1","model":"saved-model","updatedAt":"3"}
+        });
+        fs::write(store_path(root.path()), saved.to_string()).unwrap();
+        let store = load_store_checked(root.path()).unwrap();
+        let accounts = crate::accounts::get_account(root.path(), "cursor-4").unwrap();
+        assert_eq!(accounts.provider, ProviderKind::GrokBuild);
+        assert!(crate::accounts::get_account(root.path(), "grok-1").is_none());
+        for (account, id) in store.accounts.iter().zip(["cursor-4", "grok-1"]) {
+            assert_eq!(account.provider, ProviderKind::GrokBuild);
+            assert_eq!(account.id, id);
+            assert_eq!(
+                account.home_path.as_deref(),
+                Some(format!("homes/{id}").as_str())
+            );
+        }
+        assert_eq!(store.accounts.len(), 2);
+        assert_eq!(store.settings.trust, TrustMode::Ask);
+        assert!(same_provider_terms_accepted(
+            root.path(),
+            ProviderKind::GrokBuild
+        ));
+        assert_eq!(
+            store.selection.as_ref().unwrap().provider,
+            ProviderKind::GrokBuild
+        );
+        save_store(root.path(), &store).unwrap();
+        let expected_roles = serde_json::json!({
+            "implementer":{"provider":"grok-build","account":"cursor-4","model":"auto"},
+            "reviewer":{"provider":"grok-build","account":"grok-1","model":"saved-model"}
+        });
+        let rewritten: serde_json::Value =
+            serde_json::from_slice(&fs::read(store_path(root.path())).unwrap()).unwrap();
+        assert_eq!(rewritten["settings"]["roles"], expected_roles);
+        assert_eq!(rewritten["accountNicknames"], saved["accountNicknames"]);
+        assert_eq!(rewritten["hiddenAccounts"], saved["hiddenAccounts"]);
+        for (new, old) in rewritten["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(saved["accounts"].as_array().unwrap())
+        {
+            let mut expected_account = old.clone();
+            expected_account["provider"] = "grok-build".into();
+            assert_eq!(new, &expected_account);
+        }
+    }
+
+    #[test]
     fn old_settings_deserialize_with_role_defaults() {
         let value = serde_json::json!({"trust":"edit","childTrust":"inherit"});
         let settings: OrchestratorSettings = serde_json::from_value(value).unwrap();
@@ -389,7 +456,18 @@ pub fn store_path(root: &Path) -> PathBuf {
     store_dir(root).join("store.json")
 }
 
-fn sanitize_settings(settings: OrchestratorSettings) -> OrchestratorSettings {
+fn sanitize_settings(mut settings: OrchestratorSettings) -> OrchestratorSettings {
+    for role in settings.roles.values_mut() {
+        if matches!(role.provider.as_deref(), Some("cursor" | "grok")) {
+            role.provider = Some(ProviderKind::GrokBuild.as_str().into());
+        }
+    }
+    let terms = &mut settings.accepted_terms_providers;
+    let cursor_accepted = terms.remove("cursor");
+    let grok_accepted = terms.remove("grok");
+    if cursor_accepted || grok_accepted {
+        terms.insert(ProviderKind::GrokBuild.as_str().into());
+    }
     match settings.trust {
         TrustMode::Plan | TrustMode::Ask | TrustMode::Edit | TrustMode::Full => {}
     }
@@ -943,7 +1021,7 @@ mod tests {
             "task-1",
             "Review",
             "C:\\work",
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             "c",
             "s1",
             None,

@@ -18,7 +18,7 @@ Project switches live under `projects` and can turn a global server off.
 | opencode | ACP `session/new` and `session/load` `mcpServers` | Every server is a server-bound local Concordia proxy process. |
 | Claude Code | `--mcp-config <JSON file>` plus `--strict-mcp-config` | A per-launch projection contains only server-bound local proxies; no provider-home file is written. |
 
-`/mcp` lists state for Claude Code, Codex, Cursor, Grok Build and opencode. `/mcp add NAME stdio
+`/mcp` lists state for Claude Code, Codex, Grok Build and opencode. `/mcp add NAME stdio
 COMMAND [ARGS...]`, `/mcp remove NAME`, `/mcp on NAME` and `/mcp off NAME` mutate the registry.
 Bare `/mcp` shows the guided panel. `/mcp import` reads supported provider files without writing
 them and reports entries that can be reviewed for addition.

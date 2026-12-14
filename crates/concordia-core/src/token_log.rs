@@ -52,8 +52,7 @@ pub fn split(provider: ProviderKind, usage: &TurnUsage) -> (u64, u64, u64) {
     let new_input = match provider {
         ProviderKind::Codex => input.saturating_sub(cached),
         ProviderKind::Claude
-        | ProviderKind::Cursor
-        | ProviderKind::Grok
+        | ProviderKind::GrokBuild
         | ProviderKind::Opencode => input,
     };
     (new_input, cached, usage.output.unwrap_or(0))
@@ -164,7 +163,7 @@ mod tests {
         };
         assert_eq!(split(ProviderKind::Codex, &usage), (500, 1500, 100));
         assert_eq!(split(ProviderKind::Claude, &usage), (2000, 1500, 100));
-        assert_eq!(split(ProviderKind::Cursor, &usage), (2000, 1500, 100));
+        assert_eq!(split(ProviderKind::GrokBuild, &usage), (2000, 1500, 100));
     }
 
     #[test]

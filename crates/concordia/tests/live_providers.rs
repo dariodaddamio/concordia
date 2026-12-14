@@ -9,45 +9,45 @@ use concordia::{
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
-const PROVIDERS: [ProviderKind; 4] = [
-    ProviderKind::Cursor,
+const PROVIDERS: [ProviderKind; 3] = [
+    ProviderKind::GrokBuild,
     ProviderKind::Codex,
     ProviderKind::Claude,
-    ProviderKind::Grok,
 ];
 
+fn live_key(provider: ProviderKind) -> &'static str {
+    if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() }
+}
+
 fn cheap_model(provider: ProviderKind) -> String {
-    let variable = format!("CONCORDIA_LIVE_{}_MODEL", provider.as_str().to_uppercase());
+    let variable = format!("CONCORDIA_LIVE_{}_MODEL", live_key(provider).to_uppercase());
     if let Ok(model) = std::env::var(&variable) {
         if !model.trim().is_empty() {
             return model;
         }
     }
     match provider {
-        ProviderKind::Cursor => "auto",
+        ProviderKind::GrokBuild => "auto",
         ProviderKind::Codex => "gpt-5.6-luna",
         ProviderKind::Claude => "haiku",
-        ProviderKind::Grok => "grok-build",
         ProviderKind::Opencode => "opencode",
     }
     .to_string()
 }
 
 fn mode(provider: ProviderKind) -> Mode {
-    let variable = format!("CONCORDIA_LIVE_{}_MODE", provider.as_str().to_uppercase());
+    let variable = format!("CONCORDIA_LIVE_{}_MODE", live_key(provider).to_uppercase());
     if let Ok(value) = std::env::var(variable) {
         return match (provider, value.as_str()) {
             (_, "standard") => Mode::Standard,
             (ProviderKind::Codex, "appserver") => Mode::CodexAppServer,
             (ProviderKind::Claude, "stdio") => Mode::ClaudeStdio,
-            (ProviderKind::Cursor, "acp") => Mode::CursorAcp,
-            (ProviderKind::Grok, "acp") => Mode::GrokAcp,
+            (ProviderKind::GrokBuild, "acp") => Mode::GrokBuildAcp,
             _ => panic!("invalid explicitly selected live transport"),
         };
     }
     match provider {
-        ProviderKind::Cursor => Mode::CursorAcp,
-        ProviderKind::Grok => Mode::GrokAcp,
+        ProviderKind::GrokBuild => Mode::GrokBuildAcp,
         ProviderKind::Codex | ProviderKind::Claude => Mode::Standard,
         ProviderKind::Opencode => Mode::OpencodeAcp,
     }
@@ -65,12 +65,12 @@ fn selected() -> Vec<(ProviderKind, PathBuf)> {
         .expect("home directory");
     PROVIDERS
         .into_iter()
-        .filter(|p| filter.is_empty() || filter.split(',').any(|f| f.trim() == p.as_str()))
+        .filter(|p| filter.is_empty() || filter.split(',').any(|f| concordia::commands::parse_provider(f.trim()) == Some(*p)))
         .map(|p| {
-            let var = format!("CONCORDIA_LIVE_{}_HOME", p.as_str().to_uppercase());
+            let var = format!("CONCORDIA_LIVE_{}_HOME", live_key(p).to_uppercase());
             let dir = std::env::var_os(var)
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(format!(".{}", p.as_str())));
+                .unwrap_or_else(|| home.join(format!(".{}", live_key(p))));
             (p, dir)
         })
         .collect()

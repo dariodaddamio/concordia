@@ -53,7 +53,7 @@ pub fn verify_in(
     ctx: &Context<'_>,
     run: &dyn Fn(&[String]) -> RunOutcome,
 ) -> Verdict {
-    let provider = ctx.provider.as_str();
+    let provider = ctx.harness_key();
     let Some(root) = enforcement::project_root(ctx.project) else {
         return Verdict::NothingToVerify(
             "this project has no docs/quality/locked-code.json, so there is nothing to verify"
@@ -71,7 +71,8 @@ pub fn verify_in(
     };
     if ctx.home.is_some_and(|h| enforcement::is_inside(h, &root)) {
         return unverified(format!(
-            "{provider}: the provider home is inside the project, so it is not isolated and cannot be verified"
+            "{}: the provider home is inside the project, so it is not isolated and cannot be verified",
+            ctx.provider.as_str()
         ));
     }
     let Some(commands) = manifest.providers.get(provider) else {

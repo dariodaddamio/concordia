@@ -23,21 +23,34 @@ pub struct CursorPlan {
 }
 
 pub fn find_agent_bin() -> Result<String, String> {
-    super::locate_real(super::ProviderKind::Cursor)
-        .map(|p| p.path.to_string_lossy().into_owned())
-        .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::Cursor, &e))
+    super::grok::locate_cli(
+        &super::LocateEnv::from_process(super::ProviderKind::GrokBuild),
+        Some(super::grok::Cli::CursorAgent),
+    )
+    .map(|(located, _)| located.path.to_string_lossy().into_owned())
+    .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::GrokBuild, &e))
 }
 
 pub fn plan_cursor_turn(req: &CursorTurnRequest<'_>) -> Result<CursorPlan> {
     plan_cursor_turn_with(
         req,
-        &super::LocateEnv::from_process(super::ProviderKind::Cursor),
+        &super::LocateEnv::from_process(super::ProviderKind::GrokBuild),
     )
 }
 
 pub fn plan_cursor_turn_with(
     req: &CursorTurnRequest<'_>,
     locate_env: &super::LocateEnv,
+) -> Result<CursorPlan> {
+    let (located, _) = super::grok::locate_cli(locate_env, Some(super::grok::Cli::CursorAgent))
+        .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::GrokBuild, &e))
+        .map_err(anyhow::Error::msg)?;
+    plan_cursor_turn_at(req, located.path)
+}
+
+pub(super) fn plan_cursor_turn_at(
+    req: &CursorTurnRequest<'_>,
+    command: std::path::PathBuf,
 ) -> Result<CursorPlan> {
     let mut argv = vec![
         "--print".into(),
@@ -46,7 +59,7 @@ pub fn plan_cursor_turn_with(
         "--stream-partial-output".into(),
     ];
     argv.extend(super::turn_options::cli_args(
-        super::ProviderKind::Cursor,
+        super::ProviderKind::GrokBuild,
         &req.options,
     )?);
     match req.trust {
@@ -72,12 +85,7 @@ pub fn plan_cursor_turn_with(
     assert_safe_cursor_argv(&argv[..argv.len() - 1], req.trust == TrustMode::Full)?;
     let auth = account_auth(req.home_path)?;
     Ok(CursorPlan {
-        command: super::locate(super::ProviderKind::Cursor, locate_env)
-            .map(|p| p.path.to_string_lossy().into_owned())
-            .map_err(|e| {
-                crate::doctor::format_not_found_turn_error(super::ProviderKind::Cursor, &e)
-            })
-            .map_err(anyhow::Error::msg)?,
+        command: command.to_string_lossy().into_owned(),
         argv,
         env: auth.env,
         env_remove: auth.env_remove,
@@ -97,8 +105,11 @@ pub fn account_auth(home: Option<&Path>) -> Result<AccountAuth> {
     if let Some(home) = home {
         let selected = home
             .canonicalize()
-            .map_err(|_| anyhow::anyhow!("selected Cursor home is unavailable"))?;
-        anyhow::ensure!(selected.is_dir(), "selected Cursor home is not a directory");
+            .map_err(|_| anyhow::anyhow!("selected Grok Build account home is unavailable"))?;
+        anyhow::ensure!(
+            selected.is_dir(),
+            "selected Grok Build account home is not a directory"
+        );
         if let Some(key) = cursor_api_key_for_home(&selected) {
             return Ok(AccountAuth {
                 env: vec![("CURSOR_API_KEY".into(), key)],
@@ -109,7 +120,7 @@ pub fn account_auth(home: Option<&Path>) -> Result<AccountAuth> {
             dirs::home_dir().and_then(|profile| profile.join(".cursor").canonicalize().ok());
         anyhow::ensure!(
             default_home.as_ref() == Some(&selected),
-            "custom Cursor OAuth homes are unsupported by the native CLI; select its default home or an account with its own native API key"
+            "custom OAuth homes are unsupported by cursor-agent; select its default home or an account with its own native API key"
         );
     }
     Ok(AccountAuth {
@@ -187,21 +198,21 @@ pub async fn create_chat(
 
 pub fn assert_safe_cursor_argv(argv: &[String], allow_force: bool) -> Result<()> {
     if argv.iter().any(|a| a == "--continue" || a == "--last") {
-        bail!("refusing Cursor --continue/--last; bind an explicit chat id");
+        bail!("refusing cursor-agent --continue/--last; bind an explicit chat id");
     }
     if argv.first().map(|s| s.as_str()) == Some("resume") {
-        bail!("refusing Cursor `resume` subcommand (latest chat); use --resume <chatId>");
+        bail!("refusing cursor-agent `resume` subcommand (latest chat); use --resume <chatId>");
     }
     if let Some(i) = argv.iter().position(|a| a == "--resume") {
         let value = argv.get(i + 1);
         if value.map(|v| v.starts_with('-')).unwrap_or(true) {
-            bail!("refusing Cursor --resume without an explicit chat id");
+            bail!("refusing cursor-agent --resume without an explicit chat id");
         }
     }
     if !allow_force {
         for token in argv {
             if token == "--force" || token == "-f" || token == "--yolo" {
-                bail!("refusing Cursor {token}; set trust=full to opt in");
+                bail!("refusing cursor-agent {token}; set trust=full to opt in");
             }
         }
     }
@@ -220,7 +231,7 @@ mod tests {
             .expect("custom OAuth home must be refused");
         assert!(error
             .to_string()
-            .contains("custom Cursor OAuth homes are unsupported"));
+            .contains("custom OAuth homes are unsupported by cursor-agent"));
         let native = super::account_auth(None).unwrap();
         assert!(native.env.is_empty());
         assert!(native.env_remove.iter().any(|key| key == "CURSOR_API_KEY"));

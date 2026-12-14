@@ -276,8 +276,8 @@ pub(super) fn open(app: &mut App, hooks: bool) {
     let subdir = match provider {
         ProviderKind::Codex => ".agents",
         ProviderKind::Claude => ".claude",
-        ProviderKind::Cursor => ".cursor",
-        ProviderKind::Grok => ".grok",
+        ProviderKind::GrokBuild if app.home_path.as_deref().is_some_and(crate::provider::grok::uses_grok_home) => ".grok",
+        ProviderKind::GrokBuild => ".cursor",
         ProviderKind::Opencode => ".opencode",
     };
     let mut rows = vec![
@@ -325,7 +325,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                         &mut rows,
                     );
                 }
-                ProviderKind::Cursor => hook_row(
+                ProviderKind::GrokBuild => hook_row(
                     &root.join(".cursor/hooks.json"),
                     "Project",
                     native.as_ref(),
@@ -357,7 +357,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                     native.as_ref(),
                     &mut rows,
                 ),
-                ProviderKind::Cursor => {
+                ProviderKind::GrokBuild => {
                     hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows)
                 }
                 ProviderKind::Codex => {

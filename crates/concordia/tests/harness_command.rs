@@ -43,7 +43,7 @@ fn shared_skills_keep_one_current_source_across_providers_and_future_accounts() 
         accounts: vec![
             (ProviderKind::Codex, Some(homes[0].clone())),
             (ProviderKind::Claude, Some(homes[1].clone())),
-            (ProviderKind::Cursor, Some(homes[2].clone())),
+            (ProviderKind::GrokBuild, Some(homes[2].clone())),
         ],
     };
     let no_adapter = |_: &[String]| panic!("skill links must not run a harness adapter");
@@ -188,7 +188,7 @@ fn shared_setup_reaches_providers_and_later_accounts_without_replaying_failed_or
         accounts: vec![
             (ProviderKind::Codex, Some(homes[0].clone())),
             (ProviderKind::Claude, Some(homes[1].clone())),
-            (ProviderKind::Cursor, Some(homes[2].clone())),
+            (ProviderKind::GrokBuild, Some(homes[2].clone())),
         ],
     };
     let run = |args: &[String]| run_command(args, &project, Duration::from_secs(10));
@@ -230,7 +230,7 @@ fn shared_setup_reaches_providers_and_later_accounts_without_replaying_failed_or
     };
     shared::reconcile_account(
         root.path(),
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
         Some(&failed_home),
         &project,
         &failed,
@@ -238,7 +238,7 @@ fn shared_setup_reaches_providers_and_later_accounts_without_replaying_failed_or
     .unwrap();
     let stopped = shared::reconcile_account(
         root.path(),
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
         Some(&failed_home),
         &project,
         &never_run,
@@ -248,7 +248,7 @@ fn shared_setup_reaches_providers_and_later_accounts_without_replaying_failed_or
     std::fs::write(&source, format!("{}\n", manifest)).unwrap();
     assert!(shared::reconcile_account(
         root.path(),
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
         Some(&homes[3]),
         &project,
         &never_run
@@ -267,7 +267,7 @@ fn shared_setup_reaches_providers_and_later_accounts_without_replaying_failed_or
     .unwrap();
     assert!(shared::reconcile_account(
         root.path(),
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
         Some(&homes[3]),
         &project,
         &never_run

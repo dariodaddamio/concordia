@@ -149,13 +149,14 @@ fn setup(root: &Path, provider: ProviderKind) {
         "[threads]\nlogging = 'on'\n[ui]\ntips = false\n",
     )
     .unwrap();
+    let account = if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() };
     let store = OrchestratorStore {
         selection: Some(UseSelection {
             provider,
-            account: provider.as_str().into(),
+            account: account.into(),
             home_path: Some(
                 profile
-                    .join(format!(".{}", provider.as_str()))
+                    .join(format!(".{account}"))
                     .to_string_lossy()
                     .into_owned(),
             ),
@@ -167,8 +168,8 @@ fn setup(root: &Path, provider: ProviderKind) {
         accounts: [
             ("codex", ProviderKind::Codex),
             ("claude", ProviderKind::Claude),
-            ("cursor", ProviderKind::Cursor),
-            ("grok", ProviderKind::Grok),
+            ("cursor", ProviderKind::GrokBuild),
+            ("grok", ProviderKind::GrokBuild),
             ("opencode", ProviderKind::Opencode),
         ]
         .into_iter()
@@ -177,7 +178,7 @@ fn setup(root: &Path, provider: ProviderKind) {
             provider,
             home_path: Some(
                 profile
-                    .join(format!(".{}", provider.as_str()))
+                    .join(format!(".{id}"))
                     .to_string_lossy()
                     .into_owned(),
             ),
@@ -929,13 +930,12 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
 fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for provider in [
-        ProviderKind::Cursor,
-        ProviderKind::Grok,
+        ProviderKind::GrokBuild,
         ProviderKind::Opencode,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
-        if provider == ProviderKind::Cursor {
+        if provider == ProviderKind::GrokBuild {
             concordia::native_input::command(dir.path(), "cursor", "on").unwrap();
         }
         std::fs::write(
@@ -969,8 +969,7 @@ fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
             .collect();
         assert_eq!(context_prompts.len(), 2, "{provider:?}: {calls}");
         let mode = match provider {
-            ProviderKind::Cursor => concordia::native_input::Mode::CursorAcp,
-            ProviderKind::Grok => concordia::native_input::Mode::GrokAcp,
+            ProviderKind::GrokBuild => concordia::native_input::Mode::GrokBuildAcp,
             ProviderKind::Opencode => concordia::native_input::Mode::OpencodeAcp,
             _ => unreachable!("ACP journey only uses ACP providers"),
         };
@@ -1111,7 +1110,7 @@ fn mermaid_and_all_provider_image_inputs_work_in_the_installed_ui() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -1172,7 +1171,7 @@ fn mermaid_and_all_provider_image_inputs_work_in_the_installed_ui() {
         s.send("\x01\x7f");
         s.paste("Inspect image pixels");
         s.enter();
-        if provider == ProviderKind::Cursor {
+        if provider == ProviderKind::GrokBuild {
             s.until("native permission options", |s| {
                 s.screen().contains("Allow once")
             });
@@ -1675,7 +1674,7 @@ fn home_intro_and_connected_usage_keep_the_requested_details_visible() {
             && screen.contains("reset time unavailable")
             && screen.contains("Codex")
             && screen.contains("Claude")
-            && screen.contains("Cursor")
+            && screen.contains("Grok Build")
     });
     let screen = s.screen();
     assert!(!screen.contains("Continue a chat or start a new one."));
@@ -1765,7 +1764,7 @@ fn multiline_paste_and_expand_work_through_the_real_terminal_for_each_provider()
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -1840,7 +1839,7 @@ fn cancellation_pauses_queued_work_and_restart_restores_both_queue_and_draft() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -2808,7 +2807,7 @@ fn usage_profiles_and_account_model_completion_work_in_the_real_terminal() {
     s.until("account argument completed", |s| s.draft() == "/use cursor");
     s.enter();
     s.until("account switched", |s| {
-        s.screen().contains("using Cursor") && s.draft().is_empty()
+        s.screen().contains("using Grok Build") && s.draft().is_empty()
     });
     assert!(s.prompts().is_empty());
     s.exit();
@@ -2946,6 +2945,162 @@ fn every_argument_command_opens_a_guided_panel_and_saves_screen_text() {
 }
 
 #[test]
+#[ignore = "native integrations window journey; fake harness only"]
+fn grok_build_connects_verifies_and_disconnects_a_harness() {
+    grok_build_harness_journey("cursor", false);
+}
+
+#[test]
+#[ignore = "native integrations window journey; fake harness only"]
+fn grok_build_reconnects_verifies_and_disconnects_a_saved_cursor_binding() {
+    grok_build_harness_journey("cursor", true);
+}
+
+#[test]
+#[ignore = "native integrations window journey; fake harness only"]
+fn grok_cli_home_opens_and_closes_the_edit_gate_from_integrations() {
+    grok_build_harness_journey("grok", false);
+}
+
+fn grok_build_harness_journey(provider_key: &str, saved_binding: bool) {
+    use concordia::harness::{command, connections};
+    use concordia::provider::enforcement::{gate_in, Gate};
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup(root, ProviderKind::GrokBuild);
+    let project = root.join("workspace");
+    let home = root.join("profile").join(format!(".{provider_key}"));
+    let mut store = concordia::store::load_store(root);
+    let selection = store.selection.as_mut().unwrap();
+    selection.account = provider_key.into();
+    selection.home_path = Some(home.to_string_lossy().into_owned());
+    save_store(root, &store).unwrap();
+    let policy_dir = project.join("docs/quality");
+    std::fs::create_dir_all(&policy_dir).unwrap();
+    std::fs::write(policy_dir.join("locked-code.json"), r#"{"controls":[]}"#).unwrap();
+    std::fs::write(
+        project.join("harness.json"),
+        serde_json::json!({
+            "name": "synthetic-harness",
+            "providers": {
+                (provider_key): {
+                    "connect": [env!("CARGO_BIN_EXE_concordia-fake-harness"), "connect", "{provider}", "{home}", "{project}"],
+                    "verify": [env!("CARGO_BIN_EXE_concordia-fake-harness"), "verify", "{provider}", "{home}", "{project}"]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    if saved_binding {
+        let (manifest, sha, path) =
+            command::load_local_manifest_for_action("harness.json", &project).unwrap();
+        connections::record(
+            root,
+            &connections::Identity {
+                name: &manifest.name,
+                version: None,
+                manifest_path: &path,
+                manifest_sha256: &sha,
+                skill: None,
+            },
+            connections::Entry {
+                provider: provider_key.into(),
+                home: Some(home.to_string_lossy().into_owned()),
+                project: project.to_string_lossy().into_owned(),
+                connect_ok: true,
+                connect_note: "ok".into(),
+                verify: "unverified".into(),
+                verify_note: String::new(),
+                at: 0,
+            },
+        )
+        .unwrap();
+    }
+
+    let mut s = Session::launch_env(root, &project, &[], &[("FAKE_HARNESS_VERIFY", "denied")]);
+    s.resize_to((180, 42));
+    s.submit("/harness");
+    if saved_binding {
+        s.until("saved binding in integrations", |s| {
+            s.screen().contains("synthetic-harness")
+        });
+        s.send("c");
+    } else {
+        s.until("empty integrations catalog", |s| {
+            s.screen().contains("No integrations connected yet.")
+        });
+        s.send("n");
+        s.paste("harness.json");
+        s.enter();
+    }
+    s.until_with_timeout("connect review", Duration::from_secs(10), |s| {
+        s.screen().contains("Review integration action")
+    });
+    s.enter();
+    s.until_with_timeout("connect result", Duration::from_secs(10), |s| {
+        s.screen()
+            .contains("Connected grok-build and recorded its receipt")
+    });
+    assert_eq!(
+        connections::load(root).unwrap()[0].entries[0].provider,
+        provider_key
+    );
+    assert!(std::fs::read_to_string(home.join("harness-connected"))
+        .unwrap()
+        .starts_with(&format!("{provider_key}|")));
+
+    s.send("r");
+    s.until("connected binding in integrations", |s| {
+        s.screen().contains("synthetic-harness")
+    });
+    s.send("v");
+    s.until("verification review", |s| {
+        s.screen().contains("verification probe")
+    });
+    s.enter();
+    s.until("verification result", |s| {
+        s.screen().contains("verify grok-build: Verified")
+    });
+    assert_eq!(
+        gate_in(root, &project, ProviderKind::GrokBuild, Some(&home)),
+        Gate::Open
+    );
+
+    let evidence = artifact_root().join("preview/grok-build-harness");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let case = if saved_binding {
+        "saved-cursor".into()
+    } else {
+        format!("new-{provider_key}")
+    };
+    std::fs::write(evidence.join(format!("{case}-verified.txt")), s.screen()).unwrap();
+    s.send("d");
+    s.until("disconnect review", |s| {
+        s.screen().contains("withdraw Concordia receipts")
+    });
+    s.enter();
+    s.until("disconnect result", |s| {
+        s.screen()
+            .contains("disconnected synthetic-harness; withdrew 1 receipt(s)")
+    });
+    assert!(connections::load(root).unwrap().is_empty());
+    assert!(matches!(
+        gate_in(root, &project, ProviderKind::GrokBuild, Some(&home)),
+        Gate::ReadOnly(_)
+    ));
+    std::fs::write(
+        evidence.join(format!("{case}-disconnected.txt")),
+        s.screen(),
+    )
+    .unwrap();
+    assert!(s.prompts().is_empty());
+    s.exit();
+}
+
+#[test]
 #[ignore = "Y5 MCP screen journey; fake providers only"]
 fn mcp_panel_and_doctor_show_provider_delivery_status_without_secret_values() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -2994,25 +3149,37 @@ fn mcp_panel_and_doctor_show_provider_delivery_status_without_secret_values() {
     });
     s.enter();
     s.until("per-provider MCP status", |s| {
-        s.screen().contains("Claude Code")
-            && s.screen().contains("Codex")
-            && s.screen().contains("Cursor")
-            && s.screen().contains("delivered")
-            && s.screen().contains("needs sign-in")
-            && s.screen().contains("next: sign in")
+        let screen = s.screen();
+        screen.contains("Claude Code")
+            && screen.contains("Codex")
+            && screen.contains("Grok Build")
+            && screen.contains("delivered")
+            && screen.contains("needs sign-in")
+            && screen.contains("next: sign in")
     });
+    let screen = s.screen();
+    assert_eq!(screen.matches("· Grok Build:").count(), 2);
+    assert!(!screen.contains("· Cursor:"));
     std::fs::write(out.join("check-1.txt"), s.screen()).unwrap();
     std::fs::write(out.join("check-3.txt"), s.screen()).unwrap();
     s.send("\x1b");
+    s.resize_to((160, 30));
     s.submit("/doctor");
     if s.screen().contains("choose who runs it") {
         s.enter();
     }
+    s.until("doctor checks loaded", |s| s.screen().contains("ok  build"));
+    s.send("\x1b[6~\x1b[6~");
     s.until("doctor MCP status", |s| {
-        s.screen().contains("mcp") && s.screen().contains("Claude Code")
+        let screen = s.screen();
+        screen.contains("needs-login · Grok Build: needs sign-in")
+            && screen.contains("synthetic · Grok Build: delivered")
     });
-    std::fs::write(out.join("check-5.txt"), s.screen()).unwrap();
-    assert!(!s.screen().contains("SECRET_CANARY"));
+    let screen = s.screen();
+    std::fs::write(out.join("check-5.txt"), &screen).unwrap();
+    assert_eq!(screen.matches("· Grok Build:").count(), 2);
+    assert!(!screen.contains("· Cursor:"));
+    assert!(!screen.contains("SECRET_CANARY"));
     std::fs::write(out.join("check-4.txt"), "Synthetic stdio and HTTP proxy coverage is exercised by the MCP unit journey; live OAuth and provider delivery remain pending.").unwrap();
     s.exit();
 }

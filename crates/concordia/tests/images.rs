@@ -281,7 +281,7 @@ async fn all_three_image_transports_preserve_pixels_and_cursor_negotiates_and_an
         });
         let request = ProviderTurnRequest {
             images: &images,
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             prompt: &payload,
             cwd: work.path(),
             home_path: Some(root),
@@ -616,7 +616,7 @@ async fn all_three_image_transports_preserve_pixels_and_cursor_negotiates_and_an
             execution_cwd: work.path().into(),
             run_id: uuid::Uuid::new_v4().to_string(),
             attempt_id: uuid::Uuid::new_v4().to_string(),
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             account: "cursor-fixture".into(),
             home: Some(root.into()),
         };
@@ -629,7 +629,7 @@ async fn all_three_image_transports_preserve_pixels_and_cursor_negotiates_and_an
         std::fs::write(&stream, format!("{event}\n{event}\n")).unwrap();
         let request = ProviderTurnRequest {
             images: &[],
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             prompt: "Produce the requested file",
             cwd: work.path(),
             home_path: Some(root),
@@ -1286,7 +1286,7 @@ async fn all_three_image_transports_preserve_pixels_and_cursor_negotiates_and_an
         std::fs::read_to_string(stdio_work.path().join("claude-calls.jsonl")).unwrap();
     assert!(stdio_journal.contains(&expected_pdf));
 
-    for provider in [ProviderKind::Codex, ProviderKind::Cursor] {
+    for provider in [ProviderKind::Codex, ProviderKind::GrokBuild] {
         let _ = std::fs::remove_file(root.join("launch.txt"));
         let unsupported = ProviderTurnRequest {
             images: &pdf_images,

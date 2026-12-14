@@ -37,8 +37,8 @@ impl DiscoveryCache {
         self.by_home.entry(key).or_insert_with(|| match provider {
             ProviderKind::Codex => discover_codex(home, file_limit, entry_limit),
             ProviderKind::Claude => discover_claude(home, file_limit, entry_limit),
-            ProviderKind::Cursor => discover_cursor(home, file_limit, entry_limit),
-            ProviderKind::Grok | ProviderKind::Opencode => Discovery {
+            ProviderKind::GrokBuild => discover_cursor(home, file_limit, entry_limit),
+            ProviderKind::Opencode => Discovery {
                 files: Vec::new(),
                 truncated: false,
                 entries_scanned: 0,
@@ -554,6 +554,13 @@ fn discover_claude(home: &Path, file_limit: usize, entry_limit: usize) -> Discov
 }
 
 fn discover_cursor(home: &Path, file_limit: usize, entry_limit: usize) -> Discovery {
+    if crate::provider::grok::uses_grok_home(home) {
+        return Discovery {
+            files: Vec::new(),
+            truncated: false,
+            entries_scanned: 0,
+        };
+    }
     let mut found = Vec::new();
     let mut visited = 0;
     let mut truncated = false;
@@ -861,7 +868,7 @@ fn summarize_cursor(account: &str, dir: &Path, modified_ms: u128) -> Option<Sess
         .unwrap_or(modified_ms);
     Some(SessionSummary {
         account: account.to_string(),
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         session_id,
         cwd,
         preview,
@@ -884,8 +891,8 @@ fn summarize_one(
     let summary = match provider {
         ProviderKind::Codex => summarize_codex(account, path, ms),
         ProviderKind::Claude => summarize_claude(account, path, ms),
-        ProviderKind::Cursor => summarize_cursor(account, path, ms),
-        ProviderKind::Grok | ProviderKind::Opencode => None,
+        ProviderKind::GrokBuild => summarize_cursor(account, path, ms),
+        ProviderKind::Opencode => None,
     }?;
     Some((summary, path.to_path_buf()))
 }
@@ -929,8 +936,8 @@ fn scan_native_records(
         let discovery = match a.provider {
             ProviderKind::Codex => discover_codex(home, file_limit, entries_left),
             ProviderKind::Claude => discover_claude(home, file_limit, entries_left),
-            ProviderKind::Cursor => discover_cursor(home, file_limit, entries_left),
-            ProviderKind::Grok | ProviderKind::Opencode => Discovery {
+            ProviderKind::GrokBuild => discover_cursor(home, file_limit, entries_left),
+            ProviderKind::Opencode => Discovery {
                 files: Vec::new(),
                 truncated: false,
                 entries_scanned: 0,
@@ -1035,7 +1042,7 @@ fn definitely_empty_native_record(provider: ProviderKind, path: &Path) -> bool {
             && fs::metadata(path).ok()?.modified().ok()? == metadata.modified().ok()?)
         .then_some(bytes)
     }
-    if provider == ProviderKind::Cursor {
+    if provider == ProviderKind::GrokBuild {
         if crate::fs_safe::resolved_directory(path).is_none() {
             return false;
         }
@@ -1172,11 +1179,11 @@ fn find_native_record_cached(
     for (path, ms) in &discovery.files {
         let filename_id = match account_def.provider {
             ProviderKind::Codex | ProviderKind::Claude => session_id_from_filename(path),
-            ProviderKind::Cursor => path
+            ProviderKind::GrokBuild => path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            ProviderKind::Grok | ProviderKind::Opencode => String::new(),
+            ProviderKind::Opencode => String::new(),
         };
         if uuid_id && filename_id != session_id {
             continue;
@@ -1191,7 +1198,7 @@ fn find_native_record_cached(
             summarize_one(&account_def.account, account_def.provider, path, *ms)
         {
             if record.0.session_id == session_id {
-                if account_def.provider != ProviderKind::Cursor {
+                if account_def.provider != ProviderKind::GrokBuild {
                     let mut header = Vec::new();
                     File::open(path)
                         .map_err(|error| error.to_string())?
@@ -1503,23 +1510,23 @@ mod tests {
                 "claude",
                 "projects/C--Users-synthetic-dev",
             ),
-            (ProviderKind::Cursor, "cursor", "chats/project"),
+            (ProviderKind::GrokBuild, "cursor", "chats/project"),
         ];
         for (provider, account, relative) in providers {
             let home = dir.path().join(format!("home-{account}"));
             let base = home.join(relative);
             fs::create_dir_all(&base).unwrap();
-            let empty = if provider == ProviderKind::Cursor {
+            let empty = if provider == ProviderKind::GrokBuild {
                 base.join("empty")
             } else {
                 base.join("empty.jsonl")
             };
-            let real = if provider == ProviderKind::Cursor {
+            let real = if provider == ProviderKind::GrokBuild {
                 base.join("real")
             } else {
                 base.join("real.jsonl")
             };
-            if provider == ProviderKind::Cursor {
+            if provider == ProviderKind::GrokBuild {
                 fs::create_dir_all(&empty).unwrap();
                 fs::create_dir_all(&real).unwrap();
                 fs::write(empty.join("meta.json"), "{} ").unwrap();

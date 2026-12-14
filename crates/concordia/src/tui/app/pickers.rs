@@ -897,15 +897,13 @@ impl App {
         let rows = [
             (ProviderKind::Codex, "Codex", "codex"),
             (ProviderKind::Claude, "Claude", "claude"),
-            (ProviderKind::Cursor, "Cursor", "agent"),
+            (ProviderKind::GrokBuild, "Grok Build", "cursor-agent or grok"),
         ]
         .into_iter()
         .map(|(p, title, bin)| PickerRow {
             id: format!("add:{}", p.as_str()),
             label: title.to_string(),
-            detail: if which::which(bin).is_ok()
-                || (p == ProviderKind::Cursor && which::which("cursor-agent").is_ok())
-            {
+            detail: if !crate::connect::cli_missing(p) {
                 "CLI found".into()
             } else {
                 format!("{bin} not found on PATH")

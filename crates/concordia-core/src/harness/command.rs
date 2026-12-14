@@ -113,7 +113,13 @@ pub fn guided_lines(session: &Session<'_>, subcommand: &str) -> Vec<String> {
                     let target = entry
                         .entries
                         .first()
-                        .map(|target| format!("{} · {}", target.provider, target.project))
+                        .map(|target| {
+                            format!(
+                                "{} · {}",
+                                super::display_provider_key(&target.provider),
+                                target.project
+                            )
+                        })
                         .unwrap_or_else(|| "no provider target recorded".into());
                     lines.push(format!("  {} · {target}", entry.name));
                 }
@@ -264,7 +270,7 @@ fn identity<'a>(
 
 fn entry_for(ctx: &Context<'_>, connect_ok: bool, note: String) -> Entry {
     Entry {
-        provider: ctx.provider.as_str().to_string(),
+        provider: ctx.harness_key().to_string(),
         home: ctx.home.map(|h| h.to_string_lossy().into_owned()),
         project: ctx.project.to_string_lossy().into_owned(),
         connect_ok,
@@ -290,7 +296,7 @@ pub fn connect_in(
             "manifest revision changed; refresh and reconnect explicitly".into(),
         );
     }
-    let provider = ctx.provider.as_str();
+    let provider = ctx.harness_key();
     let outcome = manifest
         .providers
         .get(provider)
@@ -362,7 +368,7 @@ pub fn verify_in(
     }
     let env = manifest
         .providers
-        .get(ctx.provider.as_str())
+        .get(ctx.harness_key())
         .map_or(&[][..], |commands| commands.env.as_slice());
     let verdict = verify::verify_in(store, manifest, manifest_path, sha, ctx, &|argv| {
         run_adapter(run, env, argv)
@@ -378,7 +384,7 @@ pub fn verify_in(
         all.iter().any(|c| {
             c.name == manifest.name
                 && c.entries.iter().any(|e| {
-                    e.provider == ctx.provider.as_str()
+                    e.provider == ctx.harness_key()
                         && e.home == home_text
                         && e.project == project_text
                 })
@@ -401,7 +407,7 @@ pub fn verify_in(
     let _ = connections::set_verify(
         store,
         &manifest.name,
-        ctx.provider.as_str(),
+        ctx.harness_key(),
         home_text.as_deref(),
         &project_text,
         state,
@@ -409,6 +415,21 @@ pub fn verify_in(
         now(),
     );
     verdict
+}
+
+fn provider_for_home(key: &str, home: Option<&Path>) -> Option<ProviderKind> {
+    let provider = crate::commands::parse_provider(key)?;
+    (super::PROVIDER_KEYS.contains(&key) && provider.native_key(home) == key).then_some(provider)
+}
+
+fn reviewed_context(target: &connections::ActionTarget) -> Result<Context<'_>, String> {
+    let home = target.home.as_deref().map(Path::new);
+    Ok(Context {
+        provider: provider_for_home(&target.provider, home)
+            .ok_or("unsupported provider binding for this home")?,
+        home,
+        project: Path::new(&target.project),
+    })
 }
 
 pub fn reconnect_reviewed(
@@ -421,24 +442,12 @@ pub fn reconnect_reviewed(
     if manifest.name != target.name || target.manifest_sha256.is_empty() {
         return Err("integration identity changed; refresh and reselect".into());
     }
-    let provider = match target.provider.as_str() {
-        "codex" => ProviderKind::Codex,
-        "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
-        _ => return Err("unsupported provider binding".into()),
-    };
-    let project = Path::new(&target.project);
-    let home = target.home.as_deref().map(Path::new);
     Ok(connect_in(
         store,
         manifest,
         Path::new(&target.manifest_path),
         &target.manifest_sha256,
-        &Context {
-            provider,
-            home,
-            project,
-        },
+        &reviewed_context(target)?,
         run,
     ))
 }
@@ -453,22 +462,12 @@ pub fn verify_reviewed(
     if manifest.name != target.name {
         return Err("integration identity changed; refresh and reselect".into());
     }
-    let provider = match target.provider.as_str() {
-        "codex" => ProviderKind::Codex,
-        "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
-        _ => return Err("unsupported provider binding".into()),
-    };
     Ok(verify_in(
         store,
         manifest,
         Path::new(&target.manifest_path),
         &target.manifest_sha256,
-        &Context {
-            provider,
-            home: target.home.as_deref().map(Path::new),
-            project: Path::new(&target.project),
-        },
+        &reviewed_context(target)?,
         run,
     ))
 }
@@ -529,35 +528,19 @@ pub fn status_lines(store: &Path) -> Vec<String> {
                 && Path::new(&e.project)
                     .join(crate::provider::enforcement::POLICY_FILE)
                     .is_file()
-                && match e.provider.as_str() {
-                    "codex" => {
+                && provider_for_home(&e.provider, e.home.as_deref().map(Path::new)).is_some_and(
+                    |provider| {
                         crate::provider::enforcement::gate_in(
                             store,
                             Path::new(&e.project),
-                            ProviderKind::Codex,
+                            provider,
                             e.home.as_deref().map(Path::new),
                         ) == crate::provider::enforcement::Gate::Open
-                    }
-                    "claude" => {
-                        crate::provider::enforcement::gate_in(
-                            store,
-                            Path::new(&e.project),
-                            ProviderKind::Claude,
-                            e.home.as_deref().map(Path::new),
-                        ) == crate::provider::enforcement::Gate::Open
-                    }
-                    "cursor" => {
-                        crate::provider::enforcement::gate_in(
-                            store,
-                            Path::new(&e.project),
-                            ProviderKind::Cursor,
-                            e.home.as_deref().map(Path::new),
-                        ) == crate::provider::enforcement::Gate::Open
-                    }
-                    _ => false,
-                };
-            let receipt =
-                crate::provider::enforcement::project_root(Path::new(&e.project)).map(|root| {
+                    },
+                );
+            let receipt = crate::provider::enforcement::project_root(Path::new(&e.project))
+                .filter(|_| super::PROVIDER_KEYS.contains(&e.provider.as_str()))
+                .map(|root| {
                     crate::provider::enforcement::slot(store, &root)
                         .join(format!("{}.json", e.provider))
                 });
@@ -577,7 +560,7 @@ pub fn status_lines(store: &Path) -> Vec<String> {
             lines.push(format!(
                 "  {}  {}  {}  {}  {connect}  {verify}",
                 c.name,
-                e.provider,
+                super::display_provider_key(&e.provider),
                 home_label(e.home.as_deref()),
                 e.project
             ));
@@ -609,10 +592,12 @@ fn connect_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Stri
         loaded.manifest.version.as_deref().unwrap_or("")
     )];
     for (provider, home) in targets(session, all) {
-        if !loaded.manifest.providers.contains_key(provider.as_str()) {
+        let key = provider.native_key(home.as_deref());
+        if !loaded.manifest.providers.contains_key(key) {
             lines.push(format!(
-                "skipped {p}: {n} does not declare {p}",
+                "skipped {p}: {n} does not declare {key}",
                 p = provider.as_str(),
+                key = key,
                 n = loaded.manifest.name
             ));
             continue;
@@ -662,10 +647,12 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
     let mut provider_filter = None;
     let mut name = None;
     for a in args.iter().filter(|a| !a.starts_with("--")) {
-        match a.to_lowercase().as_str() {
-            "codex" => provider_filter = Some(ProviderKind::Codex),
-            "claude" => provider_filter = Some(ProviderKind::Claude),
-            "cursor" => provider_filter = Some(ProviderKind::Cursor),
+        match a.to_ascii_lowercase().as_str() {
+            "codex" => provider_filter = Some("codex"),
+            "claude" => provider_filter = Some("claude"),
+            "cursor" => provider_filter = Some("cursor"),
+            "grok" => provider_filter = Some("grok"),
+            "grok-build" => provider_filter = Some("grok-build"),
             _ => name = Some(a.clone()),
         }
     }
@@ -700,29 +687,28 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
     }
     let mut targets = targets(session, all);
     if let Some(p) = provider_filter {
-        targets.retain(|(tp, _)| *tp == p);
+        targets.retain(|(provider, home)| {
+            provider.as_str() == p || provider.native_key(home.as_deref()) == p
+        });
         if targets.is_empty() {
             return vec![format!(
                 "no {} account to verify; use --all or switch with /use",
-                p.as_str()
+                p
             )];
         }
     }
     let mut lines = Vec::new();
     for (provider, home) in targets {
+        let key = provider.native_key(home.as_deref());
         let project = session.cwd.to_string_lossy().into_owned();
         let home_text = home.as_ref().map(|h| h.to_string_lossy().into_owned());
         let connected = chosen.entries.iter().any(|e| {
-            e.provider == provider.as_str()
-                && e.home == home_text
-                && e.project == project
-                && e.connect_ok
+            e.provider == key && e.home == home_text && e.project == project && e.connect_ok
         });
         if !connected {
             lines.push(format!(
                 "{}: connect it first (/harness connect {})",
-                provider.as_str(),
-                chosen.manifest_path
+                key, chosen.manifest_path
             ));
             continue;
         }
@@ -842,22 +828,12 @@ pub fn connect_new_reviewed(
     }) {
         return Err("an integration with this name already has a different manifest; select its existing connection first".into());
     }
-    let provider = match target.provider.as_str() {
-        "codex" => ProviderKind::Codex,
-        "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
-        _ => return Err("unsupported provider binding".into()),
-    };
     Ok(connect_in(
         store,
         manifest,
         Path::new(&target.manifest_path),
         &target.manifest_sha256,
-        &Context {
-            provider,
-            home: target.home.as_deref().map(Path::new),
-            project: Path::new(&target.project),
-        },
+        &reviewed_context(target)?,
         run,
     ))
 }
@@ -868,7 +844,7 @@ fn withdraw_receipts(store: &Path, name: &str) -> usize {
     };
     let mut removed = 0;
     for project in projects.take(4096).flatten() {
-        for provider in ["codex", "claude", "cursor"] {
+        for provider in super::PROVIDER_KEYS {
             let path = project.path().join(format!("{provider}.json"));
             if crate::provider::enforcement::has_reparse_component(store, &path) {
                 continue;
@@ -890,7 +866,7 @@ fn withdraw_receipt_target(store: &Path, target: &connections::ActionTarget) -> 
     };
     let path =
         crate::provider::enforcement::slot(store, &root).join(format!("{}.json", target.provider));
-    if !matches!(target.provider.as_str(), "codex" | "claude" | "cursor")
+    if !super::PROVIDER_KEYS.contains(&target.provider.as_str())
         || crate::provider::enforcement::has_reparse_component(store, &path)
     {
         return 0;
@@ -1062,7 +1038,7 @@ pub fn tools_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<St
         .into_owned();
     let env = manifest
         .providers
-        .get(session.provider.as_str())
+        .get(ctx.harness_key())
         .map_or(&[][..], |commands| commands.env.as_slice());
     let outcome = run_adapter(run, env, &argv);
     if outcome.timed_out {
@@ -1278,6 +1254,128 @@ mod tests {
     }
 
     #[test]
+    fn grok_home_verifies_and_disconnects_without_replacing_a_saved_cursor_receipt() {
+        let w = world();
+        let cursor_home = w.home.path();
+        let grok_home = cursor_home.join("grok-1");
+        fs::create_dir(&grok_home).unwrap();
+        let mut cursor = session(&w, ProviderKind::GrokBuild);
+        cursor.accounts = vec![(ProviderKind::GrokBuild, Some(cursor_home.to_path_buf()))];
+        let manifest_path = w.tool.path().join("harness.json");
+        fs::write(&manifest_path, r#"{"name":"mine","pinned_decisions":["Preserve the source logs."],"providers":{
+            "cursor":{"connect":["h","connect","{provider}","{home}"],"verify":["h","verify","{provider}","{home}"]},
+            "grok":{"connect":["h","connect","{provider}","{home}"],"verify":["h","verify","{provider}","{home}"]}}}"#).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let run = |argv: &[String]| {
+            calls.borrow_mut().push(argv[1..].to_vec());
+            if argv[1] == "verify" {
+                RunOutcome {
+                    stdout: serde_json::json!({
+                        "provider": argv[2], "home": argv[3],
+                        "policyRevision": enforcement::policy_revision(POLICY.as_bytes()),
+                        "result": "denied-live-probe",
+                    })
+                    .to_string(),
+                    ..ok()
+                }
+            } else {
+                ok()
+            }
+        };
+        let connect = format!("connect \"{}\"", manifest_path.display());
+        let result = text(&dispatch(&cursor, &connect, &run));
+        assert!(result.contains("connected"), "{result}");
+        assert!(crate::harness::shared::needs_setup(
+            cursor.store,
+            cursor.provider,
+            Some(&grok_home),
+            cursor.cwd
+        )
+        .unwrap());
+        crate::harness::shared::reconcile_account(
+            cursor.store,
+            cursor.provider,
+            Some(&grok_home),
+            cursor.cwd,
+            &run,
+        )
+        .unwrap();
+        assert!(!crate::harness::shared::needs_setup(
+            cursor.store,
+            cursor.provider,
+            Some(&grok_home),
+            cursor.cwd
+        )
+        .unwrap());
+        assert!(crate::harness::pinned::for_new_session(
+            cursor.store,
+            cursor.provider,
+            Some(&grok_home),
+            cursor.cwd
+        )
+        .unwrap()
+        .contains("Preserve the source logs."));
+        cursor
+            .accounts
+            .push((ProviderKind::GrokBuild, Some(grok_home.clone())));
+        let verify = text(&dispatch(&cursor, "verify cursor", &run));
+        assert!(verify.contains("launch gate now accepts it"), "{verify}");
+        let gate =
+            |home| enforcement::gate_in(cursor.store, cursor.cwd, cursor.provider, Some(home));
+        assert_eq!(gate(cursor_home), Gate::Open);
+        assert!(matches!(gate(&grok_home), Gate::ReadOnly(_)));
+        let slot = enforcement::slot(cursor.store, cursor.cwd);
+        let saved_cursor = fs::read(slot.join("cursor.json")).unwrap();
+
+        let target = super::connections::load(cursor.store)
+            .unwrap()
+            .into_iter()
+            .find_map(|connection| {
+                connection
+                    .entries
+                    .iter()
+                    .find(|entry| entry.provider == "grok")
+                    .map(|entry| connections::ActionTarget::from_connection(&connection, entry))
+            })
+            .expect("the grok CLI home has a grok binding");
+        let (manifest, _, _) =
+            load_local_manifest_for_action(manifest_path.to_str().unwrap(), cursor.cwd).unwrap();
+        assert_eq!(
+            verify_reviewed(cursor.store, &target, &manifest, &run).unwrap(),
+            Verdict::Verified
+        );
+        assert_eq!(gate(&grok_home), Gate::Open);
+        assert_eq!(fs::read(slot.join("cursor.json")).unwrap(), saved_cursor);
+        assert_eq!(
+            status_lines(cursor.store)
+                .iter()
+                .filter(|line| line.ends_with("  verified"))
+                .count(),
+            2
+        );
+        let calls = calls.into_inner();
+        assert_eq!(
+            calls
+                .iter()
+                .map(|call| (&*call[0], &*call[1]))
+                .collect::<Vec<_>>(),
+            [
+                ("connect", "cursor"),
+                ("connect", "grok"),
+                ("verify", "cursor"),
+                ("verify", "grok")
+            ]
+        );
+
+        assert!(disconnect_reviewed(cursor.store, &target)
+            .unwrap()
+            .contains("withdrew 1 receipt"));
+        assert!(!slot.join("grok.json").exists());
+        assert!(matches!(gate(&grok_home), Gate::ReadOnly(_)));
+        assert_eq!(gate(cursor_home), Gate::Open);
+    }
+
+    #[test]
     fn help_lists_every_subcommand() {
         let w = world();
         let out = text(&dispatch(
@@ -1447,7 +1545,7 @@ mod tests {
         let w = world();
         let arg = format!("connect {}", w.tool.path().display());
         let out = text(&dispatch(
-            &session(&w, ProviderKind::Cursor),
+            &session(&w, ProviderKind::GrokBuild),
             &arg,
             &|_: &[String]| ok(),
         ));
@@ -1798,7 +1896,7 @@ mod tests {
         s.accounts = vec![
             (ProviderKind::Claude, Some(w.home.path().to_path_buf())),
             (ProviderKind::Codex, Some(other.path().to_path_buf())),
-            (ProviderKind::Cursor, Some(other.path().to_path_buf())),
+            (ProviderKind::GrokBuild, Some(other.path().to_path_buf())),
         ];
         let arg = format!("connect {} --all", w.tool.path().display());
         let out = text(&dispatch(&s, &arg, &|_: &[String]| ok()));

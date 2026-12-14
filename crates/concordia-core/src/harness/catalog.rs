@@ -155,7 +155,7 @@ pub fn inspect(root: &Path, cancel: &AtomicBool) -> Result<Catalog, String> {
             .map(|entry| {
                 format!(
                     "{} · home {} · project {} · connect {} · recorded verification {} at {}",
-                    display(&entry.provider, 32),
+                    display(super::display_provider_key(&entry.provider), 32),
                     display(
                         entry
                             .home

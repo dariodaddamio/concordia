@@ -23,9 +23,9 @@ pub fn tools_for_transport(provider: ProviderKind, mode: crate::native_input::Mo
     } else if matches!(
         (provider, mode),
         (
-            ProviderKind::Cursor,
-            crate::native_input::Mode::Standard | crate::native_input::Mode::CursorAcp
-        ) | (ProviderKind::Grok, crate::native_input::Mode::GrokAcp)
+            ProviderKind::GrokBuild,
+            crate::native_input::Mode::Standard | crate::native_input::Mode::GrokBuildAcp
+        )
             | (
                 ProviderKind::Opencode,
                 crate::native_input::Mode::OpencodeAcp
