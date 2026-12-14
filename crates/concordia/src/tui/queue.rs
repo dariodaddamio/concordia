@@ -64,6 +64,7 @@ impl Dispatch {
 #[derive(Default)]
 pub(super) struct Queue {
     pub items: Vec<String>,
+    pub inbox_receipts: Vec<String>,
     pub paused: bool,
     pub sel: usize,
     pub focused: bool,
@@ -501,6 +502,10 @@ pub(super) fn handle_key(app: &mut App, hits: &Hits, key: &KeyEvent) -> bool {
         KeyCode::Down if app.queue.sel + 1 >= n => app.queue.unfocus(),
         KeyCode::Down => app.queue.sel += 1,
         KeyCode::Enter => {
+            if crate::inbox::prompt_receipt(&app.queue.items[app.queue.sel]).is_some() {
+                app.flash("Inbox answers keep their original reply and destination.");
+                return true;
+            }
             let message = crate::attachments::Message::decode(&app.queue.items[app.queue.sel]);
             if let Err(error) = message.validate() {
                 app.flash(error);
@@ -511,7 +516,11 @@ pub(super) fn handle_key(app: &mut App, hits: &Hits, key: &KeyEvent) -> bool {
             ed.reset_undo();
             app.begin_queue_edit(ed);
         }
-        KeyCode::Delete => app.remove_queued(app.queue.sel),
+        KeyCode::Delete => {
+            if let Err(error) = app.remove_queued(app.queue.sel) {
+                app.flash(error);
+            }
+        }
         KeyCode::Char(_) | KeyCode::Backspace if !ctrl || alt => {
             app.queue.unfocus();
             return false;
@@ -547,7 +556,9 @@ fn edit_key(
             let i = edit.index;
             let attachments = app.close_queue_edit().expect("queued edit is open");
             if text.trim().is_empty() && attachments.is_empty() {
-                app.remove_queued(i);
+                if let Err(error) = app.remove_queued(i) {
+                    app.flash(error);
+                }
             } else {
                 let original = crate::attachments::Message::decode(&app.queue.items[i]);
                 app.queue.items[i] = crate::attachments::Message {
@@ -701,6 +712,9 @@ impl App {
         if index >= self.queue.items.len() {
             return "No queued message at that position.".into();
         }
+        if let Some(Err(error)) = super::inbox_ui::queued_route(self, &self.queue.items[index]) {
+            return error;
+        }
         if let Err(error) = crate::attachments::Message::decode(&self.queue.items[index]).validate()
         {
             return format!("Queued attachment remains paused: {error}");
@@ -737,11 +751,32 @@ impl App {
         self.queue_changed();
     }
 
-    fn remove_queued(&mut self, i: usize) {
-        if i < self.queue.items.len() {
+    fn remove_queued(&mut self, i: usize) -> Result<(), String> {
+        let Some(prompt) = self.queue.items.get(i) else {
+            return Ok(());
+        };
+        let Some(id) = crate::inbox::prompt_receipt(prompt).map(str::to_owned) else {
             self.queue.items.remove(i);
+            self.queue_changed();
+            return Ok(());
+        };
+        crate::inbox::return_answer(&self.state_root, &id)?;
+        let prompt = self.queue.items.remove(i);
+        let receipts = self.queue.inbox_receipts.clone();
+        self.queue.inbox_receipts.retain(|receipt| receipt != &id);
+        if let Err(error) = self.persist_draft_checked() {
+            self.queue.items.insert(i, prompt);
+            self.queue.inbox_receipts = receipts;
+            self.mirror_recovery_snapshot();
+            let rollback = crate::inbox::mark_delivered(&self.state_root, &id);
+            return Err(match rollback {
+                Ok(()) => format!("Inbox answer is still queued: {error}"),
+                Err(rollback) => format!("Inbox reply was returned, but queue recovery could not be saved: {error}. {rollback}"),
+            });
         }
-        self.queue_changed();
+        self.queue.clamp();
+        self.inbox_index.refresh();
+        Ok(())
     }
 
     pub(super) fn pause_queue(&mut self) {
@@ -843,16 +878,6 @@ impl App {
         if self.reference_journal.backlogged() || self.rename_editor.is_some() {
             return;
         }
-        if self.queue.dispatch.is_explicit() || self.queue.dispatch.is_automatic() {
-            if let Some(line) = self.queue.items.first() {
-                if let Err(error) = crate::attachments::Message::decode(line).validate() {
-                    self.queue.paused = true;
-                    self.queue.dispatch = Dispatch::Idle;
-                    self.push_system(format!("Queue paused: {error}"));
-                    return;
-                }
-            }
-        }
         if self.questions.native_waiting() {
             return;
         }
@@ -867,11 +892,19 @@ impl App {
             }
             self.queue.dispatch = Dispatch::Idle;
             self.queue.paused = true;
-            if !self.queue.items.is_empty() {
+            if let Some(line) = self.queue.items.first() {
+                if let Some(Err(error)) = super::inbox_ui::queued_route(self, line) {
+                    self.flash(error);
+                    return;
+                }
+                if let Err(error) = crate::attachments::Message::decode(line).validate() {
+                    self.push_system(format!("Queue paused: {error}"));
+                    return;
+                }
                 let line = self.queue.items.remove(0);
                 self.queue_changed();
                 self.push_history(&line);
-                self.dispatch_queued(line, tx);
+                self.dispatch_queued(0, line, tx);
                 self.queue.paused = true;
                 self.queue.dispatch.clear_automatic();
             }
@@ -897,21 +930,44 @@ impl App {
                 self.push_system("queue paused · update in progress");
                 break;
             }
-            let line = self.queue.items.remove(0);
+            let Some(index) = self
+                .queue
+                .items
+                .iter()
+                .position(|line| super::inbox_ui::can_dispatch(self, line))
+            else {
+                self.flash("Inbox answer is waiting for its original session.");
+                break;
+            };
+            if let Err(error) =
+                crate::attachments::Message::decode(&self.queue.items[index]).validate()
+            {
+                self.queue.paused = true;
+                self.push_system(format!("Queue paused: {error}"));
+                break;
+            }
+            let line = self.queue.items.remove(index);
             self.queue_changed();
             self.push_history(&line);
-            if !self.dispatch_queued(line, tx) {
+            if !self.dispatch_queued(index, line, tx) {
                 break;
             }
         }
     }
 
-    fn dispatch_queued(&mut self, line: String, tx: &mpsc::UnboundedSender<String>) -> bool {
+    fn dispatch_queued(
+        &mut self,
+        index: usize,
+        line: String,
+        tx: &mpsc::UnboundedSender<String>,
+    ) -> bool {
         let draft = self.composer_value();
         let queued = crate::attachments::Message::decode(&line).encode();
         self.run_line(line.clone(), tx);
         if !self.busy && draft != queued && self.composer_value() == queued {
-            self.queue.items.insert(0, line);
+            self.queue
+                .items
+                .insert(index.min(self.queue.items.len()), line);
             self.restore_composer(&draft);
             self.queue.paused = true;
             self.queue.dispatch = Dispatch::Idle;
@@ -970,6 +1026,13 @@ impl App {
                     ];
                 }
                 let n = self.queue.items.len();
+                for index in (0..n).rev() {
+                    if crate::inbox::prompt_receipt(&self.queue.items[index]).is_some() {
+                        if let Err(error) = self.remove_queued(index) {
+                            return vec![error];
+                        }
+                    }
+                }
                 self.queue.items.clear();
                 self.queue_changed();
                 vec![format!(

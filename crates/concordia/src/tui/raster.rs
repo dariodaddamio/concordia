@@ -14,6 +14,7 @@ mod documents;
 const EDGE: u32 = 4096;
 const PIXELS: u64 = 16_000_000;
 const THUMB: u32 = 256;
+const INLINE_EDGE: u32 = 512;
 const CACHE: usize = 8;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -23,8 +24,38 @@ struct Thumbnail {
     pages: u32,
     width: u32,
     height: u32,
-    pixels: image::RgbaImage,
+    pixels: Arc<image::RgbaImage>,
     original: Arc<image::RgbaImage>,
+    animation: Option<Arc<Animation>>,
+}
+
+struct Animation {
+    width: u32,
+    height: u32,
+    frames: Vec<AnimationFrame>,
+}
+
+struct AnimationFrame {
+    original: Arc<image::RgbaImage>,
+    pixels: Arc<image::RgbaImage>,
+    delay: Duration,
+}
+
+impl Thumbnail {
+    fn animation_page(&self, page: u32) -> Option<Thumbnail> {
+        let animation = self.animation.as_ref()?;
+        let frame = animation.frames.get(page as usize)?;
+        Some(Thumbnail {
+            hash: self.hash.clone(),
+            page,
+            pages: self.pages,
+            width: self.width,
+            height: self.height,
+            pixels: frame.pixels.clone(),
+            original: frame.original.clone(),
+            animation: Some(animation.clone()),
+        })
+    }
 }
 struct View {
     inline: bool,
@@ -102,7 +133,17 @@ impl State {
                     || self
                         .cache
                         .iter()
-                        .map(|image| image.original.len() + image.pixels.len())
+                        .map(|image| {
+                            image.original.len()
+                                + image.pixels.len()
+                                + image.animation.as_ref().map_or(0, |animation| {
+                                    animation
+                                        .frames
+                                        .iter()
+                                        .map(|frame| frame.original.len() + frame.pixels.len())
+                                        .sum()
+                                })
+                        })
                         .sum::<usize>()
                         > CACHE_BYTES)
             {
@@ -119,6 +160,92 @@ impl Drop for State {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+const GIF_FRAMES: usize = 120;
+const GIF_TOTAL_PIXELS: u64 = 16_000_000;
+
+fn gif_animation(bytes: &[u8], cancelled: &AtomicBool) -> Result<Animation, String> {
+    use image::AnimationDecoder;
+    let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > GIF_TOTAL_PIXELS {
+        return Err("GIF canvas exceeds the preview pixel limit".into());
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(EDGE);
+    limits.max_image_height = Some(EDGE);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    decoder
+        .set_limits(limits)
+        .map_err(|error| format!("GIF exceeds preview limits: {error}"))?;
+    let mut frames = Vec::new();
+    let mut decoder = decoder.into_frames();
+    let allowed = GIF_FRAMES.min((GIF_TOTAL_PIXELS / pixels) as usize);
+    let mut inspect = gif::DecodeOptions::new();
+    inspect.check_frame_consistency(true);
+    inspect.skip_frame_decoding(true);
+    let mut inspect = inspect
+        .read_info(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+    let mut count = 0;
+    while count < allowed {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        if inspect
+            .next_frame_info()
+            .map_err(|error| format!("GIF frame exceeds its canvas: {error}"))?
+            .is_none()
+        {
+            break;
+        }
+        count += 1;
+    }
+    for _ in 0..count {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        let Some(frame) = decoder.next() else { break };
+        let frame = frame.map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+        let (numer_ms, denom) = frame.delay().numer_denom_ms();
+        let delay = if numer_ms < 20 * denom {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_nanos(u64::from(numer_ms) * 1_000_000 / u64::from(denom))
+        };
+        let frame = frame.into_buffer();
+        let original = if frame.width() > INLINE_EDGE || frame.height() > INLINE_EDGE {
+            thumbnail_to_fit(&frame, INLINE_EDGE)
+        } else {
+            frame
+        };
+        let pixels = thumbnail_to_fit(&original, THUMB);
+        frames.push(AnimationFrame {
+            original: Arc::new(original),
+            pixels: Arc::new(pixels),
+            delay,
+        });
+    }
+    if frames.is_empty() {
+        return Err("GIF has no frames".into());
+    }
+    Ok(Animation {
+        width,
+        height,
+        frames,
+    })
+}
+
+fn thumbnail_to_fit(image: &image::RgbaImage, edge: u32) -> image::RgbaImage {
+    let (width, height) = image.dimensions();
+    let longest = width.max(height);
+    let edge = edge.min(longest);
+    let width = (width * edge / longest).max(1);
+    let height = (height * edge / longest).max(1);
+    image::imageops::thumbnail(image, width, height)
 }
 
 fn decode(
@@ -164,6 +291,18 @@ fn decode(
         }
         bytes
     };
+    decode_bytes(bytes, pdf, svg, expected, cached, cancelled, page)
+}
+
+fn decode_bytes(
+    bytes: Vec<u8>,
+    pdf: bool,
+    svg: bool,
+    expected: Option<&str>,
+    cached: &[Arc<Thumbnail>],
+    cancelled: &AtomicBool,
+    page: u32,
+) -> Result<Thumbnail, String> {
     let hash = format!("{:x}", Sha256::digest(&bytes));
     if expected.is_some_and(|expected| expected != hash) {
         return Err("Attachment snapshot changed; preview refused".into());
@@ -172,7 +311,9 @@ fn decode(
         return Err("Preview cancelled".into());
     }
     if let Some(old) = cached.iter().find(|old| {
-        old.hash == hash && old.page == page && old.original.dimensions() == (old.width, old.height)
+        old.hash == hash
+            && old.page == page
+            && (old.animation.is_some() || old.original.dimensions() == (old.width, old.height))
     }) {
         return Ok(Thumbnail {
             hash,
@@ -182,6 +323,27 @@ fn decode(
             height: old.height,
             pixels: old.pixels.clone(),
             original: old.original.clone(),
+            animation: old.animation.clone(),
+        });
+    }
+    if !pdf
+        && !svg
+        && image::guess_format(&bytes).is_ok_and(|format| format == image::ImageFormat::Gif)
+    {
+        let animation = Arc::new(gif_animation(&bytes, cancelled)?);
+        let frame = animation
+            .frames
+            .get(page as usize)
+            .ok_or("GIF frame unavailable")?;
+        return Ok(Thumbnail {
+            hash,
+            page,
+            pages: animation.frames.len() as u32,
+            width: animation.width,
+            height: animation.height,
+            pixels: frame.pixels.clone(),
+            original: frame.original.clone(),
+            animation: Some(animation),
         });
     }
     let (image, pages) = if pdf {
@@ -190,31 +352,33 @@ fn decode(
     } else if svg {
         (image::DynamicImage::ImageRgba8(documents::svg(&bytes)?), 1)
     } else {
-        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|_| "Unknown image format")?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(EDGE);
-        limits.max_image_height = Some(EDGE);
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        reader.limits(limits);
-        let decoder = reader
-            .into_decoder()
-            .map_err(|error| format!("Image cannot be decoded: {error}"))?;
-        let (width, height) = decoder.dimensions();
-        if width == 0
-            || height == 0
-            || u64::from(width) * u64::from(height) > PIXELS
-            || decoder.total_bytes() > 64 * 1024 * 1024
         {
-            return Err(
-                "Image exceeds preview limits (4096 per edge / 16 megapixels / 64 MiB pixels)"
-                    .into(),
-            );
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|_| "Unknown image format")?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(EDGE);
+            limits.max_image_height = Some(EDGE);
+            limits.max_alloc = Some(96 * 1024 * 1024);
+            reader.limits(limits);
+            let decoder = reader
+                .into_decoder()
+                .map_err(|error| format!("Image cannot be decoded: {error}"))?;
+            let (width, height) = decoder.dimensions();
+            if width == 0
+                || height == 0
+                || u64::from(width) * u64::from(height) > PIXELS
+                || decoder.total_bytes() > 64 * 1024 * 1024
+            {
+                return Err(
+                    "Image exceeds preview limits (4096 per edge / 16 megapixels / 64 MiB pixels)"
+                        .into(),
+                );
+            }
+            let image = image::DynamicImage::from_decoder(decoder)
+                .map_err(|error| format!("Image cannot be decoded: {error}"))?;
+            (image, 1)
         }
-        let image = image::DynamicImage::from_decoder(decoder)
-            .map_err(|error| format!("Image cannot be decoded: {error}"))?;
-        (image, 1)
     };
     let (width, height) = (image.width(), image.height());
     if cancelled.load(Ordering::Relaxed) {
@@ -228,8 +392,9 @@ fn decode(
         pages,
         width,
         height,
-        pixels,
+        pixels: Arc::new(pixels),
         original,
+        animation: None,
     })
 }
 impl App {
@@ -241,7 +406,7 @@ impl App {
         self.start_raster_mode(path, None, true, 0);
     }
     pub(super) fn ensure_inline_raster(&mut self) {
-        if self.raster.active() {
+        if self.raster.active() || self.inbox_view.is_some() {
             return;
         }
         let first = self.images.draft.iter().find_map(|attachment| {
@@ -290,6 +455,21 @@ impl App {
         inline: bool,
         page: u32,
     ) {
+        self.start_raster_job(path, expected, inline, page, None);
+    }
+
+    pub(super) fn start_inbox_raster(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.start_raster_job(path, None, true, 0, Some(bytes));
+    }
+
+    fn start_raster_job(
+        &mut self,
+        path: PathBuf,
+        expected: Option<String>,
+        inline: bool,
+        page: u32,
+        source: Option<Vec<u8>>,
+    ) {
         self.raster.poll();
         if let Some(job) = self.raster.job.take() {
             job.cancelled.store(true, Ordering::Relaxed);
@@ -310,18 +490,99 @@ impl App {
         });
         let cached = self.raster.cache.iter().cloned().collect::<Vec<_>>();
         std::thread::spawn(move || {
-            let result =
-                decode(&path, expected.as_deref(), &cached, &cancelled, page).map(|mut image| {
-                    if inline && (image.width > 512 || image.height > 512) {
-                        image.original =
-                            Arc::new(image::imageops::thumbnail(&*image.original, 512, 512));
-                    }
-                    image
-                });
+            let result = match source {
+                Some(bytes) => decode_bytes(bytes, false, false, None, &cached, &cancelled, page),
+                None => decode(&path, expected.as_deref(), &cached, &cancelled, page),
+            }
+            .map(|mut image| {
+                if inline
+                    && image.animation.is_none()
+                    && (image.width > INLINE_EDGE || image.height > INLINE_EDGE)
+                {
+                    image.original = Arc::new(thumbnail_to_fit(&image.original, INLINE_EDGE));
+                }
+                image
+            });
             let _ = tx.send(result);
         });
     }
 }
+impl App {
+    pub(super) fn step_inline_page(&mut self, delta: i64) -> bool {
+        if self.raster.job.is_some() {
+            return false;
+        }
+        let Some(view) = self.raster.view.as_ref().filter(|view| view.inline) else {
+            return false;
+        };
+        let pages = view
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map_or(1, |thumb| i64::from(thumb.pages));
+        if pages < 2 {
+            return false;
+        }
+        let next = (i64::from(view.page) + delta).rem_euclid(pages) as u32;
+        if self.show_animation_page(next) {
+            return true;
+        }
+        let view = self.raster.view.as_ref().unwrap();
+        let (path, snapshot, previous) = (
+            view.path.clone(),
+            view.snapshot.clone(),
+            view.result.clone(),
+        );
+        self.start_raster_mode(path, snapshot, true, next);
+        if let Some(view) = self.raster.view.as_mut() {
+            view.result = previous;
+        }
+        true
+    }
+
+    pub(super) fn inline_page(&self) -> Option<(u32, u32)> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        Some((thumb.page, thumb.pages))
+    }
+
+    #[cfg(test)]
+    pub(super) fn inline_frame_pixels(&self) -> Option<(u32, u32)> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        Some(thumb.original.dimensions())
+    }
+
+    fn show_animation_page(&mut self, page: u32) -> bool {
+        let Some(view) = self.raster.view.as_mut() else {
+            return false;
+        };
+        let Some(frame) = view
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|thumb| thumb.animation_page(page))
+        else {
+            return false;
+        };
+        view.page = page;
+        view.result = Some(Ok(Arc::new(frame)));
+        true
+    }
+
+    pub(super) fn inline_frame_delay(&self) -> Option<Duration> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        thumb
+            .animation
+            .as_ref()?
+            .frames
+            .get(thumb.page as usize)
+            .map(|frame| frame.delay)
+    }
+
+    pub(super) fn inline_decoding(&self) -> bool {
+        self.raster.job.is_some()
+    }
+}
+
 pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
     if app.raster.view.is_none() {
         return false;
@@ -364,7 +625,10 @@ pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
                 (view.page + 1).min(pages.saturating_sub(1))
             };
             if page != view.page {
-                app.start_raster_mode(view.path.clone(), view.snapshot.clone(), inline, page);
+                let (path, snapshot) = (view.path.clone(), view.snapshot.clone());
+                if !app.show_animation_page(page) {
+                    app.start_raster_mode(path, snapshot, inline, page);
+                }
             }
         }
         KeyCode::Char('e' | 'E') => {
@@ -519,6 +783,32 @@ pub(super) fn draw_file_pane(f: &mut Frame, area: Rect, app: &App, path: &Path) 
     }
 }
 
+pub(super) fn painted_rect(app: &App, path: &Path, content: Rect) -> Option<(Rect, u32, u32)> {
+    let view = app.raster.view.as_ref()?;
+    if !view.inline || !same_preview_path(&view.path, path) {
+        return None;
+    }
+    let thumb = view.result.as_ref()?.as_ref().ok()?;
+    let (pw, ph) = (thumb.pixels.width(), thumb.pixels.height());
+    if pw == 0 || ph == 0 || content.width == 0 || content.height == 0 {
+        return None;
+    }
+    let scale = (f64::from(content.width) / f64::from(pw))
+        .min(f64::from(content.height) * 2.0 / f64::from(ph));
+    let w = ((f64::from(pw) * scale).floor() as u16).min(content.width);
+    let h = ((f64::from(ph) * scale / 2.0).floor() as u16).min(content.height);
+    Some((
+        Rect::new(
+            content.x + (content.width - w) / 2,
+            content.y + (content.height - h) / 2,
+            w,
+            h,
+        ),
+        thumb.width,
+        thumb.height,
+    ))
+}
+
 fn same_preview_path(left: &Path, right: &Path) -> bool {
     fn normalized(path: &Path) -> String {
         path.to_string_lossy()
@@ -615,8 +905,9 @@ pub(super) fn draw_brand(
         hash: String::new(),
         width: pixels.width(),
         height: pixels.height(),
-        pixels: (*pixels).clone(),
+        pixels: pixels.clone(),
         original: pixels,
+        animation: None,
     });
     paint_view(f, area, thumb, app, hits);
 }

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CONCORDIA: &str = env!("CARGO_BIN_EXE_concordia");
@@ -84,38 +84,40 @@ fn an_unknown_argument_exits_2_with_a_hint() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--help"));
 }
 
+fn doctor_command(root: &Path) -> Command {
+    let mut command = Command::new(CONCORDIA);
+    command
+        .arg("doctor")
+        .env("CONCORDIA_TEST_GUARD", "1")
+        .env("CONCORDIA_TEST_HOME", root.join("home"))
+        .env("CONCORDIA_STATE_DIR", root.join("state"))
+        .env("CONCORDIA_INSTALL_DIR", root.join("install"))
+        .env("CONCORDIA_RELEASE_CACHE_DIR", root.join("cache"))
+        .env("CONCORDIA_CODEX_BIN", root.join("missing-codex.exe"))
+        .env("CONCORDIA_CLAUDE_BIN", root.join("missing-claude.exe"))
+        .env("CONCORDIA_AGENT_BIN", root.join("missing-agent.exe"))
+        .env("CONCORDIA_GROK_BIN", root.join("missing-grok.exe"));
+    command
+}
+
 #[test]
 fn doctor_reports_and_its_exit_code_matches_its_findings() {
-    let state = tempfile::tempdir().unwrap();
-    let out = Command::new(CONCORDIA)
-        .arg("doctor")
-        .env("CONCORDIA_STATE_DIR", state.path())
-        .env(
-            "CONCORDIA_CODEX_BIN",
-            state.path().join("missing-codex.exe"),
-        )
-        .env(
-            "CONCORDIA_CLAUDE_BIN",
-            state.path().join("missing-claude.exe"),
-        )
-        .env(
-            "CONCORDIA_AGENT_BIN",
-            state.path().join("missing-agent.exe"),
-        )
-        .env("CONCORDIA_GROK_BIN", state.path().join("missing-grok.exe"))
-        .output()
-        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let out = doctor_command(scratch.path()).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("concordia doctor"), "{text}");
     assert!(text.contains("build"), "{text}");
     assert!(text.contains("state"), "{text}");
-    let has_fail = text.lines().any(|l| l.starts_with("FAIL"));
+    let has_fail = text.lines().any(|line| line.starts_with("fail  "));
     assert_eq!(
         out.status.code(),
         Some(if has_fail { 1 } else { 0 }),
         "{text}"
     );
-    let leftovers: Vec<_> = std::fs::read_dir(state.path()).unwrap().flatten().collect();
+    let leftovers: Vec<_> = std::fs::read_dir(scratch.path().join("state"))
+        .unwrap()
+        .flatten()
+        .collect();
     assert!(
         leftovers.is_empty(),
         "doctor left files behind: {leftovers:?}"
@@ -124,19 +126,13 @@ fn doctor_reports_and_its_exit_code_matches_its_findings() {
 
 #[test]
 fn doctor_flags_an_unreadable_store_with_a_nonzero_exit() {
-    let state = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(state.path().join(".ao")).unwrap();
-    std::fs::write(state.path().join(".ao").join("store.json"), "{ broken").unwrap();
-    let out = Command::new(CONCORDIA)
-        .arg("doctor")
-        .env("CONCORDIA_STATE_DIR", state.path())
-        .output()
-        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let store = scratch.path().join("state").join(".ao").join("store.json");
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "{ broken").unwrap();
+    let out = doctor_command(scratch.path()).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("unreadable"), "{text}");
-    assert_eq!(
-        std::fs::read_to_string(state.path().join(".ao").join("store.json")).unwrap(),
-        "{ broken"
-    );
+    assert_eq!(std::fs::read_to_string(store).unwrap(), "{ broken");
 }

@@ -81,6 +81,7 @@ mod integrations;
 mod landing;
 mod layout;
 pub(in crate::tui) use layout::*;
+mod inbox_ui;
 mod local_terminal;
 mod managed_workspaces;
 mod markdown;

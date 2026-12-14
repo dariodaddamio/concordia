@@ -52,6 +52,8 @@ pub struct RecoveryData {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fresh_prompt: bool,
     pub queue: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_receipts: Vec<String>,
     #[serde(default)]
     pub pending_edit: Option<RecoveryEdit>,
     #[serde(default)]
@@ -81,6 +83,12 @@ pub struct RecoveryLease {
     #[cfg(test)]
     id: String,
     _lock: File,
+}
+
+#[derive(Default)]
+pub(super) struct QueueSnapshot<'a> {
+    pub items: &'a [String],
+    pub inbox_receipts: &'a [String],
 }
 
 impl RecoveryLease {
@@ -144,7 +152,10 @@ impl RecoveryLease {
     ) -> io::Result<()> {
         self.save_with_questions(
             draft,
-            queue,
+            QueueSnapshot {
+                items: queue,
+                inbox_receipts: &[],
+            },
             pending,
             alternate,
             false,
@@ -154,7 +165,7 @@ impl RecoveryLease {
     pub(super) fn save_with_questions(
         &self,
         draft: &str,
-        queue: &[String],
+        queue: QueueSnapshot<'_>,
         pending: Option<&RecoveryEdit>,
         alternate: Option<&str>,
         fresh_prompt: bool,
@@ -177,6 +188,8 @@ impl RecoveryLease {
             queue: &'a [String],
             pending_edit: Option<&'a RecoveryEdit>,
             questions: &'a super::questions::Saved,
+            #[serde(skip_serializing_if = "<[String]>::is_empty")]
+            inbox_receipts: &'a [String],
             updated_unix_ms: u128,
         }
         let data = Snapshot {
@@ -184,9 +197,10 @@ impl RecoveryLease {
             draft,
             alternate_draft: alternate,
             fresh_prompt: fresh_prompt && alternate.is_some(),
-            queue,
+            queue: queue.items,
             pending_edit: pending,
             questions,
+            inbox_receipts: queue.inbox_receipts,
             updated_unix_ms: now_ms(),
         };
         let bytes = bounded_json(&data, RECORD_BYTES)?;
@@ -219,6 +233,55 @@ pub fn recovery_root(state_root: &Path, workspace: &Path) -> io::Result<PathBuf>
         .join(format!("{:016x}", h.finish()));
     fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+pub(super) fn read_inbox_receipt(
+    state_root: &Path,
+    workspace: &Path,
+    id: &str,
+) -> io::Result<bool> {
+    let receipt = state_root.join("inbox-chat-receipts").join(id);
+    let record = match File::open(receipt) {
+        Ok(file) => {
+            use std::io::Read;
+            let mut record = String::new();
+            file.take(128).read_to_string(&mut record)?;
+            record
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if record.len() == 128
+        || !matches!(
+            Path::new(&record)
+                .components()
+                .collect::<Vec<_>>()
+                .as_slice(),
+            [std::path::Component::Normal(_)]
+        )
+    {
+        return Err(io::Error::other("invalid inbox queue recovery record"));
+    }
+    let directory = recovery_root(state_root, workspace)?.join(record);
+    let data = match read_data(&directory.join(RECORD_FILE)) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(data.inbox_receipts.iter().any(|receipt| receipt == id)
+        || data
+            .queue
+            .iter()
+            .any(|prompt| crate::inbox::prompt_receipt(prompt) == Some(id)))
+}
+
+pub(super) fn write_inbox_receipt(
+    state_root: &Path,
+    id: &str,
+    lease: &RecoveryLease,
+) -> io::Result<()> {
+    let file = state_root.join("inbox-chat-receipts").join(id);
+    crate::state_io::write_atomic(&file, lease.record_id().as_bytes())
 }
 
 pub fn startup_with_restore(

@@ -102,6 +102,8 @@ pub(in crate::tui) struct Hits {
     pub(in crate::tui) tab_rename_hit: Option<Rect>,
     pub(in crate::tui) settings_tab_areas: Vec<(Rect, usize)>,
     pub(in crate::tui) settings_row_areas: Vec<(Rect, usize)>,
+    pub(in crate::tui) inbox_row_areas: Vec<(Rect, usize)>,
+    pub(in crate::tui) inbox_detail: inbox_ui::DetailGeometry,
     pub(in crate::tui) activity_render_lines: Vec<Line<'static>>,
     pub(in crate::tui) activity_render_width: usize,
     pub(in crate::tui) activity_render_selected: usize,

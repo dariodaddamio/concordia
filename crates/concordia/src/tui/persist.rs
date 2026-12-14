@@ -5,6 +5,7 @@
 //! Recovery records have one OS-locked owner and atomic writes (temp file + rename).
 //! Sent history stays in memory; drafts and queues use pane-owned recovery records.
 
+use super::recovery::QueueSnapshot;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ type DraftSlot = Mutex<
         Option<String>,
         bool,
         super::questions::Saved,
+        Vec<String>,
     )>,
 >;
 static PANIC_DRAFT: DraftSlot = Mutex::new(None);
@@ -29,7 +31,7 @@ static PANIC_DRAFT: DraftSlot = Mutex::new(None);
 fn mirror_snapshot(
     lease: Arc<super::recovery::RecoveryLease>,
     text: String,
-    queue: Vec<String>,
+    queue: &super::queue::Queue,
     pending: Option<super::recovery::RecoveryEdit>,
     alternate: Option<String>,
     fresh_prompt: bool,
@@ -39,11 +41,12 @@ fn mirror_snapshot(
         *g = Some((
             Arc::downgrade(&lease),
             text,
-            queue,
+            queue.items.clone(),
             pending,
             alternate,
             fresh_prompt,
             questions,
+            queue.inbox_receipts.clone(),
         ));
     }
 }
@@ -55,12 +58,24 @@ pub fn flush_on_panic() {
 
 fn flush_from(slot: &DraftSlot) {
     if let Ok(g) = slot.try_lock() {
-        if let Some((lease, text, queue, pending, alternate, fresh_prompt, questions)) = g.as_ref()
+        if let Some((
+            lease,
+            text,
+            queue,
+            pending,
+            alternate,
+            fresh_prompt,
+            questions,
+            inbox_receipts,
+        )) = g.as_ref()
         {
             if let Some(lease) = lease.upgrade() {
                 let _ = lease.save_with_questions(
                     text,
-                    queue,
+                    QueueSnapshot {
+                        items: queue,
+                        inbox_receipts,
+                    },
                     pending.as_ref(),
                     alternate.as_deref(),
                     *fresh_prompt,
@@ -180,7 +195,10 @@ impl super::App {
         let next = Arc::new(super::recovery::create(root)?);
         next.save_with_questions(
             &self.draft_text(),
-            &self.queue.items,
+            QueueSnapshot {
+                items: &self.queue.items,
+                inbox_receipts: &self.queue.inbox_receipts,
+            },
             pending_edit(self).as_ref(),
             self.alternate_draft().as_deref(),
             self.fresh_draft,
@@ -198,7 +216,9 @@ impl super::App {
             let _ = next.dismiss_current();
             return Err(io::Error::other(error));
         }
-        if let Err(error) = previous.save_with_questions("", &[], None, None, false, &saved) {
+        if let Err(error) =
+            previous.save_with_questions("", QueueSnapshot::default(), None, None, false, &saved)
+        {
             let restored = self.workspace.transfer_file_recovery(previous, &self.cwd);
             let _ = next.dismiss_current();
             return Err(io::Error::other(format!(
@@ -272,6 +292,7 @@ impl super::App {
                         self.parked_draft = data.alternate_draft;
                         self.queue.paused = !data.queue.is_empty();
                         self.queue.items = data.queue;
+                        self.queue.inbox_receipts = data.inbox_receipts;
                         self.restore_pending_edit(data.pending_edit);
                         if had_content {
                             self.push_system(
@@ -382,7 +403,7 @@ impl super::App {
             mirror_snapshot(
                 lease,
                 self.draft_text(),
-                self.queue.items.clone(),
+                &self.queue,
                 pending_edit(self),
                 self.alternate_draft(),
                 self.fresh_draft,
@@ -402,7 +423,10 @@ impl super::App {
         if let Some(lease) = &self.keep.lease {
             match lease.save_with_questions(
                 &self.draft_text(),
-                &self.queue.items,
+                QueueSnapshot {
+                    items: &self.queue.items,
+                    inbox_receipts: &self.queue.inbox_receipts,
+                },
                 pending_edit(self).as_ref(),
                 self.alternate_draft().as_deref(),
                 self.fresh_draft,
@@ -527,6 +551,7 @@ mod tests {
             Some("other unsent draft".into()),
             false,
             super::super::questions::Saved::default(),
+            vec![],
         )));
         flush_from(&slot);
         assert_eq!(lease.data().unwrap().draft, "typed before the crash");
@@ -547,6 +572,7 @@ mod tests {
             None,
             false,
             super::super::questions::Saved::default(),
+            vec![],
         ));
         flush_from(&slot);
         assert_eq!(lease.data().unwrap().draft, "");

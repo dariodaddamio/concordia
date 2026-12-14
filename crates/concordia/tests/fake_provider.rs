@@ -13,6 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+#[path = "support/process_alive.rs"]
+mod process_alive;
+use process_alive::process_alive;
+
 static LOCK: Mutex<()> = Mutex::new(());
 
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
@@ -398,14 +402,6 @@ async fn a_missing_provider_binary_is_a_clear_error() {
     assert!(format!("{err:#}").contains("spawn"), "{err:#}");
 }
 
-fn pid_alive(pid: u32) -> bool {
-    let out = std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .expect("tasklist");
-    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
-}
-
 async fn wait_for_file(path: &Path, secs: u64) -> String {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(secs) {
@@ -438,7 +434,10 @@ async fn cancel_scenario(via_cmd_shim: bool, mode: &str) {
         .expect("handle")
         .expect("handle sent");
     let pid: u32 = wait_for_file(&pid_file, 15).await.trim().parse().unwrap();
-    assert!(pid_alive(pid), "provider should be running before cancel");
+    assert!(
+        process_alive(pid),
+        "provider should be running before cancel"
+    );
     if mode == "eof-hang" {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -452,11 +451,11 @@ async fn cancel_scenario(via_cmd_shim: bool, mode: &str) {
     assert!(outcome.cancelled);
 
     let start = Instant::now();
-    while pid_alive(pid) && start.elapsed() < Duration::from_secs(5) {
+    while process_alive(pid) && start.elapsed() < Duration::from_secs(5) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
-        !pid_alive(pid),
+        !process_alive(pid),
         "provider pid {pid} survived cancel (via_cmd_shim={via_cmd_shim})"
     );
 }

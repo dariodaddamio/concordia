@@ -127,7 +127,6 @@ pub(in crate::tui) enum PickerKind {
     HandoffSettings,
     ResumeDeleteConfirm,
     Update,
-    NeedsYou,
 }
 
 #[derive(Default)]
@@ -331,6 +330,8 @@ pub(crate) struct App {
     pub(in crate::tui) input_scroll_anchor: Option<(u64, usize, usize, usize)>,
     pub(in crate::tui) view: TranscriptView,
     pub(in crate::tui) file_jobs: Vec<mpsc::UnboundedReceiver<String>>,
+    #[cfg(not(test))]
+    pub(in crate::tui) video_launches: std::sync::Arc<std::sync::Mutex<Vec<tempfile::TempDir>>>,
     pub(in crate::tui) workspace: workspace::Workspace,
     #[cfg(test)]
     pub(in crate::tui) last_file_open: Option<crate::file_links::ResolvedFile>,
@@ -358,6 +359,15 @@ pub(crate) struct App {
     pub(in crate::tui) footer_left: String,
     pub(in crate::tui) picker: Option<Picker>,
     pub(in crate::tui) settings_view: Option<SettingsView>,
+    pub(in crate::tui) inbox_view: Option<inbox_ui::InboxView>,
+    pub(in crate::tui) inbox_chat_jump: Option<String>,
+    pub(in crate::tui) inbox_chat_owned: bool,
+    pub(in crate::tui) inbox_live_tabs: Vec<crate::needs_you::Item>,
+    pub(in crate::tui) inbox_paused_items: Vec<String>,
+    pub(in crate::tui) inbox_open_chats: Vec<String>,
+    pub(in crate::tui) inbox_polled: Option<Instant>,
+    pub(in crate::tui) inbox_index: crate::inbox::Index,
+    pub(in crate::tui) inbox_badge: usize,
     pub(in crate::tui) repair_task: Option<String>,
     pub(in crate::tui) doctor: Option<DoctorUi>,
     pub(in crate::tui) doctor_applier: Box<dyn crate::doctor::FixApplier>,
@@ -1209,29 +1219,6 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn open_needs_you_picker(&mut self) {
-        self.sync_needs_you();
-        if self.needs_you.is_empty() {
-            self.flash("No questions, approvals or results need your attention.");
-            return;
-        }
-        let rows = self
-            .needs_you
-            .items()
-            .map(|item| PickerRow {
-                id: format!("needs:{}", item.id),
-                label: format!("{} · {}", item.project, item.title),
-                detail: format!(
-                    "{} · {} · waiting {}s",
-                    item.chat,
-                    item.agent,
-                    item.created.elapsed().as_secs()
-                ),
-            })
-            .collect();
-        self.show_picker(PickerKind::NeedsYou, "needs you".into(), rows, false);
-    }
-
     pub(in crate::tui) fn focus_needs_you_item(&mut self, item_id: &str) {
         self.sync_needs_you();
         let Some(item) = self
@@ -1932,6 +1919,7 @@ impl App {
         let state_root_for_usage = state_root.clone();
         let state_root_for_cmds = state_root.clone();
         App {
+            inbox_index: crate::inbox::Index::new(&state_root),
             chat_ownership_error: None,
             local_terminal: local_terminal::State::default(),
             appearance: appearance::State::load(&state_root),
@@ -1982,6 +1970,8 @@ impl App {
             input_scroll_anchor: None,
             view: TranscriptView::default(),
             file_jobs: Vec::new(),
+            #[cfg(not(test))]
+            video_launches: Default::default(),
             workspace: workspace::Workspace::default(),
             #[cfg(test)]
             last_file_open: None,
@@ -2009,6 +1999,14 @@ impl App {
             footer_left: FOOTER_HINT.into(),
             picker: None,
             settings_view: None,
+            inbox_view: None,
+            inbox_chat_jump: None,
+            inbox_chat_owned: false,
+            inbox_live_tabs: Vec::new(),
+            inbox_paused_items: Vec::new(),
+            inbox_open_chats: Vec::new(),
+            inbox_polled: None,
+            inbox_badge: 0,
             repair_task: None,
             doctor: None,
             doctor_applier: Box::new(crate::doctor::DoctorAppliers),

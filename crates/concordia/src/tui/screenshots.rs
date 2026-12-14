@@ -15,6 +15,8 @@ const FONT: &str = "Cascadia Mono, Consolas, monospace";
 
 #[path = "demo_gifs.rs"]
 mod demo_gifs;
+#[path = "inbox_scenes.rs"]
+mod inbox_scenes;
 
 const ANSI16: [&str; 16] = [
     "#000000", "#cd3131", "#0dbc79", "#e5e510", "#2472c8", "#bc3fbc", "#11a8cd", "#e5e5e5",

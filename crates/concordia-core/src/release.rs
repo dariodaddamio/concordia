@@ -376,6 +376,8 @@ const PS_PREAMBLE: &str = "$ErrorActionPreference='Stop'; $ProgressPreference='S
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
     [Console]::OutputEncoding=[Text.Encoding]::UTF8; ";
 
+pub(crate) const POWERSHELL_RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(210);
+
 fn run_ps(
     script: &str,
     env: &[(&str, &str)],
@@ -395,13 +397,15 @@ fn run_ps(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let timeout = std::time::Duration::from_secs(210);
     let limit = 4 * 1024 * 1024;
     let out = match control {
-        Some(control) => {
-            crate::process_lifetime::capture_cancellable(cmd, timeout, limit, control.cancel_flag())
-        }
-        None => crate::process_lifetime::capture(cmd, timeout, limit),
+        Some(control) => crate::process_lifetime::capture_cancellable(
+            cmd,
+            POWERSHELL_RUN_LIMIT,
+            limit,
+            control.cancel_flag(),
+        ),
+        None => crate::process_lifetime::capture(cmd, POWERSHELL_RUN_LIMIT, limit),
     }
     .map_err(anyhow::Error::msg)
     .context("run powershell.exe")?;

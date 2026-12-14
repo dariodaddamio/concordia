@@ -73,7 +73,7 @@ pub fn take_pending_records(root: &Path, limit: usize) -> Vec<AgentRecord> {
 }
 
 pub fn registered_tool_names() -> Vec<String> {
-    vec!["agents".into()]
+    vec!["agents".into(), "inbox".into()]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -148,6 +148,12 @@ pub fn handle_line(root: &Path, line: &str) -> Option<String> {
         ),
         "ping" => result_reply(id, json!({})),
         "tools/list" => result_reply(id, json!({"tools": advertised_tools(root)})),
+        "tools/call" if params.get("name").and_then(Value::as_str) == Some("inbox") => {
+            match call_inbox(root, &params) {
+                Ok(text) => result_reply(id, inbox_result(&text)),
+                Err(e) => result_reply(id, text_result(e, true)),
+            }
+        }
         "tools/call" => match call_agents(root, &params) {
             Ok(text) => result_reply(id, text_result(text, false)),
             Err(e) if e == "unknown tool" => match call_remote(root, &params) {
@@ -165,6 +171,9 @@ fn advertised_tools(root: &Path) -> Vec<Value> {
         json!({"name":"agents","description":"Start an agent with role defaults; explicit provider/model win. Inspect and control a bounded worker: follow-up creates a new explicitly identified run, cancel is owned by the worker loop, and watch is bounded without retrying uncertain work.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["list","start","status","result","followup","cancel","watch"]},"agent_id":{"type":"string"},"role":{"type":"string"},"account":{"type":"string"},"provider":{"type":"string"},"routine":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"task":{"type":"string"},"parent":{"type":"string"}},"required":["action"]}}),
     ];
     let selected = std::env::var("CONCORDIA_MCP_SERVER").ok();
+    if selected.is_none() {
+        tools.push(crate::inbox::tool_schema());
+    }
     if selected.is_some() {
         tools.clear();
     }
@@ -283,6 +292,18 @@ fn text_result(text: String, is_error: bool) -> Value {
     json!({"content":[{"type":"text","text":crate::redact::redact(&text).chars().take(MAX_RESULT_CHARS).collect::<String>()}],"isError":is_error})
 }
 
+fn inbox_result(text: &str) -> Value {
+    let Ok(value) = serde_json::from_str(text) else {
+        return text_result("Inbox returned an invalid result.".into(), true);
+    };
+    let value = redact_value(value);
+    let text = value.to_string();
+    if text.len() > MAX_RESULT_CHARS {
+        return text_result("Inbox result exceeded its page budget.".into(), true);
+    }
+    json!({"content":[{"type":"text","text":text}],"structuredContent":value,"isError":false})
+}
+
 fn redact_value(mut value: Value) -> Value {
     match &mut value {
         Value::String(text) => *text = crate::redact::redact(text).into_owned(),
@@ -327,6 +348,17 @@ fn caller_context(args: &Value) -> Result<(String, String, PathBuf), String> {
         .canonicalize()
         .map_err(|_| "agent workspace is unavailable")?;
     Ok((parent, parent_run, workspace))
+}
+fn call_inbox(root: &Path, params: &Value) -> Result<String, String> {
+    if std::env::var_os("CONCORDIA_MCP_SERVER").is_some() {
+        return Err("unknown tool".into());
+    }
+    let caller = crate::inbox::caller_from_env()?;
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    crate::inbox::call(root, &caller, &args)
 }
 fn call_agents(root: &Path, params: &Value) -> Result<String, String> {
     if std::env::var_os("CONCORDIA_MCP_SERVER").is_some() {

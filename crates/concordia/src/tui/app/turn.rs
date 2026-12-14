@@ -204,6 +204,7 @@ impl App {
                 self.persist_draft_now();
             }
             TurnProgress::Session(id) => {
+                inbox_ui::remember_chat_run(self, &id);
                 self.native_usage_session = Some(id.clone());
                 self.native_session_id = Some(id);
                 self.remember_native_source();
@@ -498,6 +499,7 @@ impl App {
             outcome.stderr_tail.lines().count()
         ));
         if let Some(sid) = outcome.session_id {
+            inbox_ui::remember_chat_run(self, &sid);
             self.native_session_id = Some(sid);
             self.persist_session_title();
         }
@@ -762,6 +764,7 @@ impl App {
         visible_change |= self.questions.refresh_native();
         visible_change |= self.poll_images();
         visible_change |= self.raster.poll();
+        visible_change |= inbox_ui::sync(self);
         self.tick_count = self.tick_count.wrapping_add(1);
         if self.busy {
             self.pulse_on = self.tick_count.is_multiple_of(2);
@@ -775,6 +778,7 @@ impl App {
         }
         visible_change |= self.idle_ticks == tips::IDLE_TICKS;
         self.persist_tick();
+        visible_change |= inbox_ui::deliver(self);
         visible_change |= self.poll_file_jobs();
         visible_change |= self.poll_session_history();
         visible_change |= self.poll_memory();

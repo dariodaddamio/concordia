@@ -1,5 +1,32 @@
 # Changelog
 
+### Fixed (2026-12-14a, local source)
+
+- Inbox replies that are waiting for their original session let later prompts through. Deleting a queued reply returns it to the inbox, and reopening the conversation in another pane preserves its delivery receipt.
+- Inbox lists and answer delivery share an index that refreshes in the background after stored items change.
+- Video previews convert in the background, and the system player receives a copy of the validated video. GIF frames are resized and thumbnailed before playback.
+- Failed and cancelled workers can receive inbox replies in their original sessions. The inbox shows what is blocking a reply.
+- Inbox search accepts typing bursts, and replies accept characters typed with AltGr.
+
+### Fixed (2026-12-13d, local source)
+
+- Restore the Concordia build with inbox video cards and cross-tab inbox tests.
+- An open inbox detail shows when the asking chat or worker accepts the answer and keeps its scroll position.
+
+### Fixed (2026-12-13c, local source)
+
+- Inbox video previews launch FFmpeg through Concordia's shared background-process helper.
+
+### Fixed (2026-12-13b, local source)
+
+- Inbox replies stay bound to the reviewed revision and the asking run. Concordia records each answer in the destination queue before marking it delivered.
+- Ctrl+N shows waiting entries across tabs. Inbox options wrap in narrow windows, and choosing an option leaves it ready for Ctrl+Enter.
+- Inbox file previews check their workspace at filing and use. GIFs play at their frame delays. FFmpeg creates GIF previews for videos when available.
+- Inbox MCP status and list return JSON pages. Retained entries no longer hide open items or undelivered answers.
+
+### Added (2026-12-13a, local source)
+
+- Agents can put an item in a review inbox through a new `inbox` tool on `concordia mcp`: a question, a decision with options, a PR, a report or a screenshot, each with a severity (urgent, blocking, soon, whenever). Items are stored as files and an agent sees only its own. The inbox screens come next.
 ### Fixed (2026-12-12c, local source)
 
 - File panes keep the file name readable at narrow widths, and text that does not fit ends with "…" at a word instead of being cut mid-word (pane labels, chat titles, the run status).

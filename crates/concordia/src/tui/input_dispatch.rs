@@ -94,6 +94,15 @@ pub(super) fn dispatch_key_burst(
         );
         return false;
     }
+    if burst.text && inbox_ui::paste(app, burst.text_content.as_deref().unwrap_or_default()) {
+        return false;
+    }
+    if app.inbox_view.is_some() && !burst.text {
+        return burst
+            .keys
+            .into_iter()
+            .any(|key| handle_key(app, hits, key, turn_tx));
+    }
     if !burst.text && burst.keys.len() > 1 {
         let dropped: Option<String> = burst
             .keys
@@ -191,6 +200,15 @@ pub(super) fn handle_key(
             _ => {}
         }
         return false;
+    }
+    if app.inbox_view.is_some() {
+        let quit = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Char('c' | 'C'));
+        if !quit {
+            inbox_ui::key(app, hits, key);
+            return false;
+        }
     }
     if app.settings_view.is_some() && app.picker.is_none() {
         let quit = key.modifiers.contains(KeyModifiers::CONTROL)
@@ -620,7 +638,7 @@ pub(super) fn handle_key(
         return false;
     }
     if ctrl && !alt && matches!(key.code, KeyCode::Char('n' | 'N')) {
-        app.open_needs_you_picker();
+        inbox_ui::open(app);
         return false;
     }
     let tw = hits.areas.input_text_w.max(1);
@@ -1000,6 +1018,10 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
     if local_terminal::mouse(app, m) {
         return;
     }
+    if app.inbox_view.is_some() && !app.key_sheet {
+        inbox_ui::mouse(app, hits, m);
+        return;
+    }
     if app.settings_view.is_some() && app.picker.is_none() && !app.key_sheet {
         settings::mouse(app, hits, m);
         return;
@@ -1115,7 +1137,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         && std::mem::take(&mut hits.header_attention_pressed)
     {
         if attention_hit {
-            app.open_needs_you_picker();
+            inbox_ui::open(app);
         }
         return;
     }

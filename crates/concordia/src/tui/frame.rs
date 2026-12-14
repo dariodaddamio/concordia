@@ -5,6 +5,7 @@ use ratatui::backend::Backend;
 pub(in crate::tui) fn prepare(f: &mut Frame, app: &mut App, _hits: &mut Hits) {
     settings::refresh_if_stale(app);
     app.sync_needs_you();
+    inbox_ui::sync(app);
     app.refresh_chat_view();
     app.refresh_model_label();
     raster::close_if_foreign(app);

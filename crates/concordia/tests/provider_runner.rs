@@ -3,6 +3,10 @@ use concordia::store::{ProviderKind, TrustMode};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+#[path = "support/process_alive.rs"]
+mod process_alive;
+use process_alive::process_alive;
+
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
 
 static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -266,12 +270,4 @@ async fn closed_started_receiver_cancels_the_provider() {
     ] {
         std::env::remove_var(key);
     }
-}
-
-fn process_alive(pid: u32) -> bool {
-    let out = std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .expect("tasklist");
-    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
 }
