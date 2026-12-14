@@ -2041,11 +2041,11 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let powershell_start_allowance_under_load = Duration::from_secs(180);
+        let cancel_to_return_bound = Duration::from_secs(90);
 
         let build_ctl = JobControl::default();
         let build_watcher = build_ctl.clone();
         let build_child_work = Duration::from_secs(600);
-        let build_stop_bound = Duration::from_secs(120);
         let build_canceller = std::thread::spawn(move || {
             let startup_deadline = Instant::now() + powershell_start_allowance_under_load;
             let started = || build_watcher.status().contains("build child running");
@@ -2075,9 +2075,10 @@ mod tests {
         let build_cancel_to_return =
             build_returned_at.saturating_duration_since(build_cancelled_at);
         assert!(
-            build_cancel_to_return < build_stop_bound,
+            build_cancel_to_return < cancel_to_return_bound,
             "the build was waited for, not stopped: it returned {build_cancel_to_return:?} after \
-             cancel, and its child's work lasts {build_child_work:?}"
+             cancel, over the {cancel_to_return_bound:?} bound, and its child's work lasts \
+             {build_child_work:?}"
         );
 
         use crate::release::Fetcher;
@@ -2149,15 +2150,14 @@ mod tests {
             format!("{fetch_error:#}").contains("cancelled"),
             "the fetch did not end by the cancel: {fetch_error:#}"
         );
-        let fetch_own_end_after_cancel = (fetch_started + crate::release::POWERSHELL_RUN_LIMIT)
-            .saturating_duration_since(fetch_cancelled_at);
         let fetch_cancel_to_return =
             fetch_returned_at.saturating_duration_since(fetch_cancelled_at);
         assert!(
-            fetch_cancel_to_return < fetch_own_end_after_cancel / 2,
+            fetch_cancel_to_return < cancel_to_return_bound,
             "the fetch was waited for, not stopped: it returned {fetch_cancel_to_return:?} after \
-             cancel, while its response kept streaming and its process limit was \
-             {fetch_own_end_after_cancel:?} away"
+             cancel, over the {cancel_to_return_bound:?} bound, while its response kept \
+             streaming and its process limit is {:?}",
+            crate::release::POWERSHELL_RUN_LIMIT
         );
     }
 
