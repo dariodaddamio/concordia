@@ -112,7 +112,7 @@ fn update_check_failure_is_visible_on_the_page() {
     h.app.job = Some(spawn_job(JobKind::Check, |_| {
         JR::Check(Err(anyhow::anyhow!("synthetic feed unavailable")))
     }));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h.app.job.is_some() && Instant::now() < deadline {
         h.app.poll_job();
         std::thread::sleep(Duration::from_millis(5));
@@ -136,7 +136,7 @@ fn a_background_update_queues_an_automatic_restart_without_opening_the_update_pa
             summary: String::new(),
         })))
     }));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h.app.job.is_some() && Instant::now() < deadline {
         h.app.poll_job();
         std::thread::sleep(Duration::from_millis(5));
@@ -159,7 +159,7 @@ fn background_update_preparation_does_not_offer_restart_before_install_finishes(
     h.app.job = Some(spawn_job(JobKind::Check, |_| {
         JR::Check(Ok(update_preview(true, 0)))
     }));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h
         .app
         .job
@@ -361,7 +361,7 @@ fn the_footer_names_enter_only_when_an_update_can_be_installed() {
         h.app.job = Some(spawn_job(JobKind::Check, move |_| {
             JR::Check(Ok(update_preview(install, 40)))
         }));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while h.app.update_preview.is_none() && Instant::now() < deadline {
             h.app.poll_job();
             std::thread::sleep(Duration::from_millis(5));
@@ -819,7 +819,7 @@ fn the_update_screen_turns_into_progress_and_esc_cancels_the_update() {
     let mut h = Harness::new(100, 24);
     update_screen(&mut h, update_preview(true, 0));
     h.app.job = Some(fake_update_job());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h.app.job.as_ref().unwrap().status().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }

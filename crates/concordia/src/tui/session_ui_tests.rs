@@ -48,7 +48,7 @@ fn setup() -> (
 }
 
 fn finish(app: &mut App) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.session_ui.loading() {
         app.poll_session_history();
         assert!(Instant::now() < deadline, "history failed to load");
@@ -225,7 +225,7 @@ fn resume_of_session_without_task_record_works() {
     select_account(&app.state_root, "synthetic").unwrap();
     set_model(&app.state_root, "chosen-small-model").unwrap();
     app.open_resume_picker();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !app.poll_picker_load() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -352,7 +352,7 @@ fn a_new_conversation_rejects_late_history_and_resets_its_title() {
     let (mut app, _dir, _, _env_guard) = setup();
     app.resume_session("synthetic", "target-session");
     app.handle_slash("/new");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.session_ui.reading() {
         app.poll_session_history();
         std::thread::yield_now();

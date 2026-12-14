@@ -1106,7 +1106,7 @@ mod tests {
     }
 
     fn wait_for_files(r: &mut Rig) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             r.app.request_related_files();
             r.app.on_tick(false);

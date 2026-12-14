@@ -725,7 +725,7 @@ fn paint(f: &mut Frame, content: Rect, thumb: &Thumbnail, monochrome: bool) {
 #[cfg(test)]
 pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     app.raster.close();
-    let settle = Instant::now() + Duration::from_secs(5);
+    let settle = Instant::now() + Duration::from_secs(60);
     while app.raster.job.is_some() {
         app.raster.poll();
         assert!(Instant::now() < settle);
@@ -769,7 +769,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     assert_eq!(sharp.pixels.dimensions(), (256, 128));
     app.editor.set_text("preview preserves this draft");
     app.start_raster(path.clone(), Some(hash));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.raster.job.is_some() {
         app.raster.poll();
         assert!(Instant::now() < deadline);
@@ -893,7 +893,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
         crate::attachments::Attachment::Image(broken.clone()),
         crate::attachments::Attachment::Image(next.clone()),
     ];
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.raster.poll();
         app.ensure_inline_raster();

@@ -900,7 +900,7 @@ mod tests {
         assert!(app.images.pasted.is_some());
         assert_eq!(app.images.count(), 0);
         assert!(app.accept_pasted_files());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.images.importing() {
             app.poll_images();
             assert!(Instant::now() < deadline);

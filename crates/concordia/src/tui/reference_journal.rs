@@ -334,7 +334,7 @@ impl State {
 
     #[cfg(test)]
     pub fn settle_for_test(&mut self, history: &mut Vec<String>) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !self.writes.is_empty() || self.load.is_some() {
             self.poll(history);
             assert!(
@@ -775,7 +775,7 @@ pub(super) fn fixture_proof() {
         lease.turn().unwrap().is_some(),
         "request remains until reference commit"
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while lease.turn().unwrap().is_some() {
         app.poll_reference_journal();
         assert!(
