@@ -2316,6 +2316,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if matches!(
         picker.kind,
         PickerKind::Update
+            | PickerKind::WhatsNew
             | PickerKind::Tokens
             | PickerKind::Related
             | PickerKind::Integrations
@@ -2348,13 +2349,14 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         } else {
             Vec::new()
         };
-        let height = ((rows.len() + actions.len()) as u16 + 2)
-            .min(if is_page {
-                area.height
-            } else {
-                area.height.min(24)
-            })
-            .max(3);
+        let max_height = match picker.kind {
+            PickerKind::Update => area.height,
+            PickerKind::WhatsNew => area.height.min(10),
+            _ => area.height.min(24),
+        };
+        let height = (rows.len() + actions.len() + 2)
+            .min(usize::from(max_height))
+            .max(3) as u16;
         let popup = Rect {
             x: if is_page { area.x } else { area.x + 2 },
             y: if is_page {
@@ -3216,6 +3218,19 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 "\u{2191}\u{2193} scroll \u{b7} Esc cancels"
             },
             Style::default().fg(Color::DarkGray),
+        )
+    } else if app
+        .picker
+        .as_ref()
+        .is_some_and(|p| p.kind == PickerKind::WhatsNew)
+    {
+        (
+            if hits.update_rows > hits.update_view {
+                "↑↓ scroll · Esc close · /whats-new for changes"
+            } else {
+                "Esc close · /whats-new for changes"
+            },
+            Style::default().fg(theme::muted()),
         )
     } else if let Some(job) = &app.job {
         let what = match job.kind {

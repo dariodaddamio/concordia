@@ -2387,6 +2387,7 @@ impl App {
                 }
             }
             PickerKind::Update
+            | PickerKind::WhatsNew
             | PickerKind::Tokens
             | PickerKind::Related
             | PickerKind::Integrations

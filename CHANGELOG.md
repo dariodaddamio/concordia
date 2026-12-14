@@ -1,5 +1,9 @@
 # Changelog
 
+### Added (2026-12-14f, local source)
+
+- Concordia confirms the installed build on the first launch after an update. Scroll through the changes or reopen them with `/whats-new`. The next launch also reports a failed or cancelled update.
+
 ### Fixed (2026-12-14e, local source)
 
 - A Harness that declares `grok` can verify a standalone Grok CLI home and open the edit gate on a locked project. Its receipt and binding use `grok`, so verification and disconnect preserve the existing `cursor` receipt for cursor-agent.

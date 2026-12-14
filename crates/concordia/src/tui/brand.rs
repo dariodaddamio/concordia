@@ -37,16 +37,11 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rec
             .add_modifier(Modifier::BOLD),
     ))];
     lines.push(Line::from(Span::styled(
-        "What's new",
+        "What's new · /whats-new",
         Style::default()
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
     )));
-    lines.extend(
-        whats_new(3, text.width as usize)
-            .into_iter()
-            .map(|line| Line::styled(line, Style::default().fg(Color::Gray))),
-    );
     hits.areas.home_documentation = push_documentation(&mut lines, text);
     lines.push(Line::from("F1  Shortcuts"));
     f.render_widget(Paragraph::new(lines), text);
@@ -69,26 +64,4 @@ pub(super) fn push_documentation(lines: &mut Vec<Line<'_>>, area: Rect) -> Optio
     )));
     (row < usize::from(area.height) && usize::from(area.width) >= LABEL.len())
         .then(|| Rect::new(area.x, area.y + row as u16, LABEL.len() as u16, 1))
-}
-
-pub(super) fn whats_new(count: usize, width: usize) -> Vec<String> {
-    include_str!("../../../../CHANGELOG.md")
-        .split("\n### ")
-        .filter_map(|entry| {
-            let mut lines = entry.lines();
-            let first = lines.find_map(|line| line.strip_prefix("- "))?;
-            let mut bullet = first.to_owned();
-            for continuation in
-                lines.take_while(|line| line.starts_with("  ") && !line.trim().is_empty())
-            {
-                bullet.push(' ');
-                bullet.push_str(continuation.trim());
-            }
-            Some(super::draw::ellipsis(
-                &format!("· {}", bullet.replace('`', "")),
-                width,
-            ))
-        })
-        .take(count)
-        .collect()
 }

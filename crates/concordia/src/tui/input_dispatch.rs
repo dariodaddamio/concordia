@@ -415,6 +415,7 @@ pub(super) fn handle_key(
         if matches!(
             picker.kind,
             PickerKind::Update
+                | PickerKind::WhatsNew
                 | PickerKind::Tokens
                 | PickerKind::Related
                 | PickerKind::Integrations
@@ -449,6 +450,7 @@ pub(super) fn handle_key(
                     }
                 }
                 KeyCode::Esc => app.dismiss_picker(),
+                KeyCode::Enter if picker.kind == PickerKind::WhatsNew => app.dismiss_picker(),
                 KeyCode::Enter
                     if picker.kind == PickerKind::Update
                         && app.job.is_none()
@@ -1328,6 +1330,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             matches!(
                 p.kind,
                 PickerKind::Update
+                    | PickerKind::WhatsNew
                     | PickerKind::Tokens
                     | PickerKind::Related
                     | PickerKind::Integrations
