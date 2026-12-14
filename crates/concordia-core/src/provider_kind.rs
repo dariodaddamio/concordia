@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -11,9 +12,9 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub fn harness_key(self) -> &'static str {
+    pub fn native_key(self, home: Option<&Path>) -> &'static str {
         match self {
-            Self::GrokBuild => "cursor",
+            Self::GrokBuild => home.map_or("cursor", crate::provider::grok::home_key),
             _ => self.as_str(),
         }
     }

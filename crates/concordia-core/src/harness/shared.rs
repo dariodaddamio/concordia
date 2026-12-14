@@ -8,9 +8,7 @@ pub fn needs_setup(
     home: Option<&Path>,
     project: &Path,
 ) -> Result<bool, String> {
-    if provider == ProviderKind::GrokBuild && home.is_some_and(crate::provider::grok::uses_grok_home) {
-        return Ok(false);
-    }
+    let key = provider.native_key(home);
     let project_key = connections::path_key(project);
     let home_key = home.map(connections::path_key);
     Ok(connections::load(store)?.iter().any(|connection| {
@@ -19,7 +17,7 @@ pub fn needs_setup(
             .iter()
             .any(|path| connections::path_key(Path::new(path)) == project_key)
             && !connection.entries.iter().any(|entry| {
-                entry.provider == provider.harness_key()
+                entry.provider == key
                     && entry
                         .home
                         .as_deref()
@@ -38,9 +36,7 @@ pub fn reconcile_account(
     project: &Path,
     run: &dyn Fn(&[String]) -> RunOutcome,
 ) -> Result<Vec<String>, String> {
-    if provider == ProviderKind::GrokBuild && home.is_some_and(crate::provider::grok::uses_grok_home) {
-        return Ok(Vec::new());
-    }
+    let key = provider.native_key(home);
     let project_key = connections::path_key(project);
     let home_key = home.map(connections::path_key);
     let mut lines = Vec::new();
@@ -53,7 +49,7 @@ pub fn reconcile_account(
             continue;
         }
         if let Some(entry) = connection.entries.iter().find(|entry| {
-            entry.provider == provider.harness_key()
+            entry.provider == key
                 && entry
                     .home
                     .as_deref()
@@ -77,7 +73,7 @@ pub fn reconcile_account(
                 connection.name
             ));
         }
-        if !loaded.manifest.providers.contains_key(provider.harness_key()) {
+        if !loaded.manifest.providers.contains_key(key) {
             lines.push(format!(
                 "{} does not support {}",
                 connection.name,

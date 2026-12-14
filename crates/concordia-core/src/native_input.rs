@@ -68,7 +68,7 @@ pub fn load(root: &Path, binding: &Binding) -> Result<Mode, String> {
         if binding.provider != ProviderKind::GrokBuild {
             return Ok(default_for(binding.provider, Some(&binding.home)));
         }
-        let legacy_key = crate::provider::grok::home_key(&binding.home);
+        let legacy_key = binding.provider.native_key(Some(&binding.home));
         let other_key = if legacy_key == "grok" {
             "cursor"
         } else {

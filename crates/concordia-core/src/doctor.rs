@@ -826,11 +826,11 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
                 let version = match env.version_of {
                     Some(probe) => match probe(path) {
                         Ok(v) => {
-                            let t = compat::compare_version(kind, &v);
+                            let t = compat::compare_binary_version(kind, path, &v);
                             if t != compat::VersionComparison::Same {
                                 level = Level::Warn;
                             }
-                            let unsupported = compat::caps_for(kind)
+                            let unsupported = compat::caps_for_binary(kind, path)
                                 .map(|c| compat::support_summary(kind, &c))
                                 .filter(|s| !s.is_empty())
                                 .map(|s| format!(" · {s}"))
@@ -1134,12 +1134,12 @@ pub fn run_cli_report() -> (String, bool) {
                 compat::CacheMode::ReadOnly,
             )
         });
-        (k, h)
+        h
     })
     .collect();
-    for (k, h) in detections {
+    for h in detections {
         if let Ok(Some(c)) = h.join() {
-            compat::set_compat(k, &c);
+            compat::set_compat(&c);
         }
     }
     let version_of = |p: &Path| {

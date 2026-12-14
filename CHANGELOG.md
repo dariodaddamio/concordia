@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-14e, local source)
+
+- A Harness that declares `grok` can verify a standalone Grok CLI home and open the edit gate on a locked project. Its receipt and binding use `grok`, so verification and disconnect preserve the existing `cursor` receipt for cursor-agent.
+- Grok Build retains legacy session titles, context policies, open-chat leases, cursor-agent capability caches, and MCP credential references.
+
 ### Fixed (2026-12-14d, local source)
 
 - Grok Build can connect, verify, and disconnect Harness integrations using the existing `cursor` manifest key and saved bindings.

@@ -2947,24 +2947,36 @@ fn every_argument_command_opens_a_guided_panel_and_saves_screen_text() {
 #[test]
 #[ignore = "native integrations window journey; fake harness only"]
 fn grok_build_connects_verifies_and_disconnects_a_harness() {
-    grok_build_harness_journey(false);
+    grok_build_harness_journey("cursor", false);
 }
 
 #[test]
 #[ignore = "native integrations window journey; fake harness only"]
 fn grok_build_reconnects_verifies_and_disconnects_a_saved_cursor_binding() {
-    grok_build_harness_journey(true);
+    grok_build_harness_journey("cursor", true);
 }
 
-fn grok_build_harness_journey(saved_binding: bool) {
+#[test]
+#[ignore = "native integrations window journey; fake harness only"]
+fn grok_cli_home_opens_and_closes_the_edit_gate_from_integrations() {
+    grok_build_harness_journey("grok", false);
+}
+
+fn grok_build_harness_journey(provider_key: &str, saved_binding: bool) {
     use concordia::harness::{command, connections};
+    use concordia::provider::enforcement::{gate_in, Gate};
 
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     setup(root, ProviderKind::GrokBuild);
     let project = root.join("workspace");
-    let home = root.join("profile").join(".cursor");
+    let home = root.join("profile").join(format!(".{provider_key}"));
+    let mut store = concordia::store::load_store(root);
+    let selection = store.selection.as_mut().unwrap();
+    selection.account = provider_key.into();
+    selection.home_path = Some(home.to_string_lossy().into_owned());
+    save_store(root, &store).unwrap();
     let policy_dir = project.join("docs/quality");
     std::fs::create_dir_all(&policy_dir).unwrap();
     std::fs::write(policy_dir.join("locked-code.json"), r#"{"controls":[]}"#).unwrap();
@@ -2973,7 +2985,7 @@ fn grok_build_harness_journey(saved_binding: bool) {
         serde_json::json!({
             "name": "synthetic-harness",
             "providers": {
-                "cursor": {
+                (provider_key): {
                     "connect": [env!("CARGO_BIN_EXE_concordia-fake-harness"), "connect", "{provider}", "{home}", "{project}"],
                     "verify": [env!("CARGO_BIN_EXE_concordia-fake-harness"), "verify", "{provider}", "{home}", "{project}"]
                 }
@@ -2995,7 +3007,7 @@ fn grok_build_harness_journey(saved_binding: bool) {
                 skill: None,
             },
             connections::Entry {
-                provider: "cursor".into(),
+                provider: provider_key.into(),
                 home: Some(home.to_string_lossy().into_owned()),
                 project: project.to_string_lossy().into_owned(),
                 connect_ok: true,
@@ -3034,11 +3046,11 @@ fn grok_build_harness_journey(saved_binding: bool) {
     });
     assert_eq!(
         connections::load(root).unwrap()[0].entries[0].provider,
-        "cursor"
+        provider_key
     );
     assert!(std::fs::read_to_string(home.join("harness-connected"))
         .unwrap()
-        .starts_with("cursor|"));
+        .starts_with(&format!("{provider_key}|")));
 
     s.send("r");
     s.until("connected binding in integrations", |s| {
@@ -3052,10 +3064,18 @@ fn grok_build_harness_journey(saved_binding: bool) {
     s.until("verification result", |s| {
         s.screen().contains("verify grok-build: Verified")
     });
+    assert_eq!(
+        gate_in(root, &project, ProviderKind::GrokBuild, Some(&home)),
+        Gate::Open
+    );
 
     let evidence = artifact_root().join("preview/grok-build-harness");
     std::fs::create_dir_all(&evidence).unwrap();
-    let case = if saved_binding { "saved-cursor" } else { "new" };
+    let case = if saved_binding {
+        "saved-cursor".into()
+    } else {
+        format!("new-{provider_key}")
+    };
     std::fs::write(evidence.join(format!("{case}-verified.txt")), s.screen()).unwrap();
     s.send("d");
     s.until("disconnect review", |s| {
@@ -3067,6 +3087,10 @@ fn grok_build_harness_journey(saved_binding: bool) {
             .contains("disconnected synthetic-harness; withdrew 1 receipt(s)")
     });
     assert!(connections::load(root).unwrap().is_empty());
+    assert!(matches!(
+        gate_in(root, &project, ProviderKind::GrokBuild, Some(&home)),
+        Gate::ReadOnly(_)
+    ));
     std::fs::write(
         evidence.join(format!("{case}-disconnected.txt")),
         s.screen(),

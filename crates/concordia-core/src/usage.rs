@@ -1100,11 +1100,7 @@ impl UsageIdentity {
         let home_id = format!("{:016x}", hasher.finish());
         state_root.join("usage-cache").join(format!(
             "{safe}-{}-{}.json",
-            if self.provider == crate::store::ProviderKind::GrokBuild {
-                crate::provider::grok::home_key(Path::new(&self.home))
-            } else {
-                self.provider.as_str()
-            },
+            self.provider.native_key(Some(Path::new(&self.home))),
             home_id
         ))
     }

@@ -674,8 +674,12 @@ fn imported_secret_ref(value: &str, provider: &str, server: &str, key: &str) -> 
 }
 
 pub fn discover_provider_files(state_root: &Path) -> Vec<(String, PathBuf)> {
+    provider_files(crate::accounts::list_all_accounts(state_root))
+}
+
+fn provider_files(accounts: Vec<crate::accounts::AccountDef>) -> Vec<(String, PathBuf)> {
     let mut files = Vec::new();
-    for account in crate::accounts::list_all_accounts(state_root) {
+    for account in accounts {
         let Some(home) = account.home_path else {
             continue;
         };
@@ -697,7 +701,7 @@ pub fn discover_provider_files(state_root: &Path) -> Vec<(String, PathBuf)> {
         };
         for path in candidates {
             if path.is_file() {
-                files.push((account.provider.as_str().to_owned(), path));
+                files.push((account.provider.native_key(Some(&home)).to_owned(), path));
             }
         }
     }
@@ -707,10 +711,12 @@ pub fn discover_provider_files(state_root: &Path) -> Vec<(String, PathBuf)> {
 pub fn import_summary(state_root: &Path) -> Vec<String> {
     let mut lines = Vec::new();
     for (provider, path) in discover_provider_files(state_root) {
+        let label = crate::commands::parse_provider(&provider)
+            .map_or(provider.as_str(), |kind| kind.as_str());
         match import_provider_file(&path, &provider) {
             Ok(entries) if entries.is_empty() => {}
             Ok(entries) => lines.push(format!(
-                "{provider}: {} · read-only · Enter an entry to add it to Concordia",
+                "{label}: {} · read-only · Enter an entry to add it to Concordia",
                 entries
                     .iter()
                     .map(|(name, _)| name.as_str())
@@ -718,7 +724,7 @@ pub fn import_summary(state_root: &Path) -> Vec<String> {
                     .join(", ")
             )),
             Err(error) => lines.push(format!(
-                "{provider}: cannot inspect {} · {error}",
+                "{label}: cannot inspect {} · {error}",
                 path.display()
             )),
         }
@@ -737,7 +743,9 @@ pub fn import_entries(state_root: &Path) -> Vec<ImportEntry> {
                 .unwrap_or_default()
                 .into_iter()
                 .map(move |(name, transport)| ImportEntry {
-                    provider: provider.clone(),
+                    provider: crate::commands::parse_provider(&provider)
+                        .map_or(provider.as_str(), |kind| kind.as_str())
+                        .to_owned(),
                     path: path.clone(),
                     name,
                     transport,
@@ -821,6 +829,37 @@ mod tests {
         assert!(!toml::to_string(&imported)
             .unwrap_or_default()
             .contains("do-not-copy"));
+    }
+
+    #[test]
+    fn grok_build_imports_keep_the_native_credential_namespace() {
+        let root = tempfile::tempdir().unwrap();
+        for key in ["cursor", "grok"] {
+            let home = root.path().join(format!(".{key}"));
+            std::fs::create_dir(&home).unwrap();
+            let file = home.join("mcp.json");
+            std::fs::write(&file, r#"{"mcpServers":{"example":{"command":"mcp-helper","env":{"TOKEN":"synthetic-placeholder"}}}}"#).unwrap();
+            let files = provider_files(vec![crate::accounts::AccountDef {
+                provider: crate::store::ProviderKind::GrokBuild,
+                account: key.into(),
+                home_path: Some(home),
+                label: "Grok Build".into(),
+                custom: true,
+            }]);
+            let [(namespace, path)] = files.as_slice() else {
+                panic!("expected one MCP source")
+            };
+            let entries = import_provider_file(path, namespace).unwrap();
+            let [(_, Transport::Stdio { env, .. })] = entries.as_slice() else {
+                panic!("expected one stdio server")
+            };
+            assert_eq!(
+                env["TOKEN"],
+                SecretRef::Credential {
+                    credential: format!("concordia/mcp/{key}/example/TOKEN"),
+                }
+            );
+        }
     }
 
     #[test]

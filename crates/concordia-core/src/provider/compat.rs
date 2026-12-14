@@ -69,6 +69,7 @@ pub struct Compat {
     pub version: String,
     pub comparison: VersionComparison,
     pub caps: Caps,
+    native_key: &'static str,
 }
 
 pub type Runner<'a> = &'a dyn Fn(&Path, &[&str]) -> Result<String, String>;
@@ -267,6 +268,9 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
             ))
         }
         ProviderKind::GrokBuild => {
+            if key_for_binary(provider, bin) == "grok" {
+                return Some("grok".into());
+            }
             let versions = bin.parent()?.join("versions");
             let newest = std::fs::read_dir(&versions)
                 .ok()?
@@ -323,8 +327,33 @@ pub fn cache_version_probe(state_root: &Path, provider: ProviderKind, bin: &Path
     );
 }
 
-fn cache_key(provider: ProviderKind, version: &str) -> String {
-    format!("{}@{version}@r{PARSER_REV}", provider.as_str())
+fn key_for_binary(provider: ProviderKind, bin: &Path) -> &'static str {
+    if provider == ProviderKind::GrokBuild
+        && (bin
+            .file_stem()
+            .is_some_and(|name| name.eq_ignore_ascii_case("grok"))
+            || std::env::var_os("CONCORDIA_GROK_BIN").is_some_and(|path| Path::new(&path) == bin))
+    {
+        "grok"
+    } else {
+        provider.native_key(None)
+    }
+}
+
+pub(crate) fn compare_binary_version(
+    provider: ProviderKind,
+    bin: &Path,
+    version: &str,
+) -> VersionComparison {
+    if key_for_binary(provider, bin) == "grok" {
+        VersionComparison::Unknown
+    } else {
+        compare_version(provider, version)
+    }
+}
+
+fn cache_key(native_key: &str, version: &str) -> String {
+    format!("{native_key}@{version}@r{PARSER_REV}")
 }
 
 fn load_cache(state_root: &Path) -> BTreeMap<String, Caps> {
@@ -380,9 +409,18 @@ pub fn detect_with_mode(
             }
             Some(version)
         })?;
+    let native_key = key_for_binary(provider, bin);
+    if native_key == "grok" {
+        return Some(Compat {
+            version,
+            comparison: VersionComparison::Unknown,
+            caps: Caps::unknown(),
+            native_key,
+        });
+    }
     let comparison = compare_version(provider, &version);
     let token = version_token(&version).unwrap_or_else(|| version.clone());
-    let key = cache_key(provider, &token);
+    let key = cache_key(native_key, &token);
     let mut cache = state_root.map(load_cache).unwrap_or_default();
     let caps = match cache.get(&key) {
         Some(c) => *c,
@@ -406,6 +444,7 @@ pub fn detect_with_mode(
         version,
         comparison,
         caps,
+        native_key,
     })
 }
 
@@ -492,29 +531,37 @@ static CAPS: Mutex<Vec<(&'static str, Caps)>> = Mutex::new(Vec::new());
 static VERSIONS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
 
 pub fn set_caps(provider: ProviderKind, caps: Caps) {
+    store_caps(provider.native_key(None), caps);
+}
+
+fn store_caps(key: &'static str, caps: Caps) {
     if let Ok(mut v) = CAPS.lock() {
-        v.retain(|(p, _)| *p != provider.as_str());
-        v.push((provider.as_str(), caps));
+        v.retain(|(p, _)| *p != key);
+        v.push((key, caps));
     }
 }
 
-pub fn set_compat(provider: ProviderKind, compat: &Compat) {
-    set_caps(provider, compat.caps);
+pub fn set_compat(compat: &Compat) {
+    store_caps(compat.native_key, compat.caps);
     if let Ok(mut v) = VERSIONS.lock() {
-        v.retain(|(p, _)| *p != provider.as_str());
-        v.push((provider.as_str(), compat.version.clone()));
+        v.retain(|(p, _)| *p != compat.native_key);
+        v.push((compat.native_key, compat.version.clone()));
     }
 }
 
 pub(super) fn version_for(provider: ProviderKind) -> String {
+    version_for_key(provider.native_key(None))
+}
+
+pub(super) fn version_for_binary(provider: ProviderKind, bin: &Path) -> String {
+    version_for_key(key_for_binary(provider, bin))
+}
+
+fn version_for_key(key: &str) -> String {
     VERSIONS
         .lock()
         .ok()
-        .and_then(|v| {
-            v.iter()
-                .find(|(p, _)| *p == provider.as_str())
-                .map(|(_, s)| s.clone())
-        })
+        .and_then(|v| v.iter().find(|(p, _)| *p == key).map(|(_, s)| s.clone()))
         .unwrap_or_else(|| "unknown version".into())
 }
 
@@ -543,10 +590,18 @@ fn ensure_plan_supported(
 }
 
 pub fn caps_for(provider: ProviderKind) -> Option<Caps> {
+    caps_for_key(provider.native_key(None))
+}
+
+pub(crate) fn caps_for_binary(provider: ProviderKind, bin: &Path) -> Option<Caps> {
+    caps_for_key(key_for_binary(provider, bin))
+}
+
+fn caps_for_key(key: &str) -> Option<Caps> {
     CAPS.lock()
         .ok()?
         .iter()
-        .find(|(p, _)| *p == provider.as_str())
+        .find(|(p, _)| *p == key)
         .map(|(_, c)| *c)
 }
 
@@ -698,6 +753,37 @@ mod tests {
     }
 
     type FakeRun = RefCell<Vec<Vec<String>>>;
+
+    #[test]
+    fn legacy_cursor_capabilities_are_reused_only_for_cursor_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let version = "2026.11.05-86047df";
+        let caps = parse_help(ProviderKind::GrokBuild, CURSOR_HELP).unwrap();
+        let saved = BTreeMap::from([(format!("cursor@{version}@r{PARSER_REV}"), caps)]);
+        save_cache(root.path(), &saved);
+        let calls = RefCell::new(Vec::new());
+        let run = fake(&calls, version, CURSOR_HELP);
+        let probe = |name| {
+            detect(
+                ProviderKind::GrokBuild,
+                Path::new(name),
+                &run,
+                Some(root.path()),
+            )
+            .unwrap()
+        };
+        let cursor = probe("cursor-agent.exe");
+        assert_eq!(cursor.caps, caps);
+        let grok = probe("grok.exe");
+        assert!(!grok.caps.known);
+        assert_eq!(grok.comparison, VersionComparison::Unknown);
+        assert_eq!(
+            compare_binary_version(ProviderKind::GrokBuild, Path::new("grok.exe"), version),
+            VersionComparison::Unknown
+        );
+        assert_eq!(*calls.borrow(), [["--version"], ["--version"]]);
+        assert_ne!(cursor.native_key, grok.native_key);
+    }
 
     fn fake<'a>(
         calls: &'a FakeRun,

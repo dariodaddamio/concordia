@@ -17,8 +17,10 @@ const MAX_ARGV: usize = 32;
 const MAX_ARG_LEN: usize = 4096;
 const PLACEHOLDERS: [&str; 3] = ["{provider}", "{home}", "{project}"];
 
+const PROVIDER_KEYS: [&str; 4] = ["codex", "claude", "cursor", "grok"];
+
 pub fn display_provider_key(key: &str) -> &str {
-    if key == ProviderKind::GrokBuild.harness_key() {
+    if matches!(key, "cursor" | "grok") {
         ProviderKind::GrokBuild.as_str()
     } else {
         key
@@ -62,6 +64,12 @@ pub struct Context<'a> {
     pub provider: ProviderKind,
     pub home: Option<&'a Path>,
     pub project: &'a Path,
+}
+
+impl Context<'_> {
+    pub fn harness_key(&self) -> &'static str {
+        self.provider.native_key(self.home)
+    }
 }
 
 fn check_fields(
@@ -193,12 +201,12 @@ pub fn parse_manifest(text: &str, dir: &Path) -> Result<Manifest, String> {
         .get("providers")
         .and_then(Value::as_object)
         .filter(|p| !p.is_empty())
-        .ok_or("providers must list at least one provider: codex, claude or cursor")?;
+        .ok_or("providers must list at least one provider: codex, claude, cursor or grok")?;
     let mut providers = BTreeMap::new();
     for (key, value) in raw {
-        if !matches!(key.as_str(), "codex" | "claude" | "cursor") {
+        if !PROVIDER_KEYS.contains(&key.as_str()) {
             return Err(format!(
-                "provider `{key}` is not supported (codex, claude, cursor)"
+                "provider `{key}` is not supported (codex, claude, cursor, grok)"
             ));
         }
         let entry = value
@@ -317,7 +325,7 @@ pub fn expand(argv: &[String], ctx: &Context<'_>) -> Result<Vec<String>, String>
                 out.push_str(&rest[..at]);
                 rest = &rest[at..];
                 let replacement = if rest.starts_with("{provider}") {
-                    Some(("{provider}", ctx.provider.harness_key().to_owned()))
+                    Some(("{provider}", ctx.harness_key().to_owned()))
                 } else if rest.starts_with("{project}") {
                     Some(("{project}", ctx.project.to_string_lossy().into_owned()))
                 } else if rest.starts_with("{home}") {

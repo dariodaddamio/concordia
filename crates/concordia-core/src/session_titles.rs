@@ -125,14 +125,32 @@ impl Identity {
         })
     }
 
-    fn path(&self, root: &Path) -> PathBuf {
-        let encoded = serde_json::to_vec(self).expect("string identity serializes");
+    fn path(&self, root: &Path, provider: &str) -> PathBuf {
+        #[derive(Serialize)]
+        struct Key<'a> {
+            provider: &'a str,
+            account: &'a str,
+            home: &'a str,
+            session_id: &'a str,
+        }
+        let encoded = serde_json::to_vec(&Key {
+            provider,
+            account: &self.account,
+            home: &self.home,
+            session_id: &self.session_id,
+        })
+        .expect("string identity serializes");
         let hash = encoded.iter().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         });
         store_dir(root)
             .join("session-titles")
             .join(format!("{hash:016x}.json"))
+    }
+
+    fn legacy_path(&self, root: &Path) -> Option<PathBuf> {
+        (self.provider == ProviderKind::GrokBuild)
+            .then(|| self.path(root, self.provider.native_key(Some(Path::new(&self.home)))))
     }
 }
 
@@ -160,7 +178,12 @@ pub fn get(
     session_id: &str,
 ) -> Option<String> {
     let identity = Identity::new(provider, account, home, session_id)?;
-    let record = read(&identity.path(root))?;
+    let path = identity.path(root, provider.as_str());
+    let record = if path.exists() {
+        read(&path)
+    } else {
+        read(&identity.legacy_path(root)?)
+    }?;
     if record.identity != identity {
         return None;
     }
@@ -178,7 +201,7 @@ pub fn set(
 ) -> Result<(), String> {
     let identity = Identity::new(provider, account, home, session_id)
         .ok_or("title requires an explicit session identity")?;
-    let path = identity.path(root);
+    let path = identity.path(root, provider.as_str());
     let dir = path.parent().ok_or("session title directory is missing")?;
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let owned = crate::fs_safe::resolved_directory(dir)
@@ -197,6 +220,16 @@ pub fn set(
             ));
         }
         let Some(title) = title else {
+            if let Some(legacy) = identity.legacy_path(root).filter(|legacy| legacy.exists()) {
+                if !crate::fs_safe::regular_owned_file(&legacy, &owned)
+                    || read(&legacy).is_none_or(|record| record.identity != identity)
+                {
+                    return Err(std::io::Error::other(
+                        "legacy session title record is invalid or belongs to another identity",
+                    ));
+                }
+                fs::remove_file(legacy)?;
+            }
             return match fs::remove_file(&path) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 result => result,
@@ -227,9 +260,12 @@ pub fn set_if_absent(
     if title.is_empty() {
         return Err("session title is empty".into());
     }
-    let path = identity.path(root);
-    if path.exists() {
-        return match read(&path) {
+    let path = identity.path(root, provider.as_str());
+    if let Some(existing) = std::iter::once(path.clone())
+        .chain(identity.legacy_path(root))
+        .find(|path| path.exists())
+    {
+        return match read(&existing) {
             Some(record) if record.identity == identity => Ok(()),
             _ => Err("session title record is invalid or belongs to another identity".into()),
         };
@@ -270,6 +306,44 @@ pub fn set_if_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_title_survives_automatic_naming_and_clears_with_an_explicit_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let provider = ProviderKind::GrokBuild;
+        for key in ["cursor", "grok"] {
+            let home = root.path().join(format!(".{key}"));
+            let identity = Identity::new(provider, "account", &home, "session").unwrap();
+            let path = identity.path(root.path(), key);
+            let mut record = serde_json::json!({"identity":identity,"title":"Saved title"});
+            record["identity"]["provider"] = key.into();
+            crate::state_io::write_atomic(&path, &serde_json::to_vec(&record).unwrap()).unwrap();
+            let title = || get(root.path(), provider, "account", &home, "session");
+            set_if_absent(
+                root.path(),
+                provider,
+                "account",
+                &home,
+                "session",
+                "New prompt",
+            )
+            .unwrap();
+            assert_eq!(title().as_deref(), Some("Saved title"));
+            set(
+                root.path(),
+                provider,
+                "account",
+                &home,
+                "session",
+                Some("Renamed"),
+            )
+            .unwrap();
+            assert_eq!(title().as_deref(), Some("Renamed"));
+            set(root.path(), provider, "account", &home, "session", None).unwrap();
+            assert_eq!(title(), None);
+            assert!(!path.exists());
+        }
+    }
 
     #[test]
     fn titles_strip_context_and_sanitize_unicode_controls() {

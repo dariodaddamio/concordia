@@ -9,9 +9,9 @@ impl App {
     pub(super) fn poll_compat(&mut self) -> bool {
         let mut changed = false;
         if let Some(rx) = &self.compat_rx {
-            while let Ok((provider, found)) = rx.try_recv() {
+            while let Ok((_, found)) = rx.try_recv() {
                 changed = true;
-                compat::set_compat(provider, &found);
+                compat::set_compat(&found);
             }
         }
         changed

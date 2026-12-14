@@ -641,11 +641,7 @@ fn cache_path(root: &Path, identity: &ModelIdentity) -> PathBuf {
     use sha2::{Digest, Sha256};
     root.join("cache").join(format!(
         "models-{}-{}-{:x}.json",
-        if identity.provider == ProviderKind::GrokBuild {
-            crate::provider::grok::home_key(&identity.home)
-        } else {
-            identity.provider.as_str()
-        },
+        identity.provider.native_key(Some(&identity.home)),
         safe(&identity.account),
         Sha256::digest(identity.home.to_string_lossy().as_bytes())
     ))

@@ -151,17 +151,10 @@ fn receipt_matches(
     store: &Path,
     root: &Path,
     slot: &Path,
-    provider: ProviderKind,
+    key: &str,
     home: Option<&Path>,
     revision: &str,
 ) -> bool {
-    let key = if provider == ProviderKind::GrokBuild
-        && home.is_some_and(crate::provider::grok::uses_grok_home)
-    {
-        "grok"
-    } else {
-        provider.harness_key()
-    };
     let path = slot.join(format!("{key}.json"));
     if has_reparse_component(store, &path) {
         return false;
@@ -265,7 +258,26 @@ pub fn gate(cwd: &Path, provider: ProviderKind, home: Option<&Path>) -> Gate {
 }
 
 pub fn gate_in(store: &Path, cwd: &Path, provider: ProviderKind, home: Option<&Path>) -> Gate {
-    let name = provider.as_str();
+    gate_for_key(
+        store,
+        cwd,
+        provider.as_str(),
+        provider.native_key(home),
+        home,
+    )
+}
+
+pub(super) fn gate_for_grok_without_home(cwd: &Path) -> Gate {
+    gate_for_key(
+        &store_root(),
+        cwd,
+        ProviderKind::GrokBuild.as_str(),
+        "grok",
+        None,
+    )
+}
+
+fn gate_for_key(store: &Path, cwd: &Path, name: &str, key: &str, home: Option<&Path>) -> Gate {
     for directory in cwd.ancestors() {
         match std::fs::symlink_metadata(directory.join(POLICY_FILE)) {
             Ok(metadata) if !metadata.is_file() || is_reparse(&metadata) => {
@@ -299,7 +311,7 @@ pub fn gate_in(store: &Path, cwd: &Path, provider: ProviderKind, home: Option<&P
             "{name}: the provider home is inside the project, so it is not isolated and this turn is read-only (plan)."
         ));
     }
-    if !revision.is_empty() && receipt_matches(store, &root, &slot, provider, home, &revision) {
+    if !revision.is_empty() && receipt_matches(store, &root, &slot, key, home, &revision) {
         return Gate::Open;
     }
     Gate::ReadOnly(format!(
@@ -567,6 +579,28 @@ mod tests {
         );
         assert!(matches!(
             gate_in(store.path(), dir.path(), ProviderKind::Codex, None),
+            Gate::ReadOnly(_)
+        ));
+    }
+
+    #[test]
+    fn home_less_grok_cli_cannot_inherit_the_cursor_edit_gate() {
+        let (store, project) = dirs2();
+        locked_project(project.path());
+        receipt(
+            store.path(),
+            project.path(),
+            "cursor",
+            None,
+            &revision(),
+            PROVEN,
+        );
+        assert_eq!(
+            gate_in(store.path(), project.path(), ProviderKind::GrokBuild, None),
+            Gate::Open
+        );
+        assert!(matches!(
+            gate_for_key(store.path(), project.path(), "grok-build", "grok", None),
             Gate::ReadOnly(_)
         ));
     }

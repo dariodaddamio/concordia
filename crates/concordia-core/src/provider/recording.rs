@@ -3,13 +3,13 @@ use serde::Serialize;
 use std::{
     fs::{create_dir_all, OpenOptions},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone)]
-pub struct Recorder(Arc<Mutex<std::fs::File>>, ProviderKind);
+pub struct Recorder(Arc<Mutex<std::fs::File>>, ProviderKind, String);
 
 #[derive(Serialize)]
 struct Entry<'a> {
@@ -22,6 +22,14 @@ struct Entry<'a> {
 
 impl Recorder {
     pub fn from_env(provider: ProviderKind) -> Option<Self> {
+        Self::open(provider, None)
+    }
+
+    pub(super) fn from_plan(plan: &super::turn::PlannedTurn) -> Option<Self> {
+        Self::open(plan.provider, Some(Path::new(&plan.command)))
+    }
+
+    fn open(provider: ProviderKind, bin: Option<&Path>) -> Option<Self> {
         let dir = std::env::var_os("CONCORDIA_RECORD_STREAMS")?;
         let dir = PathBuf::from(dir);
         create_dir_all(&dir).ok()?;
@@ -32,13 +40,16 @@ impl Recorder {
             .append(true)
             .open(path)
             .ok()?;
-        Some(Self(Arc::new(Mutex::new(file)), provider))
+        let version = bin.map_or_else(
+            || super::compat::version_for(provider),
+            |bin| super::compat::version_for_binary(provider, bin),
+        );
+        Some(Self(Arc::new(Mutex::new(file)), provider, version))
     }
     pub fn line(&self, stream: &str, line: &str) {
-        let version = super::compat::version_for(self.1);
         let entry = Entry {
             provider: self.1.as_str(),
-            cli_version: &version,
+            cli_version: &self.2,
             timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),

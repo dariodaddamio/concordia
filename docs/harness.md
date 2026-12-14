@@ -1,6 +1,9 @@
 # Harness adapters
 
-Concordia can connect any user-owned harness to its isolated Codex, Claude, or Cursor homes.
+Concordia can connect a user-owned Harness to its isolated Codex, Claude, or Grok Build homes.
+For Grok Build, declare `cursor` for cursor-agent and `grok` for the standalone Grok CLI.
+Concordia selects the key by account home and uses it for `{provider}`, the saved binding,
+and the verification receipt. Existing cursor-agent manifests and receipts keep the `cursor` key.
 
 ```json
 {

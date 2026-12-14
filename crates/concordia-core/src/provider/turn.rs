@@ -413,6 +413,13 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
             let (located, cli) = super::grok::locate_for_home(req.home_path)
                 .map_err(anyhow::Error::msg)?;
             let plan = if cli == super::grok::Cli::Grok {
+                if req.home_path.is_none() {
+                    if let enforcement::Gate::ReadOnly(reason) =
+                        enforcement::gate_for_grok_without_home(req.cwd)
+                    {
+                        anyhow::bail!("{reason} The grok CLI has no verified read-only mode.");
+                    }
+                }
                 anyhow::ensure!(req.trust != TrustMode::Plan,
                     "The grok CLI has no verified read-only mode. Choose an account using cursor-agent for Plan mode.");
                 let auth = super::grok::auth(req.home_path);
@@ -817,7 +824,7 @@ async fn run_provider_turn_inner(
         plan.env.push((
             "HABENA_RUNTIME_CONTEXT".into(),
             serde_json::json!({
-                "version":1,"client":"concordia","provider":if grok_stdio { "grok" } else { req.provider.harness_key() },
+                "version":1,"client":"concordia","provider":if grok_stdio { "grok" } else { req.provider.native_key(req.home_path) },
                 "question_tool":question_tool,"question_blocks":blocks
             })
             .to_string(),
@@ -1096,7 +1103,7 @@ async fn run_provider_turn_inner(
     let _stats_guard = crate::sysstats::register(child.id().unwrap_or(0));
     let stdout = child.stdout.take().context("stdout")?;
     let stderr = child.stderr.take().context("stderr")?;
-    let recorder = crate::provider::recording::Recorder::from_env(plan.provider);
+    let recorder = crate::provider::recording::Recorder::from_plan(&plan);
     if let (Some(prompt), Some(mut stdin)) = (launch.stdin.clone(), child.stdin.take()) {
         tokio::spawn(async move {
             let _ = stdin.write_all(prompt.as_bytes()).await;

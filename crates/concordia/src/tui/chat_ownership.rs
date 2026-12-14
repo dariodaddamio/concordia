@@ -61,7 +61,7 @@ impl Key {
     pub(super) fn conversation(app: &App) -> Self {
         Self::Conversation(app.deleg.d.conversation_id().to_owned())
     }
-    fn filename(&self) -> String {
+    fn filename(&self, legacy: bool) -> String {
         let value = match self {
             Self::Native {
                 provider,
@@ -69,7 +69,11 @@ impl Key {
                 session,
             } => format!(
                 "native\n{}\n{}\n{}",
-                provider.as_str(),
+                if legacy {
+                    provider.native_key(Some(home))
+                } else {
+                    provider.as_str()
+                },
                 home.display(),
                 session
             ),
@@ -82,6 +86,7 @@ impl Key {
 pub(super) struct Lease {
     key: Key,
     _lock: File,
+    _legacy_lock: Option<File>,
 }
 impl Lease {
     pub(super) fn check_resume_writer(root: &Path, key: &Key) -> Result<(), String> {
@@ -101,8 +106,22 @@ impl Lease {
         crate::workspaces::directory_id(&directory)?;
         let directory = crate::fs_safe::resolved_directory(&directory)
             .ok_or("chat ownership directory unavailable")?;
-        let path = directory.join(key.filename());
-        if path.exists() && !crate::fs_safe::regular_owned_file(&path, &directory) {
+        let filename = key.filename(false);
+        let legacy = key.filename(true);
+        let lock = Self::lock(&directory, &filename)?;
+        let legacy_lock = (legacy != filename)
+            .then(|| Self::lock(&directory, &legacy))
+            .transpose()?;
+        Ok(Self {
+            key: key.clone(),
+            _lock: lock,
+            _legacy_lock: legacy_lock,
+        })
+    }
+
+    fn lock(directory: &Path, filename: &str) -> Result<File, String> {
+        let path = directory.join(filename);
+        if path.exists() && !crate::fs_safe::regular_owned_file(&path, directory) {
             return Err("chat ownership lock is not a regular owned file".into());
         }
         let mut options = OpenOptions::new();
@@ -122,9 +141,34 @@ impl Lease {
         file.try_lock().map_err(|error| {
             format!("This chat is already open in another Concordia tab or window ({error}).")
         })?;
-        Ok(Self {
-            key: key.clone(),
-            _lock: file,
-        })
+        Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cannot_open_a_chat_with_a_lease_from_a_legacy_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let locks = root.path().join("open-chats");
+        std::fs::create_dir(&locks).unwrap();
+        for provider in ["cursor", "grok"] {
+            let home = root.path().join(format!(".{provider}"));
+            std::fs::create_dir(&home).unwrap();
+            let key = Key::native(ProviderKind::GrokBuild, &home, "session").unwrap();
+            let Key::Native { home, .. } = &key else {
+                unreachable!()
+            };
+            let legacy = format!("native\n{provider}\n{}\nsession", home.display());
+            let legacy = format!("{:x}.lock", Sha256::digest(legacy.as_bytes()));
+            let older = Lease::lock(&locks, &legacy).unwrap();
+            assert!(Lease::acquire(root.path(), &key).is_err());
+            drop(older);
+            let current = Lease::acquire(root.path(), &key).unwrap();
+            assert!(Lease::lock(&locks, &legacy).is_err());
+            drop(current);
+        }
     }
 }

@@ -390,7 +390,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
                             name: manifest.name.clone(),
                             manifest_path,
                             manifest_sha256: sha,
-                            provider: app.provider.harness_key().into(),
+                            provider: app.provider.native_key(app.home_path.as_deref()).into(),
                             home: app
                                 .home_path
                                 .as_ref()
@@ -490,7 +490,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
         crate::harness::catalog::action_target(
             &app.state_root,
             &id,
-            app.provider.harness_key(),
+            app.provider.native_key(app.home_path.as_deref()),
             &app.cwd,
             app.home_path.as_deref(),
         )
@@ -585,7 +585,7 @@ fn start_action(app: &mut App) {
         .map(|path| path.to_string_lossy().into_owned());
     if review.conversation != app.deleg.d.conversation_id()
         || review.account != app.account
-        || review.target.provider != app.provider.harness_key()
+        || review.target.provider != app.provider.native_key(app.home_path.as_deref())
         || review.target.home != current_home
         || review.target.project != app.cwd.to_string_lossy()
         || review.directory_id.is_empty()
@@ -722,7 +722,7 @@ pub(super) fn poll_action(app: &mut App) -> bool {
         && job.generation == app.integrations.generation
         && !job.cancel.load(Ordering::Relaxed)
         && job.review.account == app.account
-        && job.review.target.provider == app.provider.harness_key()
+        && job.review.target.provider == app.provider.native_key(app.home_path.as_deref())
         && job.review.target.project == app.cwd.to_string_lossy()
         && job.review.target.home.as_deref()
             == app.home_path.as_deref().and_then(|path| path.to_str())

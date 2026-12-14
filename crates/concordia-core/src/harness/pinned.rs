@@ -24,13 +24,14 @@ pub fn for_new_session(
     home: Option<&Path>,
     project: &Path,
 ) -> Result<String, String> {
+    let key = provider.native_key(home);
     let connections = connections::load(root)?;
     if !connections.iter().any(|connection| {
         connection.has_pinned_decisions
             && connection
                 .entries
                 .iter()
-                .any(|entry| entry.connect_ok && entry.provider == provider.harness_key())
+                .any(|entry| entry.connect_ok && entry.provider == key)
     }) {
         return Ok(String::new());
     }
@@ -47,7 +48,7 @@ pub fn for_new_session(
     {
         if !connection.entries.iter().any(|entry| {
             entry.connect_ok
-                && entry.provider == provider.harness_key()
+                && entry.provider == key
                 && std::fs::canonicalize(&entry.project).ok().as_ref() == Some(&project)
                 && entry
                     .home
