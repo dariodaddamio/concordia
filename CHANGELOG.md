@@ -1,12 +1,17 @@
 # Changelog
 
-### Fixed (2026-12-14g, local source)
+### Fixed (2026-12-14h, local source)
 
 - Home shows three recent changes and marks any clipped bullet with an ellipsis.
 
-### Added (2026-12-14f, local source)
+### Added (2026-12-14h, local source)
 
 - Concordia confirms the installed build on the first launch after an update. Scroll through the changes or reopen them with `/whats-new`. The next launch also reports a failed or cancelled update.
+
+### Fixed (2026-12-14f, local source)
+
+- Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.
+- `/worktree list` shows its result without echoing the slash command into the chat.
 
 ### Fixed (2026-12-14e, local source)
 

@@ -468,7 +468,9 @@ impl App {
         }
         if trimmed == "/worktree" || trimmed.starts_with("/worktree ") {
             let arguments = trimmed.strip_prefix("/worktree").unwrap_or_default().trim();
-            self.push_command(line);
+            if !matches!(arguments, "" | "list") {
+                self.push_command(line);
+            }
             self.managed_workspace_command(arguments);
             return true;
         }
