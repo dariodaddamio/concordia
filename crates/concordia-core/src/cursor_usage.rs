@@ -252,7 +252,7 @@ fn drive(
     loop {
         if start.elapsed() >= timeout {
             return Err(format!(
-                "Grok Build did not show a recognizable usage screen within {}s",
+                "Grok Build did not show a recognizable usage screen within {}s; usage is unavailable",
                 timeout.as_secs()
             ));
         }
