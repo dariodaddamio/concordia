@@ -18,26 +18,26 @@ async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer(
         native_input::Mode,
         provider::{
             interaction::InteractionOwner,
-            turn::{run_provider_turn_with_transport, TurnProgress},
+            turn::{run_provider_turn_with_transport, TurnProgress, TurnTerminalOutcome},
         },
     };
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().join("home");
-    std::fs::create_dir(&home).unwrap();
     std::env::set_var("CONCORDIA_STATE_DIR", root.path().join("state"));
     std::env::set_var("CONCORDIA_CODEX_BIN", FAKE);
-    std::env::set_var("FAKE_PROVIDER_NATIVE_CODEX", "1");
     for resolved in [false, true] {
+        let workspace = root.path().join(if resolved { "resolved" } else { "answered" });
+        let home = workspace.join("home");
+        std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            root.path().join("appserver-fixture.json"),
+            workspace.join("appserver-fixture.json"),
             serde_json::json!({"duplicate":true,"resolved":resolved,"question":resolved})
                 .to_string(),
         )
         .unwrap();
         let owner = InteractionOwner {
             conversation_id: uuid::Uuid::new_v4().to_string(),
-            workspace: root.path().into(),
-            execution_cwd: root.path().into(),
+            workspace: workspace.clone(),
+            execution_cwd: workspace.clone(),
             run_id: uuid::Uuid::new_v4().to_string(),
             attempt_id: uuid::Uuid::new_v4().to_string(),
             provider: ProviderKind::Codex,
@@ -48,7 +48,7 @@ async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer(
             images: &[],
             provider: ProviderKind::Codex,
             prompt: "fixture",
-            cwd: root.path(),
+            cwd: &workspace,
             home_path: Some(&home),
             model: None,
             effort: None,
@@ -60,7 +60,7 @@ async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer(
             compaction: Default::default(),
         };
         let owner = owner
-            .validate_for(ProviderKind::Codex, root.path(), Some(&home))
+            .validate_for(ProviderKind::Codex, &workspace, Some(&home))
             .unwrap();
         let (tx, mut rx) = mpsc::channel(64);
         let run = run_provider_turn_with_transport(
@@ -95,21 +95,31 @@ async fn native_retransmissions_emit_one_interaction_and_never_replay_an_answer(
             tokio::join!(run, collect)
         })
         .await
-        .unwrap();
+        .expect("fixture should acknowledge the retransmissions and complete the turn");
         let outcome = result.unwrap();
-        assert!(!outcome.failed, "{outcome:?}");
-        assert_eq!(count, 1);
+        assert_eq!(
+            outcome.terminal_outcome,
+            TurnTerminalOutcome::Success,
+            "{outcome:?}"
+        );
+        assert_eq!(count, 1, "provider resolved request: {resolved}");
+
+        let calls = std::fs::read_to_string(workspace.join("appserver-calls.jsonl")).unwrap();
+        let replies: Vec<serde_json::Value> = calls
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|value: &serde_json::Value| value["id"] == 100 && value.get("method").is_none())
+            .collect();
+        if resolved {
+            assert!(replies.is_empty(), "replies after provider resolution: {replies:?}");
+        } else {
+            assert_eq!(
+                replies,
+                [serde_json::json!({"jsonrpc":"2.0","id":100,"result":{"decision":"decline"}})]
+            );
+        }
     }
-    let calls = std::fs::read_to_string(root.path().join("appserver-calls.jsonl")).unwrap();
-    let replies: Vec<serde_json::Value> = calls
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|value: &serde_json::Value| value["id"] == 100 && value.get("method").is_none())
-        .collect();
-    assert_eq!(replies.len(), 1);
-    assert!(replies[0].get("error").is_none());
     std::env::remove_var("CONCORDIA_CODEX_BIN");
-    std::env::remove_var("FAKE_PROVIDER_NATIVE_CODEX");
     std::env::remove_var("CONCORDIA_STATE_DIR");
 }
 

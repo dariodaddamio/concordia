@@ -248,6 +248,11 @@ fn fake_appserver() {
     .to_owned();
     let mut question_answered = false;
     let mut approval_sent = false;
+    let mut repeat_after_answer = None;
+    let confirm_retransmissions = |thread: &str| {
+        // The client handles frames in order and writes the rejection before the turn can end.
+        emit(json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}));
+    };
     let large_tool = |thread: &str| {
         if let Some(bytes) = fixture["large_tool_bytes"].as_u64() {
             emit(
@@ -298,6 +303,20 @@ fn fake_appserver() {
             .open(root.join("appserver-calls.jsonl"))
             .unwrap();
         writeln!(journal, "{line}").unwrap();
+        if fixture["duplicate"] == true && value.get("method").is_none() {
+            if value["id"] == 100 {
+                if let Some(request) = repeat_after_answer.take() {
+                    emit(request);
+                    confirm_retransmissions(&thread);
+                }
+                continue;
+            }
+            if value["id"] == 102 {
+                assert_eq!(value["error"]["code"], -32601);
+                finish(&thread, fixture["resolved"] != true);
+                continue;
+            }
+        }
         if value.get("method").is_none()
             && ((value["id"] == 100) || (approval_sent && value["id"] == 101))
         {
@@ -459,8 +478,12 @@ fn fake_appserver() {
                     );
                     if fixture["duplicate"] == true {
                         emit(request);
+                        confirm_retransmissions(&thread);
+                    } else {
+                        finish(&thread, false);
                     }
-                    finish(&thread, false);
+                } else if fixture["duplicate"] == true {
+                    repeat_after_answer = Some(request);
                 }
                 continue;
             }
