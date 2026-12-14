@@ -519,7 +519,6 @@ pub(super) fn draw_file_pane(f: &mut Frame, area: Rect, app: &App, path: &Path) 
     }
 }
 
-/// Where `paint` puts the finished preview of `path` inside `content`, and the image's own pixel size.
 pub(super) fn painted_rect(app: &App, path: &Path, content: Rect) -> Option<(Rect, u32, u32)> {
     let view = app.raster.view.as_ref()?;
     if !view.inline || !same_preview_path(&view.path, path) {
