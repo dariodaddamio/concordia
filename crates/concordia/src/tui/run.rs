@@ -1937,6 +1937,7 @@ mod redraw_tests {
         focus_inbox_chat, handle_key, inbox_ui, refresh_inbox_tabs, tabs, App, KeyCode, KeyEvent,
         KeyModifiers, RunTab, TurnProgress,
     };
+    use std::sync::Arc;
 
     #[derive(Default)]
     struct RedrawHarness {
@@ -2084,23 +2085,27 @@ mod redraw_tests {
     }
 
     fn inbox_receipt_journey(other_pane: bool, skip_blocked: bool, delete: bool) {
-        fn wait_for_answer_index(app: &App, id: &str) {
+        fn wait_for_answer_index(
+            app: &App,
+            answer: &crate::inbox::Item,
+        ) -> Arc<crate::inbox::Snapshot> {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
-                app.inbox_index.refresh();
-                if app
-                    .inbox_index
-                    .snapshot()
-                    .answers(app.deleg.d.conversation_id())
+                let snapshot = app.inbox_index.snapshot();
+                if snapshot
+                    .answers(&answer.conversation)
                     .iter()
-                    .any(|item| item.id == id)
+                    .any(|item| item.id == answer.id && item.revision == answer.revision)
                 {
-                    return;
+                    return snapshot;
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "answer never appeared in inbox index"
+                    "answer {} revision {} never appeared in inbox index",
+                    answer.id,
+                    answer.revision
                 );
+                app.inbox_index.refresh();
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
@@ -2136,8 +2141,8 @@ mod redraw_tests {
             &serde_json::json!({"title":"Review", "severity":"soon"}),
         )
         .unwrap();
-        crate::inbox::answer(&root, &item.id, "continue", None, vec![]).unwrap();
-        wait_for_answer_index(&tab.app, &item.id);
+        let answer = crate::inbox::answer(&root, &item.id, "continue", None, vec![]).unwrap();
+        wait_for_answer_index(&tab.app, &answer);
         tab.app.on_tick(false);
         assert!(tab.app.queue.items.is_empty());
         tab.refresh_chat_ownership();
@@ -2186,6 +2191,7 @@ mod redraw_tests {
         let provider = tab.app.provider;
         let account = tab.app.account.clone();
         let home = tab.app.home_path.clone();
+        tab.app.workspace.flush_file_recovery().unwrap();
         drop(tab);
         if other_pane {
             let mut other = RunTab::new(App::new(root.clone(), cwd.clone()));
@@ -2205,7 +2211,7 @@ mod redraw_tests {
             other.app.home_path = home.clone();
             other.app.native_session_id = session.clone();
             other.refresh_chat_ownership();
-            wait_for_answer_index(&other.app, &item.id);
+            wait_for_answer_index(&other.app, &answer);
             other.app.on_tick(false);
             assert!(
                 other.app.queue.items.is_empty(),
@@ -2227,12 +2233,16 @@ mod redraw_tests {
             .restore_conversation_identity(&caller.conversation)
             .unwrap();
         restored.app.restore_state_for_record(Some(&record));
+        assert_eq!(
+            restored.app.keep.lease.as_ref().unwrap().record_id(),
+            record
+        );
         restored.app.provider = provider;
         restored.app.account = account;
         restored.app.home_path = home;
         restored.app.native_session_id = session;
         restored.refresh_chat_ownership();
-        wait_for_answer_index(&restored.app, &item.id);
+        wait_for_answer_index(&restored.app, &answer);
         restored.app.on_tick(false);
         assert_eq!(restored.app.queue.items.len(), 1);
         assert!(restored.app.queue.paused);
@@ -2261,12 +2271,9 @@ mod redraw_tests {
             assert!(restored.app.queue.items.is_empty());
             let returned = crate::inbox::read(&root, &item.id).unwrap();
             assert_eq!(returned.status, crate::inbox::Status::Answered);
-            assert_eq!(returned.answer.unwrap().text, "continue");
-            wait_for_answer_index(&restored.app, &item.id);
-            assert!(restored
-                .app
-                .inbox_index
-                .snapshot()
+            assert_eq!(returned.answer.as_ref().unwrap().text, "continue");
+            let snapshot = wait_for_answer_index(&restored.app, &returned);
+            assert!(snapshot
                 .list(false)
                 .iter()
                 .any(|entry| entry.id == item.id && entry.answer_returned));
