@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-14d, local source)
+
+- Grok Build can connect, verify, and disconnect Harness integrations using the existing `cursor` manifest key and saved bindings.
+
 ### Fixed (2026-12-14c, local source)
 
 - `/mcp` and doctor show one Grok Build row per server. Grok Build diagnostics use the current provider name, and restored history explains that tool calls and details are omitted.

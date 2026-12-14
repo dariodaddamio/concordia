@@ -390,7 +390,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
                             name: manifest.name.clone(),
                             manifest_path,
                             manifest_sha256: sha,
-                            provider: app.provider.as_str().into(),
+                            provider: app.provider.harness_key().into(),
                             home: app
                                 .home_path
                                 .as_ref()
@@ -398,7 +398,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
                             project: app.cwd.to_string_lossy().into_owned(),
                         };
                         let mut reviewed = review(Action::NewConnect, target);
-                        if let Some(commands) = manifest.providers.get(app.provider.as_str()) {
+                        if let Some(commands) = manifest.providers.get(&reviewed.target.provider) {
                             if let Ok(mut argv) = crate::harness::expand(
                                 &commands.connect,
                                 &crate::harness::Context {
@@ -490,7 +490,7 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
         crate::harness::catalog::action_target(
             &app.state_root,
             &id,
-            app.provider.as_str(),
+            app.provider.harness_key(),
             &app.cwd,
             app.home_path.as_deref(),
         )
@@ -515,17 +515,16 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
             &selected_review.target.manifest_path,
             &app.cwd,
         ) {
-            let commands = if action == Action::Verify {
-                manifest
-                    .providers
-                    .get(app.provider.as_str())
-                    .and_then(|p| p.verify.as_ref())
-            } else {
-                manifest
-                    .providers
-                    .get(app.provider.as_str())
-                    .map(|p| &p.connect)
-            };
+            let commands = manifest
+                .providers
+                .get(&selected_review.target.provider)
+                .and_then(|provider| {
+                    if action == Action::Verify {
+                        provider.verify.as_ref()
+                    } else {
+                        Some(&provider.connect)
+                    }
+                });
             if let Some(mut argv) = commands.and_then(|argv| {
                 crate::harness::expand(
                     argv,
@@ -586,7 +585,7 @@ fn start_action(app: &mut App) {
         .map(|path| path.to_string_lossy().into_owned());
     if review.conversation != app.deleg.d.conversation_id()
         || review.account != app.account
-        || review.target.provider != app.provider.as_str()
+        || review.target.provider != app.provider.harness_key()
         || review.target.home != current_home
         || review.target.project != app.cwd.to_string_lossy()
         || review.directory_id.is_empty()
@@ -723,7 +722,7 @@ pub(super) fn poll_action(app: &mut App) -> bool {
         && job.generation == app.integrations.generation
         && !job.cancel.load(Ordering::Relaxed)
         && job.review.account == app.account
-        && job.review.target.provider == app.provider.as_str()
+        && job.review.target.provider == app.provider.harness_key()
         && job.review.target.project == app.cwd.to_string_lossy()
         && job.review.target.home.as_deref()
             == app.home_path.as_deref().and_then(|path| path.to_str())

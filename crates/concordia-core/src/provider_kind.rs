@@ -11,7 +11,7 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub(crate) fn harness_key(self) -> &'static str {
+    pub fn harness_key(self) -> &'static str {
         match self {
             Self::GrokBuild => "cursor",
             _ => self.as_str(),
