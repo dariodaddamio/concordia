@@ -2040,70 +2040,124 @@ mod tests {
         let _guard = crate::accounts::TEST_ENV
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let ctl = JobControl::default();
-        let c2 = ctl.clone();
-        let t = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            c2.cancel.store(true, Ordering::SeqCst);
+        let powershell_start_allowance_under_load = Duration::from_secs(180);
+
+        let build_ctl = JobControl::default();
+        let build_watcher = build_ctl.clone();
+        let build_child_work = Duration::from_secs(600);
+        let build_stop_bound = Duration::from_secs(120);
+        let build_canceller = std::thread::spawn(move || {
+            let startup_deadline = Instant::now() + powershell_start_allowance_under_load;
+            let started = || build_watcher.status().contains("build child running");
+            while !started() && Instant::now() < startup_deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let confirmed_running = started();
+            let cancelled_at = Instant::now();
+            build_watcher.cancel.store(true, Ordering::SeqCst);
+            (confirmed_running, cancelled_at)
         });
-        let start = Instant::now();
-        let err = run_child_with_cancel(ps("Start-Sleep -Seconds 60"), &ctl).unwrap_err();
-        assert!(err.to_string().contains("cancelled"), "{err}");
-        let child_sleep = Duration::from_secs(60);
-        assert!(
-            start.elapsed() < child_sleep,
-            "the build was awaited, not stopped: {:?}",
-            start.elapsed()
+        let build_script = format!(
+            "Write-Output 'build child running'; Start-Sleep -Seconds {}",
+            build_child_work.as_secs()
         );
-        t.join().unwrap();
+        let build_error = run_child_with_cancel(ps(&build_script), &build_ctl).unwrap_err();
+        let build_returned_at = Instant::now();
+        let (build_confirmed_running, build_cancelled_at) = build_canceller.join().unwrap();
+        assert!(
+            build_confirmed_running,
+            "the build child never reported running within {powershell_start_allowance_under_load:?}"
+        );
+        assert!(
+            build_error.to_string().contains("cancelled"),
+            "{build_error}"
+        );
+        let build_cancel_to_return =
+            build_returned_at.saturating_duration_since(build_cancelled_at);
+        assert!(
+            build_cancel_to_return < build_stop_bound,
+            "the build was waited for, not stopped: it returned {build_cancel_to_return:?} after \
+             cancel, and its child's work lasts {build_child_work:?}"
+        );
 
         use crate::release::Fetcher;
-        use std::io::{ErrorKind, Read};
+        use std::io::{ErrorKind, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/delayed", listener.local_addr().unwrap());
+        let url = format!("http://{}/trickled", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
-        let ctl = JobControl::default();
-        let fetch_ctl = ctl.clone();
-        let hang_guard_for_powershell_start_under_load = Duration::from_secs(180);
-        let deadline = Instant::now() + hang_guard_for_powershell_start_under_load;
-        let (fetch_tx, fetch_rx) = std::sync::mpsc::channel();
+        let fetch_ctl = JobControl::default();
+        let fetch_worker_ctl = fetch_ctl.clone();
+        let fetch_started = Instant::now();
+        let connection_deadline = fetch_started + powershell_start_allowance_under_load;
         let fetch = std::thread::spawn(move || {
-            let error = crate::release::PowerShellFetcher::controlled(&fetch_ctl)
+            let error = crate::release::PowerShellFetcher::controlled(&fetch_worker_ctl)
                 .get_text(&url)
                 .unwrap_err();
-            let _ = fetch_tx.send(error);
+            (error, Instant::now())
         });
-        let request = (|| -> Result<_> {
+        let server_body_duration = Duration::from_secs(600);
+        let stop_trickling = Arc::new(AtomicBool::new(false));
+        let trickle_stop_flag = Arc::clone(&stop_trickling);
+        let in_flight = (|| -> Result<std::thread::JoinHandle<()>> {
             let mut stream = loop {
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
                     Err(error) if error.kind() == ErrorKind::WouldBlock => {
                         anyhow::ensure!(!fetch.is_finished(), "fetch exited before connecting");
-                        anyhow::ensure!(Instant::now() < deadline, "connection timed out");
+                        anyhow::ensure!(
+                            Instant::now() < connection_deadline,
+                            "connection timed out"
+                        );
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => return Err(error.into()),
                 }
             };
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = connection_deadline.saturating_duration_since(Instant::now());
             anyhow::ensure!(!remaining.is_zero(), "request timed out");
             stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(remaining))?;
-            stream.read_exact(&mut [0])?;
-            Ok(stream)
+            let mut request_head = Vec::new();
+            while !request_head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte)?;
+                request_head.push(byte[0]);
+            }
+            stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000000\r\n\r\n.",
+            )?;
+            stream.flush()?;
+            Ok(std::thread::spawn(move || {
+                let body_ends_at = Instant::now() + server_body_duration;
+                while !trickle_stop_flag.load(Ordering::SeqCst) && Instant::now() < body_ends_at {
+                    if stream.write_all(b".").and_then(|_| stream.flush()).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }))
         })();
-        ctl.cancel.store(true, Ordering::SeqCst);
-        let hang_guard_after_cancel = Duration::from_secs(120);
-        let error = fetch_rx
-            .recv_timeout(hang_guard_after_cancel)
-            .expect("the fetch did not return after cancellation");
-        fetch.join().unwrap();
-        drop(request.unwrap_or_else(|reason| {
-            panic!("local HTTP request never started: {reason:#}; fetch: {error:#}")
-        }));
+        let fetch_cancelled_at = Instant::now();
+        fetch_ctl.cancel.store(true, Ordering::SeqCst);
+        let (fetch_error, fetch_returned_at) = fetch.join().unwrap();
+        stop_trickling.store(true, Ordering::SeqCst);
+        let trickle = in_flight.unwrap_or_else(|reason| {
+            panic!("local HTTP response never started: {reason:#}; fetch: {fetch_error:#}")
+        });
+        trickle.join().unwrap();
         assert!(
-            format!("{error:#}").contains("cancelled"),
-            "the fetch ended by its own timeout instead of the cancel: {error:#}"
+            format!("{fetch_error:#}").contains("cancelled"),
+            "the fetch did not end by the cancel: {fetch_error:#}"
+        );
+        let fetch_own_end_after_cancel = (fetch_started + crate::release::POWERSHELL_RUN_LIMIT)
+            .saturating_duration_since(fetch_cancelled_at);
+        let fetch_cancel_to_return =
+            fetch_returned_at.saturating_duration_since(fetch_cancelled_at);
+        assert!(
+            fetch_cancel_to_return < fetch_own_end_after_cancel / 2,
+            "the fetch was waited for, not stopped: it returned {fetch_cancel_to_return:?} after \
+             cancel, while its response kept streaming and its process limit was \
+             {fetch_own_end_after_cancel:?} away"
         );
     }
 
