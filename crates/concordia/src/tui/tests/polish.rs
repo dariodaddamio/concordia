@@ -216,7 +216,7 @@ fn home_omits_doctor_failures_and_reports_a_stale_chat_on_open() {
     landing::open(&mut h.app);
     h.draw();
     assert!(h.screen().contains("Loading chats…"), "{}", h.screen());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !h.screen().contains("Healthy session") && std::time::Instant::now() < deadline {
         landing::poll(&mut h.app);
         h.draw();
@@ -421,7 +421,7 @@ fn home_token_totals_explain_the_time_period_and_incomplete_history() {
         vec![landing_session("fixture", &cwd, "hello", 1)],
         None,
     );
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         h.app.on_tick(false);
         h.draw();

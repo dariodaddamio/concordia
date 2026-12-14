@@ -42,7 +42,7 @@ fn click(s: &mut Shot, rect: Rect) {
     }
 }
 fn settle(s: &mut Shot) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         s.app.workspace.poll();
         s.draw();

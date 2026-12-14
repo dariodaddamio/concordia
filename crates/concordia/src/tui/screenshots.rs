@@ -362,7 +362,7 @@ fn attachment() -> String {
     )];
     s.app.editor.set_text("Explain this diagram");
     s.app.ensure_inline_raster();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         s.app.raster.poll();
         s.draw();

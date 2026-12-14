@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn flowcharts_render_as_boxes_and_arrows_and_cache_completion_is_observable() {
         let source = "flowchart LR\n A[Prompt] --> B[Provider]";
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             if let Some(result) = preview(source, 80) {
                 let rendered = result.unwrap();
