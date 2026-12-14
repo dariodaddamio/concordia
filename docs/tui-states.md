@@ -69,11 +69,14 @@ its preceding progress together, without starting another queued request during 
 
 ### Clarifications are two different transitions
 
-`questions::choose` sends a genuine native request through `respond_owned` and does not enqueue a
-replacement prompt. A conversational card inferred from rendered `request_user_input_async` or
-AskUserQuestion content has no invented native response channel. Its answer is appended in FIFO
-order as an ordinary follow-up, preserving the current task, continuation, independent composer
-and existing pause state.
+`questions::choose` sends a native answer through `respond_owned`. In Claude's interactive mode,
+the native AskUserQuestion request opens the panel. Its tool cards show progress and results in
+the transcript. The question panel shows a short session ID, and its inbox details show the full
+ID.
+
+A conversational question inferred from `request_user_input_async` or standard-mode AskUserQuestion
+content accepts an ordinary FIFO follow-up. This preserves the current task, continuation,
+independent composer and existing pause state.
 
 Answering that inferred panel no longer calls `force_queued` or `request_cancel`. While busy the
 answer waits. After a clean foreground finish it follows normal queue admission; an already paused

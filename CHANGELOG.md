@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-14f, local source)
+
+- Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.
+- `/worktree list` shows its result without echoing the slash command into the chat.
+
 ### Fixed (2026-12-14e, local source)
 
 - A Harness that declares `grok` can verify a standalone Grok CLI home and open the edit gate on a locked project. Its receipt and binding use `grok`, so verification and disconnect preserve the existing `cursor` receipt for cursor-agent.

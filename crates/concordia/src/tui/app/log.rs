@@ -212,7 +212,19 @@ impl App {
     }
     pub(in crate::tui) fn push_card(&mut self, card: StreamCard) {
         let name = card.title.to_ascii_lowercase();
-        if !self.queue.dispatch.is_explicit()
+        let claude_native_card = self.provider == ProviderKind::Claude
+            && name.contains("askuserquestion")
+            && !matches!(
+                crate::native_input::for_home(
+                    &self.state_root,
+                    self.provider,
+                    &self.account,
+                    self.home_path.as_deref(),
+                ),
+                Ok(crate::native_input::Mode::Standard)
+            );
+        if !claude_native_card
+            && !self.queue.dispatch.is_explicit()
             && (name.contains("request_user_input") || name.contains("askuserquestion"))
         {
             if let Some(detail) = &card.detail {
