@@ -1580,7 +1580,7 @@ impl UsageFetcher {
             });
             if cursor {
                 if let Err(e) = &result {
-                    crate::logging::info(&format!("cursor usage unavailable: {e}"));
+                    crate::logging::info(&format!("Grok Build usage unavailable: {e}"));
                 }
             }
             if let Ok(c) = &result {

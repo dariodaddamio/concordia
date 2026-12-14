@@ -71,7 +71,8 @@ pub fn verify_in(
     };
     if ctx.home.is_some_and(|h| enforcement::is_inside(h, &root)) {
         return unverified(format!(
-            "{provider}: the provider home is inside the project, so it is not isolated and cannot be verified"
+            "{}: the provider home is inside the project, so it is not isolated and cannot be verified",
+            ctx.provider.as_str()
         ));
     }
     let Some(commands) = manifest.providers.get(provider) else {

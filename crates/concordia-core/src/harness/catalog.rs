@@ -155,7 +155,7 @@ pub fn inspect(root: &Path, cancel: &AtomicBool) -> Result<Catalog, String> {
             .map(|entry| {
                 format!(
                     "{} · home {} · project {} · connect {} · recorded verification {} at {}",
-                    display(&entry.provider, 32),
+                    display(super::display_provider_key(&entry.provider), 32),
                     display(
                         entry
                             .home
@@ -234,7 +234,7 @@ pub fn inspect(root: &Path, cancel: &AtomicBool) -> Result<Catalog, String> {
         };
         result.native_registration.push(format!(
             "{} / {} · {} · {}",
-            provider.harness_key(),
+            provider.as_str(),
             display(&account, 120),
             display(&home.to_string_lossy(), 500),
             status

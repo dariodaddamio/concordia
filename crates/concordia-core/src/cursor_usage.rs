@@ -98,7 +98,7 @@ fn confirm_logged_in(
         cmd.env(key, value);
     }
     let output = crate::process_lifetime::capture_with_input(cmd, STATUS_TIMEOUT, 64 * 1024, None)
-        .map_err(|error| format!("could not check the Cursor login: {error}"))?;
+        .map_err(|error| format!("could not check the Grok Build login: {error}"))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -251,12 +251,15 @@ fn drive(
     let mut visible: Option<Instant> = None;
     loop {
         if start.elapsed() >= timeout {
-            return Err(format!("Cursor changed its usage screen or did not respond within {}s; usage is unavailable", timeout.as_secs()));
+            return Err(format!(
+                "Grok Build did not show a recognizable usage screen within {}s",
+                timeout.as_secs()
+            ));
         }
         let (bytes, last) = {
             let s = shared.lock().map_err(|_| "poisoned")?;
             if s.overflow {
-                return Err("Cursor usage output exceeds 1 MiB".into());
+                return Err("Grok Build usage output exceeds 1 MiB".into());
             }
             (s.buf.clone(), s.last)
         };

@@ -342,7 +342,7 @@ impl Session {
                         if cursor_ready || since.elapsed() >= Duration::from_secs(1) {
                             if !cursor_ready {
                                 crate::logging::info(
-                                    "local_terminal cursor shutdown deadline; closing input",
+                                    "local_terminal Grok Build shutdown deadline; closing input",
                                 );
                             }
                             break;

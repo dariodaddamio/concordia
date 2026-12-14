@@ -54,7 +54,11 @@ pub(super) fn review_lines(review: &Review) -> Vec<PreviewLine> {
     let target = &review.target;
     vec![
         PreviewLine::Title("Review integration action".into()),
-        PreviewLine::Kind(format!("{} · {}", target.name, target.provider)),
+        PreviewLine::Kind(format!(
+            "{} · {}",
+            target.name,
+            crate::harness::display_provider_key(&target.provider)
+        )),
         PreviewLine::Field("Project", target.project.clone()),
         PreviewLine::Field(
             "Home",
@@ -561,15 +565,13 @@ pub(super) fn handle_key(app: &mut App, mut key: KeyEvent) -> bool {
 }
 
 fn connect_result(entry: crate::harness::connections::Entry) -> Result<String, String> {
+    let provider = crate::harness::display_provider_key(&entry.provider);
     if entry.connect_ok && entry.connect_note == "ok" {
-        Ok(format!(
-            "Connected {} and recorded its receipt",
-            entry.provider
-        ))
+        Ok(format!("Connected {provider} and recorded its receipt"))
     } else {
         Err(format!(
-            "Connect {}: {}. Changes may already exist; refresh and reconcile before retrying.",
-            entry.provider, entry.connect_note
+            "Connect {provider}: {}. Changes may already exist; refresh and reconcile before retrying.",
+            entry.connect_note
         ))
     }
 }
@@ -686,7 +688,10 @@ fn start_action(app: &mut App) {
                                 &run,
                             )
                             .map(|verdict| {
-                                format!("verify {}: {:?}", worker_review.target.provider, verdict)
+                                format!(
+                                    "verify {}: {verdict:?}",
+                                    crate::harness::display_provider_key(&worker_review.target.provider)
+                                )
                             })
                         }
                     });

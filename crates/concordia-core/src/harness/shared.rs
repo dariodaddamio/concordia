@@ -81,7 +81,7 @@ pub fn reconcile_account(
             lines.push(format!(
                 "{} does not support {}",
                 connection.name,
-                provider.harness_key()
+                provider.as_str()
             ));
             continue;
         }
@@ -101,7 +101,7 @@ pub fn reconcile_account(
             format!(
                 "{} shared setup connected for {}",
                 connection.name,
-                provider.harness_key()
+                provider.as_str()
             )
         } else {
             format!(

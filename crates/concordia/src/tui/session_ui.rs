@@ -49,17 +49,35 @@ fn history_source_access_notice(
     provider: ProviderKind,
     older: bool,
 ) -> String {
-    let provider = provider.as_str();
+    let binding = format!("{}/{account}/{session}", provider.as_str());
     let tool_limit = "Tool history remains bounded by the native tool-card display policy; the original native tool history is unchanged.";
     let source = if older {
-        format!("Older source messages for {provider}/{account}/{session}: press Ctrl+E to open the bounded native-source reader.")
+        format!("Older source messages for {binding}: press Ctrl+E to open the bounded native-source reader.")
     } else {
-        format!("Native source for {provider}/{account}/{session}.")
+        format!("Native source for {binding}.")
     };
-    if provider == "cursor" {
+    if provider == ProviderKind::GrokBuild {
         format!("{source} Grok Build restoration is text-only; tool calls/details are not reconstructed. {tool_limit}")
     } else {
         format!("{source} {tool_limit}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grok_build_history_source_notice_describes_text_only_restoration() {
+        for older in [false, true] {
+            let notice =
+                history_source_access_notice("account", "session", ProviderKind::GrokBuild, older);
+            assert!(notice.contains("grok-build/account/session"), "{notice}");
+            assert!(
+                notice.contains("Grok Build restoration is text-only"),
+                "{notice}"
+            );
+        }
     }
 }
 

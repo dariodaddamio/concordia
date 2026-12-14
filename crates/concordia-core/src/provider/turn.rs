@@ -234,7 +234,7 @@ pub fn attach_images(
                 serde_json::json!({"type":"user","message":{"role":"user","content":content},"parent_tool_use_id":null})
             ));
         }
-        ProviderKind::GrokBuild => anyhow::bail!("Cursor image input requires ACP"),
+        ProviderKind::GrokBuild => anyhow::bail!("Grok Build image input requires ACP"),
         ProviderKind::Opencode => {
             anyhow::bail!("ACP image input requires the ACP transport")
         }
@@ -896,7 +896,7 @@ async fn run_provider_turn_inner(
             && !grok_stdio
             && out.failed
             && req.images.is_empty()
-            && out.stderr_tail.starts_with(acp::SESSION_NOT_IN_ACP))
+            && out.stderr_tail.starts_with(&acp::session_not_in_acp(req.provider)))
         {
             return Ok(out);
         }
@@ -971,7 +971,7 @@ async fn run_provider_turn_inner(
             &plan.cwd,
         )
         .await
-        .context("Cursor did not create an exact native chat; the turn was not started")?;
+        .context("Grok Build did not create an exact native chat; the turn was not started")?;
         let at = plan.argv.len() - 1;
         plan.argv.insert(at, id.clone());
         plan.argv.insert(at, "--resume".into());
@@ -987,7 +987,7 @@ async fn run_provider_turn_inner(
                 question_tx,
             )
             .await
-            .context("Cursor question plugin could not be prepared; the turn was not started")?;
+            .context("Grok Build question plugin could not be prepared; the turn was not started")?;
             let at = plan.argv.len() - 1;
             plan.argv.splice(
                 at..at,

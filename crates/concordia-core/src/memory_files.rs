@@ -371,7 +371,7 @@ impl Page {
 pub fn read_page(root: &Path, id: &str) -> Result<Page, String> {
     let index = load(root, id)?;
     if index.binding.provider == ProviderKind::GrokBuild {
-        return Err("Cursor file facts are unavailable: its current history adapter does not establish a verified workspace header".into());
+        return Err("Grok Build file facts are unavailable: its current history adapter does not establish a verified workspace header".into());
     }
     let mut source = open_index_source(root, &index)?;
     let header = read_at(&mut source, 0, index.anchor_len as usize)?;

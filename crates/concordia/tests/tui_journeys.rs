@@ -2993,25 +2993,37 @@ fn mcp_panel_and_doctor_show_provider_delivery_status_without_secret_values() {
     });
     s.enter();
     s.until("per-provider MCP status", |s| {
-        s.screen().contains("Claude Code")
-            && s.screen().contains("Codex")
-            && s.screen().contains("Cursor")
-            && s.screen().contains("delivered")
-            && s.screen().contains("needs sign-in")
-            && s.screen().contains("next: sign in")
+        let screen = s.screen();
+        screen.contains("Claude Code")
+            && screen.contains("Codex")
+            && screen.contains("Grok Build")
+            && screen.contains("delivered")
+            && screen.contains("needs sign-in")
+            && screen.contains("next: sign in")
     });
+    let screen = s.screen();
+    assert_eq!(screen.matches("· Grok Build:").count(), 2);
+    assert!(!screen.contains("· Cursor:"));
     std::fs::write(out.join("check-1.txt"), s.screen()).unwrap();
     std::fs::write(out.join("check-3.txt"), s.screen()).unwrap();
     s.send("\x1b");
+    s.resize_to((160, 30));
     s.submit("/doctor");
     if s.screen().contains("choose who runs it") {
         s.enter();
     }
+    s.until("doctor checks loaded", |s| s.screen().contains("ok  build"));
+    s.send("\x1b[6~\x1b[6~");
     s.until("doctor MCP status", |s| {
-        s.screen().contains("mcp") && s.screen().contains("Claude Code")
+        let screen = s.screen();
+        screen.contains("needs-login · Grok Build: needs sign-in")
+            && screen.contains("synthetic · Grok Build: delivered")
     });
-    std::fs::write(out.join("check-5.txt"), s.screen()).unwrap();
-    assert!(!s.screen().contains("SECRET_CANARY"));
+    let screen = s.screen();
+    std::fs::write(out.join("check-5.txt"), &screen).unwrap();
+    assert_eq!(screen.matches("· Grok Build:").count(), 2);
+    assert!(!screen.contains("· Cursor:"));
+    assert!(!screen.contains("SECRET_CANARY"));
     std::fs::write(out.join("check-4.txt"), "Synthetic stdio and HTTP proxy coverage is exercised by the MCP unit journey; live OAuth and provider delivery remain pending.").unwrap();
     s.exit();
 }

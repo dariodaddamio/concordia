@@ -108,11 +108,11 @@ fn plaintext(value: &Value, provider: ProviderKind) -> Result<String, String> {
         text.to_owned()
     } else if provider == ProviderKind::GrokBuild {
         if content["type"] != "text" {
-            return Err("Cursor native record is not plaintext".into());
+            return Err("Grok Build native record is not plaintext".into());
         }
         content["text"]
             .as_str()
-            .ok_or("Cursor native plaintext is unavailable")?
+            .ok_or("Grok Build native plaintext is unavailable")?
             .to_owned()
     } else if let Some(blocks) = content.as_array() {
         blocks

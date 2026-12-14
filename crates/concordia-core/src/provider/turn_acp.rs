@@ -13,6 +13,7 @@ impl Drop for QuestionListener {
 }
 
 struct Connection {
+    provider_name: &'static str,
     input: tokio::process::ChildStdin,
     output: BufReader<tokio::process::ChildStdout>,
     handle: Arc<RunningTurn>,
@@ -40,6 +41,7 @@ impl Connection {
         Ok(())
     }
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
+        let provider_name = self.provider_name;
         self.write(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
         loop {
@@ -54,8 +56,8 @@ impl Connection {
                 next=read_line_bounded(&mut self.output,&mut bytes)=>next,
             };
             let received = next?;
-            anyhow::ensure!(received > 0, "Cursor ACP closed before replying");
-            anyhow::ensure!(received <= LINE_MAX, "Cursor ACP response line too large");
+            anyhow::ensure!(received > 0, "{provider_name} ACP closed before replying");
+            anyhow::ensure!(received <= LINE_MAX, "{provider_name} ACP response line too large");
             let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
                 continue;
             };
@@ -69,9 +71,8 @@ impl Connection {
             }
             if value["id"] == id {
                 if let Some(error) = value.get("error") {
-                    let message = error["message"]
-                        .as_str()
-                        .unwrap_or("Cursor ACP request failed");
+                    let fallback = format!("{provider_name} ACP request failed");
+                    let message = error["message"].as_str().unwrap_or(&fallback);
                     let structured = serde_json::to_string(error).unwrap_or_else(|_| "{}".into());
                     anyhow::bail!(
                         "{}\n{}",
@@ -82,7 +83,7 @@ impl Connection {
                 return value
                     .get("result")
                     .cloned()
-                    .context("Cursor ACP response missing result");
+                    .with_context(|| format!("{provider_name} ACP response missing result"));
             }
         }
     }
@@ -401,7 +402,12 @@ fn tool_input_detail(raw: &Value) -> String {
     args.to_string()
 }
 
-pub(super) const SESSION_NOT_IN_ACP: &str = "Cursor ACP has no session with this id";
+pub(super) fn session_not_in_acp(provider: ProviderKind) -> String {
+    format!(
+        "{} ACP has no session with this id",
+        crate::accounts::display_provider_name(provider)
+    )
+}
 
 fn standing_prompt_request(id: u64, session: &str, context: &str) -> Value {
     json!({
@@ -578,17 +584,21 @@ pub(super) async fn run(
     let _process_tree =
         crate::process_lifetime::own_tokio_process(&child).map_err(anyhow::Error::msg)?;
     handle.pid.store(child.id().unwrap_or(0), Ordering::SeqCst);
-    let input = child.stdin.take().context("Cursor ACP stdin unavailable")?;
+    let provider_name = crate::accounts::display_provider_name(req.provider);
+    let input = child
+        .stdin
+        .take()
+        .with_context(|| format!("{provider_name} ACP stdin unavailable"))?;
     let output = BufReader::new(
         child
             .stdout
             .take()
-            .context("Cursor ACP stdout unavailable")?,
+            .with_context(|| format!("{provider_name} ACP stdout unavailable"))?,
     );
     let stderr = child
         .stderr
         .take()
-        .context("Cursor ACP stderr unavailable")?;
+        .with_context(|| format!("{provider_name} ACP stderr unavailable"))?;
     let mut stderr_task = tokio::spawn(read_stderr_tail(stderr, || {}));
     *handle.child.lock().await = Some(child);
     if let Some(tx) = started {
@@ -597,6 +607,7 @@ pub(super) async fn run(
         }
     }
     let mut conn = Connection {
+        provider_name,
         input,
         output,
         handle: handle.clone(),
@@ -625,7 +636,7 @@ pub(super) async fn run(
                 tokio::time::timeout(Duration::from_secs(12), conn.rpc(101, "authenticate", json!({"methodId": method_id, "_meta": {"headless": true}}))).await??;
             }
         }
-        anyhow::ensure!(req.images.is_empty() || init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool)==Some(true),"Installed Cursor ACP does not advertise image input. Images are retained; update the native CLI or select a compatible provider.");
+        anyhow::ensure!(req.images.is_empty() || init.pointer("/agentCapabilities/promptCapabilities/image").and_then(Value::as_bool)==Some(true),"Installed {provider_name} ACP does not advertise image input. Images are retained; update the native CLI or select a compatible provider.");
         let mcp_servers = ask_server_config(
             &endpoint,
             &bridge_token,
@@ -634,7 +645,7 @@ pub(super) async fn run(
             ask_server_executable,
         );
         let (method,mut params)=if let Some(id)=req.native_session_id{
-            anyhow::ensure!(init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool)==Some(true),"Cursor ACP cannot load this exact session; start a new conversation explicitly");
+            anyhow::ensure!(init.pointer("/agentCapabilities/loadSession").and_then(Value::as_bool)==Some(true),"{provider_name} ACP cannot load this exact session; start a new conversation explicitly");
             ("session/load",json!({"sessionId":id,"cwd":plan.cwd,"mcpServers":mcp_servers}))
         }else{("session/new",json!({"cwd":plan.cwd,"mcpServers":mcp_servers}))};
         let system_prompt_supported = plan.standing_context.is_some() && (init.pointer("/agentCapabilities/sessionCapabilities/systemPrompt").is_some()
@@ -648,11 +659,11 @@ pub(super) async fn run(
             params["_meta"] = json!({"yoloMode": true});
         }
         let session=match tokio::time::timeout(Duration::from_secs(12),conn.rpc(2,method,params)).await?{
-            Err(error) if req.native_session_id.is_some() && format!("{error:#}").contains("not found") => anyhow::bail!(SESSION_NOT_IN_ACP),
+            Err(error) if req.native_session_id.is_some() && format!("{error:#}").contains("not found") => anyhow::bail!(session_not_in_acp(req.provider)),
             other => other?,
         };
-        anyhow::ensure!(!session.get("sessionId").is_some_and(|id| req.native_session_id.is_some_and(|expected| id.as_str()!=Some(expected))), "Cursor ACP loaded a different native session; prompt withheld");
-        let sid=req.native_session_id.map(str::to_owned).or_else(||session["sessionId"].as_str().map(str::to_owned)).context("Cursor ACP returned no session id")?;
+        anyhow::ensure!(!session.get("sessionId").is_some_and(|id| req.native_session_id.is_some_and(|expected| id.as_str()!=Some(expected))), "{provider_name} ACP loaded a different native session; prompt withheld");
+        let sid=req.native_session_id.map(str::to_owned).or_else(||session["sessionId"].as_str().map(str::to_owned)).with_context(|| format!("{provider_name} ACP returned no session id"))?;
         conn.out.session_id=Some(sid.clone());conn.session_id=Some(sid.clone());conn.emit(TurnProgress::Session(sid.clone())).await;
         conn.session_ready = true;
         conn.available_commands.retain(|id, _| id == &sid);
@@ -682,7 +693,7 @@ pub(super) async fn run(
     conn.out.cancelled |= handle.cancel_flag.load(Ordering::SeqCst);
     if let Err(error) = result {
         let message = format!("{error:#}");
-        if message == SESSION_NOT_IN_ACP {
+        if message == session_not_in_acp(req.provider) {
             conn.out.stderr_tail = message;
             conn.out.failed = true;
         } else if !conn.out.cancelled {

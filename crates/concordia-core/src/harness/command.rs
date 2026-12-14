@@ -113,7 +113,13 @@ pub fn guided_lines(session: &Session<'_>, subcommand: &str) -> Vec<String> {
                     let target = entry
                         .entries
                         .first()
-                        .map(|target| format!("{} · {}", target.provider, target.project))
+                        .map(|target| {
+                            format!(
+                                "{} · {}",
+                                super::display_provider_key(&target.provider),
+                                target.project
+                            )
+                        })
                         .unwrap_or_else(|| "no provider target recorded".into());
                     lines.push(format!("  {} · {target}", entry.name));
                 }
@@ -577,7 +583,7 @@ pub fn status_lines(store: &Path) -> Vec<String> {
             lines.push(format!(
                 "  {}  {}  {}  {}  {connect}  {verify}",
                 c.name,
-                e.provider,
+                super::display_provider_key(&e.provider),
                 home_label(e.home.as_deref()),
                 e.project
             ));
@@ -615,8 +621,9 @@ fn connect_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Stri
         }
         if !loaded.manifest.providers.contains_key(provider.harness_key()) {
             lines.push(format!(
-                "skipped {p}: {n} does not declare {p}",
-                p = provider.harness_key(),
+                "skipped {p}: {n} does not declare {key}",
+                p = provider.as_str(),
+                key = provider.harness_key(),
                 n = loaded.manifest.name
             ));
             continue;
@@ -637,12 +644,12 @@ fn connect_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Stri
         lines.push(if entry.connect_ok {
             format!(
                 "connected {} · {} · {}",
-                provider.harness_key(),
+                provider.as_str(),
                 home_label(entry.home.as_deref()),
                 entry.connect_note
             )
         } else {
-            format!("failed {}: {}", provider.harness_key(), entry.connect_note)
+            format!("failed {}: {}", provider.as_str(), entry.connect_note)
         });
     }
     if all {
@@ -746,11 +753,11 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
             ) {
                 Verdict::Verified => format!(
                     "verified {} · {} (the launch gate now accepts it)",
-                    provider.harness_key(),
+                    provider.as_str(),
                     home_label(home_text.as_deref())
                 ),
-                Verdict::Unverified(why) => format!("unverified {}: {why}", provider.harness_key()),
-                Verdict::NothingToVerify(why) => format!("{}: {why}", provider.harness_key()),
+                Verdict::Unverified(why) => format!("unverified {}: {why}", provider.as_str()),
+                Verdict::NothingToVerify(why) => format!("{}: {why}", provider.as_str()),
             },
         );
     }
@@ -964,7 +971,7 @@ fn skill_cmd(session: &Session<'_>, args: &[String]) -> Vec<String> {
             let label = home_label(home.as_deref().and_then(Path::to_str));
             install_connect_skill(home.as_deref())
                 .into_iter()
-                .map(move |line| format!("{} · {label}: {line}", provider.harness_key()))
+                .map(move |line| format!("{} · {label}: {line}", provider.as_str()))
         })
         .collect()
 }
@@ -1160,7 +1167,7 @@ pub fn dispatch_cancellable(
                         Ok(result) => lines.extend(result),
                         Err(error) => lines.push(format!(
                             "{} · {}: {error}; existing links retained for inspection",
-                            provider.harness_key(),
+                            provider.as_str(),
                             home.display()
                         )),
                     }
@@ -1182,18 +1189,18 @@ pub fn dispatch_cancellable(
             let mut lines = Vec::new();
             for (provider, home) in targets(session, all) {
                 let Some(home) = home else {
-                    lines.push(format!("{}: no provider home", provider.harness_key()));
+                    lines.push(format!("{}: no provider home", provider.as_str()));
                     continue;
                 };
                 match super::skills::install(&source, &home, cancel) {
                     Ok(result) => {
                         lines.extend(result.into_iter().map(|line| {
-                            format!("{} · {}: {line}", provider.harness_key(), home.display())
+                            format!("{} · {}: {line}", provider.as_str(), home.display())
                         }))
                     }
                     Err(error) => lines.push(format!(
                         "{} · {}: {error}",
-                        provider.harness_key(),
+                        provider.as_str(),
                         home.display()
                     )),
                 }

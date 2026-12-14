@@ -64,7 +64,7 @@ pub fn import_page(
 ) -> Result<Page, String> {
     cancelled(cancel)?;
     if binding.provider == ProviderKind::GrokBuild {
-        return Err("Cursor native usage import unavailable: no verified usage-event source for this transport".into());
+        return Err("Grok Build native usage import unavailable: no verified usage-event source for this transport".into());
     }
     let mut source = match cursor {
         Some(cursor) => cursor.source.clone(),

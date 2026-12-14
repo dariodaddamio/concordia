@@ -303,7 +303,6 @@ pub fn provider_status_lines(state_root: &Path, project: &Path) -> Vec<String> {
             let providers = [
                 ("Claude Code", true),
                 ("Codex", true),
-                ("Cursor", true),
                 ("Grok Build", true),
                 ("opencode", true),
             ]
@@ -753,7 +752,7 @@ pub fn status_lines(state_root: &Path, project: &Path) -> Vec<String> {
     };
     registry.servers.iter().map(|(name, server)| {
         let state = if !server.enabled { "off" } else if effective(&registry, project, name).is_none() { "project off" } else { "enabled" };
-        format!("{name}: {state} · Claude Code: launch config required · Codex: delivered · Cursor/Grok Build/opencode: ACP")
+        format!("{name}: {state} · Claude Code: launch config required · Codex: delivered · Grok Build/opencode: ACP")
     }).collect()
 }
 
@@ -858,6 +857,10 @@ mod tests {
         save(dir.path(), &registry).unwrap();
         let lines = provider_status_lines(dir.path(), Path::new("."));
         assert!(lines[0].contains("delivered"));
+        assert_eq!(lines.len(), 4);
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("remote · Grok Build: delivered")));
     }
 
     #[test]

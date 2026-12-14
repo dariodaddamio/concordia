@@ -358,7 +358,7 @@ fn list_cursor(home: &Path) -> Result<Vec<ModelEntry>, String> {
     let models = parse_list_output(&String::from_utf8_lossy(&output.stdout));
     if models.is_empty() {
         return Err(
-            "Cursor returned no model metadata; previous observations were not refreshed".into(),
+            "Grok Build returned no model metadata; previous observations were not refreshed".into(),
         );
     }
     Ok(models)

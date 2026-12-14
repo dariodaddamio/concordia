@@ -17,6 +17,14 @@ const MAX_ARGV: usize = 32;
 const MAX_ARG_LEN: usize = 4096;
 const PLACEHOLDERS: [&str; 3] = ["{provider}", "{home}", "{project}"];
 
+pub fn display_provider_key(key: &str) -> &str {
+    if key == ProviderKind::GrokBuild.harness_key() {
+        ProviderKind::GrokBuild.as_str()
+    } else {
+        key
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderCommands {
     pub connect: Vec<String>,

@@ -529,11 +529,11 @@ fn message_role(value: &Value, provider: ProviderKind, session: &str) -> Option<
 
 pub fn cursor_text(root: &Path, binding: &Binding) -> Result<Vec<(String, String)>, String> {
     if binding.provider != ProviderKind::GrokBuild {
-        return Err("Cursor history requires a Cursor binding".into());
+        return Err("Grok Build history requires a Grok Build binding".into());
     }
     let source = cursor_history::open(root, binding)?;
     let Source::Replay(replay) = source else {
-        return Err("invalid Cursor history transport".into());
+        return Err("invalid Grok Build history transport".into());
     };
     let mut messages: Vec<(String, String)> = Vec::new();
     let mut previous = None;
@@ -1523,7 +1523,7 @@ fn open_index_source(root: &Path, index: &SourceIndex) -> Result<Source, String>
             .account_home(root)
             .map_err(|error| format!("account home changed or is unavailable: {error}"))?;
         if index.relative_file != Path::new("acp-history") {
-            return Err("invalid Cursor protocol source".into());
+            return Err("invalid Grok Build protocol source".into());
         }
         cursor_history::open(root, &index.binding)?
     } else {

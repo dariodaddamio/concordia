@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-14c, local source)
+
+- `/mcp` and doctor show one Grok Build row per server. Grok Build diagnostics use the current provider name, and restored history explains that tool calls and details are omitted.
+
 ### Changed (2026-12-14b, local source)
 
 - Cursor and Grok Build share one Grok Build provider in `/use`, `/usage` and the model picker. Concordia prefers `cursor-agent`, uses `grok` for accounts with Grok CLI homes, and keeps saved account IDs, homes and session IDs.
