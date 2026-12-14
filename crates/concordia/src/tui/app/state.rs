@@ -1270,6 +1270,7 @@ impl App {
             ProviderKind::Claude => "Claude Code",
             ProviderKind::GrokBuild => "Grok Build",
             ProviderKind::Opencode => "opencode",
+            ProviderKind::Antigravity => "Antigravity",
         }
     }
 

@@ -61,6 +61,14 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
         env: Vec::new(),
         stdin: None,
     };
+    if plan.provider == ProviderKind::Antigravity {
+        if batch {
+            bail!("Antigravity requires the native agy executable");
+        }
+        launch.args.pop();
+        launch.stdin = Some(super::antigravity::input(&plan.prompt));
+        return Ok(launch);
+    }
     if plan.provider == ProviderKind::Codex {
         if let Some(native) = super::npm::codex(&plan.command) {
             launch.program = native.program.to_string_lossy().into_owned();
@@ -142,6 +150,7 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
             launch.stdin = Some(plan.prompt.clone());
             launch.args.pop();
         }
+        ProviderKind::Antigravity => unreachable!("Antigravity uses structured stdin"),
     }
     Ok(launch)
 }

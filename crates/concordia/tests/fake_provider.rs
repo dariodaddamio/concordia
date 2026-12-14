@@ -21,6 +21,149 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
 
+fn agy_kind() -> ProviderKind {
+    concordia::commands::parse_provider("antigravity").expect("Antigravity is a supported provider")
+}
+
+#[test]
+fn agy_discovery_uses_the_standard_install_without_path() {
+    use concordia::provider::{locate, LocateEnv, LocateSource};
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy/bin/agy.exe");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, []).unwrap();
+    let env = LocateEnv {
+        path: Some(String::new()),
+        localappdata: Some(dir.path().to_owned()),
+        ..Default::default()
+    };
+    let found = locate(agy_kind(), &env).unwrap();
+    assert_eq!(found.path, bin);
+    assert_eq!(found.source, LocateSource::Fallback);
+}
+
+#[test]
+fn agy_help_advertises_streaming_plan_and_effort() {
+    let caps =
+        concordia::provider::compat::parse_help(agy_kind(), include_str!("fixtures/agy-help.txt"))
+            .unwrap();
+    assert!(caps.stream_json && caps.plan_mode && caps.effort);
+}
+
+fn agy_fixture() -> (Env, PathBuf, PathBuf, PathBuf) {
+    let mut env = Env::new();
+    let cwd = env.path("work");
+    let home = env.path("account");
+    let received = env.path("received");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    env.set("CONCORDIA_AGY_BIN", FAKE);
+    env.set("FAKE_PROVIDER_AGY", "1");
+    env.set("FAKE_PROVIDER_OUT", &received);
+    env.set("FAKE_PROVIDER_READ_STDIN", "1");
+    env.set(
+        "FAKE_PROVIDER_STREAM",
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/streams/agy/synthetic/normal.jsonl"),
+    );
+    (env, cwd, home, received)
+}
+
+#[tokio::test]
+async fn agy_launch_passes_native_options_and_the_exact_conversation() {
+    let (_env, cwd, home, received) = agy_fixture();
+    let mut request = req(NASTY, &cwd, Some(&home));
+    request.provider = agy_kind();
+    request.model = Some("fixture-model");
+    request.effort = Some("low");
+    request.trust = TrustMode::Plan;
+    request.native_session_id = Some("11111111-aaaa-bbbb-cccc-222222222222");
+    run_provider_turn(&request, None).await.unwrap();
+    let actual = read_received(&received);
+    for (flag, value) in [
+        ("--model", "fixture-model"),
+        ("--effort", "low"),
+        ("--mode", "plan"),
+        ("--conversation", request.native_session_id.unwrap()),
+        ("--input-format", "stream-json"),
+        ("--output-format", "stream-json"),
+    ] {
+        assert!(
+            actual.args.windows(2).any(|pair| pair == [flag, value]),
+            "{flag}: {:?}",
+            actual.args
+        );
+    }
+    assert!(actual.args.iter().any(|arg| arg == "--print"));
+    assert!(!actual
+        .args
+        .iter()
+        .any(|arg| arg.contains("skip-permissions") || arg == "--continue"));
+    assert!(actual
+        .env
+        .contains(&("USERPROFILE".into(), home.to_string_lossy().into_owned())));
+    assert!(actual
+        .env
+        .contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into())));
+    assert!(actual
+        .env
+        .contains(&("AGY_ENABLE_SHARED_SERVER".into(), "false".into())));
+    let stdin: serde_json::Value = serde_json::from_str(&actual.stdin.unwrap()).unwrap();
+    assert_eq!(stdin["event"], "user");
+    assert_eq!(stdin["message"]["content"], NASTY);
+}
+
+#[tokio::test]
+async fn agy_output_preserves_the_response_and_conversation_id() {
+    let (env, cwd, home, _) = agy_fixture();
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+    let result = run_provider_turn(&request, None).await.unwrap();
+    assert_eq!(result.text.trim_end(), "Hello from agy.");
+    assert_eq!(
+        result.session_id.as_deref(),
+        Some("11111111-aaaa-bbbb-cccc-222222222222")
+    );
+    assert_eq!(
+        result.terminal_outcome,
+        concordia::provider::turn::TurnTerminalOutcome::Success,
+    );
+
+    request.native_session_id = Some("33333333-aaaa-bbbb-cccc-444444444444");
+    let result = run_provider_turn(&request, None).await.unwrap();
+    assert!(result.failed);
+    assert!(result.session_id.is_none());
+
+    let state = env.path("state");
+    let account = "antigravity-fixture";
+    concordia::store::upsert_stored_account(
+        &state,
+        concordia::store::StoredAccount {
+            id: account.into(),
+            provider: agy_kind(),
+            home_path: Some(home.to_string_lossy().into_owned()),
+            label: "Fixture".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
+    let models = concordia::models::refresh_at(&state, agy_kind(), account).unwrap();
+    assert_eq!(models.models[0].id, "fixture-model");
+    assert_eq!(models.models[0].display_name, "Fixture Model");
+    let mut usage = concordia::usage::UsageFetcher::new(state);
+    usage.snapshot(agy_kind(), account, &home);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !usage.poll() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let snapshot = usage.snapshot(agy_kind(), account, &home);
+    assert_eq!(snapshot.windows[0].label, "Fixture Model");
+    assert_eq!(snapshot.windows[0].used_pct, 25.0);
+}
+
 struct Env {
     _guard: MutexGuard<'static, ()>,
     dir: tempfile::TempDir,

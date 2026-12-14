@@ -11,6 +11,7 @@ Concordia starts official provider tools under your accounts. Provider tools own
 | Codex | App Server or standard CLI | Native thread identity and approvals remain with Codex. |
 | Grok Build | `cursor-agent` standard CLI or ACP, with `grok agent stdio` as the fallback | ACP capabilities come from the active session. |
 | opencode | Agent Client Protocol | ACP capabilities and model metadata come from the active session. |
+| Antigravity | `agy` print mode with stream-json | Text turns and resume by conversation ID. |
 | Grok Bot | Webhook and localhost callback | Concordia starts a registered routine and accepts one bounded callback. |
 
 ## Claude Code
@@ -30,6 +31,14 @@ Concordia uses Codex app-server when the installed version supports the required
 Concordia launches opencode through its ACP transport. Provider-run records remain visible in
 the Agents view, and provider model and usage metadata stays unknown when opencode does not
 report it.
+
+## Antigravity
+
+Run `winget install Google.AntigravityCLI` if `/doctor` reports that `agy` is missing. Concordia also finds the standard Windows installation under `%LOCALAPPDATA%\agy\bin` without a PATH entry. Use `/use add antigravity` to open native sign-in in an isolated profile.
+
+Refresh `/model` to query `agy models`. `/usage` reads quota buckets returned by `agy usage --json` when available. Concordia resumes by exact conversation ID. Use `/terminal native` to read earlier messages and open Antigravity commands such as `/model` and `/hooks`. Use `agy mcp` to manage Antigravity's MCP servers in `.gemini/config/mcp_config.json` under the selected profile.
+
+The CLI interface was checked offline with 1.5.30. Authenticated turns and quota reports still need a live check.
 
 ## Grok Bot
 

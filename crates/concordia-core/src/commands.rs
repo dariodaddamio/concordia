@@ -183,6 +183,7 @@ pub fn parse_provider(s: &str) -> Option<ProviderKind> {
         "claude" => Some(ProviderKind::Claude),
         "cursor" | "cursor-agent" | "agent" | "grok" | "grok-build" => Some(ProviderKind::GrokBuild),
         "opencode" | "open-code" => Some(ProviderKind::Opencode),
+        "antigravity" | "agy" => Some(ProviderKind::Antigravity),
         _ => None,
     }
 }
@@ -501,7 +502,7 @@ pub fn format_config_help() -> String {
     [
         "config  local CLIs — no concordia cloud".to_string(),
         "connect /use add            pick a provider; concordia makes an isolated home and opens its login".into(),
-        "        /use add codex      (or claude, grok-build, opencode)".into(),
+        "        /use add codex      (or claude, grok-build, opencode, antigravity)".into(),
         String::new(),
         "by hand, if the login window cannot open:".into(),
         format!("Codex   $env:CODEX_HOME='{home}\\.codex'; codex login"),
@@ -582,7 +583,7 @@ pub fn dispatch_slash(
             None => (
                 CommandOutcome::Ok,
                 vec![format!(
-                    "unknown provider '{p}' - use codex, claude, grok-build or opencode"
+                    "unknown provider '{p}' - use codex, claude, grok-build, opencode or antigravity"
                 )],
             ),
         },

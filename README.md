@@ -111,6 +111,7 @@ daily cap before dispatch.
 | Codex | `codex` |
 | Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
 | opencode | `opencode` |
+| Antigravity | `agy` |
 | Grok Bot | Optional routine webhook |
 
 Saved Cursor and Grok accounts appear together under Grok Build. Their account IDs and native

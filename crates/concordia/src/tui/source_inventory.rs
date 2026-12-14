@@ -279,6 +279,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
         ProviderKind::GrokBuild if app.home_path.as_deref().is_some_and(crate::provider::grok::uses_grok_home) => ".grok",
         ProviderKind::GrokBuild => ".cursor",
         ProviderKind::Opencode => ".opencode",
+        ProviderKind::Antigravity => ".gemini/antigravity-cli",
     };
     let mut rows = vec![
         row(
@@ -366,6 +367,12 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                         native_rows(native, &mut rows);
                     }
                 }
+                ProviderKind::Antigravity => hook_row(
+                    &home.join(".gemini/antigravity-cli/settings.json"),
+                    "User",
+                    native.as_ref(),
+                    &mut rows,
+                ),
                 _ => hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows),
             }
         } else {

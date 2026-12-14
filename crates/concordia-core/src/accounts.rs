@@ -37,6 +37,7 @@ pub fn display_provider_name(provider: ProviderKind) -> &'static str {
         ProviderKind::Claude => "Claude",
         ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
+        ProviderKind::Antigravity => "Antigravity",
     }
 }
 
@@ -125,6 +126,7 @@ fn dir_logged_in(provider: ProviderKind, home: &Path) -> bool {
         }
         ProviderKind::GrokBuild => cursor_home_ready(home),
         ProviderKind::Opencode => crate::provider::opencode::home_ready(home),
+        ProviderKind::Antigravity => crate::provider::antigravity::home_ready(home),
     }
 }
 
@@ -157,6 +159,17 @@ fn cursor_home_ready(home: &Path) -> bool {
 pub fn builtin_accounts() -> Vec<AccountDef> {
     let home = profile_home();
     vec![
+        AccountDef {
+            provider: ProviderKind::Antigravity,
+            account: "antigravity".into(),
+            home_path: Some(
+                std::env::var_os("AO_ANTIGRAVITY_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| home.clone()),
+            ),
+            label: "Antigravity".into(),
+            custom: false,
+        },
         AccountDef {
             provider: ProviderKind::Codex,
             account: "codex".into(),

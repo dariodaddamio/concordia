@@ -239,6 +239,7 @@ pub fn refresh_at(
         .ok_or("selected model account/provider/home is unavailable")?;
     let models = match provider {
         ProviderKind::Claude => list_claude(&identity.home)?,
+        ProviderKind::Antigravity => list_antigravity(&identity.home)?,
         ProviderKind::GrokBuild => {
             if crate::provider::grok::uses_grok_home(&identity.home) {
                 return Err("The grok CLI has no supported model listing for this account".into());
@@ -362,6 +363,58 @@ fn list_cursor(home: &Path) -> Result<Vec<ModelEntry>, String> {
         );
     }
     Ok(models)
+}
+
+fn list_antigravity(home: &Path) -> Result<Vec<ModelEntry>, String> {
+    let text = crate::provider::antigravity::command_output(
+        home,
+        &["--output-format", "json", "models"],
+        REFRESH_TIMEOUT,
+    )?;
+    let report = serde_json::from_str::<serde_json::Value>(&text).ok();
+    let rows: Vec<(&str, &str)> = if let Some(report) = &report {
+        report
+            .pointer("/command/data/models")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|model| {
+                Some((model["id"].as_str()?, model["label"].as_str().unwrap_or("")))
+            })
+            .collect()
+    } else {
+        text.lines()
+            .filter_map(|line| line.trim().split_once("  "))
+            .collect()
+    };
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for (id, label) in rows {
+        let id = id.trim();
+        if id.is_empty()
+            || !id.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':')
+            })
+            || id.eq_ignore_ascii_case("id")
+        {
+            continue;
+        }
+        let label = label.trim();
+        let label = if label.is_empty() { id } else { label };
+        add(
+            &mut entries,
+            &mut seen,
+            entry_named(
+                id.into(),
+                crate::text_safe::terminal_safe(label),
+                ModelSource::ListedByCli,
+            ),
+        );
+    }
+    if entries.is_empty() {
+        return Err("Antigravity returned no model metadata".into());
+    }
+    Ok(entries)
 }
 
 fn list_claude(home: &Path) -> Result<Vec<ModelEntry>, String> {

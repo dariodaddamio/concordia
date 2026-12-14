@@ -85,6 +85,7 @@ pub fn official_install_command(provider: ProviderKind) -> Option<&'static str> 
         ProviderKind::Claude => Some("irm https://claude.ai/install.ps1 | iex"),
         ProviderKind::GrokBuild => Some("irm 'https://cursor.com/install?win32=true' | iex"),
         ProviderKind::Opencode => None,
+        ProviderKind::Antigravity => Some("irm https://antigravity.google/cli/install.ps1 | iex"),
     }
 }
 
@@ -156,17 +157,28 @@ pub fn plan_login(
         }
         ProviderKind::GrokBuild => ("cursor-agent", "cursor-agent login", None),
         ProviderKind::Opencode => ("opencode", "opencode auth login", Some("OPENCODE_HOME")),
+        ProviderKind::Antigravity => ("agy", "& $env:CONCORDIA_AGY_LOGIN_BIN login", None),
     };
     if !has_bin(bin) {
+        if provider == ProviderKind::Antigravity {
+            return Err(crate::provider::antigravity::INSTALL_HINT.into());
+        }
         return Err(format!(
             "{bin} not found on PATH — install the {} CLI, then try again",
             capitalized(provider)
         ));
     }
-    let env = match (env_key, home) {
+    let mut env = match (env_key, home) {
         (Some(k), Some(h)) => vec![(k.to_string(), h.to_string_lossy().into_owned())],
         _ => Vec::new(),
     };
+    if provider == ProviderKind::Antigravity {
+        env.extend(crate::provider::antigravity::account_env(home));
+        let bin = crate::provider::locate_real(provider)
+            .map(|found| found.path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| bin.into());
+        env.push(("CONCORDIA_AGY_LOGIN_BIN".into(), bin));
+    }
     Ok(LoginPlan {
         provider,
         script,
@@ -179,6 +191,16 @@ pub fn login_command(plan: &LoginPlan) -> Command {
     let mut cmd = console_command("Concordia login", "powershell.exe", plan.script);
     for (k, v) in &plan.env {
         cmd.env(k, v);
+    }
+    if plan.provider == ProviderKind::Antigravity {
+        let home = plan
+            .env
+            .iter()
+            .find(|(key, _)| key == "USERPROFILE")
+            .map(|(_, value)| Path::new(value));
+        for key in crate::provider::antigravity::account_env_remove(home) {
+            cmd.env_remove(key);
+        }
     }
     cmd
 }
@@ -368,6 +390,7 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
 fn has_bin_on_path(name: &str) -> bool {
     match name {
         "cursor-agent" => crate::provider::cursor::find_agent_bin().is_ok(),
+        "agy" => crate::provider::antigravity::binary().is_ok(),
         "grok" => crate::provider::grok::locate_cli(
             &crate::provider::LocateEnv::from_process(ProviderKind::GrokBuild),
             Some(crate::provider::grok::Cli::Grok),
@@ -383,6 +406,7 @@ pub fn cli_missing(provider: ProviderKind) -> bool {
         ProviderKind::Codex => !has_bin_on_path("codex"),
         ProviderKind::Claude => !has_bin_on_path("claude"),
         ProviderKind::Opencode => !has_bin_on_path("opencode"),
+        ProviderKind::Antigravity => !has_bin_on_path("agy"),
     }
 }
 
@@ -629,7 +653,7 @@ mod tests {
                 r#"{"claudeAiOauth":{"accessToken":"x"}}"#,
             )
             .unwrap(),
-            ProviderKind::Opencode => {}
+            ProviderKind::Opencode | ProviderKind::Antigravity => {}
         }
     }
 

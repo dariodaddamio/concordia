@@ -268,7 +268,9 @@ fn sync_mcp_for_account(
     match provider {
         ProviderKind::Claude => sync_claude_json(home, want, exe, state_root, account, write),
         ProviderKind::Codex => sync_codex_toml(home, want, exe, state_root, account, write),
-        ProviderKind::GrokBuild => Outcome::Blocked("not supported for this provider".into()),
+        ProviderKind::GrokBuild | ProviderKind::Antigravity => {
+            Outcome::Blocked("not supported for this provider".into())
+        }
         ProviderKind::Opencode => {
             Outcome::Blocked("ACP provider integrations are provider-owned".into())
         }

@@ -144,7 +144,7 @@ fn print_help() {
          Files: /open PATH[:LINE[:COLUMN]] · /close ID\n\
          Workers: open the Agents panel with Ctrl+G; inspect, retry and cancel from the selected run (docs/delegation.md)\n\
          Auth mode shown bottom-right. Esc cancels a turn · Ctrl+C copies selected text · Tab slash-complete.\n\
-         Connect: /use add [codex|claude|grok-build|opencode] opens account setup.\n\
+         Connect: /use add [codex|claude|grok-build|opencode|antigravity] opens account setup.\n\
          Mouse: click places the caret, drag selects, double/triple-click picks word/line,\n\
          wheel scrolls, right-click copies the selection or pastes.\n\
          Keys: Ctrl+A/X/V select-all/cut/paste · Shift+Enter or Ctrl+J newline · PgUp/PgDn scroll.\n\

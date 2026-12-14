@@ -1,6 +1,6 @@
 ---
 title: Concordia
-description: Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.
+description: Run Claude Code, Codex, Grok Build, opencode and Antigravity chats in one Windows app.
 ---
 
 <!-- OWNER PLACEHOLDER: approve the opening product paragraph before publication. -->

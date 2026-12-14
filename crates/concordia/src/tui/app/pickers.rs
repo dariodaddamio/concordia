@@ -898,6 +898,7 @@ impl App {
             (ProviderKind::Codex, "Codex", "codex"),
             (ProviderKind::Claude, "Claude", "claude"),
             (ProviderKind::GrokBuild, "Grok Build", "cursor-agent or grok"),
+            (ProviderKind::Antigravity, "Antigravity", "agy"),
         ]
         .into_iter()
         .map(|(p, title, bin)| PickerRow {
@@ -905,6 +906,8 @@ impl App {
             label: title.to_string(),
             detail: if !crate::connect::cli_missing(p) {
                 "CLI found".into()
+            } else if p == ProviderKind::Antigravity {
+                "agy missing · winget install Google.AntigravityCLI".into()
             } else {
                 format!("{bin} not found on PATH")
             },

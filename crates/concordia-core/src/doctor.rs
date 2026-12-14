@@ -316,6 +316,9 @@ pub fn next_action(row: &Check) -> Option<String> {
         "grok-build" if row.detail.contains("not found") => {
             "irm 'https://cursor.com/install?win32=true' | iex".into()
         }
+        "antigravity" if row.detail.contains("not found") => {
+            "winget install Google.AntigravityCLI".into()
+        }
         "codex" | "claude" | "grok-build" if row.detail.contains("not on PATH") => row
             .detail
             .split_once("append with ")
@@ -799,26 +802,34 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
         ("codex", ProviderKind::Codex),
         ("claude", ProviderKind::Claude),
         ("grok-build", ProviderKind::GrokBuild),
+        ("antigravity", ProviderKind::Antigravity),
     ] {
         match (env.provider_bin)(kind) {
             Err(missing) => rows.push(check(
                 Level::Warn,
                 name,
                 format!(
-                    "{name} not found; looked in: {}; install it or set {}",
+                    "{name} not found; looked in: {}; install it or set {}{}",
                     missing
                         .searched
                         .iter()
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
                         .join(", "),
-                    provider_variable(kind)
+                    provider_variable(kind),
+                    if kind == ProviderKind::Antigravity {
+                        "; winget install Google.AntigravityCLI"
+                    } else {
+                        ""
+                    },
                 ),
             )),
             Ok(located) => {
                 let path = &located.path;
                 found += 1;
-                let mut level = if located.source == crate::provider::LocateSource::Fallback {
+                let mut level = if located.source == crate::provider::LocateSource::Fallback
+                    && kind != ProviderKind::Antigravity
+                {
                     Level::Warn
                 } else {
                     Level::Ok
@@ -861,7 +872,7 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
         rows.push(check(
             Level::Fail,
             "providers",
-            "no provider CLI found; install codex, claude or cursor-agent",
+            "no provider CLI found; install Codex, Claude Code, Grok Build or Antigravity",
         ));
     }
     rows
@@ -873,6 +884,7 @@ fn provider_variable(kind: ProviderKind) -> &'static str {
         ProviderKind::Claude => "CONCORDIA_CLAUDE_BIN",
         ProviderKind::GrokBuild => "CONCORDIA_AGENT_BIN or CONCORDIA_GROK_BIN",
         ProviderKind::Opencode => "CONCORDIA_OPENCODE_BIN",
+        ProviderKind::Antigravity => "CONCORDIA_AGY_BIN",
     }
 }
 
@@ -978,6 +990,7 @@ pub fn fast_provider_status() -> Vec<(ProviderKind, bool)> {
         ProviderKind::Codex,
         ProviderKind::Claude,
         ProviderKind::GrokBuild,
+        ProviderKind::Antigravity,
     ]
     .into_iter()
     .map(|kind| (kind, resolve_provider_bin(kind).is_ok()))
@@ -1029,7 +1042,7 @@ pub fn format_provider_cli(
                 crate::provider::LocateSource::Fallback => "standard location",
             };
             let mut line = format!("{name}: {} ({source})", located.path.display());
-            if located.source == crate::provider::LocateSource::Fallback {
+            if located.source == crate::provider::LocateSource::Fallback && name != "antigravity" {
                 if let Some(dir) = located.path.parent() {
                     line.push_str(&format!("; not on PATH; append with [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';{}', 'User')", dir.display()));
                 }
@@ -1057,6 +1070,7 @@ pub fn format_not_found_turn_error(
         ProviderKind::Claude => "Claude Code",
         ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
+        ProviderKind::Antigravity => return crate::provider::antigravity::INSTALL_HINT.into(),
     };
     format!(
         "{name} CLI was not found. Concordia looked in: {}. Run `concordia doctor`.",
@@ -1103,6 +1117,7 @@ pub fn run_cli_report() -> (String, bool) {
         ProviderKind::Codex,
         ProviderKind::Claude,
         ProviderKind::GrokBuild,
+        ProviderKind::Antigravity,
     ]
     .into_iter()
     .filter_map(|k| resolve_provider_bin(k).ok().map(|l| l.path))
@@ -1120,6 +1135,7 @@ pub fn run_cli_report() -> (String, bool) {
         ProviderKind::Codex,
         ProviderKind::Claude,
         ProviderKind::GrokBuild,
+        ProviderKind::Antigravity,
     ]
     .into_iter()
     .filter_map(|k| resolve_provider_bin(k).ok().map(|l| (k, l.path)))

@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider codex|claude|grok-build|opencode] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
+const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode|antigravity] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider PROVIDER] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider PROVIDER] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
 const MAX_CHAT_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
 
 pub(crate) use crate::native_history::visible_user_history;
@@ -25,6 +25,9 @@ pub fn read_history(
 ) -> Result<History, String> {
     let (session, path) = sessions::find_native_record(root, account, Some(provider), session_id)?
         .ok_or_else(|| "session not found in that registered account and provider".to_string())?;
+    if provider == ProviderKind::Antigravity {
+        return Err("View Antigravity's earlier messages with /terminal native".into());
+    }
     let mut history =
         crate::native_history::read_bound(root, account, provider, session_id, &path)?;
     history.title = session

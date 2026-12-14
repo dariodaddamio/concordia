@@ -1193,6 +1193,12 @@ pub fn peek_cached_usage_for_model(
         .iter()
         .filter(|window| !window.usage_based)
         .filter(|window| other_pool != Some(window.label.as_str()))
+        .filter(|window| {
+            provider != crate::store::ProviderKind::Antigravity
+                || model.is_some_and(|model| {
+                    window.bucket.as_deref().unwrap_or(&window.label).eq_ignore_ascii_case(model)
+                })
+        })
         .filter(|window| match window.bucket.as_deref() {
             Some(bucket) if provider == crate::store::ProviderKind::Codex => bucket_applies(bucket),
             _ => true,
@@ -1457,6 +1463,8 @@ impl UsageFetcher {
                     Vec::new(),
                     &if codex {
                         format!("Codex live limits · {age_note}")
+                    } else if provider == crate::store::ProviderKind::Antigravity {
+                        format!("Antigravity quota · {age_note}")
                     } else {
                         cursor_source(&c.note, &age_note)
                     },
@@ -1513,6 +1521,9 @@ impl UsageFetcher {
             }
             Err(None) => waiting(provider),
             Err(Some(err)) if cursor => cursor_usage(&err),
+            Err(Some(err)) if provider == crate::store::ProviderKind::Antigravity => {
+                UsageSnapshot::no_data("not available", err)
+            }
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
                 format!(
@@ -1536,6 +1547,7 @@ impl UsageFetcher {
     fn spawn(&self, provider: crate::store::ProviderKind, identity: UsageIdentity, home: PathBuf) {
         let cursor = provider == crate::store::ProviderKind::GrokBuild;
         let codex = provider == crate::store::ProviderKind::Codex;
+        let antigravity = provider == crate::store::ProviderKind::Antigravity;
         let runner = Arc::clone(if cursor {
             &self.cursor_runner
         } else if codex {
@@ -1546,7 +1558,16 @@ impl UsageFetcher {
         let tx = self.tx.clone();
         let root = self.state_root.clone();
         std::thread::spawn(move || {
-            let result = runner(&home).and_then(|text| {
+            let report = if antigravity {
+                crate::provider::antigravity::command_output(
+                    &home,
+                    &["usage", "--json"],
+                    FETCH_TIMEOUT,
+                )
+            } else {
+                runner(&home)
+            };
+            let result = report.and_then(|text| {
                 let parsed_limits = codex.then(|| parse_rate_limits_blob(&text)).flatten();
                 let codex_limits = parsed_limits.clone();
                 let (windows, note) = if codex {
@@ -1556,11 +1577,15 @@ impl UsageFetcher {
                     })
                 } else if cursor {
                     parse_cursor_windows(&text)
+                } else if antigravity {
+                    parse_antigravity_windows(&text).map(|windows| (windows, String::new()))
                 } else {
                     parse_claude_usage(&text).map(|s| (s.windows, String::new()))
                 }
                 .ok_or_else(|| {
-                    if !codex && !cursor && text.contains("What's contributing") {
+                    if antigravity {
+                        "Antigravity reported no quota buckets with remaining percentages".to_string()
+                    } else if !codex && !cursor && text.contains("What's contributing") {
                         "Claude reported no plan limits for this login; sign in to this account again".to_string()
                     } else {
                         "its usage report had no limits Concordia recognises".to_string()
@@ -1603,6 +1628,43 @@ impl UsageFetcher {
         }
         changed
     }
+}
+
+fn parse_antigravity_windows(text: &str) -> Option<Vec<UsageWindow>> {
+    let report: serde_json::Value = serde_json::from_str(text).ok()?;
+    let groups = report
+        .pointer("/command/data/groups")
+        .or_else(|| report.pointer("/command/data/quota/groups"))
+        .or_else(|| report.get("groups"))?
+        .as_array()?;
+    let mut windows = Vec::new();
+    for group in groups {
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        for bucket in buckets {
+            let (Some(name), Some(left)) = (
+                bucket["name"].as_str(),
+                bucket["remaining_fraction"].as_f64(),
+            ) else {
+                continue;
+            };
+            if bucket["disabled"] == true || !(0.0..=1.0).contains(&left) {
+                continue;
+            }
+            let label = bucket["window"].as_str().filter(|label| !label.is_empty());
+            windows.push(UsageWindow {
+                label: crate::text_safe::terminal_safe(label.unwrap_or(name)),
+                used_pct: (1.0 - left) * 100.0,
+                resets: bucket["reset_time"]
+                    .as_str()
+                    .map(crate::text_safe::terminal_safe),
+                bucket: label.map(|_| crate::text_safe::terminal_safe(name)),
+                usage_based: false,
+            });
+        }
+    }
+    (!windows.is_empty()).then_some(windows)
 }
 
 fn read_tmp_rate_limits(codex_home: &Path) -> Option<(UsageSnapshot, SystemTime)> {

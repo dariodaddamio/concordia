@@ -20,6 +20,10 @@ selected `GROK_HOME` and uses `grok login`. Source:
 [`accounts.rs` (`builtin_accounts`, `list_all_accounts`)](../crates/concordia-core/src/accounts.rs) and
 [`connect.rs` (`pick_slot`, `plan_login`, `add_account_with`)](../crates/concordia-core/src/connect.rs).
 
+Antigravity uses the selected profile's `.gemini/antigravity-cli` directory. Added accounts
+receive separate `HOME` and `USERPROFILE` values and use agy's file-based credential storage.
+`AO_ANTIGRAVITY_HOME` overrides the built-in account's profile root.
+
 Only a plain direct child of Concordia's physical `homes` directory, registered as Concordia-owned
 and not shared by another account, is eligible for deletion. Duplicate login identity preserves both
 homes and registrations. Explicit deletion removes the directory successfully before unregistering it. A personal/built-in home can be hidden or unregistered, never recursively removed by the
@@ -41,6 +45,7 @@ Source: [`provider/launch.rs` (`BATCH_ARGV_MAX`, `EXE_ARGV_MAX`, `prompt_needs_s
 | Codex | `codex exec --json ... PROMPT` | `resume SESSION` inside `exec` | Codex JSONL |
 | Claude | `claude -p --output-format stream-json --verbose ... PROMPT` | `--session-id UUID` on first turn; `--resume SESSION` later | stream-json |
 | Grok Build | `cursor-agent --print --output-format stream-json --stream-partial-output ... PROMPT` | `cursor-agent create-chat`, then `--resume CHAT` with the exact ID | stream-json |
+| Antigravity | `agy --print --input-format stream-json --output-format stream-json` | `--conversation ID` after the first native result | NDJSON on stdin and stdout |
 
 Exact construction is in
 [`provider/codex.rs` (`plan_turn_argv_with`)](../crates/concordia-core/src/provider/codex.rs),
@@ -95,6 +100,9 @@ Trust modes have an ordered local meaning, but providers do not expose the same 
 | Ask | same read-only Codex sandbox (Codex exec has no separate plan/ask flag) | `--permission-mode manual` | no extra print flag; ACP uses agent mode and native permission requests |
 | Edit | `--skip-git-repo-check --approve-for-me` | `--permission-mode acceptEdits` | default workspace sandbox; never `--sandbox disabled` |
 | Full | `--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` | `--force` |
+
+Antigravity uses `--mode plan` for Plan, the selected profile's native mode for Ask, and
+`--mode accept-edits` for Edit and Full. Native approval rules still apply in print mode.
 
 Native trust translation reads planner-owned options before stdin/image transport rewriting. It
 excludes the final prompt and consumes model/config/session values as data, including `--flag=value`

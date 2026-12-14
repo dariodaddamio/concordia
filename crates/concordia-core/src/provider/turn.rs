@@ -141,6 +141,9 @@ pub(super) fn planned_options(argv: &[String]) -> impl Iterator<Item = (&str, Op
                 | "--config"
                 | "--mode"
                 | "--output-format"
+                | "--input-format"
+                | "--conversation"
+                | "--effort"
                 | "--permission-mode"
                 | "--session-id"
                 | "--resume"
@@ -235,6 +238,7 @@ pub fn attach_images(
             ));
         }
         ProviderKind::GrokBuild => anyhow::bail!("Grok Build image input requires ACP"),
+        ProviderKind::Antigravity => anyhow::bail!("Antigravity print mode accepts text only"),
         ProviderKind::Opencode => {
             anyhow::bail!("ACP image input requires the ACP transport")
         }
@@ -452,6 +456,7 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
                 standing_context: standing_context.map(str::to_owned),
             })
         }
+        ProviderKind::Antigravity => super::antigravity::plan(req, prompt),
         ProviderKind::Opencode => {
             let command = crate::provider::locate_real(ProviderKind::Opencode)
                 .map(|located| located.path.to_string_lossy().into_owned())
@@ -1131,7 +1136,7 @@ async fn run_provider_turn_inner(
     let flavor = match plan.provider {
         ProviderKind::Claude => Some(Flavor::Claude),
         ProviderKind::GrokBuild | ProviderKind::Opencode => Some(Flavor::Cursor),
-        ProviderKind::Codex => None,
+        ProviderKind::Codex | ProviderKind::Antigravity => None,
     };
     let mut json_parser = flavor.map(|f| StreamParser::new(f).with_cwd(req.cwd));
     let mut invalid_protocol = false;
@@ -1197,7 +1202,10 @@ async fn run_provider_turn_inner(
                 if completed_events.repeated(&line) {
                     continue;
                 }
-                if let Some(failed) = terminal_failure(&line) {
+                if let Some(failed) = (plan.provider != ProviderKind::Antigravity)
+                    .then(|| terminal_failure(&line))
+                    .flatten()
+                {
                     out.failed = failed;
                     terminal_seen = Some(failed);
                 }
@@ -1207,6 +1215,27 @@ async fn run_provider_turn_inner(
                 {
                     let mut parts = match json_parser.as_mut() {
                         Some(p) => p.parse_line(&line),
+                        None if plan.provider == ProviderKind::Antigravity => {
+                            let expected = req.native_session_id.filter(|id| !id.trim().is_empty());
+                            match super::antigravity::parse_line(
+                                &line,
+                                expected,
+                                out.session_id.as_deref(),
+                                &mut terminal_seen,
+                            ) {
+                                Ok(parts) => {
+                                    out.failed |= terminal_seen == Some(true);
+                                    parts
+                                }
+                                Err(error) => {
+                                    invalid_protocol = true;
+                                    out.session_id = None;
+                                    vec![StreamPart::Error(format!(
+                                        "Invalid Antigravity stream: {error}"
+                                    ))]
+                                }
+                            }
+                        }
                         None => match serde_json::from_str::<serde_json::Value>(&line) {
                             Ok(event) if event.is_object() => classify_codex_event(&event),
                             _ => {
@@ -1223,6 +1252,9 @@ async fn run_provider_turn_inner(
                         }
                     }
                     emit_progress(&parts, &on_progress, &handle).await;
+                    if plan.provider == ProviderKind::Antigravity && invalid_protocol {
+                        break;
+                    }
                     let mut chunk = codex::StreamOutcome::default();
                     apply_stream_parts(parts, &mut chunk);
                     if let Some(sid) = chunk.session_id {
@@ -1331,6 +1363,9 @@ async fn run_provider_turn_inner(
         out.text = "cancelled".into();
     }
     out.failed |= invalid_protocol
+        || (plan.provider == ProviderKind::Antigravity
+            && !out.cancelled
+            && terminal_seen.is_none())
         || json_parser
             .as_ref()
             .is_some_and(|parser| parser.invalid_output());

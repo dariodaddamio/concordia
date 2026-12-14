@@ -669,6 +669,39 @@ fn fake_claude_control(args: &[String]) {
 fn main() {
     maybe_probe_grandchild();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::var_os("FAKE_PROVIDER_AGY").is_some() {
+        match args
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["--help"] => {
+                print!("{}", include_str!("../fixtures/agy-help.txt"));
+                return;
+            }
+            ["--version"] => {
+                println!("1.5.30");
+                return;
+            }
+            ["login", "--status"] => return,
+            ["--output-format", "json", "models"] => {
+                println!(
+                    "{}",
+                    serde_json::json!({"status":"SUCCESS","command":{"name":"models","data":{"models":[{"id":"fixture-model","label":"Fixture Model"}]}}})
+                );
+                return;
+            }
+            ["usage", "--json"] => {
+                println!(
+                    "{}",
+                    serde_json::json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Plan","buckets":[{"name":"Fixture Model","remaining_fraction":0.75}]}]}}})
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
     if args.first().is_some_and(|arg| arg == "--version")
         && std::env::var("FAKE_PROVIDER_NATIVE_CLAUDE").as_deref() == Ok("1")
     {
@@ -788,7 +821,15 @@ fn main() {
         for a in &args {
             rec.push_str(&format!("ARG:{}\n", hex(a)));
         }
-        for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_API_KEY"] {
+        for key in [
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CURSOR_API_KEY",
+            "USERPROFILE",
+            "HOME",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+            "AGY_ENABLE_SHARED_SERVER",
+        ] {
             if let Ok(v) = std::env::var(key) {
                 rec.push_str(&format!("ENV:{key}={}\n", hex(&v)));
             }
