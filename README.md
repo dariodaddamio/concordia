@@ -70,6 +70,7 @@ When the prompt queue is focused, its edit/selection acknowledgement stays visib
 | `/copy` | `` | copy the last reply | everyday |
 | `/doctor` | `` | check your setup | everyday |
 | `/update` | `` | update Concordia | everyday |
+| `/whats-new` | `` | read changes in the installed build | everyday |
 | `/exit` | `` | exit Concordia | everyday |
 <!-- COMMANDS:END -->
 
