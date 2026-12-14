@@ -310,6 +310,7 @@ dependencies = [
  "crossterm",
  "csv",
  "dirs",
+ "gif",
  "ignore",
  "image",
  "mermansi",

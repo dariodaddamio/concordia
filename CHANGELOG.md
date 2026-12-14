@@ -1,5 +1,16 @@
 # Changelog
 
+### Fixed (2026-12-13c, local source)
+
+- Inbox video previews launch FFmpeg through Concordia's shared background-process helper.
+
+### Fixed (2026-12-13b, local source)
+
+- Inbox replies stay bound to the reviewed revision and the asking run. Concordia records each answer in the destination queue before marking it delivered.
+- Ctrl+N shows waiting entries across tabs. Inbox options wrap in narrow windows, and choosing an option leaves it ready for Ctrl+Enter.
+- Inbox file previews check their workspace at filing and use. GIFs play at their frame delays. FFmpeg creates GIF previews for videos when available.
+- Inbox MCP status and list return JSON pages. Retained entries no longer hide open items or undelivered answers.
+
 ### Added (2026-12-13a, local source)
 
 - Agents can put an item in a review inbox through a new `inbox` tool on `concordia mcp`: a question, a decision with options, a PR, a report or a screenshot, each with a severity (urgent, blocking, soon, whenever). Items are stored as files and an agent sees only its own. The inbox screens come next.

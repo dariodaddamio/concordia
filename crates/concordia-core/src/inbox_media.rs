@@ -2,7 +2,7 @@ use super::{Item, PreviewKind};
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const VIDEO_BYTES: u64 = 64 * 1024 * 1024;
@@ -257,7 +257,7 @@ fn convert(root: &Path, item: &Item, index: usize, ffmpeg: &Path) -> Result<Stri
     if bytes > VIDEO_BYTES {
         return Err("video grew past its size limit".into());
     }
-    let mut command = Command::new(ffmpeg);
+    let mut command = crate::process_ui::command(ffmpeg);
     command
         .current_dir(scratch.path())
         .args([
@@ -288,8 +288,6 @@ fn convert(root: &Path, item: &Item, index: usize, ffmpeg: &Path) -> Result<Stri
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {

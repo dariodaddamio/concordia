@@ -2054,41 +2054,45 @@ mod tests {
         t.join().unwrap();
 
         use crate::release::Fetcher;
-        use std::io::Read;
+        use std::io::{ErrorKind, Read};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/delayed", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
         let ctl = JobControl::default();
-        let c2 = ctl.clone();
-        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
-        let peer = std::thread::spawn(move || {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(40) {
-                if let Ok((mut stream, _)) = listener.accept() {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(20)))
-                        .unwrap();
-                    let mut byte = [0];
-                    let received = stream.read(&mut byte).unwrap_or(0) > 0;
-                    let cancelled_at = Instant::now();
-                    c2.cancel.store(true, Ordering::SeqCst);
-                    let _ = finished_rx.recv_timeout(Duration::from_secs(5));
-                    return (received, Some(cancelled_at));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            c2.cancel.store(true, Ordering::SeqCst);
-            (false, None)
+        let fetch_ctl = ctl.clone();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let fetch = std::thread::spawn(move || {
+            let error = crate::release::PowerShellFetcher::controlled(&fetch_ctl)
+                .get_text(&url)
+                .unwrap_err();
+            (error, Instant::now())
         });
-        let error = crate::release::PowerShellFetcher::controlled(&ctl)
-            .get_text(&url)
-            .unwrap_err();
-        let returned_at = Instant::now();
-        let _ = finished_tx.send(());
-        let (received, cancelled_at) = peer.join().unwrap();
-        assert!(received, "local HTTP request never started");
+        let request = (|| -> Result<_> {
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        anyhow::ensure!(!fetch.is_finished(), "fetch exited before connecting");
+                        anyhow::ensure!(Instant::now() < deadline, "connection timed out");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            anyhow::ensure!(!remaining.is_zero(), "request timed out");
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(remaining))?;
+            stream.read_exact(&mut [0])?;
+            Ok(stream)
+        })();
+        let cancelled_at = Instant::now();
+        ctl.cancel.store(true, Ordering::SeqCst);
+        let (error, returned_at) = fetch.join().unwrap();
+        drop(request.unwrap_or_else(|reason| {
+            panic!("local HTTP request never started: {reason:#}; fetch: {error:#}")
+        }));
         assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
-        let cancelled_at = cancelled_at.expect("request was cancelled");
         assert!(
             returned_at.saturating_duration_since(cancelled_at) < Duration::from_secs(5),
             "the fetch kept running after cancellation"

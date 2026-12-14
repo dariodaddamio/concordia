@@ -1107,7 +1107,7 @@ mod tests {
             "ffmpeg"
         })
         .unwrap();
-        let status = std::process::Command::new(ffmpeg)
+        let status = crate::process_ui::command(ffmpeg)
             .args([
                 "-nostdin",
                 "-v",

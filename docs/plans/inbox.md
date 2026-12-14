@@ -6,6 +6,23 @@ can point at part of it; the answer reaches the asking agent even after its turn
 inside Concordia, so the inbox shows only Concordia's own agents; every item has a severity.
 Product and taste choices are in [Questions](#questions-for-the-owner) and are not decided here.
 
+## Implemented in the review stack
+
+Ctrl+N includes live entries from every open tab. Opening an entry from another tab switches to the
+asking chat. Number keys and clicks select options. Ctrl+Enter submits the reviewed revision.
+
+An inbox answer stays saved until the owning chat or worker accepts it. The destination saves the
+item ID with its queue before Concordia records delivery. Dispatch checks the original native
+session, account and run. An answer in a paused chat queue is shown separately from a waiting answer.
+
+`list` returns an `items` page. `status` returns item metadata and a `content` fragment of the
+serialized item, with the answer on the first page when it fits. Use `next_offset` to continue and
+pass the first status page's `revision` on later requests. Concatenate the fragments before parsing.
+
+GIF playback uses the frame delays in the file. Filing a video uses FFmpeg, when available, to render
+up to eight seconds as a GIF. The video remains available in the system player. File previews check
+their saved workspace each time Concordia opens them. Links use HTTP or HTTPS.
+
 ## Item model
 
 All logic lives in `concordia-core` (`inbox` module). The renderer only draws it and maps keys and
