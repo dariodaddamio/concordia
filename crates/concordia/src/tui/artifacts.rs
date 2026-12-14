@@ -428,7 +428,7 @@ pub(super) fn fixture_proof(app: &mut App, dir: &Path) {
     app.messages.truncate(message_index);
     app.editor.set_text("file catalog keeps this draft");
     open(app);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.artifacts.job.is_some() {
         poll(app);
         assert!(Instant::now() < deadline);

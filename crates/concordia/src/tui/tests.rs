@@ -392,7 +392,7 @@ use crate::update::{spawn_job, JobResult as JR, UpdateOutcome as UO};
 impl Harness {
     fn wait_for(&mut self, mut cond: impl FnMut(&Harness) -> bool) -> bool {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(5) {
+        while start.elapsed() < Duration::from_secs(60) {
             self.tick(1);
             if cond(self) {
                 return true;

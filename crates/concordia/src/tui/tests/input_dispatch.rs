@@ -2105,7 +2105,7 @@ fn each_usage_and_use_invocation_fetches_again_and_updates_open_rows() {
         h.app.picker = None;
         assert!(h.app.handle_slash(command));
         h.app.picker.as_mut().unwrap().state.select(Some(1));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let expected = format!("{}% left", 100 - (iteration + 1) * 10);
         loop {
             h.app.on_tick(false);

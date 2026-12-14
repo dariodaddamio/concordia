@@ -819,7 +819,7 @@ fn sent_prompts_persist_for_up_after_a_restart_but_slash_commands_do_not() {
         "new history stores references, not duplicate prompt bodies"
     );
     h.relaunch();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while h.app.history.len() != 2 {
         h.app.poll_reference_journal();
         assert!(

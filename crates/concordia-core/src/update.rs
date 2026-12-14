@@ -70,8 +70,10 @@ pub fn write_current_pointer(path: &Path) -> std::io::Result<()> {
     crate::state_io::write_atomic(&current_pointer_path(), path.to_string_lossy().as_bytes())
 }
 
+const FRESH_BINARY_HANG_LIMIT: Duration = Duration::from_secs(90);
+
 pub fn verify_binary(exe: &Path) -> Result<String> {
-    let line = crate::doctor::probe_version(exe)
+    let line = crate::doctor::probe_version_within(exe, FRESH_BINARY_HANG_LIMIT)
         .map_err(|e| anyhow::anyhow!("{} does not run: {e}", exe.display()))?;
     if !line.starts_with("concordia ") {
         bail!(
@@ -1057,7 +1059,7 @@ fn unique_tag() -> String {
 /// Rename may briefly fail while Windows AV or a just-exited verifier releases its image.
 /// Retry only the documented sharing/lock errors; all other failures remain immediate.
 fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         match fs::rename(from, to) {
             Ok(()) => return Ok(()),

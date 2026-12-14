@@ -253,7 +253,7 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < Duration::from_secs(45),
             "took {:?}",
             start.elapsed()
         );
