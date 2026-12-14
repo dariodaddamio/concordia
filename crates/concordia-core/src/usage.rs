@@ -1237,12 +1237,10 @@ fn load_cache(state_root: &Path, identity: &UsageIdentity) -> Option<CachedUsage
     if identity.provider == crate::store::ProviderKind::GrokBuild {
         classify_cursor_billing(&mut cached.windows, &cached.note);
     }
-    if identity.provider == crate::store::ProviderKind::Antigravity {
-        for window in &mut cached.windows {
-            if window.label == "weekly" {
-                window.label = "Weekly limit".into();
-                window.bucket = None;
-            }
+    for window in &mut cached.windows {
+        if window.label == "weekly" && !window.usage_based {
+            window.label = "Weekly limit".into();
+            window.bucket = None;
         }
     }
     (cached.identity == *identity

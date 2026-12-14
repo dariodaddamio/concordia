@@ -1,4 +1,4 @@
-use crate::accounts::{is_logged_in, list_all_accounts};
+use crate::accounts::{is_logged_in, list_all_accounts, login_status};
 use crate::store::{upsert_stored_account, ProviderKind, StoredAccount};
 use anyhow::{Context, Result};
 use std::collections::HashSet;
@@ -20,39 +20,42 @@ pub struct Slot {
 
 use crate::accounts::display_provider_name as capitalized;
 
-pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Slot {
+pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Result<Slot> {
     pick_slot_for_cli(state_root, provider, false)
 }
 
-fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> Slot {
+fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> Result<Slot> {
     let accounts = list_all_accounts(state_root);
     let homes = homes_dir(state_root);
 
-    let mut abandoned: Vec<_> = accounts
+    let candidates = accounts
         .iter()
         .filter(|a| a.custom && a.provider == provider)
         .filter_map(|a| a.home_path.as_ref().map(|h| (a, h)))
-        .filter(|(_, h)| {
-            h.starts_with(&homes)
-                && if provider == ProviderKind::Antigravity {
-                    crate::provider::antigravity::home_status(h) == Some(false)
-                } else {
-                    !is_logged_in(provider, h)
-                }
-        })
+        .filter(|(_, h)| h.starts_with(&homes))
         .filter(|(_, h)| {
             provider != ProviderKind::GrokBuild || crate::provider::grok::uses_grok_home(h) == grok
-        })
-        .collect();
-    abandoned.sort_by(|a, b| a.0.account.cmp(&b.0.account));
-    if let Some((a, h)) = abandoned.first() {
-        return Slot {
-            id: a.account.clone(),
-            label: a.label.clone(),
-            home: (*h).clone(),
-            reused: true,
-        };
+        });
+    let mut unknown = false;
+    for (account, home) in candidates {
+        match login_status(provider, home) {
+            Some(false) => {
+                return Ok(Slot {
+                    id: account.account.clone(),
+                    label: account.label.clone(),
+                    home: home.clone(),
+                    reused: true,
+                });
+            }
+            Some(true) => {}
+            None => unknown = true,
+        }
     }
+    anyhow::ensure!(
+        !unknown,
+        "Existing {} sign-in status is unavailable. Wait for the status check and try adding the account again.",
+        capitalized(provider)
+    );
 
     let taken: HashSet<&str> = accounts.iter().map(|a| a.account.as_str()).collect();
     let mut n = 1;
@@ -67,12 +70,12 @@ fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> S
                 taken.contains(legacy.as_str()) || homes.join(legacy).exists()
             });
         if !in_use {
-            return Slot {
+            return Ok(Slot {
                 label: format!("{} {n}", capitalized(provider)),
                 id,
                 home,
                 reused: false,
-            };
+            });
         }
         n += 1;
     }
@@ -500,7 +503,7 @@ pub fn add_account_with(
         }
     }
 
-    let slot = pick_slot_for_cli(state_root, provider, grok);
+    let slot = pick_slot_for_cli(state_root, provider, grok)?;
 
     if cursor_agent {
         return add_cursor_key_slot(state_root, slot);
@@ -691,7 +694,7 @@ mod tests {
     #[test]
     fn new_homes_live_under_concordia_state_never_the_users_profile() {
         let sb = Sandbox::new();
-        let slot = pick_slot(sb.state(), ProviderKind::Codex);
+        let slot = pick_slot(sb.state(), ProviderKind::Codex).unwrap();
         assert!(slot.home.starts_with(homes_dir(sb.state())));
         assert!(!slot.home.starts_with(sb.base()));
     }

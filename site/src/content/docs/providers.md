@@ -34,11 +34,11 @@ report it.
 
 ## Antigravity
 
-Run `winget install Google.AntigravityCLI` if `/doctor` reports that `agy` is missing. Concordia also finds the standard Windows installation under `%LOCALAPPDATA%\agy\bin` without a PATH entry. Use `/use add antigravity` to open native sign-in in an isolated profile.
+Run `winget install Google.AntigravityCLI` if `/doctor` reports that `agy` is missing. Concordia also finds the standard Windows installation under `%LOCALAPPDATA%\agy\bin` without a PATH entry. The built-in account uses your real profile. `/use add antigravity` opens native sign-in in an isolated profile. Tools agy starts for an added account inherit `USERPROFILE` on Windows or `HOME` on Unix, so Cargo, rustup and npm can miss settings and toolchains in your real profile.
 
 Refresh `/model` to query `agy models`. `/usage` shows the shared weekly limit and reset time reported by `agy usage --json`. Concordia resumes by exact conversation ID. Use `/terminal native` to read earlier messages or respond to interactive approvals. Use `agy mcp` to manage Antigravity's MCP servers in `.gemini/config/mcp_config.json` under the selected profile.
 
-The CLI interface was checked offline with 1.5.30. Authenticated turns and quota reports still need a live check.
+agy 1.5.30 captures cover an authenticated first turn, a workspace write, a resumed turn, the model catalog, quota, and sign-in status. Ask print turns have a two-minute native timeout. Interactive approvals, resume with an unknown ID, and sign-in to an added account still need a live check.
 
 ## Grok Bot
 

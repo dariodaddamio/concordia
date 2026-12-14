@@ -64,6 +64,12 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
         env: Vec::new(),
         stdin: None,
     };
+    if plan.provider == ProviderKind::Antigravity {
+        if plan.prompt.len() > EXE_ARGV_MAX {
+            bail!("Antigravity print mode accepts prompts up to {EXE_ARGV_MAX} UTF-8 bytes. Shorten the prompt or use /terminal native.");
+        }
+        return Ok(launch);
+    }
     if plan.provider == ProviderKind::Codex {
         if let Some(native) = super::npm::codex(&plan.command) {
             launch.program = native.program.to_string_lossy().into_owned();
@@ -145,17 +151,7 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
             launch.stdin = Some(plan.prompt.clone());
             launch.args.pop();
         }
-        ProviderKind::Antigravity => {
-            if plan.prompt.len() > EXE_ARGV_MAX {
-                launch.args.pop();
-                launch
-                    .args
-                    .splice(0..0, ["--input-format".into(), "stream-json".into()]);
-                launch.stdin = Some(super::antigravity::input(&plan.prompt));
-            } else {
-                launch.args.insert(launch.args.len() - 1, "--".into());
-            }
-        }
+        ProviderKind::Antigravity => unreachable!("Antigravity uses argv"),
     }
     Ok(launch)
 }

@@ -222,10 +222,15 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
     }
     let scan_limit = if operation == "search" { 1000 } else { limit };
     let scan = sessions::list_native_records_bounded(root, scan_limit, account, provider);
+    let metadata_notice = scan.antigravity_metadata_truncated.then_some(
+        "Antigravity chat metadata exceeded 8 MiB. Run agy conversations list in the selected profile for the full history.",
+    );
     if scan.truncated && as_json {
-        return Err(
-            "native chat scan bound reached; narrow the query with --account or --provider".into(),
-        );
+        return Err(metadata_notice
+            .unwrap_or(
+                "native chat scan bound reached; narrow the query with --account or --provider",
+            )
+            .into());
     }
     let mut records = scan.records;
     if operation == "search" {
@@ -268,7 +273,9 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
         return Ok(output);
     }
     if records.is_empty() && !as_json {
-        return Ok(if scan.truncated {
+        return Ok(if let Some(notice) = metadata_notice {
+            format!("no matching native chats in the bounded scan\n[{notice}]\n")
+        } else if scan.truncated {
             "no matching native chats in the bounded scan; narrow with --account or --provider\n"
                 .into()
         } else {
@@ -290,7 +297,9 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
         .join("\n")
         + "\n";
     if scan.truncated {
-        output.push_str("[native chat scan bound reached; narrow with --account or --provider]\n");
+        let notice = metadata_notice
+            .unwrap_or("native chat scan bound reached; narrow with --account or --provider");
+        output.push_str(&format!("[{notice}]\n"));
     }
     Ok(output)
 }

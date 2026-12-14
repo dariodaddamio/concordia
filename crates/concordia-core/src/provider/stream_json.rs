@@ -134,7 +134,7 @@ impl StreamParser {
             )];
         }
         if let Some(agy) = &mut self.agy {
-            return match agy.parse(&ev) {
+            return match agy.parse(&ev, t) {
                 Ok(parts) => parts,
                 Err(error) => {
                     self.invalid_output = true;

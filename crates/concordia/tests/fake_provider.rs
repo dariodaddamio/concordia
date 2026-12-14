@@ -118,6 +118,33 @@ async fn agy_launch_passes_native_options_and_the_exact_conversation() {
     assert!(actual
         .env
         .contains(&("AGY_ENABLE_SHARED_SERVER".into(), "false".into())));
+
+    request.trust = TrustMode::Ask;
+    request.prompt = "--mode auto";
+    request.home_path = None;
+    run_provider_turn(&request, None).await.unwrap();
+    let actual = read_received(&received);
+    assert_eq!(actual.args.last().unwrap(), "--print=--mode auto");
+    assert!(actual
+        .args
+        .windows(2)
+        .any(|pair| pair == ["--print-timeout", "120s"]));
+    assert!(!actual.args.iter().any(|arg| arg == "--mode" || arg == "--"));
+    assert!(actual.stdin.is_none());
+    assert!(!actual
+        .env
+        .iter()
+        .any(|(key, _)| key == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"));
+
+    std::fs::remove_file(&received).unwrap();
+    let oversized = "x".repeat(24_001);
+    request.prompt = &oversized;
+    let error = run_provider_turn(&request, None).await.unwrap_err();
+    assert!(error.to_string().contains("24000 UTF-8 bytes"), "{error}");
+    assert!(
+        !received.exists(),
+        "provider started for an oversized prompt"
+    );
 }
 
 #[cfg(windows)]
@@ -212,6 +239,42 @@ async fn agy_output_preserves_the_response_and_conversation_id() {
 }
 
 #[tokio::test]
+async fn agy_turn_errors_show_native_detail_or_the_raw_event() {
+    let (mut env, cwd, home, _) = agy_fixture();
+    let capture = std::fs::read_to_string(agy_capture("a-ok.jsonl")).unwrap();
+    let (events, terminal) = capture.trim_end().rsplit_once('\n').unwrap();
+    let terminal: serde_json::Value = serde_json::from_str(terminal).unwrap();
+    let stream = env.path("failed.jsonl");
+    env.set("FAKE_PROVIDER_STREAM", &stream);
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+
+    for detail in [
+        serde_json::json!("Fixture failure"),
+        serde_json::json!({"reason": "Fixture failure"}),
+    ] {
+        let mut event = terminal.clone();
+        let result = event["result"].as_object_mut().unwrap();
+        result.remove("response");
+        result.insert("status".into(), "ERROR".into());
+        result.insert("fixture_diagnostic".into(), detail.clone());
+        let line = event.to_string();
+        std::fs::write(&stream, format!("{events}\n{line}\n")).unwrap();
+        let (tx, mut rx) = mpsc::channel(64);
+        let outcome = run_provider_turn_with_progress(&request, None, Some(tx))
+            .await
+            .unwrap();
+        assert!(outcome.failed);
+        let expected = detail.as_str().unwrap_or(&line);
+        let mut seen = false;
+        while let Some(event) = rx.recv().await {
+            seen |= matches!(event, TurnProgress::Error(ref message) if message == expected);
+        }
+        assert!(seen, "missing diagnostic {expected}");
+    }
+}
+
+#[tokio::test]
 async fn agy_resume_streams_before_result_and_tracks_turn_usage() {
     let (mut env, cwd, home, _) = agy_fixture();
     let gate = env.path("gate");
@@ -298,6 +361,36 @@ async fn agy_sign_in_updates_without_blocking_account_checks() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn agy_add_account_waits_for_status_then_reuses_a_signed_out_slot() {
+    let (mut env, _, _, _) = agy_fixture();
+    env.set("FAKE_AGY_SIGNED_OUT", "1");
+    let state = env.path("state");
+    let fx = concordia::connect::Effects {
+        has_bin: &|_| true,
+        launch: &|_| Err("fixture login could not start".into()),
+    };
+    let add = || concordia::connect::add_account_with(&state, agy_kind(), &fx);
+    let first = add().unwrap();
+    assert!(
+        add().is_err(),
+        "allocated a slot while sign-in status was unknown"
+    );
+    let retry = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if let Ok(retry) = add() {
+                break retry;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(first.account, retry.account);
+    assert_eq!(first.home, retry.home);
+    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 1);
+}
+
 #[test]
 fn agy_models_reads_the_four_tsv_rows() {
     let (env, _, home, _) = agy_fixture();
@@ -370,6 +463,20 @@ async fn agy_weekly_usage_applies_with_or_without_a_model() {
         .unwrap();
         assert_eq!(observed.remaining_pct.unwrap().round(), 98.0);
     }
+    let cache = std::fs::read_dir(state.join("usage-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    legacy["windows"][0]["label"] = "weekly".into();
+    legacy["windows"][0]["bucket"] = "Gemini 4".into();
+    std::fs::write(cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let snapshot = concordia::usage::UsageFetcher::new(state).snapshot(agy_kind(), account, &home);
+    assert_eq!(snapshot.windows[0].label, "Weekly limit");
+    assert!(snapshot.windows[0].bucket.is_none());
 }
 
 #[test]
@@ -412,11 +519,11 @@ fn agy_recent_sessions_use_native_metadata_titles() {
         [],
     )
     .unwrap();
-    std::fs::write(
-        native.join("cache/conversation_metadata.json"),
-        include_bytes!("fixtures/streams/agy/1.5.30/conversation_metadata.json"),
-    )
-    .unwrap();
+    let path = native.join("cache/conversation_metadata.json");
+    let mut metadata =
+        include_bytes!("fixtures/streams/agy/1.5.30/conversation_metadata.json").to_vec();
+    metadata.resize(1024 * 1024 + 1, b' ');
+    std::fs::write(&path, &metadata).unwrap();
     let state = env.path("state");
     concordia::store::upsert_stored_account(
         &state,
@@ -436,6 +543,18 @@ fn agy_recent_sessions_use_native_metadata_titles() {
         .collect();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].preview.as_deref(), Some("Captured turn"));
+
+    metadata.resize(8 * 1024 * 1024 + 1, b' ');
+    std::fs::write(path, metadata).unwrap();
+    let scan = concordia::sessions::list_native_records_bounded(
+        &state,
+        20,
+        Some("agy-recent"),
+        Some(agy_kind()),
+    );
+    assert!(scan.truncated);
+    assert!(scan.antigravity_metadata_truncated);
+    assert!(scan.records.is_empty());
 }
 
 struct Env {

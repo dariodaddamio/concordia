@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-14h, local source)
+
+- Antigravity passes dash-prefixed prompts intact and reports prompts that exceed the print limit before starting a turn. Ask print turns time out after two minutes, and failed results show the CLI's diagnostic.
+- Adding an Antigravity account waits for existing sign-in status before reserving another home. Recent chats support larger native metadata files and report when the scan reaches its limit.
+
 ### Fixed (2026-12-14g, local source)
 
 - Antigravity streams replies and tool progress, counts tokens for the current turn, and shows the shared weekly quota and reset time. Recent chats use native titles, and account sign-in checks run in the background.

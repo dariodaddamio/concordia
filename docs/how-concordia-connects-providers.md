@@ -20,11 +20,13 @@ selected `GROK_HOME` and uses `grok login`. Source:
 [`accounts.rs` (`builtin_accounts`, `list_all_accounts`)](../crates/concordia-core/src/accounts.rs) and
 [`connect.rs` (`pick_slot`, `plan_login`, `add_account_with`)](../crates/concordia-core/src/connect.rs).
 
-Antigravity uses the selected profile's `.gemini/antigravity-cli` directory. Added accounts use
-agy's file-based credential storage. Concordia gives the agy process its own `USERPROFILE` on
-Windows or `HOME` on Unix. Tools launched by agy can inherit that profile setting. The login
-window and the user's shell keep their profile. `AO_ANTIGRAVITY_HOME` overrides the built-in
-account's profile root.
+The built-in Antigravity account uses the real profile and its `.gemini/antigravity-cli` directory.
+agy 1.5.30 advertises no separate account-home option. For added accounts, Concordia sets
+`USERPROFILE` on Windows or `HOME` on Unix for agy and enables file-based credential storage.
+Tools that agy starts inherit that environment. Cargo and rustup can look for `.cargo` and
+`.rustup` in the isolated profile, and npm can miss the real profile's `.npmrc`. The login window
+and the user's shell keep their profile. Setting `AO_ANTIGRAVITY_HOME` to a different profile also
+applies the isolation to the built-in account.
 
 Only a plain direct child of Concordia's physical `homes` directory, registered as Concordia-owned
 and not shared by another account, is eligible for deletion. Duplicate login identity preserves both
@@ -47,7 +49,11 @@ Source: [`provider/launch.rs` (`BATCH_ARGV_MAX`, `EXE_ARGV_MAX`, `prompt_needs_s
 | Codex | `codex exec --json ... PROMPT` | `resume SESSION` inside `exec` | Codex JSONL |
 | Claude | `claude -p --output-format stream-json --verbose ... PROMPT` | `--session-id UUID` on first turn; `--resume SESSION` later | stream-json |
 | Grok Build | `cursor-agent --print --output-format stream-json --stream-partial-output ... PROMPT` | `cursor-agent create-chat`, then `--resume CHAT` with the exact ID | stream-json |
-| Antigravity | `agy --output-format stream-json -p PROMPT` | `--resume ID` from the native conversation | NDJSON events on stdout |
+| Antigravity | `agy --output-format stream-json -p PROMPT` or `--print=PROMPT` for a leading dash | `--resume ID` from the native conversation | NDJSON events on stdout |
+
+Antigravity print mode takes prompts up to 24,000 UTF-8 bytes, including any context Concordia
+adds. Use `/terminal native` for longer prompts or interactive approvals. Concordia reads up to
+8 MiB of Antigravity chat metadata. The chat picker reports when the scan reaches its limit.
 
 Exact construction is in
 [`provider/codex.rs` (`plan_turn_argv_with`)](../crates/concordia-core/src/provider/codex.rs),
@@ -104,7 +110,8 @@ Trust modes have an ordered local meaning, but providers do not expose the same 
 | Full | `--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` | `--force` | Same permissions as Edit (`--mode accept-edits`) |
 
 The agy 1.5.30 request-review capture allowed a workspace write without an approval event.
-Use `/terminal native` for interactive approvals.
+Ask print turns pass `--print-timeout 120s` to agy. Use `/terminal native` to answer interactive
+approvals.
 
 Native trust translation reads planner-owned options before stdin/image transport rewriting. It
 excludes the final prompt and consumes model/config/session values as data, including `--flag=value`

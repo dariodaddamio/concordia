@@ -1,7 +1,7 @@
 use super::stream_cards::{tool_label, CardStatus, StreamCard, StreamPart, TurnUsage};
 use super::{PlannedTurn, ProviderKind, ProviderTurnRequest};
 use anyhow::{bail, ensure, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -91,11 +91,14 @@ pub(super) fn plan(req: &ProviderTurnRequest<'_>, prompt: String) -> Result<Plan
     match req.trust {
         TrustMode::Plan => argv.extend(["--mode".into(), "plan".into()]),
         TrustMode::Edit | TrustMode::Full => argv.extend(["--mode".into(), "accept-edits".into()]),
-        TrustMode::Ask => {}
+        TrustMode::Ask => argv.extend(["--print-timeout".into(), "120s".into()]),
     }
     argv.extend(conversation_args(req.native_session_id)?);
-    argv.push("-p".into());
-    argv.push(prompt.clone());
+    if prompt.starts_with('-') {
+        argv.push(format!("--print={prompt}"));
+    } else {
+        argv.extend(["-p".into(), prompt.clone()]);
+    }
     Ok(PlannedTurn {
         command: binary()?.to_string_lossy().into_owned(),
         argv,
@@ -110,10 +113,6 @@ pub(super) fn plan(req: &ProviderTurnRequest<'_>, prompt: String) -> Result<Plan
         provider: KIND,
         standing_context: None,
     })
-}
-
-pub(super) fn input(prompt: &str) -> String {
-    format!("{}\n", json!({"event":"user","message":{"content":prompt}}))
 }
 
 #[derive(Default)]
@@ -151,7 +150,7 @@ impl Stream {
         Ok(())
     }
 
-    pub(super) fn parse(&mut self, event: &Value) -> Result<Vec<StreamPart>> {
+    pub(super) fn parse(&mut self, event: &Value, line: &str) -> Result<Vec<StreamPart>> {
         let mut parts = Vec::new();
         let kind = event["event"].as_str();
         if matches!(kind, Some("init" | "step_update" | "result")) {
@@ -193,12 +192,7 @@ impl Stream {
                     }
                     Some("ERROR") => {
                         self.failed = Some(true);
-                        parts.push(StreamPart::Error(
-                            result["error"]
-                                .as_str()
-                                .unwrap_or("Antigravity reported a turn error")
-                                .to_owned(),
-                        ));
+                        parts.push(StreamPart::Error(turn_error(result, line)));
                     }
                     _ => bail!("Antigravity returned an unrecognized result status"),
                 }
@@ -273,6 +267,21 @@ impl Stream {
     }
 }
 
+fn turn_error(result: &Value, line: &str) -> String {
+    if let Some(fields) = result.as_object() {
+        let mut details = fields
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "status" | "conversation_id"))
+            .filter_map(|(_, value)| value.as_str())
+            .map(crate::text_safe::terminal_safe)
+            .filter(|text| !text.trim().is_empty());
+        if let (Some(text), None) = (details.next(), details.next()) {
+            return text;
+        }
+    }
+    crate::text_safe::terminal_safe(line)
+}
+
 fn log_unknown(field: &str, kind: &str) {
     let kind = if kind.len() <= 64 && kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         kind
@@ -288,17 +297,8 @@ pub(crate) fn command_output(
     args: &[&str],
     timeout: Duration,
 ) -> Result<String, String> {
-    let mut command = crate::process_ui::command(binary().map_err(|error| error.to_string())?);
-    command
-        .arg(subcommand)
-        .args(args)
-        .envs(account_env(Some(home)))
-        .current_dir(home);
-    for key in account_env_remove(Some(home)) {
-        command.env_remove(key);
-    }
     let hint = "Run /use add antigravity to sign in to the selected account.";
-    let output = crate::process_lifetime::capture(command, timeout, 1024 * 1024)
+    let output = capture_command(home, subcommand, args, timeout)
         .map_err(|error| format!("agy {subcommand} failed: {error}. {hint}"))?;
     if !output.status.success() {
         return Err(format!(
@@ -316,9 +316,27 @@ pub(crate) fn command_output(
         .map_err(|_| format!("agy {subcommand} returned invalid text. {hint}"))
 }
 
+fn capture_command(
+    home: &Path,
+    subcommand: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    let mut command = crate::process_ui::command(binary().map_err(|error| error.to_string())?);
+    command
+        .arg(subcommand)
+        .args(args)
+        .envs(account_env(Some(home)))
+        .current_dir(home);
+    for key in account_env_remove(Some(home)) {
+        command.env_remove(key);
+    }
+    crate::process_lifetime::capture(command, timeout, 1024 * 1024)
+}
+
 #[derive(Default)]
 struct LoginStatus {
-    checked: Option<(Instant, bool)>,
+    checked: Option<(Instant, Option<bool>)>,
     pending: bool,
 }
 
@@ -347,20 +365,25 @@ pub(crate) fn home_status(home: &Path) -> Option<bool> {
                 .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(300))
     });
     let entry = status.entry(home.to_owned()).or_default();
-    let ready = entry.checked.map(|(_, ready)| ready);
-    let fresh = entry
-        .checked
-        .is_some_and(|(at, ready)| at.elapsed() < Duration::from_secs(if ready { 60 } else { 3 }));
+    let ready = entry.checked.and_then(|(_, ready)| ready);
+    let fresh = entry.checked.is_some_and(|(at, ready)| {
+        at.elapsed() < Duration::from_secs(if ready == Some(true) { 60 } else { 3 })
+    });
     if !fresh && !entry.pending {
         let home = home.to_owned();
         entry.pending = std::thread::Builder::new()
             .name("concordia-agy-login-status".into())
             .spawn(move || {
-                let ready =
-                    command_output(&home, "login", &["--status"], Duration::from_secs(2)).is_ok();
+                let ready = capture_command(&home, "login", &["--status"], Duration::from_secs(2))
+                    .ok()
+                    .and_then(|output| match output.status.code() {
+                        Some(0) => Some(true),
+                        Some(1) => Some(false),
+                        _ => None,
+                    });
                 let mut status = STATUS.lock().unwrap_or_else(|error| error.into_inner());
                 let entry = status.entry(home).or_default();
-                let changed = Some(ready) != entry.checked.map(|(_, ready)| ready);
+                let changed = ready != entry.checked.and_then(|(_, ready)| ready);
                 entry.checked = Some((Instant::now(), ready));
                 entry.pending = false;
                 if changed {

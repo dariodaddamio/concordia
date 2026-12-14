@@ -686,6 +686,9 @@ fn main() {
             }
             ["login", "--status"] => {
                 std::thread::sleep(std::time::Duration::from_millis(550));
+                if std::env::var_os("FAKE_AGY_SIGNED_OUT").is_some() {
+                    std::process::exit(1);
+                }
                 print!(
                     "{}",
                     include_str!("../fixtures/streams/agy/1.5.30/login-status.stdout.txt")

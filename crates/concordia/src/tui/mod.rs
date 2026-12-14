@@ -9,8 +9,8 @@ use crate::provider::turn::{
     TurnOutcome, TurnProgress,
 };
 use crate::sessions::{
-    count_sessions_here, list_recent_sessions, native_session_picker_rows, tasks_to_picker_rows,
-    trust_picker_rows, PickerRow,
+    count_sessions_here, native_session_picker_rows, tasks_to_picker_rows, trust_picker_rows,
+    PickerRow,
 };
 use crate::store::{
     default_store_root, ensure_default_selection, get_settings, get_use_selection, set_trust_mode,
