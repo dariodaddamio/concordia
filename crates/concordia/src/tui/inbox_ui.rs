@@ -15,6 +15,7 @@ const DELIVERY_CHAT_CLOSED: &str = "Asking chat is closed. The answer is saved u
 const DELIVERY_WAITING: &str = "Answer saved. Waiting for the original session.";
 const DELIVERY_PAUSED: &str = "Answer is in a paused prompt queue. Resume it in the asking chat.";
 const DELIVERY_ACCEPTED: &str = "Answer accepted by the asking chat or worker.";
+const DELIVERY_RETURNED: &str = "Answer returned from the queue. Press r to retry.";
 const ADDED_BG: Color = Color::Rgb(25, 48, 38);
 const REMOVED_BG: Color = Color::Rgb(54, 31, 36);
 
@@ -53,6 +54,7 @@ pub(super) struct InboxView {
     searching: bool,
     detail: Option<Detail>,
     loaded: Instant,
+    snapshot: std::sync::Arc<inbox::Snapshot>,
 }
 
 #[derive(Default, Clone)]
@@ -105,7 +107,7 @@ fn truncate(text: &str, width: usize) -> String {
 impl InboxView {
     fn reload(
         &mut self,
-        state_root: &Path,
+        snapshot: std::sync::Arc<inbox::Snapshot>,
         waiting: &crate::needs_you::Queue,
         tabs: &[crate::needs_you::Item],
     ) {
@@ -116,7 +118,7 @@ impl InboxView {
             live.add(item.clone());
         }
         self.items = inbox::with_live(
-            inbox::list_for_view(state_root, self.filter.closed),
+            snapshot.list(self.filter.closed),
             live.items()
                 .filter(|item| item.is_actionable())
                 .map(|item| inbox::live_item(item, at)),
@@ -130,6 +132,7 @@ impl InboxView {
             })
             .unwrap_or_else(|| self.first_item_row());
         self.loaded = Instant::now();
+        self.snapshot = snapshot;
     }
 
     #[cfg(test)]
@@ -200,6 +203,7 @@ impl InboxView {
 
 pub(super) fn open(app: &mut App) {
     app.sync_needs_you();
+    app.inbox_index.refresh();
     let mut view = InboxView {
         items: Vec::new(),
         filter: Filter::default(),
@@ -209,8 +213,13 @@ pub(super) fn open(app: &mut App) {
         searching: false,
         detail: None,
         loaded: Instant::now(),
+        snapshot: app.inbox_index.snapshot(),
     };
-    view.reload(&app.state_root, &app.needs_you, &app.inbox_live_tabs);
+    view.reload(
+        app.inbox_index.snapshot(),
+        &app.needs_you,
+        &app.inbox_live_tabs,
+    );
     app.inbox_view = Some(view);
     app.footer_left = LIST_FOOTER.into();
 }
@@ -242,18 +251,38 @@ pub(super) fn sync(app: &mut App) -> bool {
     let Some(view) = app.inbox_view.as_mut() else {
         return false;
     };
-    let reloaded = view.loaded.elapsed() >= RELOAD;
+    let snapshot = app.inbox_index.snapshot();
+    let reloaded =
+        !std::sync::Arc::ptr_eq(&view.snapshot, &snapshot) || view.loaded.elapsed() >= RELOAD;
     if reloaded {
-        view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
+        view.reload(snapshot, &app.needs_you, &app.inbox_live_tabs);
     }
     let Some(detail) = view.detail.as_mut() else {
         return reloaded;
     };
-    if reloaded
-        && detail.item.status == Status::Answered
-        && inbox::read(&root, &detail.item.id).is_ok_and(|item| item.status == Status::Delivered)
-    {
-        detail.item.status = Status::Delivered;
+    if reloaded && !inbox::is_live(&detail.item) {
+        if let Ok(item) = inbox::read(&root, &detail.item.id) {
+            if matches!(detail.item.status, Status::Answered | Status::Delivered) {
+                detail.item.status = item.status;
+                detail.item.answer_returned = item.answer_returned;
+                detail.item.delivery_note.clone_from(&item.delivery_note);
+            }
+            if item.matches_review(detail.item.revision)
+                || (detail.item.status != Status::Open
+                    && item.previews == detail.item.previews
+                    && item.workspace == detail.item.workspace)
+            {
+                for (index, body) in detail.bodies.iter_mut().enumerate() {
+                    if item.video_gifs.get(index).is_some_and(Option::is_some) {
+                        if let Body::Video(path, _) = body {
+                            *body = Body::Image(path.clone());
+                        }
+                    }
+                }
+                detail.item.video_gifs = item.video_gifs;
+                detail.item.media_notes = item.media_notes;
+            }
+        }
     }
     let wanted = detail
         .bodies
@@ -376,6 +405,9 @@ fn route_matches(app: &App, route: &inbox::ChatRoute) -> bool {
 pub(super) fn queued_route(app: &App, prompt: &str) -> Option<Result<inbox::ChatRoute, String>> {
     let id = inbox::prompt_receipt(prompt)?;
     Some(inbox::read(&app.state_root, id).and_then(|item| {
+        if item.answer_returned {
+            return Err("Inbox answer was returned. Retry it from the inbox.".into());
+        }
         inbox::chat_route(&app.state_root, &item)
             .filter(|route| route.conversation == item.conversation && route_matches(app, route))
             .ok_or_else(|| "Inbox answer is waiting for its original session.".into())
@@ -394,30 +426,74 @@ pub(super) fn deliver(app: &mut App) -> bool {
         return false;
     }
     app.inbox_polled = Some(Instant::now());
+    app.inbox_index.refresh();
+    let snapshot = app.inbox_index.snapshot();
     let root = app.state_root.clone();
-    let badge = inbox::badge_count(&inbox::open_items(&root));
+    let badge = snapshot.badge();
     let mut changed = app.inbox_badge != badge;
     app.inbox_badge = badge;
     let conversation = app.deleg.d.conversation_id().to_owned();
     if conversation.is_empty() || !app.inbox_chat_owned || app.chat_ownership_error.is_some() {
         return changed;
     }
-    for error in app.deleg.d.accept_inbox_answers() {
+    if !app.busy
+        && !app.queue.paused
+        && !app.queue.dispatch.is_explicit()
+        && app
+            .queue
+            .items
+            .iter()
+            .any(|prompt| queued_route(app, prompt).is_some_and(|route| route.is_ok()))
+    {
+        app.queue.dispatch.set_automatic();
+    }
+    for error in app.deleg.d.accept_inbox_answers(&snapshot) {
         app.flash(error);
         changed = true;
     }
     app.queue
         .inbox_receipts
         .retain(|id| inbox::read(&root, id).map_or(true, |item| item.status == Status::Answered));
-    let items = inbox::answered_matching(&root, &conversation, |item| {
-        app.queue.inbox_receipts.contains(&item.id)
-            || inbox::chat_route(&root, item).is_some_and(|route| route_matches(app, &route))
-    });
-    for item in items {
+    for cached in snapshot.answers(&conversation) {
+        if cached.answer_returned {
+            continue;
+        }
+        let local = app.queue.inbox_receipts.contains(&cached.id);
+        if !local
+            && !inbox::chat_route(&root, cached).is_some_and(|route| route_matches(app, &route))
+        {
+            continue;
+        }
+        let Ok(item) = inbox::read(&root, &cached.id) else {
+            continue;
+        };
+        if item.status != Status::Answered || item.answer_returned {
+            continue;
+        }
         let Some(text) = inbox::delivery_text(&item) else {
             continue;
         };
-        if !app.queue.inbox_receipts.contains(&item.id) {
+        let saved = match super::recovery::read_inbox_receipt(&root, &app.cwd, &item.id) {
+            Ok(saved) => saved,
+            Err(error) => {
+                app.flash(format!("Inbox queue receipt unavailable: {error}"));
+                changed = true;
+                continue;
+            }
+        };
+        if !local && !saved {
+            app.ensure_recovery_lease();
+            let receipt = app
+                .keep
+                .lease
+                .as_deref()
+                .ok_or_else(|| std::io::Error::other("recovery lease unavailable"))
+                .and_then(|lease| super::recovery::write_inbox_receipt(&root, &item.id, lease));
+            if let Err(error) = receipt {
+                app.flash(format!("Inbox answer is still waiting: {error}"));
+                changed = true;
+                continue;
+            }
             app.queue.items.push(text);
             app.queue.inbox_receipts.push(item.id.clone());
             if let Err(error) = app.persist_draft_checked() {
@@ -436,10 +512,15 @@ pub(super) fn deliver(app: &mut App) -> bool {
         }
         changed = true;
         match inbox::mark_delivered(&root, &item.id) {
-            Ok(()) if app.queue.paused => {
-                app.push_system(format!("Inbox answer in paused queue: {}", item.title))
+            Ok(()) => {
+                app.inbox_index.refresh();
+                let status = if app.queue.paused {
+                    "in paused queue"
+                } else {
+                    "queued"
+                };
+                app.push_system(format!("Inbox answer {status}: {}", item.title));
             }
-            Ok(()) => app.push_system(format!("Inbox answer queued: {}", item.title)),
             Err(error) => app.flash(format!("Inbox answer queued but not marked: {error}")),
         }
     }
@@ -463,6 +544,17 @@ fn open_item(app: &mut App) {
         go_to_chat(app, &item.id);
         return;
     }
+    let item = if live {
+        item
+    } else {
+        match inbox::read(&app.state_root, &item.id) {
+            Ok(item) => item,
+            Err(error) => {
+                app.flash(error);
+                return;
+            }
+        }
+    };
     let bodies = item
         .previews
         .iter()
@@ -601,7 +693,11 @@ pub(super) fn key(app: &mut App, hits: &Hits, key: KeyEvent) {
         KeyCode::Char('p') => cycle_project(view),
         KeyCode::Char('c') => {
             view.filter.closed = !view.filter.closed;
-            view.reload(&app.state_root, &app.needs_you, &app.inbox_live_tabs);
+            view.reload(
+                app.inbox_index.snapshot(),
+                &app.needs_you,
+                &app.inbox_live_tabs,
+            );
         }
         KeyCode::Char('/') => view.searching = true,
         _ => {}
@@ -635,9 +731,16 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         }
         return;
     }
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    let altgr = detail.typing
+        && key
+            .modifiers
+            .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && !key.modifiers.contains(KeyModifiers::SUPER)
+        && matches!(key.code, KeyCode::Char(ch) if !ch.is_control());
+    if !altgr
+        && key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
     {
         return;
     }
@@ -667,6 +770,16 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         return;
     }
     match key.code {
+        KeyCode::Char('r') if detail.item.answer_returned => {
+            match inbox::retry_answer(&app.state_root, &detail.item.id) {
+                Ok(()) => {
+                    detail.item.answer_returned = false;
+                    app.inbox_index.refresh();
+                    app.inbox_polled = None;
+                }
+                Err(error) => app.flash(error),
+            }
+        }
         KeyCode::Char(c @ '1'..='9') if open => choose_option(app, (c as u8 - b'0') as usize),
         KeyCode::Char('r') if open => {
             detail.typing = true;
@@ -729,6 +842,11 @@ pub(super) fn paste(app: &mut App, text: &str) -> bool {
                 .take(remaining),
         );
         detail.scroll = usize::MAX;
+    } else if view.detail.is_none() && view.searching {
+        view.filter
+            .query
+            .extend(text.chars().filter(|ch| !ch.is_control()));
+        view.refilter();
     }
     true
 }
@@ -778,7 +896,12 @@ fn send_reply(app: &mut App) {
     match result {
         Ok(item) => {
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
+                app.inbox_index.refresh();
+                view.reload(
+                    app.inbox_index.snapshot(),
+                    &app.needs_you,
+                    &app.inbox_live_tabs,
+                );
             }
             back_to_list(app);
             app.flash(format!("Answer saved for {}", item.title));
@@ -977,9 +1100,13 @@ fn dismiss(app: &mut App) {
     };
     match inbox::dismiss(&app.state_root, &id) {
         Ok(_) => {
-            let root = app.state_root.clone();
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
+                app.inbox_index.refresh();
+                view.reload(
+                    app.inbox_index.snapshot(),
+                    &app.needs_you,
+                    &app.inbox_live_tabs,
+                );
             }
             back_to_list(app);
             app.flash("Item dismissed.");
@@ -1432,9 +1559,11 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
     let muted = Style::default().fg(theme::muted());
     if view.rows.is_empty() {
         f.render_widget(
-            Paragraph::new(
-                "Nothing needs you. Agents add items here with the inbox tool; c shows closed ones, f and p cycle the filters.",
-            )
+            Paragraph::new(if view.snapshot.is_ready() {
+                "Nothing needs you. Agents add items here with the inbox tool; c shows closed ones, f and p cycle the filters."
+            } else {
+                "Loading inbox…"
+            })
             .style(muted)
             .wrap(ratatui::widgets::Wrap { trim: true }),
             inner,
@@ -1520,6 +1649,8 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mu
     let width = inner.width as usize;
     let delivery =
         match item.status {
+            Status::Answered if item.answer_returned => Some(DELIVERY_RETURNED),
+            Status::Answered if item.delivery_note.is_some() => item.delivery_note.as_deref(),
             Status::Answered
                 if app.deleg.d.conversation_id() != item.conversation
                     && !app.inbox_open_chats.contains(&item.conversation) =>

@@ -13,25 +13,27 @@ impl App {
     }
 
     pub(super) fn open_host_target(&mut self, target: String, label: &'static str) {
-        self.open_checked_target(label, move || Ok(target.into()));
+        self.open_checked_target(label, move || Ok((None, target.into())));
     }
 
     pub(super) fn open_inbox_video(&mut self, item: crate::inbox::Item, index: usize) {
         self.open_checked_target("video", move || {
-            crate::inbox::media::video_path(&item, index)
-                .map(|path| crate::workspace_paths::display_path(&path))
+            crate::inbox::media::stage_video(&item, index)
+                .map(|(staging, path)| (Some(staging), crate::workspace_paths::display_path(&path)))
         });
     }
 
     fn open_checked_target(
         &mut self,
         label: &'static str,
-        target: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+        target: impl FnOnce() -> Result<(Option<tempfile::TempDir>, PathBuf), String> + Send + 'static,
     ) {
         #[cfg(test)]
         {
             match target() {
-                Ok(target) => self.flash(format!("opened {label} {}", target.display())),
+                Ok((_staging, target)) => {
+                    self.flash(format!("opened {label} {}", target.display()))
+                }
                 Err(error) => self.flash(format!("Could not open {label}: {error}")),
             }
         }
@@ -40,7 +42,9 @@ impl App {
             let opener = std::env::var_os("CONCORDIA_OPENER");
             if opener.is_none() && std::env::var_os("CONCORDIA_TEST_CONTROL").is_some() {
                 match target() {
-                    Ok(target) => self.flash(format!("opened {label} {}", target.display())),
+                    Ok((_staging, target)) => {
+                        self.flash(format!("opened {label} {}", target.display()))
+                    }
                     Err(error) => self.flash(format!("Could not open {label}: {error}")),
                 }
                 return;
@@ -51,31 +55,40 @@ impl App {
             }
             let (tx, rx) = mpsc::unbounded_channel();
             self.file_jobs.push(rx);
+            let video_launches = self.video_launches.clone();
             tokio::task::spawn_blocking(move || {
-                let result = target().and_then(|target| {
-                    if let Some(opener) = opener {
-                        let executable = which::which(opener).map_err(|e| e.to_string())?;
-                        if cfg!(windows)
-                            && !executable
-                                .extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                        {
-                            return Err("configured opener must be an executable".into());
+                let result = target().and_then(|(staging, target)| {
+                    let result = (|| {
+                        if let Some(opener) = opener {
+                            let executable = which::which(opener).map_err(|e| e.to_string())?;
+                            if cfg!(windows)
+                                && !executable
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                            {
+                                return Err("configured opener must be an executable".into());
+                            }
+                            let status = std::process::Command::new(executable)
+                                .args(["start", label])
+                                .arg(&target)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status()
+                                .map_err(|e| e.to_string())?;
+                            return status
+                                .success()
+                                .then_some(())
+                                .ok_or_else(|| format!("opener exited: {status}"));
                         }
-                        let status = std::process::Command::new(executable)
-                            .args(["start", label])
-                            .arg(target)
-                            .stdin(std::process::Stdio::null())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status()
-                            .map_err(|e| e.to_string())?;
-                        return status
-                            .success()
-                            .then_some(())
-                            .ok_or_else(|| format!("opener exited: {status}"));
+                        open_with_system(&target)
+                    })();
+                    if result.is_ok() {
+                        if let Some(staging) = staging {
+                            video_launches.lock().unwrap().push(staging);
+                        }
                     }
-                    open_with_system(&target)
+                    result
                 });
                 let _ = tx.send(match result {
                     Ok(()) => format!("{label} opened"),
@@ -215,6 +228,59 @@ impl App {
     }
 }
 
+#[cfg(all(windows, test))]
+#[test]
+fn inbox_review_shell_launch_runs_in_a_com_apartment() {
+    with_shell_apartment(|| {
+        use windows_sys::Win32::System::Com::{
+            CoGetApartmentType, APTTYPEQUALIFIER_NONE, APTTYPE_CURRENT, APTTYPE_MAINSTA,
+            APTTYPE_STA,
+        };
+        let mut apartment = APTTYPE_CURRENT;
+        let mut qualifier = APTTYPEQUALIFIER_NONE;
+        let result = unsafe { CoGetApartmentType(&mut apartment, &mut qualifier) };
+        assert!(result >= 0, "COM apartment unavailable: {result:#x}");
+        assert!(matches!(apartment, APTTYPE_STA | APTTYPE_MAINSTA));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[cfg(windows)]
+fn with_shell_apartment(
+    call: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("system-opener".into())
+        .spawn(move || {
+            use windows_sys::Win32::System::Com::{
+                CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+            };
+            struct Apartment;
+            impl Drop for Apartment {
+                fn drop(&mut self) {
+                    unsafe { CoUninitialize() };
+                }
+            }
+            let result = unsafe {
+                CoInitializeEx(
+                    std::ptr::null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            if result < 0 {
+                return Err(format!(
+                    "system opener could not initialize COM: {result:#x}"
+                ));
+            }
+            let _apartment = Apartment;
+            call()
+        })
+        .map_err(|error| error.to_string())?
+        .join()
+        .map_err(|_| "system opener stopped".to_string())?
+}
+
 #[cfg(all(windows, not(test)))]
 fn open_with_system(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -224,19 +290,21 @@ fn open_with_system(path: &Path) -> Result<(), String> {
         .chain(std::iter::once(0))
         .collect();
     let open = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
-    let result = unsafe {
-        windows_sys::Win32::UI::Shell::ShellExecuteW(
-            std::ptr::null_mut(),
-            open.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        )
-    } as isize;
-    (result > 32)
-        .then_some(())
-        .ok_or_else(|| format!("system opener returned {result}"))
+    with_shell_apartment(move || {
+        let result = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                open.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            )
+        } as isize;
+        (result > 32)
+            .then_some(())
+            .ok_or_else(|| format!("system opener returned {result}"))
+    })
 }
 
 #[cfg(all(not(windows), not(test)))]

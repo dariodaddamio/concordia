@@ -165,6 +165,7 @@ fn dependency_state(state: WorkerState) -> schedule::RunState {
 
 pub(super) struct Recovery {
     pub state_root: PathBuf,
+    pub(super) inbox: crate::inbox::Index,
     path: PathBuf,
     pub(super) workspace: PathBuf,
     owner: String,
@@ -543,7 +544,19 @@ mod tests {
     }
 
     #[test]
-    fn inbox_reply_is_saved_for_the_asking_worker_and_its_native_session() {
+    fn inbox_review_worker_reply_survives_failed_cancelled_and_default_home() {
+        for (state, explicit_home) in [
+            (WorkerState::Done, true),
+            (WorkerState::Failed, true),
+            (WorkerState::Cancelled, false),
+            (WorkerState::Done, false),
+        ] {
+            worker_inbox_reply(state, explicit_home, true);
+        }
+        worker_inbox_reply(WorkerState::Failed, false, false);
+    }
+
+    fn worker_inbox_reply(state: WorkerState, explicit_home: bool, has_session: bool) {
         let dir = tempfile::tempdir().unwrap();
         let pane = dir.path().join("pane");
         let mut delegates = Delegates::default();
@@ -557,24 +570,24 @@ mod tests {
             "done",
             0,
         );
-        let b = delegates.push_test_job(
-            "synthetic",
-            ProviderKind::Codex,
-            WorkerState::Done,
-            "done",
-            0,
-        );
+        let b = delegates.push_test_job("synthetic", ProviderKind::Codex, state, "done", 0);
         let session = uuid::Uuid::new_v4().to_string();
         for id in [a, b] {
             let job = delegates.get_mut(id).unwrap();
             job.spec.cwd = dir.path().into();
-            job.spec.home = Some(dir.path().into());
-            job.session_id = Some(session.clone());
+            job.spec.home = explicit_home.then(|| dir.path().into());
+            job.session_id = has_session.then(|| session.clone());
+            let mut attempt = Attempt::new(&job.account, job.provider, job.spec.home.clone(), None);
+            attempt.native_session = job.session_id.clone();
+            job.attempt_records.push(attempt);
         }
         let worker = delegates.get(b).unwrap();
         let caller = crate::inbox::Caller {
             run: worker.run_id.clone(),
-            attempt: None,
+            attempt: worker
+                .attempt_records
+                .last()
+                .and_then(|attempt| attempt.id.clone()),
             conversation: worker.conversation_id.clone(),
             workspace: dir.path().into(),
         };
@@ -587,9 +600,22 @@ mod tests {
         )
         .unwrap();
         crate::inbox::answer(dir.path(), &item.id, "Ship it", None, vec![]).unwrap();
-        assert!(delegates.accept_inbox_answers().is_empty());
+        let index = crate::inbox::Index::new(dir.path());
+        index.refresh_blocking();
+        assert!(delegates.accept_inbox_answers(&index.snapshot()).is_empty());
         assert_eq!(delegates.get(a).unwrap().inbox_reply, None);
         let worker = delegates.get(b).unwrap();
+        if !has_session {
+            assert_eq!(worker.inbox_reply, None);
+            let waiting = crate::inbox::read(dir.path(), &item.id).unwrap();
+            assert_eq!(waiting.status, crate::inbox::Status::Answered);
+            assert_eq!(
+                waiting.delivery_note.as_deref(),
+                Some("The worker's original session is unavailable.")
+            );
+            return;
+        }
+        assert!(delegates.dependencies_ready(b));
         assert_eq!(worker.inbox_reply.as_deref(), Some(item.id.as_str()));
         assert_eq!(worker.session_id.as_deref(), Some(session.as_str()));
         assert_eq!(
@@ -1027,6 +1053,7 @@ impl Delegates {
         self.conversation_id = conversation;
         self.recovery = Some(Recovery {
             state_root: state_root.into(),
+            inbox: crate::inbox::Index::new(state_root),
             path,
             workspace,
             owner,

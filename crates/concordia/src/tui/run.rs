@@ -2065,6 +2065,45 @@ mod redraw_tests {
 
     #[test]
     fn inbox_delivery_requires_ownership_and_recovers_a_saved_receipt() {
+        inbox_receipt_journey(false, false, false);
+    }
+
+    #[test]
+    fn inbox_review_receipt_prevents_delivery_in_a_different_pane() {
+        inbox_receipt_journey(true, false, false);
+    }
+
+    #[test]
+    fn inbox_review_queue_dispatches_around_an_answer_bound_to_another_account() {
+        inbox_receipt_journey(false, true, false);
+    }
+
+    #[test]
+    fn inbox_review_queue_delete_returns_the_answer() {
+        inbox_receipt_journey(false, false, true);
+    }
+
+    fn inbox_receipt_journey(other_pane: bool, skip_blocked: bool, delete: bool) {
+        fn wait_for_answer_index(app: &App, id: &str) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                app.inbox_index.refresh();
+                if app
+                    .inbox_index
+                    .snapshot()
+                    .answers(app.deleg.d.conversation_id())
+                    .iter()
+                    .any(|item| item.id == id)
+                {
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "answer never appeared in inbox index"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("state");
         let cwd = dir.path().join("workspace");
@@ -2098,6 +2137,7 @@ mod redraw_tests {
         )
         .unwrap();
         crate::inbox::answer(&root, &item.id, "continue", None, vec![]).unwrap();
+        wait_for_answer_index(&tab.app, &item.id);
         tab.app.on_tick(false);
         assert!(tab.app.queue.items.is_empty());
         tab.refresh_chat_ownership();
@@ -2147,6 +2187,38 @@ mod redraw_tests {
         let account = tab.app.account.clone();
         let home = tab.app.home_path.clone();
         drop(tab);
+        if other_pane {
+            let mut other = RunTab::new(App::new(root.clone(), cwd.clone()));
+            other
+                .app
+                .deleg
+                .d
+                .restore_conversation_identity(&caller.conversation)
+                .unwrap();
+            let recovery = super::recovery::recovery_root(&root, &cwd).unwrap();
+            let lease = super::recovery::create(&recovery).unwrap();
+            let other_record = lease.record_id();
+            drop(lease);
+            other.app.restore_state_for_record(Some(&other_record));
+            other.app.provider = provider;
+            other.app.account = account.clone();
+            other.app.home_path = home.clone();
+            other.app.native_session_id = session.clone();
+            other.refresh_chat_ownership();
+            wait_for_answer_index(&other.app, &item.id);
+            other.app.on_tick(false);
+            assert!(
+                other.app.queue.items.is_empty(),
+                "duplicate inbox answer in another pane"
+            );
+            assert_eq!(
+                crate::inbox::read(&root, &item.id).unwrap().status,
+                crate::inbox::Status::Delivered
+            );
+            let original = super::recovery::claim(&recovery, &record).unwrap();
+            assert_eq!(original.data().unwrap().queue.len(), 1);
+            return;
+        }
         let mut restored = RunTab::new(App::new(root.clone(), cwd));
         restored
             .app
@@ -2160,6 +2232,7 @@ mod redraw_tests {
         restored.app.home_path = home;
         restored.app.native_session_id = session;
         restored.refresh_chat_ownership();
+        wait_for_answer_index(&restored.app, &item.id);
         restored.app.on_tick(false);
         assert_eq!(restored.app.queue.items.len(), 1);
         assert!(restored.app.queue.paused);
@@ -2168,6 +2241,37 @@ mod redraw_tests {
             crate::inbox::Status::Delivered
         );
         let account = std::mem::replace(&mut restored.app.account, "switched-account".into());
+        if skip_blocked {
+            restored.app.queue.items.push("ordinary prompt".into());
+            restored.app.queue.paused = false;
+            restored.app.queue.dispatch.set_automatic();
+            restored.app.queue_advance(&restored.turn_tx);
+            assert_eq!(restored.turn_rx.try_recv().unwrap(), "ordinary prompt");
+            assert_eq!(restored.app.queue.items.len(), 1);
+            return;
+        }
+        if delete {
+            restored.app.queue.focused = true;
+            let key = KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE);
+            assert!(super::queue::handle_key(
+                &mut restored.app,
+                &crate::tui::Hits::default(),
+                &key
+            ));
+            assert!(restored.app.queue.items.is_empty());
+            let returned = crate::inbox::read(&root, &item.id).unwrap();
+            assert_eq!(returned.status, crate::inbox::Status::Answered);
+            assert_eq!(returned.answer.unwrap().text, "continue");
+            wait_for_answer_index(&restored.app, &item.id);
+            assert!(restored
+                .app
+                .inbox_index
+                .snapshot()
+                .list(false)
+                .iter()
+                .any(|entry| entry.id == item.id && entry.answer_returned));
+            return;
+        }
         restored.app.queue.dispatch.set_explicit();
         restored.app.queue_advance(&restored.turn_tx);
         assert!(restored.turn_rx.try_recv().is_err());

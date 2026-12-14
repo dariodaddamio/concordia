@@ -4,8 +4,11 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+#[path = "inbox_index.rs"]
+mod index;
 #[path = "inbox_media.rs"]
 pub mod media;
+pub use index::{Index, Snapshot};
 
 const MAX_ITEM_BYTES: u64 = 512 * 1024;
 const MAX_TITLE: usize = 200;
@@ -146,12 +149,20 @@ pub struct Item {
     pub updated: u64,
     #[serde(default)]
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_revision: Option<u64>,
     #[serde(default)]
     pub workspace: Option<PathBuf>,
     #[serde(default)]
     pub video_gifs: Vec<Option<String>>,
     #[serde(default)]
     pub media_notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media_job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer_returned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,12 +173,18 @@ pub struct Caller {
     pub workspace: PathBuf,
 }
 
+impl Item {
+    pub fn matches_review(&self, revision: u64) -> bool {
+        self.revision == revision || self.review_revision == Some(revision)
+    }
+}
+
 pub fn dir(root: &Path) -> PathBuf {
     root.join("inbox")
 }
 
 fn valid_id(id: &str) -> bool {
-    uuid::Uuid::parse_str(id).is_ok()
+    uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.hyphenated().to_string() == id)
 }
 
 fn path(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -254,6 +271,7 @@ fn modify<T>(
             .checked_add(1)
             .ok_or_else(|| std::io::Error::other("inbox item revision is exhausted"))?;
         let result = change(&mut item).map_err(std::io::Error::other)?;
+        item.review_revision = None;
         write(root, &item).map_err(std::io::Error::other)?;
         Ok(result)
     })
@@ -279,21 +297,26 @@ fn scan(root: &Path, mut visit: impl FnMut(Item)) {
 }
 
 fn list_matching(root: &Path, keep: impl Fn(&Item) -> bool) -> Vec<Item> {
-    let order =
-        |a: &Item, b: &Item| (a.severity, a.created, &a.id).cmp(&(b.severity, b.created, &b.id));
     let mut items = Vec::new();
     scan(root, |item| {
         if keep(&item) {
             items.push(item);
             if items.len() >= MAX_LISTED * 2 {
-                items.sort_unstable_by(order);
-                items.truncate(MAX_LISTED);
+                trim(&mut items);
             }
         }
     });
+    trim(&mut items);
+    items
+}
+
+fn order(a: &Item, b: &Item) -> std::cmp::Ordering {
+    (a.severity, a.created, &a.id).cmp(&(b.severity, b.created, &b.id))
+}
+
+fn trim(items: &mut Vec<Item>) {
     items.sort_unstable_by(order);
     items.truncate(MAX_LISTED);
-    items
 }
 
 pub fn list_all(root: &Path) -> Vec<Item> {
@@ -417,7 +440,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
     check_links(&links)?;
     let stamp = now();
     let mut item = Item {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: uuid::Uuid::now_v7().to_string(),
         project: project_name(&caller.workspace),
         kind,
         severity,
@@ -434,12 +457,17 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         created: stamp,
         updated: stamp,
         revision: 0,
+        review_revision: None,
         workspace: Some(workspace),
         video_gifs: Vec::new(),
         media_notes: Vec::new(),
+        media_job: None,
+        delivery_note: None,
+        answer_returned: false,
     };
-    media::prepare_videos(root, &mut item);
+    media::mark_pending(&mut item);
     write(root, &item)?;
+    media::schedule(root, &item);
     Ok(item)
 }
 
@@ -472,7 +500,8 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
     if let Some(links) = &links {
         check_links(links)?;
     }
-    modify(root, id, |item| {
+    let previews_changed = previews.is_some();
+    let result = modify(root, id, |item| {
         owned(item, caller)?;
         if item.status != Status::Open {
             return Err("only an open inbox item can be updated".into());
@@ -489,7 +518,7 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
         if let Some(previews) = previews {
             item.previews = previews;
             item.workspace = Some(caller.workspace.canonicalize().map_err(|e| e.to_string())?);
-            media::prepare_videos(root, item);
+            media::mark_pending(item);
         }
         if let Some(links) = links {
             item.links = links;
@@ -498,7 +527,11 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
             item.options = options;
         }
         Ok(item.clone())
-    })
+    })?;
+    if previews_changed {
+        media::schedule(root, &result);
+    }
+    Ok(result)
 }
 
 pub fn withdraw(root: &Path, caller: &Caller, id: &str) -> Result<Item, String> {
@@ -541,7 +574,7 @@ pub fn answer_reviewed(
         return Err(format!("an answer allows at most {MAX_QUOTES} quotes"));
     }
     modify(root, id, |item| {
-        if item.revision != revision.saturating_add(1) {
+        if item.revision != revision.saturating_add(1) && item.review_revision != Some(revision) {
             return Err("Item changed. Open it again to review the current version.".into());
         }
         if item.status != Status::Open {
@@ -577,6 +610,41 @@ pub fn mark_delivered(root: &Path, id: &str) -> Result<(), String> {
     modify(root, id, |item| {
         if item.status == Status::Answered {
             item.status = Status::Delivered;
+            item.delivery_note = None;
+            item.answer_returned = false;
+        }
+        Ok(())
+    })
+}
+
+pub fn return_answer(root: &Path, id: &str) -> Result<(), String> {
+    modify(root, id, |item| {
+        if !matches!(item.status, Status::Answered | Status::Delivered) || item.answer.is_none() {
+            return Err("Inbox reply is unavailable.".into());
+        }
+        item.status = Status::Answered;
+        item.answer_returned = true;
+        Ok(())
+    })
+}
+
+pub fn retry_answer(root: &Path, id: &str) -> Result<(), String> {
+    modify(root, id, |item| {
+        if item.status != Status::Answered || !item.answer_returned {
+            return Err("Inbox reply is unavailable for retry.".into());
+        }
+        item.answer_returned = false;
+        Ok(())
+    })
+}
+
+pub(crate) fn note_delivery(root: &Path, item: &Item, reason: &str) -> Result<(), String> {
+    if item.delivery_note.as_deref() == Some(reason) {
+        return Ok(());
+    }
+    modify(root, &item.id, |current| {
+        if current.status == Status::Answered {
+            current.delivery_note = Some(reason.into());
         }
         Ok(())
     })
@@ -600,20 +668,6 @@ pub fn answers_for_run(root: &Path, conversation: &str, run: &str) -> Vec<Item> 
     list_matching(root, |item| {
         item.conversation == conversation && item.run == run && item.status == Status::Answered
     })
-}
-
-pub(crate) fn pending_runs(
-    root: &Path,
-    conversation: &str,
-    runs: &mut std::collections::HashSet<String>,
-) {
-    scan(root, |item| {
-        if item.conversation == conversation
-            && matches!(item.status, Status::Open | Status::Answered)
-        {
-            runs.insert(item.run);
-        }
-    });
 }
 
 pub fn delivery_text(item: &Item) -> Option<String> {
@@ -931,9 +985,13 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         created,
         updated: created,
         revision: 0,
+        review_revision: None,
         workspace: None,
         video_gifs: Vec::new(),
         media_notes: Vec::new(),
+        media_job: None,
+        delivery_note: None,
+        answer_returned: false,
     }
 }
 
@@ -998,6 +1056,103 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    #[test]
+    fn inbox_review_ids_are_canonical_and_same_second_items_keep_filing_order() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let mut ids = Vec::new();
+        for _ in 0..16 {
+            let id = make(root.path(), &asker, "soon");
+            assert!(path(root.path(), &format!("{{{id}}}")).is_err());
+            assert!(path(root.path(), &format!("urn:uuid:{id}")).is_err());
+            ids.push(id);
+        }
+        assert_eq!(
+            open_items(root.path())
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
+
+    #[test]
+    fn inbox_review_mcp_files_videos_with_a_pending_preview() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        std::fs::write(root.path().join("video.mp4"), b"\0\0\0\x0cftypisom").unwrap();
+        let args = json!({
+            "action":"create", "title":"Recording", "severity":"soon",
+            "previews":[{"kind":"video","path":"video.mp4"}]
+        });
+        let result: Value =
+            serde_json::from_str(&call(root.path(), &asker, &args).unwrap()).unwrap();
+        let id = result["item_id"].as_str().unwrap();
+        assert_eq!(result["media_notes"][0], "Preparing video preview…");
+        let updated = update(root.path(), &asker, id, &args).unwrap();
+        assert_eq!(updated.media_notes, ["Preparing video preview…"]);
+        assert!(answer(root.path(), id, "continue", None, vec![]).is_ok());
+    }
+
+    #[test]
+    fn inbox_review_index_only_reloads_after_an_atomic_change() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let id = make(root.path(), &asker, "soon");
+        let index = Index::new(root.path());
+        index.refresh_blocking();
+        assert_eq!(index.snapshot().list(false).len(), 1);
+        let file = path(root.path(), &id).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, b"partial, unpublished write").unwrap();
+        index.refresh_blocking();
+        assert_eq!(
+            index.snapshot().list(false).len(),
+            1,
+            "the unchanged directory was reparsed"
+        );
+        crate::state_io::write_atomic(&file, &bytes).unwrap();
+        answer(root.path(), &id, "continue", None, vec![]).unwrap();
+        index.refresh_blocking();
+        assert_eq!(index.snapshot().list(false)[0].status, Status::Answered);
+    }
+
+    fn wait_for_video(root: &Path, id: &str) -> Item {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let item = read(root, id).unwrap();
+            if item.media_job.is_none() {
+                return item;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "video preview stayed pending"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn inbox_review_video_launch_uses_the_validated_bytes_after_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let original = root.path().join("video.mp4");
+        let content = b"\0\0\0\x0cftypisomoriginal";
+        std::fs::write(&original, content).unwrap();
+        let item = create(
+            root.path(),
+            &asker,
+            &json!({
+                "title":"Recording", "severity":"soon",
+                "previews":[{"kind":"video","path":"video.mp4"}]
+            }),
+        )
+        .unwrap();
+        let (_staging, launch_path) = media::stage_video(&item, 0).unwrap();
+        std::fs::write(&original, b"replacement").unwrap();
+        assert_eq!(std::fs::read(launch_path).unwrap(), content);
     }
 
     #[test]
@@ -1087,7 +1242,8 @@ mod tests {
         .unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
         assert!(!result["media_notes"].as_array().unwrap().is_empty());
-        let item = read(root.path(), result["item_id"].as_str().unwrap()).unwrap();
+        let item = wait_for_video(root.path(), result["item_id"].as_str().unwrap());
+        assert!(!item.media_notes.is_empty());
         assert_eq!(
             media::video_path(&item, 0).unwrap(),
             video.canonicalize().unwrap()
@@ -1136,12 +1292,33 @@ mod tests {
             }),
         )
         .unwrap();
-        assert!(item.media_notes.is_empty(), "{:?}", item.media_notes);
-        let data = media::read_video_gif(root.path(), &item, 0).unwrap();
+        let ready = wait_for_video(root.path(), &item.id);
+        assert!(ready.media_notes.is_empty(), "{:?}", ready.media_notes);
+        assert!(ready.revision > item.revision);
+        let stale_page = call(
+            root.path(),
+            &asker,
+            &json!({
+                "action":"status", "item_id":item.id, "offset":1, "revision":item.revision
+            }),
+        );
+        assert!(stale_page
+            .unwrap_err()
+            .contains("restart status pagination"));
+        let data = media::read_video_gif(root.path(), &ready, 0).unwrap();
         assert!(matches!(
             image::guess_format(&data),
             Ok(image::ImageFormat::Gif)
         ));
+        assert!(answer_reviewed(
+            root.path(),
+            &item.id,
+            item.revision,
+            "continue",
+            None,
+            vec![]
+        )
+        .is_ok());
     }
 
     #[test]

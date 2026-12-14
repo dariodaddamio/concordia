@@ -330,6 +330,8 @@ pub(crate) struct App {
     pub(in crate::tui) input_scroll_anchor: Option<(u64, usize, usize, usize)>,
     pub(in crate::tui) view: TranscriptView,
     pub(in crate::tui) file_jobs: Vec<mpsc::UnboundedReceiver<String>>,
+    #[cfg(not(test))]
+    pub(in crate::tui) video_launches: std::sync::Arc<std::sync::Mutex<Vec<tempfile::TempDir>>>,
     pub(in crate::tui) workspace: workspace::Workspace,
     #[cfg(test)]
     pub(in crate::tui) last_file_open: Option<crate::file_links::ResolvedFile>,
@@ -364,6 +366,7 @@ pub(crate) struct App {
     pub(in crate::tui) inbox_paused_items: Vec<String>,
     pub(in crate::tui) inbox_open_chats: Vec<String>,
     pub(in crate::tui) inbox_polled: Option<Instant>,
+    pub(in crate::tui) inbox_index: crate::inbox::Index,
     pub(in crate::tui) inbox_badge: usize,
     pub(in crate::tui) repair_task: Option<String>,
     pub(in crate::tui) doctor: Option<DoctorUi>,
@@ -1916,6 +1919,7 @@ impl App {
         let state_root_for_usage = state_root.clone();
         let state_root_for_cmds = state_root.clone();
         App {
+            inbox_index: crate::inbox::Index::new(&state_root),
             chat_ownership_error: None,
             local_terminal: local_terminal::State::default(),
             appearance: appearance::State::load(&state_root),
@@ -1966,6 +1970,8 @@ impl App {
             input_scroll_anchor: None,
             view: TranscriptView::default(),
             file_jobs: Vec::new(),
+            #[cfg(not(test))]
+            video_launches: Default::default(),
             workspace: workspace::Workspace::default(),
             #[cfg(test)]
             last_file_open: None,

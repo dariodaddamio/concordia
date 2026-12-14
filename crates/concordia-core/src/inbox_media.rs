@@ -1,8 +1,10 @@
 use super::{Item, PreviewKind};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const VIDEO_BYTES: u64 = 64 * 1024 * 1024;
@@ -160,7 +162,22 @@ pub fn video_path(item: &Item, index: usize) -> Result<PathBuf, String> {
     video_info(item, index).map(|(path, _)| path)
 }
 
+pub fn stage_video(item: &Item, index: usize) -> Result<(tempfile::TempDir, PathBuf), String> {
+    let (path, file) = video_attachment(item, index)?;
+    let filename = path.file_name().ok_or("video has no file name")?;
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let staged = directory.path().join(filename);
+    copy_video(file, &staged)?;
+    Ok((directory, staged))
+}
+
 pub fn video_info(item: &Item, index: usize) -> Result<(PathBuf, u64), String> {
+    let (path, file) = video_attachment(item, index)?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    Ok((path, size))
+}
+
+fn video_attachment(item: &Item, index: usize) -> Result<(PathBuf, File), String> {
     if !item
         .previews
         .get(index)
@@ -168,9 +185,7 @@ pub fn video_info(item: &Item, index: usize) -> Result<(PathBuf, u64), String> {
     {
         return Err("preview is not a video".into());
     }
-    let (path, file) = attachment(item, index)?;
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
-    Ok((path, size))
+    attachment(item, index)
 }
 
 fn read_bounded(file: File, limit: u64) -> Result<Vec<u8>, String> {
@@ -202,8 +217,108 @@ pub fn read_video_gif(root: &Path, item: &Item, index: usize) -> Result<Vec<u8>,
     read_bounded(file, IMAGE_BYTES)
 }
 
-pub(super) fn prepare_videos(root: &Path, item: &mut Item) {
+pub(super) fn mark_pending(item: &mut Item) {
     item.video_gifs = vec![None; item.previews.len()];
+    item.media_notes.clear();
+    item.media_job = None;
+    if item
+        .previews
+        .iter()
+        .any(|preview| preview.kind == PreviewKind::Video)
+    {
+        item.media_job = Some(uuid::Uuid::new_v4().to_string());
+        item.media_notes.push("Preparing video preview…".into());
+    }
+}
+
+type Job = (PathBuf, String, String);
+
+struct Worker {
+    queue: mpsc::SyncSender<Job>,
+    pending: Arc<Mutex<HashSet<Job>>>,
+}
+
+pub(super) fn schedule(root: &Path, item: &Item) {
+    let Some(token) = &item.media_job else { return };
+    static WORKER: OnceLock<Option<Worker>> = OnceLock::new();
+    let Some(worker) = WORKER.get_or_init(|| {
+        let (queue, jobs) = mpsc::sync_channel::<Job>(32);
+        let pending = Arc::new(Mutex::new(HashSet::new()));
+        let inflight = pending.clone();
+        std::thread::Builder::new()
+            .name("inbox-video".into())
+            .spawn(move || {
+                while let Ok(job) = jobs.recv() {
+                    finish(&job.0, &job.1, &job.2);
+                    inflight.lock().unwrap().remove(&job);
+                }
+            })
+            .ok()?;
+        Some(Worker { queue, pending })
+    }) else {
+        return;
+    };
+    let mut pending = worker.pending.lock().unwrap();
+    let job = (root.to_owned(), item.id.clone(), token.clone());
+    if !pending.contains(&job) && worker.queue.try_send(job.clone()).is_ok() {
+        pending.insert(job);
+    }
+}
+
+fn finish(root: &Path, id: &str, token: &str) {
+    let Ok(mut item) = super::read(root, id) else {
+        return;
+    };
+    if item.media_job.as_deref() != Some(token) {
+        return;
+    }
+    let directory = root.join("inbox-media");
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let Some(directory) = crate::fs_safe::resolved_directory(&directory) else {
+        return;
+    };
+    let Ok(lock) = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("convert.lock"))
+    else {
+        return;
+    };
+    if lock.try_lock().is_err() {
+        return;
+    }
+    prepare_videos(root, &mut item);
+    let saved = super::path(root, id).ok().and_then(|path| {
+        crate::state_io::with_lock(&path.with_extension("lock"), || {
+            let mut current = super::read(root, id).map_err(std::io::Error::other)?;
+            if current.media_job.as_deref() != Some(token) {
+                return Ok(false);
+            }
+            current.video_gifs.clone_from(&item.video_gifs);
+            current.media_notes = item.media_notes;
+            current.media_job = None;
+            current.review_revision.get_or_insert(current.revision);
+            current.revision = current
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| std::io::Error::other("inbox item revision is exhausted"))?;
+            super::write(root, &current).map_err(std::io::Error::other)?;
+            Ok(true)
+        })
+        .ok()
+    });
+    if saved != Some(true) {
+        for name in item.video_gifs.into_iter().flatten() {
+            let _ = std::fs::remove_file(directory.join(format!("{name}.gif")));
+        }
+    }
+}
+
+fn prepare_videos(root: &Path, item: &mut Item) {
     item.media_notes.clear();
     let Some(index) = item
         .previews
@@ -236,6 +351,20 @@ pub(super) fn prepare_videos(root: &Path, item: &mut Item) {
     }
 }
 
+fn copy_video(file: File, path: &Path) -> Result<(), String> {
+    let mut copy = File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let bytes =
+        std::io::copy(&mut file.take(VIDEO_BYTES + 1), &mut copy).map_err(|e| e.to_string())?;
+    if bytes > VIDEO_BYTES {
+        return Err("video grew past its size limit".into());
+    }
+    Ok(())
+}
+
 fn convert(root: &Path, item: &Item, index: usize, ffmpeg: &Path) -> Result<String, String> {
     let (path, file) = attachment(item, index)?;
     let extension = path
@@ -250,13 +379,7 @@ fn convert(root: &Path, item: &Item, index: usize, ffmpeg: &Path) -> Result<Stri
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let input = scratch.path().join("input");
     let output = scratch.path().join("preview.gif");
-    let mut copy = File::create(&input).map_err(|e| e.to_string())?;
-    let bytes =
-        std::io::copy(&mut file.take(VIDEO_BYTES + 1), &mut copy).map_err(|e| e.to_string())?;
-    drop(copy);
-    if bytes > VIDEO_BYTES {
-        return Err("video grew past its size limit".into());
-    }
+    copy_video(file, &input)?;
     let mut command = crate::process_ui::command(ffmpeg);
     command
         .current_dir(scratch.path())
@@ -289,6 +412,7 @@ fn convert(root: &Path, item: &Item, index: usize, ffmpeg: &Path) -> Result<Stri
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let mut child = command.spawn().map_err(|e| e.to_string())?;
+    crate::process_lifetime::bind_std_to_concordia(&child);
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
         match child.try_wait() {

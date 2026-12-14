@@ -13,15 +13,20 @@ asking chat. Number keys and clicks select options. Ctrl+Enter submits the revie
 
 An inbox answer stays saved until the owning chat or worker accepts it. The destination saves the
 item ID with its queue before Concordia records delivery. Dispatch checks the original native
-session, account and run. An answer in a paused chat queue is shown separately from a waiting answer.
+session, account and run. The prompt queue skips replies waiting for their original session.
+Delete returns a queued reply to the inbox, where `r` retries it. A finished worker can receive a
+reply if its original session can be recovered, including after failure or cancellation. The item
+shows what is blocking worker delivery.
 
 `list` returns an `items` page. `status` returns item metadata and a `content` fragment of the
 serialized item, with the answer on the first page when it fits. Use `next_offset` to continue and
 pass the first status page's `revision` on later requests. Concatenate the fragments before parsing.
 
-GIF playback uses the frame delays in the file. Filing a video uses FFmpeg, when available, to render
-up to eight seconds as a GIF. The video remains available in the system player. File previews check
-their saved workspace each time Concordia opens them. Links use HTTP or HTTPS.
+GIF playback uses frame delays from the file and maps delays below 20 ms to 100 ms. The decoder
+resizes frames and prepares thumbnails before playback. Video items appear while FFmpeg renders
+up to eight seconds as a GIF in the background. The system player opens a local copy made from the
+validated video. File previews check their saved workspace each time Concordia opens them. Links
+use HTTP or HTTPS.
 
 ## Item model
 
@@ -53,6 +58,8 @@ One JSON file per item under `<state root>/inbox/<id>.json`, written with `state
 read with the same size cap and owner checks that `agent_records` uses. Files persist across
 restarts and are shared by every Concordia process on the machine. Answered items stay on disk as a
 decision log until the owner removes them. Preview images are referenced by path, not copied.
+Inbox views and delivery share a per-state-root index. Directory changes trigger a refresh on a
+background thread.
 
 ## The agent tool
 

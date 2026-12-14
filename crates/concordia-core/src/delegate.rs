@@ -1359,17 +1359,27 @@ impl Delegates {
         if drop_n == 0 {
             return;
         }
-        let mut inbox_runs = std::collections::HashSet::new();
-        if let Some(root) = self.recovery.as_ref().map(|owner| &owner.state_root) {
-            crate::inbox::pending_runs(root, &self.conversation_id, &mut inbox_runs);
-        }
+        let inbox = if let Some(owner) = &self.recovery {
+            let Some(snapshot) = owner.inbox.fresh_snapshot() else {
+                owner.inbox.refresh();
+                return;
+            };
+            Some(snapshot)
+        } else {
+            None
+        };
+        let inbox_runs = inbox
+            .as_ref()
+            .map_or_else(std::collections::HashSet::new, |snapshot| {
+                snapshot.pending_runs(&self.conversation_id)
+            });
         self.jobs.retain(|j| {
             if drop_n > 0
                 && j.state.is_finished()
                 && j.state != WorkerState::Paused
                 && !(durable_accounting && accounting::pending(j))
                 && !referenced.contains(&j.run_id)
-                && !inbox_runs.contains(&j.run_id)
+                && !inbox_runs.contains(j.run_id.as_str())
                 && j.inbox_receipts.is_empty()
             {
                 drop_n -= 1;

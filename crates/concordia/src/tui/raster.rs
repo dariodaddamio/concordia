@@ -14,6 +14,7 @@ mod documents;
 const EDGE: u32 = 4096;
 const PIXELS: u64 = 16_000_000;
 const THUMB: u32 = 256;
+const INLINE_EDGE: u32 = 512;
 const CACHE: usize = 8;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -23,27 +24,35 @@ struct Thumbnail {
     pages: u32,
     width: u32,
     height: u32,
-    pixels: image::RgbaImage,
+    pixels: Arc<image::RgbaImage>,
     original: Arc<image::RgbaImage>,
     animation: Option<Arc<Animation>>,
 }
 
 struct Animation {
-    frames: Vec<(Arc<image::RgbaImage>, Duration)>,
+    width: u32,
+    height: u32,
+    frames: Vec<AnimationFrame>,
+}
+
+struct AnimationFrame {
+    original: Arc<image::RgbaImage>,
+    pixels: Arc<image::RgbaImage>,
+    delay: Duration,
 }
 
 impl Thumbnail {
     fn animation_page(&self, page: u32) -> Option<Thumbnail> {
         let animation = self.animation.as_ref()?;
-        let original = animation.frames.get(page as usize)?.0.clone();
+        let frame = animation.frames.get(page as usize)?;
         Some(Thumbnail {
             hash: self.hash.clone(),
             page,
             pages: self.pages,
             width: self.width,
             height: self.height,
-            pixels: image::imageops::thumbnail(&*original, THUMB, THUMB),
-            original,
+            pixels: frame.pixels.clone(),
+            original: frame.original.clone(),
             animation: Some(animation.clone()),
         })
     }
@@ -131,7 +140,7 @@ impl State {
                                     animation
                                         .frames
                                         .iter()
-                                        .map(|(pixels, _)| pixels.len())
+                                        .map(|frame| frame.original.len() + frame.pixels.len())
                                         .sum()
                                 })
                         })
@@ -202,17 +211,41 @@ fn gif_animation(bytes: &[u8], cancelled: &AtomicBool) -> Result<Animation, Stri
         let Some(frame) = decoder.next() else { break };
         let frame = frame.map_err(|error| format!("GIF cannot be decoded: {error}"))?;
         let (numer_ms, denom) = frame.delay().numer_denom_ms();
-        let delay = if numer_ms == 0 {
-            Duration::from_millis(10)
+        let delay = if numer_ms < 20 * denom {
+            Duration::from_millis(100)
         } else {
             Duration::from_nanos(u64::from(numer_ms) * 1_000_000 / u64::from(denom))
         };
-        frames.push((Arc::new(frame.into_buffer()), delay));
+        let frame = frame.into_buffer();
+        let original = if frame.width() > INLINE_EDGE || frame.height() > INLINE_EDGE {
+            thumbnail_to_fit(&frame, INLINE_EDGE)
+        } else {
+            frame
+        };
+        let pixels = thumbnail_to_fit(&original, THUMB);
+        frames.push(AnimationFrame {
+            original: Arc::new(original),
+            pixels: Arc::new(pixels),
+            delay,
+        });
     }
     if frames.is_empty() {
         return Err("GIF has no frames".into());
     }
-    Ok(Animation { frames })
+    Ok(Animation {
+        width,
+        height,
+        frames,
+    })
+}
+
+fn thumbnail_to_fit(image: &image::RgbaImage, edge: u32) -> image::RgbaImage {
+    let (width, height) = image.dimensions();
+    let longest = width.max(height);
+    let edge = edge.min(longest);
+    let width = (width * edge / longest).max(1);
+    let height = (height * edge / longest).max(1);
+    image::imageops::thumbnail(image, width, height)
 }
 
 fn decode(
@@ -278,7 +311,9 @@ fn decode_bytes(
         return Err("Preview cancelled".into());
     }
     if let Some(old) = cached.iter().find(|old| {
-        old.hash == hash && old.page == page && old.original.dimensions() == (old.width, old.height)
+        old.hash == hash
+            && old.page == page
+            && (old.animation.is_some() || old.original.dimensions() == (old.width, old.height))
     }) {
         return Ok(Thumbnail {
             hash,
@@ -296,7 +331,7 @@ fn decode_bytes(
         && image::guess_format(&bytes).is_ok_and(|format| format == image::ImageFormat::Gif)
     {
         let animation = Arc::new(gif_animation(&bytes, cancelled)?);
-        let (original, _) = animation
+        let frame = animation
             .frames
             .get(page as usize)
             .ok_or("GIF frame unavailable")?;
@@ -304,10 +339,10 @@ fn decode_bytes(
             hash,
             page,
             pages: animation.frames.len() as u32,
-            width: original.width(),
-            height: original.height(),
-            pixels: image::imageops::thumbnail(&**original, THUMB, THUMB),
-            original: original.clone(),
+            width: animation.width,
+            height: animation.height,
+            pixels: frame.pixels.clone(),
+            original: frame.original.clone(),
             animation: Some(animation),
         });
     }
@@ -357,7 +392,7 @@ fn decode_bytes(
         pages,
         width,
         height,
-        pixels,
+        pixels: Arc::new(pixels),
         original,
         animation: None,
     })
@@ -460,10 +495,11 @@ impl App {
                 None => decode(&path, expected.as_deref(), &cached, &cancelled, page),
             }
             .map(|mut image| {
-                if inline && image.animation.is_none() && (image.width > 512 || image.height > 512)
+                if inline
+                    && image.animation.is_none()
+                    && (image.width > INLINE_EDGE || image.height > INLINE_EDGE)
                 {
-                    image.original =
-                        Arc::new(image::imageops::thumbnail(&*image.original, 512, 512));
+                    image.original = Arc::new(thumbnail_to_fit(&image.original, INLINE_EDGE));
                 }
                 image
             });
@@ -509,6 +545,12 @@ impl App {
         Some((thumb.page, thumb.pages))
     }
 
+    #[cfg(test)]
+    pub(super) fn inline_frame_pixels(&self) -> Option<(u32, u32)> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        Some(thumb.original.dimensions())
+    }
+
     fn show_animation_page(&mut self, page: u32) -> bool {
         let Some(view) = self.raster.view.as_mut() else {
             return false;
@@ -533,7 +575,7 @@ impl App {
             .as_ref()?
             .frames
             .get(thumb.page as usize)
-            .map(|(_, delay)| *delay)
+            .map(|frame| frame.delay)
     }
 
     pub(super) fn inline_decoding(&self) -> bool {
@@ -863,7 +905,7 @@ pub(super) fn draw_brand(
         hash: String::new(),
         width: pixels.width(),
         height: pixels.height(),
-        pixels: (*pixels).clone(),
+        pixels: pixels.clone(),
         original: pixels,
         animation: None,
     });

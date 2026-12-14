@@ -43,6 +43,24 @@ impl State {
 }
 
 impl Job {
+    fn inbox_wait_reason(&self, item: &crate::inbox::Item) -> Option<&'static str> {
+        if self.inbox_reply.is_some() {
+            Some("Waiting for the worker's previous inbox reply.")
+        } else if self.state == WorkerState::Paused {
+            Some("Worker is paused. Review its recovery before resuming.")
+        } else if !self.state.is_finished() {
+            Some("Waiting for the worker to finish its current turn.")
+        } else if self.inbox_session(item).is_none() {
+            Some("The worker's original session is unavailable.")
+        } else if self.task_reference_unavailable {
+            Some("The worker's saved task is unavailable.")
+        } else if !self.spec.cwd.is_dir() {
+            Some("The worker's workspace is unavailable.")
+        } else {
+            None
+        }
+    }
+
     pub(super) fn inbox_session<'a>(&'a self, item: &crate::inbox::Item) -> Option<&'a str> {
         let session = self.session_id.as_deref()?;
         (item.run == self.run_id
@@ -136,7 +154,7 @@ impl Job {
 }
 
 impl Delegates {
-    pub fn accept_inbox_answers(&mut self) -> Vec<String> {
+    pub fn accept_inbox_answers(&mut self, inbox: &crate::inbox::Snapshot) -> Vec<String> {
         let Some(root) = self.recovery.as_ref().map(|owner| owner.state_root.clone()) else {
             return Vec::new();
         };
@@ -147,22 +165,41 @@ impl Delegates {
                 crate::inbox::read(&root, id)
                     .map_or(true, |item| item.status == crate::inbox::Status::Answered)
             });
-            let answers = crate::inbox::answers_for_run(&root, &job.conversation_id, &job.run_id);
-            for answer in answers {
+            let answers = inbox
+                .answers(&job.conversation_id)
+                .iter()
+                .filter(|answer| answer.run == job.run_id)
+                .map(|answer| answer.id.clone())
+                .collect::<Vec<_>>();
+            for id in answers {
+                let Ok(answer) = crate::inbox::read(&root, &id) else {
+                    continue;
+                };
+                if answer.status != crate::inbox::Status::Answered {
+                    continue;
+                }
                 let job = &mut self.jobs[index];
                 if !job.inbox_receipts.contains(&answer.id) {
-                    if job.state != WorkerState::Done
-                        || job.inbox_reply.is_some()
-                        || job.inbox_session(&answer).is_none()
-                        || job.spec.home.is_none()
-                    {
+                    if let Some(reason) = job.inbox_wait_reason(&answer) {
+                        if let Err(error) = crate::inbox::note_delivery(&root, &answer, reason) {
+                            errors.push(error);
+                        }
                         continue;
                     }
+                    let previous_state = job.state;
+                    let previous_cancel = job.cancel_requested;
                     let previous_attempts = job.attempt_records.clone();
                     if job.attempt_records.len() >= 4 {
                         let Some(oldest) = job.attempt_records.iter().position(|attempt| {
                             attempt.accounted && attempt.id.as_ref() != answer.attempt.as_ref()
                         }) else {
+                            if let Err(error) = crate::inbox::note_delivery(
+                                &root,
+                                &answer,
+                                "Worker has no available attempt slot.",
+                            ) {
+                                errors.push(error);
+                            }
                             continue;
                         };
                         job.attempt_records.remove(oldest);
@@ -176,19 +213,26 @@ impl Delegates {
                     job.inbox_reply = Some(answer.id.clone());
                     job.inbox_receipts.push(answer.id.clone());
                     job.state = WorkerState::Queued;
+                    job.cancel_requested = false;
                     if let Err(error) = self.save_recovery() {
                         let job = &mut self.jobs[index];
-                        job.state = WorkerState::Done;
+                        job.state = previous_state;
+                        job.cancel_requested = previous_cancel;
                         job.inbox_reply = None;
                         job.inbox_receipts.pop();
                         job.attempt_records = previous_attempts;
                         errors.push(format!("Worker inbox queue save failed: {error}"));
+                        let _ = crate::inbox::note_delivery(
+                            &root,
+                            &answer,
+                            "Worker queue could not be saved. Concordia will retry.",
+                        );
                         break;
                     }
                     let job = &mut self.jobs[index];
                     job.started = None;
                     job.finished = None;
-                    job.cancel_requested = false;
+                    job.preparation_cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
                     job.announced = false;
                     job.collected = false;
                     job.cards.clear();

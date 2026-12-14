@@ -1,5 +1,13 @@
 # Changelog
 
+### Fixed (2026-12-14a, local source)
+
+- Inbox replies that are waiting for their original session let later prompts through. Deleting a queued reply returns it to the inbox, and reopening the conversation in another pane preserves its delivery receipt.
+- Inbox lists and answer delivery share an index that refreshes in the background after stored items change.
+- Video previews convert in the background, and the system player receives a copy of the validated video. GIF frames are resized and thumbnailed before playback.
+- Failed and cancelled workers can receive inbox replies in their original sessions. The inbox shows what is blocking a reply.
+- Inbox search accepts typing bursts, and replies accept characters typed with AltGr.
+
 ### Fixed (2026-12-13d, local source)
 
 - Restore the Concordia build with inbox video cards and cross-tab inbox tests.

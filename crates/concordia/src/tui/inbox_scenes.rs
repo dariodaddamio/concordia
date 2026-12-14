@@ -30,6 +30,60 @@ fn type_text(s: &mut Shot, text: &str) {
     }
 }
 
+#[test]
+fn inbox_review_fast_search_burst_filters_the_list() {
+    let mut shot = Shot::new(100, 35);
+    seed(&shot);
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Char('/'));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    input_dispatch::dispatch_key_burst(
+        &mut shot.app,
+        &mut shot.hits,
+        input::KeyBurst {
+            keys: Vec::new(),
+            text: true,
+            text_content: Some("Round 3".into()),
+            continues_paste: false,
+        },
+        &tx,
+    );
+    assert!(shot
+        .app
+        .inbox_view
+        .as_ref()
+        .unwrap()
+        .selected_title()
+        .unwrap()
+        .starts_with("Round 3"));
+}
+
+#[test]
+fn inbox_review_altgr_characters_are_kept_in_the_reply() {
+    let mut shot = Shot::new(100, 35);
+    seed(&shot);
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Enter);
+    press(&mut shot, KeyCode::Char('r'));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    for ch in ['@', '#', '[', ']'] {
+        handle_key(
+            &mut shot.app,
+            &mut shot.hits,
+            KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL | KeyModifiers::ALT),
+            &tx,
+        );
+    }
+    handle_key(
+        &mut shot.app,
+        &mut shot.hits,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+        &tx,
+    );
+    let item = crate::inbox::list_all(&shot.app.state_root).remove(0);
+    assert_eq!(item.answer.unwrap().text, "@#[]");
+}
+
 fn png(path: &Path, rgb: [u8; 3], accent: [u8; 3]) {
     image::RgbaImage::from_fn(240, 120, |x, y| {
         let band = (x / 40 + y / 40) % 2 == 0;
@@ -245,7 +299,7 @@ fn stable_geometry_inbox_delivery_status_keeps_the_answer_anchored() {
 }
 
 #[test]
-fn inbox_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
+fn inbox_review_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
     use image::codecs::gif::GifEncoder;
     use image::{Delay, Frame, Rgba, RgbaImage};
     let mut shot = Shot::new(105, 42);
@@ -257,10 +311,10 @@ fn inbox_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
     let mut encoder =
         GifEncoder::new(std::fs::File::create(asker.workspace.join("frames.gif")).unwrap());
     for index in 0..65 {
-        let duration = if index == 0 { 600 } else { 30 };
+        let duration = if index == 0 { 600 } else { 10 };
         encoder
             .encode_frame(Frame::from_parts(
-                RgbaImage::from_pixel(512, 512, Rgba([index, 40, 80, 255])),
+                RgbaImage::from_pixel(1024, 256, Rgba([index, 40, 80, 255])),
                 0,
                 0,
                 Delay::from_numer_denom_ms(duration, 1),
@@ -281,6 +335,7 @@ fn inbox_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
     press(&mut shot, KeyCode::Enter);
     wait_for_image(&mut shot);
     assert_eq!(shot.app.inline_page(), Some((0, 61)));
+    assert_eq!(shot.app.inline_frame_pixels(), Some((512, 128)));
     assert_eq!(
         shot.app.inline_frame_delay(),
         Some(Duration::from_millis(600))
@@ -294,9 +349,10 @@ fn inbox_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
         shot.app.on_tick(false);
     }
     assert_eq!(shot.app.inline_page(), Some((1, 61)));
+    assert_eq!(shot.app.inline_frame_pixels(), Some((512, 128)));
     assert_eq!(
         shot.app.inline_frame_delay(),
-        Some(Duration::from_millis(30))
+        Some(Duration::from_millis(100))
     );
     shot.draw();
     let painted = shot.hits.inbox_detail.image.unwrap().0;
@@ -501,6 +557,12 @@ fn open_inbox(s: &mut Shot) {
         KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL),
         &tx,
     );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !s.app.inbox_index.snapshot().is_ready() {
+        assert!(Instant::now() < deadline, "inbox index never loaded");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    inbox_ui::sync(&mut s.app);
     s.draw();
 }
 
@@ -666,8 +728,13 @@ pub(super) fn scenes() -> Vec<(&'static str, String)> {
     });
     s.app.apply_progress(TurnProgress::Session(session));
     s.app.inbox_chat_owned = true;
-    s.app.inbox_polled = None;
-    s.app.on_tick(false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.app.queue.items.is_empty() {
+        s.app.inbox_polled = None;
+        s.app.on_tick(false);
+        assert!(Instant::now() < deadline, "answer never reached the queue");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let queued = s
         .app
         .queue
