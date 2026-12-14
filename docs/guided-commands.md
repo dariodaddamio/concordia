@@ -23,7 +23,7 @@ the panel without changing state.
 | `/mcp` | `add`, `remove`, `on`, `off`, `import` | Servers in the local registry; add asks for a name and command, previews the enabled stdio entry, then saves only after confirmation; toggle, remove, or inspect changes only the Concordia registry and shows its inverse action. |
 | `/open` | `PATH` | Files mentioned in the current chat and related files detected on disk; selection opens a read-only preview, and Esc closes it without editing. |
 | `/resume` (`/chats`) | `SESSION_ID` | Recorded tasks and native sessions detected in local state; choosing one resumes that explicit conversation, and Esc leaves the current chat unchanged. |
-| `/native` | `ACCOUNT on\|off\|status` | Connected accounts and their saved transport state; choosing status reads it, on enables native transport, and off restores print mode. |
+| `/native` | `ACCOUNT on\|off\|status` | Connected accounts and the mode their new turns use: status shows it, on uses interactive mode (one live provider session), and off uses standard mode (the provider runs once per turn). |
 | `/queue` | `resume\|clear\|send [N]` | Queued prompts detected in the current chat; review shows them, resume sends them in order, and clear removes queued prompts. |
 | `/close` | `PANE_ID` | Open file panes detected in the current chat; choosing one closes that pane, and reopening the file is the undo. |
 

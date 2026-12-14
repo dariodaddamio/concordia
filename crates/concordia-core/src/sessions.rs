@@ -394,7 +394,12 @@ pub fn clean_preview(raw: Option<&str>, max: usize) -> String {
         return "untitled session".into();
     }
     if collapsed.chars().count() > max {
-        collapsed.chars().take(max).collect()
+        let kept: String = collapsed.chars().take(max.saturating_sub(1)).collect();
+        let kept = match kept.rfind(' ') {
+            Some(space) if space * 2 >= kept.len() => &kept[..space],
+            _ => kept.as_str(),
+        };
+        format!("{}…", kept.trim_end_matches([',', '.', ';', ':']))
     } else {
         collapsed
     }
@@ -1288,6 +1293,14 @@ mod tests {
             clean_preview(Some("  fix the picker  "), 56),
             "fix the picker"
         );
+        assert_eq!(
+            clean_preview(
+                Some("You are running inside Concordia, a terminal app that runs several agents"),
+                60
+            ),
+            "You are running inside Concordia, a terminal app that runs…"
+        );
+        assert_eq!(clean_preview(Some(&"x".repeat(80)), 10), "xxxxxxxxx…");
     }
 
     #[test]

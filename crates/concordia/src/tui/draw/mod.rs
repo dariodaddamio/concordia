@@ -304,20 +304,32 @@ fn truncate_with_ellipsis(text: &str, width: usize, prefer_word_boundary: bool) 
     value
 }
 
-fn fit_label_detail(label: &str, detail: &str, width: usize) -> (String, Option<String>) {
+pub(super) fn fit_label_detail(
+    label: &str,
+    detail: &str,
+    width: usize,
+) -> (String, Option<String>) {
     if width == 0 {
         return (String::new(), None);
     }
-    let label_w = cell_width(label);
     if detail.is_empty() {
         return (ellipsis(label, width), None);
     }
     let gap = 2;
+    let detail_w = cell_width(detail);
+    if detail_w <= width / 3 && width.saturating_sub(detail_w + gap) >= 8 {
+        let label_room = width - detail_w - gap;
+        if cell_width(label) <= label_room {
+            return (label.to_owned(), Some(detail.to_owned()));
+        }
+        return (ellipsis(label, label_room), Some(detail.to_owned()));
+    }
+    let label_w = cell_width(label);
     if label_w + gap >= width {
         return (ellipsis(label, width), None);
     }
     let detail_room = width.saturating_sub(label_w + gap);
-    if cell_width(detail) <= detail_room {
+    if detail_w <= detail_room {
         return (label.to_owned(), Some(detail.to_owned()));
     }
     if detail_room < 4 {
@@ -1067,16 +1079,19 @@ fn draw_run_status(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         app.run_status_label()
     };
     let room = (area.width as usize).saturating_sub(Line::from(right.clone()).width() + 18);
-    let mut status = String::new();
-    let mut width = 0;
-    for c in label.chars() {
-        let n = text::char_width(c);
-        if width + n > room {
-            break;
+    let short = if app.cancel_requested {
+        "Stopping…"
+    } else if app.questions.waiting() {
+        "Your answer"
+    } else {
+        match app.phase {
+            Phase::Waiting => "Starting",
+            Phase::Thinking => "Thinking",
+            Phase::Tool(_) => "Running a tool",
+            Phase::Writing => "Writing",
         }
-        status.push(c);
-        width += n;
-    }
+    };
+    let status = fit_status(label, short, room);
     let marker = if matches!(app.phase, Phase::Tool(_)) {
         "◉"
     } else {
@@ -1098,6 +1113,26 @@ fn draw_run_status(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         ])),
         area,
     );
+}
+
+pub(super) fn fit_status(label: String, short: &str, room: usize) -> String {
+    if cell_width(&label) <= room {
+        return label;
+    }
+    if cell_width(short) <= room {
+        return short.to_owned();
+    }
+    let mut words = String::new();
+    for word in short.split(' ') {
+        if cell_width(&words) + cell_width(word) + usize::from(!words.is_empty()) > room {
+            break;
+        }
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words.push_str(word);
+    }
+    words
 }
 
 pub(super) fn provider_color(p: ProviderKind) -> Color {
@@ -1857,7 +1892,7 @@ fn draw_transcript(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             });
         if let Some((title, body)) = content {
             detail_activity.search_parts(&[title, body]);
-            let popup = centered_rect(80, 75, area);
+            let popup = centered_rect(100, 100, area);
             raster::keep_clear_of(hits, popup);
             f.render_widget(Clear, popup);
             let inner = Block::default().borders(Borders::ALL).inner(popup);

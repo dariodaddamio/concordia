@@ -72,13 +72,20 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
     assert_ne!(styles[1], styles[2]);
     assert_ne!(styles[0], styles[2]);
     let screen = h.screen();
-    let row = screen
-        .lines()
-        .find(|line| line.contains("ok  codex"))
+    let lines: Vec<_> = screen.lines().collect();
+    let ok_at = lines
+        .iter()
+        .position(|line| line.contains("ok  codex"))
         .unwrap();
+    let detail = lines[ok_at..]
+        .iter()
+        .take(4)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        row.contains("C:/fixture/路") && row.matches('路').count() >= 15 && row.contains("…"),
-        "{row}"
+        detail.contains("C:/fixture/路") && detail.matches('路').count() >= 15,
+        "{detail}"
     );
 }
 

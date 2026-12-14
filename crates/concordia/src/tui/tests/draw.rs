@@ -486,6 +486,24 @@ fn distinct_escape_presses_drained_together_close_each_focused_layer() {
 }
 
 #[test]
+fn activity_detail_clears_transcript_from_the_full_overlay_area() {
+    let mut h = Harness::new(120, 36);
+    h.app.push_user("transcript marker outside detail".into());
+    h.app.push_card(crate::provider::stream_cards::StreamCard {
+        id: "activity-detail-render".into(),
+        title: "edit".into(),
+        detail: Some("Edit File\ncontent from the activity card".into()),
+        status: crate::provider::stream_cards::CardStatus::Done,
+    });
+    h.app.activity.open(1);
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("Activity"));
+    assert!(screen.contains("Edit File"));
+    assert!(!screen.contains("transcript marker outside detail"));
+}
+
+#[test]
 fn doctor_enter_on_fixable_row_asks_confirmation() {
     let mut h = Harness::new(100, 28);
     open_doctor_fixture(&mut h, true);
@@ -1482,4 +1500,56 @@ fn two_tabs_draw_a_clickable_strip_on_the_top_row_above_the_header() {
     h.hits.tab_drag = None;
     h.draw();
     assert!(h.screen().lines().next().unwrap().contains("2 ✻ ◓ Fix"));
+}
+
+#[test]
+fn doctor_rows_show_their_whole_detail_at_80_columns() {
+    let mut h = Harness::new(80, 24);
+    let detail = "not installed from this checkout yet; run scripts\\install-dev.ps1 so every shortcut opens the same build";
+    h.app.doctor = Some(DoctorUi {
+        checks: vec![crate::doctor::Check {
+            level: crate::doctor::Level::Warn,
+            name: "install",
+            detail: detail.into(),
+        }],
+        fixes: Vec::new(),
+        fixed: HashMap::new(),
+    });
+    h.app.refresh_doctor_picker();
+    h.draw();
+    let screen: String = h.screen().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(screen.contains("warn install"), "{screen}");
+    assert!(
+        screen.contains("so every shortcut opens the same build"),
+        "{screen}"
+    );
+    assert!(!screen.contains('…'), "{screen}");
+}
+
+#[test]
+fn a_short_picker_detail_stays_whole_and_the_label_gets_the_ellipsis() {
+    let (label, detail) = crate::tui::draw::fit_label_detail(
+        "hello guys, i have one small question, why is api locked to origin? it's weird",
+        "Codex 3 · 3 sessions",
+        72,
+    );
+    assert_eq!(detail.as_deref(), Some("Codex 3 · 3 sessions"));
+    assert!(label.ends_with('…') && !label.ends_with(" …"), "{label}");
+    let (label, detail) = crate::tui::draw::fit_label_detail(
+        "path",
+        "`concordia` is not on PATH; run `concordia install`, then open a new terminal",
+        40,
+    );
+    assert_eq!(label, "path");
+    assert!(detail.unwrap().ends_with('…'));
+}
+
+#[test]
+fn a_run_status_that_does_not_fit_drops_whole_words() {
+    let fit = crate::tui::draw::fit_status;
+    let full = || "Codex · waiting for your answer".to_owned();
+    assert_eq!(fit(full(), "Your answer", 40), full());
+    assert_eq!(fit(full(), "Your answer", 11), "Your answer");
+    assert_eq!(fit(full(), "Your answer", 6), "Your");
+    assert_eq!(fit(full(), "Your answer", 2), "");
 }

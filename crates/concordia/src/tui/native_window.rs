@@ -2993,7 +2993,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_DROPFILES => {
             let valid = dropped_files(window, wparam as _);
-            if !valid {
+            if !valid && window.shared.test_control.is_none() {
                 MessageBoxW(
                     hwnd,
                     wide("Drop up to four local images or documents (16 KiB of paths maximum).")

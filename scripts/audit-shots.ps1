@@ -3,7 +3,7 @@ param([switch]$SkipBuild)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$output = 'D:\concordia-audit\shots'
+$output = if ($env:CONCORDIA_AUDIT_SHOTS) { $env:CONCORDIA_AUDIT_SHOTS } else { Join-Path $repo 'target\audit-shots' }
 $run = Join-Path $repo ('.ao\audit-shots\' + [guid]::NewGuid().ToString('N'))
 $scratch = Join-Path $run 'temp'
 $bin = Join-Path $repo 'target\debug'
