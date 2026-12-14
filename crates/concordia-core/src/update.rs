@@ -2049,10 +2049,10 @@ mod tests {
         let start = Instant::now();
         let err = run_child_with_cancel(ps("Start-Sleep -Seconds 60"), &ctl).unwrap_err();
         assert!(err.to_string().contains("cancelled"), "{err}");
-        // The child sleeps for 60 s; returning before then means it was stopped, not awaited.
+        let child_sleep = Duration::from_secs(60);
         assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "the build ran to completion: {:?}",
+            start.elapsed() < child_sleep,
+            "the build was awaited, not stopped: {:?}",
             start.elapsed()
         );
         t.join().unwrap();
@@ -2064,9 +2064,8 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let ctl = JobControl::default();
         let fetch_ctl = ctl.clone();
-        // Hang guards only: they stop a broken run from blocking the suite and say no
-        // more about speed. PowerShell can take minutes to start on a loaded machine.
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let hang_guard_for_powershell_start_under_load = Duration::from_secs(180);
+        let deadline = Instant::now() + hang_guard_for_powershell_start_under_load;
         let (fetch_tx, fetch_rx) = std::sync::mpsc::channel();
         let fetch = std::thread::spawn(move || {
             let error = crate::release::PowerShellFetcher::controlled(&fetch_ctl)
@@ -2093,18 +2092,19 @@ mod tests {
             stream.read_exact(&mut [0])?;
             Ok(stream)
         })();
-        // Cancel only once the request is really in flight. The server never answers, so
-        // without cancellation the fetch ends in its own 30 s timeout, whose error does not
-        // say "cancelled".
         ctl.cancel.store(true, Ordering::SeqCst);
+        let hang_guard_after_cancel = Duration::from_secs(120);
         let error = fetch_rx
-            .recv_timeout(Duration::from_secs(120))
+            .recv_timeout(hang_guard_after_cancel)
             .expect("the fetch did not return after cancellation");
         fetch.join().unwrap();
         drop(request.unwrap_or_else(|reason| {
             panic!("local HTTP request never started: {reason:#}; fetch: {error:#}")
         }));
-        assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("cancelled"),
+            "the fetch ended by its own timeout instead of the cancel: {error:#}"
+        );
     }
 
     #[test]
