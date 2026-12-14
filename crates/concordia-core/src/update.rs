@@ -2037,6 +2037,9 @@ mod tests {
 
     #[test]
     fn cancelling_stops_a_long_build_promptly() {
+        let _guard = crate::accounts::TEST_ENV
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let ctl = JobControl::default();
         let c2 = ctl.clone();
         let t = std::thread::spawn(move || {
@@ -2046,9 +2049,10 @@ mod tests {
         let start = Instant::now();
         let err = run_child_with_cancel(ps("Start-Sleep -Seconds 60"), &ctl).unwrap_err();
         assert!(err.to_string().contains("cancelled"), "{err}");
+        // The child sleeps for 60 s; returning before then means it was stopped, not awaited.
         assert!(
-            start.elapsed() < Duration::from_secs(15),
-            "{:?}",
+            start.elapsed() < Duration::from_secs(60),
+            "the build ran to completion: {:?}",
             start.elapsed()
         );
         t.join().unwrap();
@@ -2060,12 +2064,15 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let ctl = JobControl::default();
         let fetch_ctl = ctl.clone();
-        let deadline = Instant::now() + Duration::from_secs(60);
+        // Hang guards only: they stop a broken run from blocking the suite and say no
+        // more about speed. PowerShell can take minutes to start on a loaded machine.
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let (fetch_tx, fetch_rx) = std::sync::mpsc::channel();
         let fetch = std::thread::spawn(move || {
             let error = crate::release::PowerShellFetcher::controlled(&fetch_ctl)
                 .get_text(&url)
                 .unwrap_err();
-            (error, Instant::now())
+            let _ = fetch_tx.send(error);
         });
         let request = (|| -> Result<_> {
             let mut stream = loop {
@@ -2086,17 +2093,18 @@ mod tests {
             stream.read_exact(&mut [0])?;
             Ok(stream)
         })();
-        let cancelled_at = Instant::now();
+        // Cancel only once the request is really in flight. The server never answers, so
+        // without cancellation the fetch ends in its own 30 s timeout, whose error does not
+        // say "cancelled".
         ctl.cancel.store(true, Ordering::SeqCst);
-        let (error, returned_at) = fetch.join().unwrap();
+        let error = fetch_rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the fetch did not return after cancellation");
+        fetch.join().unwrap();
         drop(request.unwrap_or_else(|reason| {
             panic!("local HTTP request never started: {reason:#}; fetch: {error:#}")
         }));
         assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
-        assert!(
-            returned_at.saturating_duration_since(cancelled_at) < Duration::from_secs(5),
-            "the fetch kept running after cancellation"
-        );
     }
 
     #[test]

@@ -456,3 +456,37 @@ pub(super) fn fixture_proof() {
         "native has a known background even with terminal preset"
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn usage_meters_paint_each_themes_success_warning_and_error_colours() {
+        for name in ["dark", "light", "opifex"] {
+            let (config, warnings) =
+                crate::config::Config::parse(&format!("[ui]\ntheme='{name}'\n"));
+            assert!(warnings.is_empty());
+            let palette = Palette::from_ui(&config.ui);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 1));
+            for (cell, used) in [(0, 10), (1, 85), (2, 99)] {
+                buffer[(cell, 0)]
+                    .set_symbol("█")
+                    .set_fg(crate::tui::usage_style::tone_color(used, false));
+            }
+            buffer[(3, 0)].set_symbol("x");
+            palette.apply(&mut buffer, false, true);
+            let painted: Vec<Color> = (0..4).map(|cell| buffer[(cell, 0)].fg).collect();
+            assert_eq!(painted[0], color(palette.success), "{name}: under 80% used");
+            assert_eq!(painted[1], color(palette.warning), "{name}: 80% used or more");
+            assert_eq!(painted[2], color(palette.error), "{name}: 95% used or more");
+            for (index, tone) in painted[..3].iter().enumerate() {
+                assert_ne!(*tone, painted[3], "{name}: a meter looks like plain text");
+                for other in &painted[index + 1..3] {
+                    assert_ne!(tone, other, "{name}: two usage levels look the same");
+                }
+            }
+        }
+    }
+}

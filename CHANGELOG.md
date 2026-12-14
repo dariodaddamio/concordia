@@ -27,6 +27,13 @@
 ### Added (2026-12-13a, local source)
 
 - Agents can put an item in a review inbox through a new `inbox` tool on `concordia mcp`: a question, a decision with options, a PR, a report or a screenshot, each with a severity (urgent, blocking, soon, whenever). Items are stored as files and an agent sees only its own. The inbox screens come next.
+### Fixed (2026-12-12c, local source)
+
+- File panes keep the file name readable at narrow widths, and text that does not fit ends with "…" at a word instead of being cut mid-word (pane labels, chat titles, the run status).
+- `/doctor` shows each finding in full under its name, in plain words; `/native` now says "interactive mode" and "standard mode".
+- The @ list shows chat titles instead of ids, short picker details such as "Codex 3 · 3 sessions" stay whole, and the activity detail covers the chat behind it.
+- Home says how to list a project's to-dos, and an unknown usage window keeps its reset time on its own line.
+- Usage meters keep distinct success, warning and error colours in every theme, including Opifex Studio.
 
 ### Fixed (2026-12-12b, local source)
 

@@ -989,20 +989,23 @@ fn draw_pane(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let title = |name: &str, hint: &str| {
+    let title = |name: &str, mode: &str, hint: &str| {
+        let status = match (mode.is_empty(), hint.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => hint.to_owned(),
+            (false, true) => mode.to_owned(),
+            (false, false) => format!("{mode} {hint}"),
+        };
         format!(
-            " #{} {}{name} · {} {hint}",
+            " #{} {}{name}{}{}",
             pane.id,
             if pane.document.as_ref().is_some_and(|d| d.dirty()) {
                 "* "
             } else {
                 ""
             },
-            if pane.raw() && !raster {
-                "raw"
-            } else {
-                "preview"
-            }
+            if mode.is_empty() { "" } else { " · " },
+            status,
         )
     };
     let room = usize::from(if native_windows && !standalone && rect.width >= 26 {
@@ -1011,28 +1014,37 @@ fn draw_pane(
         rect.width.saturating_sub(4)
     });
     let width = |text: &str| Line::raw(text).width();
-    let mut text = String::new();
-    for hint in if pane.changed {
-        &[" changed on disk (Ctrl+R reload) ", " changed (Ctrl+R) "][..]
+    let mode = if pane.raw() && !raster {
+        "raw"
     } else {
-        &[""][..]
-    } {
-        let spare = room.saturating_sub(width(&title("", hint)));
-        text = if width(&name) <= spare {
-            title(&name, hint)
-        } else {
-            let mut short = String::new();
-            for c in name.chars() {
-                if width(&short) + width(&c.to_string()) + 1 > spare {
-                    break;
-                }
-                short.push(c);
+        "preview"
+    };
+    let hints: &[&str] = if pane.changed {
+        &["changed on disk (Ctrl+R reload)", "changed (Ctrl+R)", ""]
+    } else {
+        &[""]
+    };
+    let modes: &[&str] = &[mode, ""];
+    let mut text = String::new();
+    'fit: for hint in hints {
+        for fitted_mode in modes {
+            let suffix = title("", fitted_mode, hint);
+            let spare = room.saturating_sub(width(&suffix));
+            if width(&name) <= spare {
+                text = title(&name, fitted_mode, hint);
+                break 'fit;
             }
-            title(&format!("{short}…"), hint)
-        };
-        if width(&text) <= room && spare >= 2 {
-            break;
         }
+    }
+    if text.is_empty() {
+        let suffix = title("", "", if pane.changed { "changed (Ctrl+R)" } else { "" });
+        let spare = room.saturating_sub(width(&suffix));
+        let fitted_name = super::draw::ellipsis(&name, spare);
+        text = title(
+            &fitted_name,
+            "",
+            if pane.changed { "changed (Ctrl+R)" } else { "" },
+        );
     }
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1060,16 +1072,20 @@ fn draw_pane(
             height: 1,
         },
     );
-    f.render_widget(
-        Paragraph::new(if pane.formatted.is_some() {
-            if pane.formatted_mode {
-                "[ Formatted ]  Raw (Alt+V)"
-            } else {
-                "[ Raw · edit ]  Preview (Alt+V)"
-            }
+    let mode_label = if pane.formatted.is_some() {
+        if pane.formatted_mode {
+            "[ Formatted ]  Raw (Alt+V)"
         } else {
-            "Raw · edit · syntax colors"
-        })
+            "[ Raw · edit ]  Preview (Alt+V)"
+        }
+    } else {
+        "Raw · edit · syntax colors"
+    };
+    f.render_widget(
+        Paragraph::new(super::draw::ellipsis(
+            mode_label,
+            pane.mode_button().width.saturating_sub(1) as usize,
+        ))
         .style(style),
         pane.mode_button(),
     );
@@ -1203,7 +1219,7 @@ fn draw_pane(
             Rect {
                 x: rect.x + 1,
                 y: rect.bottom() - 1,
-                width: rect.width - 2,
+                width: rect.width.saturating_sub(2),
                 height: 1,
             },
         );

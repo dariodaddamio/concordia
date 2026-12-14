@@ -946,7 +946,7 @@ async fn run_provider_turn_inner(
                     .trim_start_matches([':', ' ']);
                 let _ = progress
                     .send(TurnProgress::Notice(format!(
-                        "Codex app-server refused this turn before prompt delivery: detected {detail}. The prompt and native session were preserved; no fallback was started. Disable Codex native transport with /native, then retry explicitly."
+                        "Codex refused this turn before your prompt was sent: detected {detail}. Your prompt and the session are kept, and nothing else was started. Switch Codex to standard mode with /native, then send again."
                     )))
                     .await;
             }

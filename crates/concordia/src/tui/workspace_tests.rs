@@ -420,6 +420,36 @@ fn duplicate_open_focuses_existing_pane_and_limits_do_not_lose_existing_content(
 }
 
 #[test]
+fn pane_title_keeps_filename_before_changed_status_at_120_columns() {
+    let mut h = Harness::new(120, 36);
+    h.open("notes.tmpl", "content");
+    std::fs::write(h.dir.path().join("notes.tmpl"), "changed").unwrap();
+    h.app.workspace.watched_at = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !h.app.workspace.panes[0].changed {
+        h.app.workspace.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("notes.tmpl"), "{screen}");
+    assert!(!screen.contains("notes.t…"));
+    assert!(screen.contains("changed on disk (Ctrl+R reload)"));
+    assert!(!screen.contains("notes.tmpl · raw"));
+}
+
+#[test]
+fn narrow_pane_labels_end_at_word_boundaries() {
+    let mut h = Harness::new(57, 24);
+    h.open("note.txt", "content");
+    let screen = h.screen();
+    assert!(!screen.contains("Raw · edit · syntax co"));
+    assert!(!screen.contains("Unsaved · S save · D d"));
+    assert!(screen.lines().any(|line| line.contains("Raw · edit ·")));
+}
+
+#[test]
 fn mouse_and_keyboard_scroll_and_resize_without_editing_or_dispatch() {
     let mut h = Harness::new(110, 30);
     let body = (0..100).map(|i| format!("row {i}\n")).collect::<String>();

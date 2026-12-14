@@ -294,8 +294,8 @@ pub fn proposed_fixes(state_root: &Path, checks: &[Check]) -> Vec<Fix> {
             fixes.push(Fix {
                 id: "state-acl",
                 finding: row.detail.clone(),
-                before: "inherited or broad state ACL".into(),
-                after: "owner + SYSTEM, inheritable owner-only ACL".into(),
+                before: "other Windows accounts may be able to read Concordia's data folder".into(),
+                after: "only your account and Windows itself can read it".into(),
                 impact: "protects local state from other users",
             });
         }
@@ -572,7 +572,7 @@ fn check_pointer(env: &Env<'_>) -> Check {
         None => check(
             Level::Warn,
             "install",
-            "no install pointer yet; run scripts\\install-dev.ps1 so every launcher finds the same build",
+            "not installed from this checkout yet; run scripts\\install-dev.ps1 so every shortcut opens the same build",
         ),
         Some(raw) => {
             let target = PathBuf::from(raw.trim());
@@ -712,23 +712,27 @@ fn check_config(root: &Path) -> Check {
             Level::Warn,
             "config",
             format!(
-                "{} ({} warning(s)): {first}",
+                "{} ({}): {first}",
                 l.path.display(),
-                l.warnings.len()
+                count(l.warnings.len(), "warning", "warnings")
             ),
         ),
     }
 }
 
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn check_user_commands(root: &Path) -> Check {
     let s = crate::user_commands::scan(root);
-    let mut detail = format!("{} custom command(s)", s.commands.len());
+    let mut detail = count(s.commands.len(), "custom command", "custom commands");
     let mut level = Level::Ok;
     if !s.clashes.is_empty() {
         level = Level::Warn;
         detail.push_str(&format!(
-            "; {} clash(es) with built-in commands (built-in wins): {}",
-            s.clashes.len(),
+            "; {} with built-in commands (built-in wins): {}",
+            count(s.clashes.len(), "clash", "clashes"),
             s.clashes
                 .iter()
                 .map(|n| format!("/{n}"))
@@ -739,7 +743,7 @@ fn check_user_commands(root: &Path) -> Check {
     if !s.provider_clashes.is_empty() {
         level = Level::Warn;
         detail.push_str(&format!(
-            "; {} shadow(s) provider commands (provider wins): {}",
+            "; {} hidden by provider commands (provider wins): {}",
             s.provider_clashes.len(),
             s.provider_clashes
                 .iter()
@@ -762,9 +766,13 @@ fn check_store(root: &Path) -> Check {
             Level::Ok,
             "store",
             format!(
-                "{} of {} account(s) signed in, trust {}{}",
+                "{} of {} signed in, trust {}{}",
                 crate::accounts::accounts_with_auth(root).len(),
-                crate::accounts::list_all_accounts(root).len(),
+                count(
+                    crate::accounts::list_all_accounts(root).len(),
+                    "account",
+                    "accounts"
+                ),
                 s.settings.trust.as_str(),
                 if s.settings.trust == crate::store::TrustMode::Full {
                     " (provider approvals and sandboxing are bypassed; /mode changes this)"
@@ -938,9 +946,13 @@ pub fn format_report(checks: &[Check]) -> String {
     }
     let (w, f) = summary(checks);
     lines.push(if f > 0 {
-        format!("{f} problem(s), {w} warning(s)")
+        format!(
+            "{}, {}",
+            count(f, "problem", "problems"),
+            count(w, "warning", "warnings")
+        )
     } else if w > 0 {
-        format!("no problems, {w} warning(s)")
+        format!("no problems, {}", count(w, "warning", "warnings"))
     } else {
         "all good".to_string()
     });
@@ -1561,9 +1573,9 @@ mod tests {
         assert!(r.contains("ok    build"));
         assert!(r.contains("fail  install"));
         assert!(r.contains("warn  grok"));
-        assert!(r.ends_with("1 problem(s), 1 warning(s)"));
+        assert!(r.ends_with("1 problem, 1 warning"));
         assert!(format_report(&checks[..1]).ends_with("all good"));
-        assert!(format_report(&checks[..2]).ends_with("1 problem(s), 0 warning(s)"));
+        assert!(format_report(&checks[..2]).ends_with("1 problem, 0 warnings"));
     }
 
     #[test]

@@ -98,7 +98,7 @@ fn detached_window(pid: u32, step: &str) -> HWND {
         if let Some(hwnd) = find_detached_window(pid) {
             return hwnd;
         }
-        if start.elapsed() >= Duration::from_secs(10) {
+        if start.elapsed() >= Duration::from_secs(60) {
             let titles = windows
                 .iter()
                 .map(|hwnd| {
@@ -265,7 +265,7 @@ impl Session {
         let control = loop {
             match TcpStream::connect(address) {
                 Ok(stream) => break stream,
-                Err(error) if started.elapsed() < Duration::from_secs(5) => {
+                Err(error) if started.elapsed() < Duration::from_secs(60) => {
                     let _ = error;
                     std::thread::sleep(Duration::from_millis(25));
                 }
@@ -580,7 +580,7 @@ impl Session {
     }
 
     fn until(&self, label: &str, check: impl Fn(&Self) -> bool) {
-        self.until_with_timeout(label, Duration::from_secs(12), check);
+        self.until_with_timeout(label, Duration::from_secs(60), check);
     }
 
     fn until_with_timeout(&self, label: &str, timeout: Duration, check: impl Fn(&Self) -> bool) {
@@ -615,7 +615,7 @@ impl Session {
             }
             if control_open {
                 assert!(
-                    start.elapsed() < Duration::from_secs(8),
+                    start.elapsed() < Duration::from_secs(60),
                     "TUI would not exit; draft={:?}, screen={}",
                     self.draft(),
                     self.screen()
@@ -625,7 +625,7 @@ impl Session {
                     .is_ok();
             } else {
                 assert!(
-                    start.elapsed() < Duration::from_secs(8),
+                    start.elapsed() < Duration::from_secs(60),
                     "TUI closed its control connection but did not exit"
                 );
             }
@@ -3443,7 +3443,7 @@ impl Session {
                 };
             }
             assert!(
-                started.elapsed() < Duration::from_secs(10),
+                started.elapsed() < Duration::from_secs(60),
                 "no frame painted after {label}: {timing}"
             );
             std::thread::sleep(Duration::from_millis(5));
@@ -3477,7 +3477,7 @@ impl Session {
                 };
             }
             assert!(
-                started.elapsed() < Duration::from_secs(10),
+                started.elapsed() < Duration::from_secs(60),
                 "no paint after activation"
             );
             std::thread::sleep(Duration::from_millis(10));

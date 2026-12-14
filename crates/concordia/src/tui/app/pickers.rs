@@ -1416,18 +1416,19 @@ impl App {
                     crate::doctor::Level::Fail => UsageTone::Bad,
                 };
                 self.picker_tones.insert(id.clone(), tone);
+                let detail = fix_index.map_or_else(
+                    || check.detail.clone(),
+                    |i| {
+                        format!(
+                            "now: {} · after the fix: {} · Enter reviews the fix",
+                            doctor.fixes[i].before, doctor.fixes[i].after
+                        )
+                    },
+                );
                 PickerRow {
                     id,
-                    label: format!("{tag}  {}{suffix}", check.name),
-                    detail: fix_index.map_or_else(
-                        || check.detail.clone(),
-                        |i| {
-                            format!(
-                                "before: {} · after: {} · Enter to review fix",
-                                doctor.fixes[i].before, doctor.fixes[i].after
-                            )
-                        },
-                    ),
+                    label: format!("{tag}  {}{suffix}\n    {detail}", check.name),
+                    detail: String::new(),
                 }
             })
             .collect();
@@ -1981,7 +1982,7 @@ impl App {
                         let parts = id.split(':').collect::<Vec<_>>();
                         if let [_, account, action] = parts.as_slice() {
                             let result = crate::native_input::command(&self.state_root, account, action);
-                            self.push_system(result.map_or_else(|error| format!("Native transport change failed: {error}"), |message| format!("Updated native transport for {account}; {message}. Undo: choose the opposite transport.")));
+                            self.push_system(result.map_or_else(|error| format!("Turn mode was not changed: {error}"), |message| format!("{message} Undo: pick the other mode in /native.")));
                         }
                     }
                     id if id.starts_with("queue:") => match id {
