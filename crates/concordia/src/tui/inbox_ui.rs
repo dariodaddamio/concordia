@@ -1,5 +1,3 @@
-//! The review inbox on the character-grid renderer. All item logic lives in `concordia_core::inbox`;
-//! this file only turns it into rows and lines and maps keys and the mouse to core calls.
 use super::*;
 use crate::inbox::{self, Filter, Item, PreviewKind, Row, Severity, Status};
 use std::path::PathBuf;
@@ -9,7 +7,6 @@ pub(super) const LIST_FOOTER: &str =
 pub(super) const ITEM_FOOTER: &str =
     "↑↓ PgUp PgDn scroll · [ ] image · o open link · d dismiss · Esc back to list";
 
-/// Image rows reserved in the item column for the painted preview.
 const IMAGE_ROWS: usize = 12;
 const RELOAD: Duration = Duration::from_secs(2);
 const ADDED_BG: Color = Color::Rgb(25, 48, 38);
@@ -24,7 +21,6 @@ enum Body {
 struct Detail {
     id: String,
     scroll: usize,
-    /// Which image preview is painted; the others are listed and reachable with `[` and `]`.
     image: usize,
     started: Option<PathBuf>,
     bodies: Vec<Body>,
@@ -41,7 +37,6 @@ pub(super) struct InboxView {
     loaded: Instant,
 }
 
-/// Where the image slot of the open item was drawn this frame, and how far the column scrolls.
 #[derive(Default, Clone, Copy)]
 pub(super) struct DetailGeometry {
     pub max_scroll: usize,
@@ -158,7 +153,6 @@ impl InboxView {
     }
 }
 
-/// Opens the inbox on the list. Returns false when there is nothing in the store to show.
 pub(super) fn open(app: &mut App) -> bool {
     let mut view = InboxView {
         items: Vec::new(),
@@ -185,7 +179,6 @@ pub(super) fn close(app: &mut App) {
     }
 }
 
-/// Keeps the list current while it is open and starts the decode for the open item's image.
 pub(super) fn sync(app: &mut App) {
     let root = app.state_root.clone();
     let Some(view) = app.inbox_view.as_mut() else {
@@ -522,7 +515,6 @@ fn diff_lines(text: &str, width: usize) -> Vec<Line<'static>> {
 
 struct Column {
     lines: Vec<Line<'static>>,
-    /// First line and height of the painted image slot, when there is one.
     image_slot: Option<(usize, usize)>,
 }
 
@@ -720,7 +712,6 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
     } else if view.selected >= offset + height {
         offset = view.selected + 1 - height;
     }
-    // Keep the project header of the selected row visible when it fits.
     if offset > 0 && offset == view.selected && matches!(view.rows[offset - 1], Row::Header(_)) {
         offset -= 1;
     }
@@ -828,7 +819,6 @@ fn draw_detail(
                 inner.width,
                 rows as u16,
             );
-            // `draw_file_pane` insets its content by one column and two rows on top and bottom.
             let pane = Rect::new(
                 slot.x.saturating_sub(1),
                 slot.y.saturating_sub(2),

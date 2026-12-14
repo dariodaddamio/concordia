@@ -1,5 +1,3 @@
-//! Real-screen captures of the inbox. `write_inbox_shots` writes one SVG per scene into the folder
-//! named by `CONCORDIA_INBOX_SHOTS`; a headless browser turns them into PNG files.
 use super::*;
 use crate::inbox::Caller;
 use serde_json::json;
