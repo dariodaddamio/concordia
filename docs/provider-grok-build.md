@@ -1,47 +1,28 @@
-# Grok Build provider
+# Grok Build
 
-Concordia launches xAI's local `grok` CLI through its Agent Client Protocol (ACP). The regular
-test suite never launches the real CLI; provider-facing behavior uses the existing synthetic ACP
-fixture.
+`/use add grok-build` opens the Grok Build login flow. Accounts previously saved as Cursor or
+Grok appear together in `/use` and `/usage`. Concordia reads both old provider names and writes
+`grok-build` the next time it saves settings. Account IDs, nicknames, homes and exact session
+IDs stay attached to their original accounts. `cursor` and `grok` still work as provider
+arguments.
 
-## Confirmed interface
-
-The official [Grok Build overview](https://docs.x.ai/build/overview) documents interactive,
-headless and ACP entry points, and names the Windows user configuration location as
-`%USERPROFILE%\\.grok\\config.toml`. [Settings](https://docs.x.ai/build/settings) documents
-`GROK_HOME`, which Concordia uses for an explicitly selected account home.
-
-The official [ACP guide](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md)
-confirms `grok agent stdio`, JSON-RPC ACP, `initialize`, `session/new`, `session/load`,
-`session/prompt`, streamed `session/update` notifications, tool-call updates and permission
-requests. Its [session guide](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md)
-confirms explicit session-id loading and `session/set_config_option` for model selection.
-`session/new` accepts `cwd` and `mcpServers`.
-
-The official [headless guide](https://docs.x.ai/build/cli/headless-scripting) shows auth-method
-discovery and `authenticate` with `cached_token` after `grok login`; Concordia sends that ACP
-request when advertised. It currently checks only metadata-file existence (`config.toml` plus
-`auth.json`) and never reads or copies their contents. The exact cached-token filename is not
-treated as a contract.
-
-The [CLI reference](https://docs.x.ai/build/cli/reference) confirms `grok login`, `grok models`,
-`grok sessions`, `grok inspect`, `grok mcp`, `grok export`, `grok update` and `grok agent stdio`.
-Concordia uses native login. Grok Build does not currently expose a supported account model list,
-so Concordia does not turn a configured default into a picker row and reports
-usage unavailable: no supported read-only CLI/ACP usage signal was verified. The [enterprise
-guide](https://docs.x.ai/build/enterprise) confirms provider-owned authentication methods and
-inference/auth boundaries.
-
-## Concordia boundary
-
-| Capability | Grok Build behavior | Concordia boundary |
+| | cursor-agent | grok |
 | --- | --- | --- |
-| Account home | `%USERPROFILE%\\.grok` or `GROK_HOME` | Explicit account/home identity; no credential copying |
-| New/resumed turn | ACP `session/new` or `session/load` | Resume requires the stored exact native session id |
-| Questions/permissions | Native ACP requests where advertised | Existing native interaction UI; MCP bridge remains available |
-| MCP | `mcpServers` in ACP session creation | Only Concordia's question bridge is injected when needed |
-| Models | `grok models` is documented; config default is cataloged | No invented model list when metadata is absent |
-| Usage | No supported CLI/ACP usage signal verified | Explicitly unavailable |
-| Native history | Persistence is documented; reader schema is not | Resume by id works; history indexing is not claimed |
+| Discovery | Preferred. Override with `CONCORDIA_AGENT_BIN`. | Fallback. Override with `CONCORDIA_GROK_BIN`. |
+| Account | Default `.cursor` home or an extra account with its own existing API-key file | Selected `GROK_HOME`, including existing `.grok` accounts |
+| Transport | Print stream JSON, or `cursor-agent acp` with `/native ACCOUNT on`. Images use ACP. | `grok agent stdio` over ACP |
+| Models | Native model listing for the selected account | Existing model selections can still be sent. Concordia has no supported account catalog for this executable. |
+| Usage | Native `/usage` data for the selected account where available | Usage is unavailable for this executable. |
+| Resume | The saved native session ID is passed to `--resume` or ACP `session/load`. | ACP `session/load` uses the saved native session ID. |
 
-This page records W10 research. The real `grok` CLI remains unverified in this worktree by policy.
+Automatic discovery skips the unqualified `agent` executable name. Each saved account uses the
+CLI that understands its home. A Grok CLI home still needs `grok` when both executables are
+installed. Missing executables leave the account and its saved data available. Concordia reports
+that Plan mode requires `cursor-agent` because the `grok` integration has no verified read-only
+mode.
+
+The ACP client uses permission and question requests from the active session. With `grok` it
+uses the advertised cached-token authentication method, when present. Both transports keep
+login with the native CLI. Concordia does not copy credentials between homes.
+
+See [provider processes and permissions](how-concordia-connects-providers.md) for launch details.

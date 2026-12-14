@@ -764,7 +764,7 @@ fn the_tokens_screen_shows_the_log_and_closes_with_esc() {
         "{screen}"
     );
     assert!(screen.contains("Re-read from the cache"), "{screen}");
-    assert!(screen.contains("cursor") && screen.contains("codex"));
+    assert!(screen.contains("Grok Build") && screen.contains("codex"));
     h.key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(h.app.picker.is_none());
     h.app.editor.set_text("retain this usage-view draft");

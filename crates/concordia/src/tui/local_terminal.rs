@@ -520,8 +520,13 @@ fn open_native(app: &mut App, initial_input: Option<&str>) {
         app.local_terminal.stop();
     }
     let launch = || -> anyhow::Result<Session> {
-        let located =
-            crate::provider::locate_real(app.provider).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let (located, grok_cli) = if app.provider == ProviderKind::GrokBuild {
+            let (located, cli) = crate::provider::grok::locate_for_home(app.home_path.as_deref())
+                .map_err(anyhow::Error::msg)?;
+            (located, Some(cli))
+        } else {
+            (crate::provider::locate_real(app.provider).map_err(|e| anyhow::anyhow!("{e:?}"))?, None)
+        };
         let mut program = located.path;
         let mut args: Vec<std::ffi::OsString> = Vec::new();
         let mut env = Vec::new();
@@ -538,7 +543,7 @@ fn open_native(app: &mut App, initial_input: Option<&str>) {
                 args.extend(["resume".into(), session.to_owned().into()]);
             }
         }
-        if app.provider == ProviderKind::Cursor {
+        if grok_cli == Some(crate::provider::grok::Cli::CursorAgent) {
             if let Some(session) = app
                 .native_session_id
                 .as_deref()
@@ -581,12 +586,11 @@ fn open_native(app: &mut App, initial_input: Option<&str>) {
         let mut command = CommandBuilder::new(program);
         command.args(args);
         match app.provider {
-            ProviderKind::Codex | ProviderKind::Claude | ProviderKind::Grok => {
+            ProviderKind::Codex | ProviderKind::Claude => {
                 if let Some(home) = &app.home_path {
                     let key = match app.provider {
                         ProviderKind::Codex => "CODEX_HOME",
-                        ProviderKind::Claude => "CLAUDE_CONFIG_DIR",
-                        _ => "GROK_HOME",
+                        _ => "CLAUDE_CONFIG_DIR",
                     };
                     command.env(key, home);
                 }
@@ -596,20 +600,20 @@ fn open_native(app: &mut App, initial_input: Option<&str>) {
                     command.env("OPENCODE_HOME", home);
                 }
             }
-            ProviderKind::Cursor => {
-                if let Ok(auth) = crate::provider::cursor::account_auth(app.home_path.as_deref()) {
-                    for key in auth.env_remove {
-                        command.env_remove(key);
-                    }
-                    env.extend(auth.env);
+            ProviderKind::GrokBuild => {
+                let auth = if grok_cli == Some(crate::provider::grok::Cli::Grok) {
+                    crate::provider::grok::auth(app.home_path.as_deref())
+                } else {
+                    crate::provider::cursor::account_auth(app.home_path.as_deref())?
+                };
+                for key in auth.env_remove {
+                    command.env_remove(key);
                 }
+                env.extend(auth.env);
             }
         }
         for (key, value) in env {
             command.env(key, value);
-        }
-        if app.provider == ProviderKind::Grok {
-            command.env_remove("XAI_API_KEY");
         }
         let mut session = Session::start(&app.cwd, Some(command))?;
         session.owner = Some(expected_owner.clone());

@@ -23,21 +23,34 @@ pub struct CursorPlan {
 }
 
 pub fn find_agent_bin() -> Result<String, String> {
-    super::locate_real(super::ProviderKind::Cursor)
-        .map(|p| p.path.to_string_lossy().into_owned())
-        .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::Cursor, &e))
+    super::grok::locate_cli(
+        &super::LocateEnv::from_process(super::ProviderKind::GrokBuild),
+        Some(super::grok::Cli::CursorAgent),
+    )
+    .map(|(located, _)| located.path.to_string_lossy().into_owned())
+    .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::GrokBuild, &e))
 }
 
 pub fn plan_cursor_turn(req: &CursorTurnRequest<'_>) -> Result<CursorPlan> {
     plan_cursor_turn_with(
         req,
-        &super::LocateEnv::from_process(super::ProviderKind::Cursor),
+        &super::LocateEnv::from_process(super::ProviderKind::GrokBuild),
     )
 }
 
 pub fn plan_cursor_turn_with(
     req: &CursorTurnRequest<'_>,
     locate_env: &super::LocateEnv,
+) -> Result<CursorPlan> {
+    let (located, _) = super::grok::locate_cli(locate_env, Some(super::grok::Cli::CursorAgent))
+        .map_err(|e| crate::doctor::format_not_found_turn_error(super::ProviderKind::GrokBuild, &e))
+        .map_err(anyhow::Error::msg)?;
+    plan_cursor_turn_at(req, located.path)
+}
+
+pub(super) fn plan_cursor_turn_at(
+    req: &CursorTurnRequest<'_>,
+    command: std::path::PathBuf,
 ) -> Result<CursorPlan> {
     let mut argv = vec![
         "--print".into(),
@@ -46,7 +59,7 @@ pub fn plan_cursor_turn_with(
         "--stream-partial-output".into(),
     ];
     argv.extend(super::turn_options::cli_args(
-        super::ProviderKind::Cursor,
+        super::ProviderKind::GrokBuild,
         &req.options,
     )?);
     match req.trust {
@@ -72,12 +85,7 @@ pub fn plan_cursor_turn_with(
     assert_safe_cursor_argv(&argv[..argv.len() - 1], req.trust == TrustMode::Full)?;
     let auth = account_auth(req.home_path)?;
     Ok(CursorPlan {
-        command: super::locate(super::ProviderKind::Cursor, locate_env)
-            .map(|p| p.path.to_string_lossy().into_owned())
-            .map_err(|e| {
-                crate::doctor::format_not_found_turn_error(super::ProviderKind::Cursor, &e)
-            })
-            .map_err(anyhow::Error::msg)?,
+        command: command.to_string_lossy().into_owned(),
         argv,
         env: auth.env,
         env_remove: auth.env_remove,

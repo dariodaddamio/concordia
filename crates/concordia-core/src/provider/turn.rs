@@ -1,9 +1,8 @@
 use crate::interaction::{DeferredQuestion, InteractionOwner};
 use crate::provider::claude::{plan_claude_turn, ClaudeTurnRequest};
 use crate::provider::codex::{self, apply_stream_parts, plan_turn_argv, TurnRequest as CodexReq};
-use crate::provider::cursor::{plan_cursor_turn, CursorTurnRequest};
+use crate::provider::cursor::CursorTurnRequest;
 use crate::provider::enforcement;
-use crate::provider::grok::{plan_grok_turn, GrokTurnRequest};
 pub use crate::provider::interaction::NativeRequest;
 use crate::provider::launch::prepare;
 use crate::provider::standing_context;
@@ -235,8 +234,8 @@ pub fn attach_images(
                 serde_json::json!({"type":"user","message":{"role":"user","content":content},"parent_tool_use_id":null})
             ));
         }
-        ProviderKind::Cursor => anyhow::bail!("Cursor image input requires ACP"),
-        ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild => anyhow::bail!("Cursor image input requires ACP"),
+        ProviderKind::Opencode => {
             anyhow::bail!("ACP image input requires the ACP transport")
         }
     }
@@ -298,7 +297,9 @@ pub fn plan_provider_turn(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
         ..req.clone()
     };
     let plan = plan_provider_turn_raw(req)?;
-    crate::provider::compat::validate_planned(&plan, req.trust)?;
+    if !super::grok::uses_stdio(&plan.argv) || plan.provider != ProviderKind::GrokBuild {
+        crate::provider::compat::validate_planned(&plan, req.trust)?;
+    }
     if lowered.is_some() {
         enforcement::ensure_read_only(plan.provider, &plan.argv)?;
     }
@@ -408,15 +409,30 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
                 standing_context: standing_context.map(str::to_owned),
             })
         }
-        ProviderKind::Cursor => {
-            let plan = plan_cursor_turn(&CursorTurnRequest {
-                prompt: &prompt,
-                cwd: req.cwd,
-                home_path: req.home_path,
-                options: req.options(),
-                native_session_id: req.native_session_id,
-                trust: req.trust,
-            })?;
+        ProviderKind::GrokBuild => {
+            let (located, cli) = super::grok::locate_for_home(req.home_path)
+                .map_err(anyhow::Error::msg)?;
+            let plan = if cli == super::grok::Cli::Grok {
+                anyhow::ensure!(req.trust != TrustMode::Plan,
+                    "The grok CLI has no verified read-only mode. Choose an account using cursor-agent for Plan mode.");
+                let auth = super::grok::auth(req.home_path);
+                super::cursor::CursorPlan {
+                    command: located.path.to_string_lossy().into_owned(),
+                    argv: vec!["agent".into(), "stdio".into()],
+                    env: auth.env,
+                    env_remove: auth.env_remove,
+                    cwd: req.cwd.to_string_lossy().into_owned(),
+                }
+            } else {
+                super::cursor::plan_cursor_turn_at(&CursorTurnRequest {
+                    prompt: &prompt,
+                    cwd: req.cwd,
+                    home_path: req.home_path,
+                    options: req.options(),
+                    native_session_id: req.native_session_id,
+                    trust: req.trust,
+                }, located.path)?
+            };
             Ok(PlannedTurn {
                 command: plan.command,
                 argv: plan.argv,
@@ -425,28 +441,7 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
                 cwd: plan.cwd,
                 prompt: prompt.clone(),
                 new_session_id: None,
-                provider: ProviderKind::Cursor,
-                standing_context: standing_context.map(str::to_owned),
-            })
-        }
-        ProviderKind::Grok => {
-            let plan = plan_grok_turn(&GrokTurnRequest {
-                prompt: &prompt,
-                cwd: req.cwd,
-                home_path: req.home_path,
-                options: req.options(),
-                native_session_id: req.native_session_id,
-                trust: req.trust,
-            })?;
-            Ok(PlannedTurn {
-                command: plan.command,
-                argv: plan.argv,
-                env: plan.env,
-                env_remove: plan.env_remove,
-                cwd: plan.cwd,
-                prompt: prompt.clone(),
-                new_session_id: None,
-                provider: ProviderKind::Grok,
+                provider: ProviderKind::GrokBuild,
                 standing_context: standing_context.map(str::to_owned),
             })
         }
@@ -646,8 +641,7 @@ pub async fn run_provider_turn_with_transport(
         .validate_for(req.provider, req.cwd, req.home_path)
         .map_err(anyhow::Error::msg)?;
     anyhow::ensure!(
-        (mode != crate::native_input::Mode::CursorAcp || req.provider == ProviderKind::Cursor)
-            && (mode != crate::native_input::Mode::GrokAcp || req.provider == ProviderKind::Grok)
+        (mode != crate::native_input::Mode::GrokBuildAcp || req.provider == ProviderKind::GrokBuild)
             && (mode != crate::native_input::Mode::OpencodeAcp
                 || req.provider == ProviderKind::Opencode)
             && (mode != crate::native_input::Mode::CodexAppServer
@@ -795,6 +789,8 @@ async fn run_provider_turn_inner(
         }
     }
     let mut plan = plan_provider_turn(req)?;
+    let grok_stdio = req.provider == ProviderKind::GrokBuild && super::grok::uses_stdio(&plan.argv);
+    let mode = if grok_stdio { crate::native_input::Mode::GrokBuildAcp } else { mode };
     plan.env.retain(|(key, _)| key != "HABENA_RUNTIME_CONTEXT");
     plan.env_remove
         .retain(|key| key != "HABENA_RUNTIME_CONTEXT");
@@ -808,21 +804,20 @@ async fn run_provider_turn_inner(
                 "ask_user"
             }
             (
-                ProviderKind::Cursor,
-                crate::native_input::Mode::Standard | crate::native_input::Mode::CursorAcp,
+                ProviderKind::GrokBuild,
+                crate::native_input::Mode::Standard | crate::native_input::Mode::GrokBuildAcp,
             )
-            | (ProviderKind::Grok, crate::native_input::Mode::GrokAcp)
             | (ProviderKind::Opencode, crate::native_input::Mode::OpencodeAcp) => "ask_user",
             _ => "unavailable",
         };
         let blocks = !matches!(
             (req.provider, mode),
-            (ProviderKind::Cursor, crate::native_input::Mode::Standard)
+            (ProviderKind::GrokBuild, crate::native_input::Mode::Standard)
         );
         plan.env.push((
             "HABENA_RUNTIME_CONTEXT".into(),
             serde_json::json!({
-                "version":1,"client":"concordia","provider":req.provider.as_str(),
+                "version":1,"client":"concordia","provider":if grok_stdio { "grok" } else { req.provider.harness_key() },
                 "question_tool":question_tool,"question_blocks":blocks
             })
             .to_string(),
@@ -880,10 +875,9 @@ async fn run_provider_turn_inner(
     }
     if matches!(
         req.provider,
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode
+        ProviderKind::GrokBuild | ProviderKind::Opencode
     ) && (!req.images.is_empty()
-        || mode == crate::native_input::Mode::CursorAcp
-        || mode == crate::native_input::Mode::GrokAcp
+        || mode == crate::native_input::Mode::GrokBuildAcp
         || mode == crate::native_input::Mode::OpencodeAcp)
     {
         let out = acp::run(
@@ -898,7 +892,9 @@ async fn run_provider_turn_inner(
                 .ok_or_else(|| anyhow::anyhow!("Concordia executable path is unavailable"))?,
         )
         .await?;
-        if !(out.failed
+        if !(req.provider == ProviderKind::GrokBuild
+            && !grok_stdio
+            && out.failed
             && req.images.is_empty()
             && out.stderr_tail.starts_with(acp::SESSION_NOT_IN_ACP))
         {
@@ -965,7 +961,7 @@ async fn run_provider_turn_inner(
     if mode == crate::native_input::Mode::ClaudeStdio {
         return claude_native::run(req, &plan, owner, on_started, on_progress, handle).await;
     }
-    if plan.provider == ProviderKind::Cursor
+    if plan.provider == ProviderKind::GrokBuild
         && req.native_session_id.is_none_or(|s| s.trim().is_empty())
     {
         let id = crate::provider::cursor::create_chat(
@@ -983,7 +979,7 @@ async fn run_provider_turn_inner(
     }
     let (question_tx, mut question_rx) = mpsc::unbounded_channel();
     let _question_plugin =
-        if plan.provider == ProviderKind::Cursor && owner.is_some() && on_progress.is_some() {
+        if plan.provider == ProviderKind::GrokBuild && owner.is_some() && on_progress.is_some() {
             let plugin = crate::interaction::SessionPlugin::start(
                 ask_server_executable
                     .as_deref()
@@ -1004,7 +1000,7 @@ async fn run_provider_turn_inner(
         } else {
             None
         };
-    if plan.provider == ProviderKind::Cursor {
+    if plan.provider == ProviderKind::GrokBuild {
         if let Some(context) = plan.standing_context.as_deref() {
             plan.prompt = format!("{context}\n{}", plan.prompt);
             if let Some(prompt) = plan.argv.last_mut() {
@@ -1127,7 +1123,7 @@ async fn run_provider_turn_inner(
     let mut out = TurnOutcome::default();
     let flavor = match plan.provider {
         ProviderKind::Claude => Some(Flavor::Claude),
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => Some(Flavor::Cursor),
+        ProviderKind::GrokBuild | ProviderKind::Opencode => Some(Flavor::Cursor),
         ProviderKind::Codex => None,
     };
     let mut json_parser = flavor.map(|f| StreamParser::new(f).with_cwd(req.cwd));
@@ -1248,7 +1244,7 @@ async fn run_provider_turn_inner(
                                         &handle,
                                     )
                                     .await;
-                            } else if plan.provider == ProviderKind::Cursor {
+                            } else if plan.provider == ProviderKind::GrokBuild {
                                 artifacts
                                     .report_cursor(
                                         owner.as_ref(),
@@ -1814,7 +1810,7 @@ mod gate_tests {
         locked(dir.path());
         let req = ProviderTurnRequest {
             images: &[],
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             prompt: "x",
             cwd: dir.path(),
             home_path: None,
@@ -1828,7 +1824,7 @@ mod gate_tests {
             compaction: Default::default(),
         };
         let notice = enforcement_notice(&req).expect("a lowered turn must explain itself");
-        assert!(notice.contains("cursor") && notice.contains("read-only"));
+        assert!(notice.contains("grok-build") && notice.contains("read-only"));
         let plain = tempfile::tempdir().unwrap();
         let req = ProviderTurnRequest {
             images: &[],
@@ -1844,10 +1840,10 @@ mod gate_tests {
         let _provider_env = crate::test_support::ProviderBinEnv::new();
         let dir = tempfile::tempdir().unwrap();
         locked(dir.path());
-        let before = caps_for(ProviderKind::Cursor);
+        let before = caps_for(ProviderKind::GrokBuild);
         // A Cursor CLI without plan mode must fail closed when the locked-code gate lowers Full.
         set_caps(
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             Caps {
                 known: true,
                 plan_mode: false,
@@ -1856,7 +1852,7 @@ mod gate_tests {
         );
         let req = ProviderTurnRequest {
             images: &[],
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             prompt: "edit it",
             cwd: dir.path(),
             home_path: None,
@@ -1870,12 +1866,12 @@ mod gate_tests {
             compaction: Default::default(),
         };
         let result = plan_provider_turn(&req);
-        set_caps(ProviderKind::Cursor, before.unwrap_or_else(Caps::unknown));
+        set_caps(ProviderKind::GrokBuild, before.unwrap_or_else(Caps::unknown));
         let text = result
             .expect_err("must refuse to plan a write-capable turn")
             .to_string();
         assert!(
-            text.contains("Cursor") && text.contains("can't enforce Plan mode"),
+            text.contains("Grok Build") && text.contains("can't enforce Plan mode"),
             "{text}"
         );
     }

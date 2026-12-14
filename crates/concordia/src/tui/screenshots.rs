@@ -440,7 +440,7 @@ fn usage() -> String {
         ),
         (
             "cursor-1",
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             crate::usage::cursor_usage(crate::cursor_usage::NOT_LOGGED_IN),
         ),
     ];
@@ -575,7 +575,7 @@ fn svg_structure_is_valid_and_carries_the_screen_text() {
     let expected = [
         ("hero", "What I changed"),
         ("palette", "/use"),
-        ("usage", "Cursor 1"),
+        ("usage", "Grok Build 1"),
         ("waiting", "Working through the next step"),
         ("attachment", "Image 1: diagram.png"),
     ];

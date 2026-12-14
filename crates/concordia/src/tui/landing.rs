@@ -18,7 +18,7 @@ const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
 const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
     crate::store::ProviderKind::Codex,
     crate::store::ProviderKind::Claude,
-    crate::store::ProviderKind::Cursor,
+    crate::store::ProviderKind::GrokBuild,
 ];
 
 #[derive(Debug, Clone)]

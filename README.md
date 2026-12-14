@@ -78,13 +78,13 @@ levels opens its effort choices next; Enter applies the model and effort togethe
 the previous pair. `/effort` opens those choices for the current model, or `/effort high` applies a
 reported level directly. The header model and effort controls have dropdown arrows and a hand cursor.
 Codex sends the standard `model_reasoning_effort` setting and app-server `effort` field, Claude
-uses native cached `--effort` capability (with the provider's supported-value cap), while Cursor and Grok retain the
+uses native cached `--effort` capability (with the provider's supported-value cap), while Grok Build retains the
 provider's model-variant IDs. This is a projection of provider catalogs, not a universal effort API.
 
 `/fast` switches the provider's own fast mode for the selected account: Claude runs with
 `--settings '{"fastMode":true}'`, which Claude bills to extra usage, and Codex asks for the `priority`
 service tier (the tier its model catalog names Fast) through `-c service_tier="priority"` or the
-app-server `serviceTier` field. Cursor and Grok have no fast switch; they offer fast model variants in
+app-server `serviceTier` field. Grok Build exposes fast model variants through
 `/model`. The header effort control shows `fast` while it is on, and the effort dropdown has a row to
 switch it. Every provider's model, effort and fast flags are built in one place,
 `provider/turn_options.rs`.
@@ -105,8 +105,16 @@ daily cap before dispatch.
 
 ## Providers
 
-Claude Code, Codex, Cursor, Grok Build, opencode and optional Grok Bot routines are supported.
-See the [provider guide](site/src/content/docs/providers.md).
+| Provider | CLI or connection |
+| --- | --- |
+| Claude Code | `claude` |
+| Codex | `codex` |
+| Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
+| opencode | `opencode` |
+| Grok Bot | Optional routine webhook |
+
+Saved Cursor and Grok accounts appear together under Grok Build. Their account IDs and native
+homes stay available for selection. See the [provider guide](site/src/content/docs/providers.md).
 
 Needs attention uses the taskbar status and Windows notifications for actionable questions and
 approvals. Each item is notified once across focus changes and restarts. `/config` can turn off

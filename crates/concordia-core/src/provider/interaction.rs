@@ -1226,7 +1226,7 @@ mod tests {
             execution_cwd: PathBuf::from("synthetic-execution"),
             run_id: uuid::Uuid::new_v4().to_string(),
             attempt_id: uuid::Uuid::new_v4().to_string(),
-            provider: ProviderKind::Cursor,
+            provider: ProviderKind::GrokBuild,
             account: "synthetic-account".into(),
             home: Some(PathBuf::from("synthetic-home")),
         }
@@ -1665,23 +1665,23 @@ mod tests {
         owner.execution_cwd = workspace.path().into();
         owner.home = Some(home.path().into());
         let valid = owner
-            .validate_for(ProviderKind::Cursor, workspace.path(), Some(home.path()))
+            .validate_for(ProviderKind::GrokBuild, workspace.path(), Some(home.path()))
             .unwrap();
         assert_eq!(
             valid.home,
             Some(std::fs::canonicalize(home.path()).unwrap())
         );
         assert!(owner
-            .validate_for(ProviderKind::Cursor, other.path(), Some(home.path()))
+            .validate_for(ProviderKind::GrokBuild, other.path(), Some(home.path()))
             .is_err());
         assert!(owner
-            .validate_for(ProviderKind::Cursor, workspace.path(), Some(other.path()))
+            .validate_for(ProviderKind::GrokBuild, workspace.path(), Some(other.path()))
             .is_err());
         assert!(owner
             .validate_for(ProviderKind::Codex, workspace.path(), Some(home.path()))
             .is_err());
         assert!(owner
-            .validate_for(ProviderKind::Cursor, workspace.path(), None)
+            .validate_for(ProviderKind::GrokBuild, workspace.path(), None)
             .is_err());
     }
 }

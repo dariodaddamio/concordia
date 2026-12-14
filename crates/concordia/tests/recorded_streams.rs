@@ -43,7 +43,7 @@ fn classifier_handles_structured_limit_fixture() {
         ..Default::default()
     };
     assert_eq!(
-        classify_failure(ProviderKind::Cursor, &outcome),
+        classify_failure(ProviderKind::GrokBuild, &outcome),
         FailureKind::Usage
     );
 }
@@ -103,7 +103,7 @@ fn synthetic_provider_stream_fixtures_replay_and_classify() {
                     match provider {
                         "codex" => ProviderKind::Codex,
                         "claude" => ProviderKind::Claude,
-                        _ => ProviderKind::Cursor,
+                        _ => ProviderKind::GrokBuild,
                     },
                     &outcome
                 ),

@@ -273,7 +273,7 @@ fn append_path_once(old: &str, folder: &str) -> String {
 pub fn proposed_fixes(state_root: &Path, checks: &[Check]) -> Vec<Fix> {
     let mut fixes = Vec::new();
     for row in checks {
-        if (row.name == "codex" || row.name == "claude" || row.name == "cursor")
+        if (row.name == "codex" || row.name == "claude" || row.name == "grok-build")
             && row.detail.contains("not on PATH")
         {
             if let Some(dir) = row.detail.split_once("append with ").and_then(|(_, s)| {
@@ -313,10 +313,10 @@ pub fn next_action(row: &Check) -> Option<String> {
         "claude" if row.detail.contains("not found") => {
             "irm https://claude.ai/install.ps1 | iex".into()
         }
-        "cursor" if row.detail.contains("not found") => {
+        "grok-build" if row.detail.contains("not found") => {
             "irm 'https://cursor.com/install?win32=true' | iex".into()
         }
-        "codex" | "claude" | "cursor" if row.detail.contains("not on PATH") => row
+        "codex" | "claude" | "grok-build" if row.detail.contains("not on PATH") => row
             .detail
             .split_once("append with ")
             .map(|(_, action)| action.to_string())
@@ -334,7 +334,7 @@ pub fn next_action(row: &Check) -> Option<String> {
         "config" => "/config to review the setting".into(),
         "commands" => "rename or remove the conflicting custom command".into(),
         "providers" => "install at least one provider CLI, then retry the operation".into(),
-        name if matches!(name, "codex" | "claude" | "cursor")
+        name if matches!(name, "codex" | "claude" | "grok-build")
             && row.detail.contains("(interface baseline: ") =>
         {
             let tested = compat::OBSERVED_INTERFACES
@@ -798,8 +798,7 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
     for (name, kind) in [
         ("codex", ProviderKind::Codex),
         ("claude", ProviderKind::Claude),
-        ("cursor", ProviderKind::Cursor),
-        ("grok", ProviderKind::Grok),
+        ("grok-build", ProviderKind::GrokBuild),
     ] {
         match (env.provider_bin)(kind) {
             Err(missing) => rows.push(check(
@@ -862,7 +861,7 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
         rows.push(check(
             Level::Fail,
             "providers",
-            "no provider CLI found; install codex, claude or agent",
+            "no provider CLI found; install codex, claude or cursor-agent",
         ));
     }
     rows
@@ -872,8 +871,7 @@ fn provider_variable(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Codex => "CONCORDIA_CODEX_BIN",
         ProviderKind::Claude => "CONCORDIA_CLAUDE_BIN",
-        ProviderKind::Cursor => "CONCORDIA_AGENT_BIN",
-        ProviderKind::Grok => "CONCORDIA_GROK_BIN",
+        ProviderKind::GrokBuild => "CONCORDIA_AGENT_BIN or CONCORDIA_GROK_BIN",
         ProviderKind::Opencode => "CONCORDIA_OPENCODE_BIN",
     }
 }
@@ -979,7 +977,7 @@ pub fn fast_provider_status() -> Vec<(ProviderKind, bool)> {
     [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ]
     .into_iter()
     .map(|kind| (kind, resolve_provider_bin(kind).is_ok()))
@@ -1057,8 +1055,7 @@ pub fn format_not_found_turn_error(
     let name = match kind {
         ProviderKind::Codex => "Codex",
         ProviderKind::Claude => "Claude Code",
-        ProviderKind::Cursor => "Cursor agent",
-        ProviderKind::Grok => "Grok Build",
+        ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
     };
     format!(
@@ -1105,7 +1102,7 @@ pub fn run_cli_report() -> (String, bool) {
     let probes: Vec<_> = [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ]
     .into_iter()
     .filter_map(|k| resolve_provider_bin(k).ok().map(|l| l.path))
@@ -1122,7 +1119,7 @@ pub fn run_cli_report() -> (String, bool) {
     let detections: Vec<_> = [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ]
     .into_iter()
     .filter_map(|k| resolve_provider_bin(k).ok().map(|l| (k, l.path)))
@@ -1416,8 +1413,7 @@ mod tests {
         let d = &find(&c, "codex")[0].detail;
         assert!(d.contains("codex-cli 9.9.9"), "{d}");
         assert!(d.contains(".cmd shim"), "{d}");
-        assert!(find(&c, "grok")[0].detail.starts_with("grok not found"));
-        assert!(find(&c, "cursor")[0].detail.starts_with("cursor not found"));
+        assert!(find(&c, "grok-build")[0].detail.starts_with("grok-build not found"));
 
         let failing = |_: &Path| Err("timed out".to_string());
         e.version_of = Some(&failing);
@@ -1583,7 +1579,7 @@ mod tests {
         let rows = [
             check(Level::Warn, "codex", "not found"),
             check(Level::Warn, "claude", "not found"),
-            check(Level::Warn, "cursor", "not found"),
+            check(Level::Warn, "grok-build", "not found"),
             check(
                 Level::Warn,
                 "codex",
@@ -1669,13 +1665,13 @@ mod tests {
     #[test]
     fn not_found_turn_error_lists_locations_and_points_to_doctor() {
         let error = format_not_found_turn_error(
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
             &crate::provider::NotFound {
                 searched: vec![PathBuf::from("C:\\cursor")],
             },
         );
         assert!(
-            error.contains("Cursor agent")
+            error.contains("Grok Build")
                 && error.contains("C:\\cursor")
                 && error.contains("concordia doctor")
         );

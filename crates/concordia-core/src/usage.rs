@@ -585,7 +585,7 @@ pub fn cursor_usage(reason: &str) -> UsageSnapshot {
     let detail = if reason == crate::cursor_usage::NOT_LOGGED_IN {
         reason.to_string()
     } else {
-        format!("could not read Cursor limits ({reason}); /usage tries again. See cursor.com/dashboard/usage")
+        format!("could not read Grok Build limits ({reason}); /usage tries again. See cursor.com/dashboard/usage")
     };
     UsageSnapshot::no_data(NO_USAGE_DATA, detail)
 }
@@ -638,7 +638,7 @@ pub fn picker_row(
     snap: &UsageSnapshot,
 ) -> UsageRow {
     let mut label = crate::accounts::display_account_name(provider, id);
-    if provider == crate::store::ProviderKind::Cursor && !snap.windows.is_empty() {
+    if provider == crate::store::ProviderKind::GrokBuild && !snap.windows.is_empty() {
         label.push_str(" · monthly limits");
     }
     UsageRow {
@@ -823,7 +823,7 @@ pub fn parse_cursor_usage(text: &str) -> Option<UsageSnapshot> {
         windows,
         None,
         Vec::new(),
-        &cursor_source(&note, "from agent /usage"),
+        &cursor_source(&note, "from cursor-agent /usage"),
     );
     snapshot.plan = cursor_plan(&note);
     Some(snapshot)
@@ -836,7 +836,9 @@ fn cursor_plan(note: &str) -> Option<String> {
 }
 
 fn cursor_source(note: &str, tail: &str) -> String {
-    if note.is_empty() {
+    if let Some(plan) = note.strip_prefix("Cursor ") {
+        format!("Grok Build {plan} · {tail}")
+    } else if note.is_empty() {
         tail.to_string()
     } else {
         format!("{note} · {tail}")
@@ -1098,7 +1100,11 @@ impl UsageIdentity {
         let home_id = format!("{:016x}", hasher.finish());
         state_root.join("usage-cache").join(format!(
             "{safe}-{}-{}.json",
-            self.provider.as_str(),
+            if self.provider == crate::store::ProviderKind::GrokBuild {
+                crate::provider::grok::home_key(Path::new(&self.home))
+            } else {
+                self.provider.as_str()
+            },
             home_id
         ))
     }
@@ -1165,7 +1171,7 @@ pub fn peek_cached_usage_for_model(
     let cached = load_cache(root, &identity)?;
     let now = unix_now();
     let other_pool = match model {
-        Some(model) if provider == crate::store::ProviderKind::Cursor => {
+        Some(model) if provider == crate::store::ProviderKind::GrokBuild => {
             let auto_pool = model.eq_ignore_ascii_case("auto")
                 || model.to_ascii_lowercase().starts_with("composer");
             Some(if auto_pool { "API" } else { "Auto" })
@@ -1232,7 +1238,7 @@ fn load_cache(state_root: &Path, identity: &UsageIdentity) -> Option<CachedUsage
     }
     let raw = crate::fs_safe::read_text_bounded(&path, 64 * 1024)?;
     let mut cached: CachedUsage = serde_json::from_str(&raw).ok()?;
-    if identity.provider == crate::store::ProviderKind::Cursor {
+    if identity.provider == crate::store::ProviderKind::GrokBuild {
         classify_cursor_billing(&mut cached.windows, &cached.note);
     }
     (cached.identity == *identity
@@ -1386,7 +1392,15 @@ impl UsageFetcher {
         home: &Path,
         force: bool,
     ) -> UsageSnapshot {
-        let cursor = provider == crate::store::ProviderKind::Cursor;
+        if provider == crate::store::ProviderKind::GrokBuild
+            && crate::provider::grok::uses_grok_home(home)
+        {
+            return UsageSnapshot::no_data(
+                NO_USAGE_DATA,
+                "The grok CLI has no supported account usage display",
+            );
+        }
+        let cursor = provider == crate::store::ProviderKind::GrokBuild;
         let codex = provider == crate::store::ProviderKind::Codex;
         let now = unix_now();
         let root = self.state_root.clone();
@@ -1524,7 +1538,7 @@ impl UsageFetcher {
     }
 
     fn spawn(&self, provider: crate::store::ProviderKind, identity: UsageIdentity, home: PathBuf) {
-        let cursor = provider == crate::store::ProviderKind::Cursor;
+        let cursor = provider == crate::store::ProviderKind::GrokBuild;
         let codex = provider == crate::store::ProviderKind::Codex;
         let runner = Arc::clone(if cursor {
             &self.cursor_runner
@@ -2000,8 +2014,7 @@ mod tests {
     fn pending_limits_name_the_provider_being_asked() {
         for (provider, name) in [
             (ProviderKind::Claude, "Claude"),
-            (ProviderKind::Cursor, "Cursor"),
-            (ProviderKind::Grok, "Grok Build"),
+            (ProviderKind::GrokBuild, "Grok Build"),
             (ProviderKind::Opencode, "opencode"),
         ] {
             let snap = waiting(provider);
@@ -2351,7 +2364,7 @@ mod tests {
         let accounts = vec![
             (
                 "cursor".to_string(),
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 root.path().into(),
             ),
             ("codex".to_string(), ProviderKind::Codex, root.path().into()),
@@ -2379,9 +2392,11 @@ mod tests {
             .windows
             .iter()
             .all(|w| w.resets.as_deref() == Some("Nov 6")));
-        assert!(picker_row("cursor", crate::store::ProviderKind::Cursor, &s)
-            .label
-            .contains("monthly limits"));
+        assert!(
+            picker_row("cursor", crate::store::ProviderKind::GrokBuild, &s)
+                .label
+                .contains("monthly limits")
+        );
         assert_eq!(
             s.summary,
             "Included 73% left · Auto 79% left · API 21% left"
@@ -2391,7 +2406,7 @@ mod tests {
             .used_left_text()
             .contains("Included 73% left (27% used) · resets Nov 6"));
         assert!(
-            s.detail.contains("Cursor Pro, on-demand off"),
+            s.detail.contains("Grok Build Pro, on-demand off"),
             "{}",
             s.detail
         );
@@ -2425,40 +2440,40 @@ mod tests {
         let mut f = UsageFetcher::with_runner(root.path().to_path_buf(), fake_runner(SAMPLE))
             .with_cursor_runner(ok);
         assert_eq!(
-            f.snapshot(ProviderKind::Cursor, "cursor", &home).summary,
+            f.snapshot(ProviderKind::GrokBuild, "cursor", &home).summary,
             "checking limits…"
         );
         wait_for(&mut f);
-        let s = f.snapshot(ProviderKind::Cursor, "cursor", &home);
+        let s = f.snapshot(ProviderKind::GrokBuild, "cursor", &home);
         assert!(s.summary.starts_with("Included 73% left"));
         assert_eq!(s.plan.as_deref(), Some("Pro"));
-        assert!(UsageIdentity::new(ProviderKind::Cursor, "cursor", &home)
+        assert!(UsageIdentity::new(ProviderKind::GrokBuild, "cursor", &home)
             .cache_path(root.path())
             .is_file());
         let bad: UsageRunner = Arc::new(|_| Err("must not run".into()));
         let mut g = UsageFetcher::new(root.path().to_path_buf()).with_cursor_runner(bad);
         assert!(g
-            .snapshot(ProviderKind::Cursor, "cursor", &home)
+            .snapshot(ProviderKind::GrokBuild, "cursor", &home)
             .summary
             .starts_with("Included 73% left"));
         assert_eq!(
-            g.snapshot(ProviderKind::Cursor, "cursor", &home)
+            g.snapshot(ProviderKind::GrokBuild, "cursor", &home)
                 .plan
                 .as_deref(),
             Some("Pro")
         );
         let bad: UsageRunner = Arc::new(|_| Err("timed out after 15s".into()));
         let mut h = UsageFetcher::new(root.path().to_path_buf()).with_cursor_runner(bad);
-        h.snapshot(ProviderKind::Cursor, "cursor-new", &home);
+        h.snapshot(ProviderKind::GrokBuild, "cursor-new", &home);
         wait_for(&mut h);
-        let s = h.snapshot(ProviderKind::Cursor, "cursor-new", &home);
+        let s = h.snapshot(ProviderKind::GrokBuild, "cursor-new", &home);
         assert_eq!(s.summary, NO_USAGE_DATA);
         let junk: UsageRunner = Arc::new(|_| Ok("garbage".into()));
         let mut j = UsageFetcher::new(root.path().to_path_buf()).with_cursor_runner(junk);
-        j.snapshot(ProviderKind::Cursor, "cursor-junk", &home);
+        j.snapshot(ProviderKind::GrokBuild, "cursor-junk", &home);
         wait_for(&mut j);
         assert_eq!(
-            j.snapshot(ProviderKind::Cursor, "cursor-junk", &home)
+            j.snapshot(ProviderKind::GrokBuild, "cursor-junk", &home)
                 .summary,
             NO_USAGE_DATA
         );
@@ -2657,7 +2672,7 @@ mod tests {
             .with_cursor_runner(Arc::new(|_| Ok(CURSOR_SAMPLE.to_string())));
         let warm = restarted.snapshot(ProviderKind::Claude, "same-account", &home_b);
         assert!(warm.summary.contains("5h 58% left"), "{}", warm.summary);
-        let provider_switch = restarted.snapshot(ProviderKind::Cursor, "same-account", &home_b);
+        let provider_switch = restarted.snapshot(ProviderKind::GrokBuild, "same-account", &home_b);
         assert_eq!(provider_switch.summary, "checking limits…");
     }
 

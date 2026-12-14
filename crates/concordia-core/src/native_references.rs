@@ -85,7 +85,7 @@ fn plaintext(value: &Value, provider: ProviderKind) -> Result<String, String> {
     let payload = match provider {
         ProviderKind::Codex => &value["payload"],
         ProviderKind::Claude => &value["message"],
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild | ProviderKind::Opencode => {
             &value["params"]["update"]
         }
     };
@@ -106,7 +106,7 @@ fn plaintext(value: &Value, provider: ProviderKind) -> Result<String, String> {
     let content = &payload["content"];
     let result = if let Some(text) = content.as_str() {
         text.to_owned()
-    } else if provider == ProviderKind::Cursor {
+    } else if provider == ProviderKind::GrokBuild {
         if content["type"] != "text" {
             return Err("Cursor native record is not plaintext".into());
         }
@@ -222,7 +222,7 @@ fn tool_kind(value: &Value, provider: ProviderKind, call_id: &str) -> Option<boo
                 .collect();
             (matches.len() == 1).then(|| matches[0])
         }
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild | ProviderKind::Opencode => {
             let update = &value["params"]["update"];
             if update["toolCallId"] != call_id {
                 return None;

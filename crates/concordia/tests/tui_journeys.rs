@@ -149,13 +149,14 @@ fn setup(root: &Path, provider: ProviderKind) {
         "[threads]\nlogging = 'on'\n[ui]\ntips = false\n",
     )
     .unwrap();
+    let account = if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() };
     let store = OrchestratorStore {
         selection: Some(UseSelection {
             provider,
-            account: provider.as_str().into(),
+            account: account.into(),
             home_path: Some(
                 profile
-                    .join(format!(".{}", provider.as_str()))
+                    .join(format!(".{account}"))
                     .to_string_lossy()
                     .into_owned(),
             ),
@@ -167,8 +168,8 @@ fn setup(root: &Path, provider: ProviderKind) {
         accounts: [
             ("codex", ProviderKind::Codex),
             ("claude", ProviderKind::Claude),
-            ("cursor", ProviderKind::Cursor),
-            ("grok", ProviderKind::Grok),
+            ("cursor", ProviderKind::GrokBuild),
+            ("grok", ProviderKind::GrokBuild),
             ("opencode", ProviderKind::Opencode),
         ]
         .into_iter()
@@ -177,7 +178,7 @@ fn setup(root: &Path, provider: ProviderKind) {
             provider,
             home_path: Some(
                 profile
-                    .join(format!(".{}", provider.as_str()))
+                    .join(format!(".{id}"))
                     .to_string_lossy()
                     .into_owned(),
             ),
@@ -929,13 +930,12 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
 fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for provider in [
-        ProviderKind::Cursor,
-        ProviderKind::Grok,
+        ProviderKind::GrokBuild,
         ProviderKind::Opencode,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
-        if provider == ProviderKind::Cursor {
+        if provider == ProviderKind::GrokBuild {
             concordia::native_input::command(dir.path(), "cursor", "on").unwrap();
         }
         std::fs::write(
@@ -969,8 +969,7 @@ fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
             .collect();
         assert_eq!(context_prompts.len(), 2, "{provider:?}: {calls}");
         let mode = match provider {
-            ProviderKind::Cursor => concordia::native_input::Mode::CursorAcp,
-            ProviderKind::Grok => concordia::native_input::Mode::GrokAcp,
+            ProviderKind::GrokBuild => concordia::native_input::Mode::GrokBuildAcp,
             ProviderKind::Opencode => concordia::native_input::Mode::OpencodeAcp,
             _ => unreachable!("ACP journey only uses ACP providers"),
         };
@@ -1111,7 +1110,7 @@ fn mermaid_and_all_provider_image_inputs_work_in_the_installed_ui() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -1172,7 +1171,7 @@ fn mermaid_and_all_provider_image_inputs_work_in_the_installed_ui() {
         s.send("\x01\x7f");
         s.paste("Inspect image pixels");
         s.enter();
-        if provider == ProviderKind::Cursor {
+        if provider == ProviderKind::GrokBuild {
             s.until("native permission options", |s| {
                 s.screen().contains("Allow once")
             });
@@ -1675,7 +1674,7 @@ fn home_intro_and_connected_usage_keep_the_requested_details_visible() {
             && screen.contains("reset time unavailable")
             && screen.contains("Codex")
             && screen.contains("Claude")
-            && screen.contains("Cursor")
+            && screen.contains("Grok Build")
     });
     let screen = s.screen();
     assert!(!screen.contains("Continue a chat or start a new one."));
@@ -1765,7 +1764,7 @@ fn multiline_paste_and_expand_work_through_the_real_terminal_for_each_provider()
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -1840,7 +1839,7 @@ fn cancellation_pauses_queued_work_and_restart_restores_both_queue_and_draft() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
@@ -2808,7 +2807,7 @@ fn usage_profiles_and_account_model_completion_work_in_the_real_terminal() {
     s.until("account argument completed", |s| s.draft() == "/use cursor");
     s.enter();
     s.until("account switched", |s| {
-        s.screen().contains("using Cursor") && s.draft().is_empty()
+        s.screen().contains("using Grok Build") && s.draft().is_empty()
     });
     assert!(s.prompts().is_empty());
     s.exit();

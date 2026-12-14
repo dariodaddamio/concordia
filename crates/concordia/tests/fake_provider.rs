@@ -664,7 +664,7 @@ async fn a_cursor_conversation_gets_a_created_chat_and_resumes_it() {
     let cwd = env.path("work");
     std::fs::create_dir_all(&cwd).unwrap();
 
-    let first = run_provider_turn(&req_for(ProviderKind::Cursor, "hello", &cwd, None), None)
+    let first = run_provider_turn(&req_for(ProviderKind::GrokBuild, "hello", &cwd, None), None)
         .await
         .unwrap();
     let got = read_received(&out_file);
@@ -672,7 +672,7 @@ async fn a_cursor_conversation_gets_a_created_chat_and_resumes_it() {
     assert_eq!(prompt_arg(&got), "hello", "the prompt stays last");
     assert_eq!(first.session_id.as_deref(), Some(id));
 
-    let second = run_provider_turn(&req_for(ProviderKind::Cursor, "more", &cwd, Some(id)), None)
+    let second = run_provider_turn(&req_for(ProviderKind::GrokBuild, "more", &cwd, Some(id)), None)
         .await
         .unwrap();
     let got = read_received(&out_file);
@@ -694,7 +694,7 @@ async fn cursor_refuses_dispatch_when_create_chat_is_unusable() {
         env.set(key, value);
         let cwd = env.path("work");
         std::fs::create_dir_all(&cwd).unwrap();
-        let error = run_provider_turn(&req_for(ProviderKind::Cursor, "hello", &cwd, None), None)
+        let error = run_provider_turn(&req_for(ProviderKind::GrokBuild, "hello", &cwd, None), None)
             .await
             .unwrap_err();
         assert!(

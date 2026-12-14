@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|cursor|grok] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider codex|claude|cursor|grok] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider codex|claude|cursor|grok] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
+const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider codex|claude|grok-build|opencode] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
 const MAX_CHAT_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
 
 pub(crate) use crate::native_history::visible_user_history;
@@ -182,7 +182,7 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
         let account = account.ok_or("read requires --account to bind chat ownership")?;
         let (session, path) = sessions::find_native_record(root, account, provider, id)?
             .ok_or_else(|| "session not found in that registered account".to_string())?;
-        let (messages, truncated) = if session.provider == ProviderKind::Cursor {
+        let (messages, truncated) = if session.provider == ProviderKind::GrokBuild {
             let history = read_history(root, account, session.provider, id)?;
             (
                 history
@@ -811,7 +811,7 @@ mod tests {
     fn structured_cursor_history_requires_an_explicit_registered_account() {
         let dir = tempfile::tempdir().unwrap();
         assert!(
-            read_history(dir.path(), "account", ProviderKind::Cursor, "session")
+            read_history(dir.path(), "account", ProviderKind::GrokBuild, "session")
                 .unwrap_err()
                 .contains("account")
         );

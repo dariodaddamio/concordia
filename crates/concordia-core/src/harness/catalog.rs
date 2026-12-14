@@ -234,7 +234,7 @@ pub fn inspect(root: &Path, cancel: &AtomicBool) -> Result<Catalog, String> {
         };
         result.native_registration.push(format!(
             "{} / {} · {} · {}",
-            provider.as_str(),
+            provider.harness_key(),
             display(&account, 120),
             display(&home.to_string_lossy(), 500),
             status

@@ -87,7 +87,7 @@ pub(super) fn matching_for_session(
             help: if advertised.is_none()
                 && matches!(
                     provider,
-                    Some(ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode)
+                    Some(ProviderKind::GrokBuild | ProviderKind::Opencode)
                 ) {
                 format!("{description} (availability not yet reported)")
             } else if advertised.is_some()
@@ -247,7 +247,7 @@ go",
 
     #[test]
     fn provider_commands_reflect_transport_support() {
-        let entries = matching_for_provider("/", &[], Some(ProviderKind::Cursor));
+        let entries = matching_for_provider("/", &[], Some(ProviderKind::GrokBuild));
         let entry = entries
             .iter()
             .find(|entry| entry.command == "/auto-run")
@@ -356,7 +356,7 @@ pub fn matching_arguments(
                 "/use rename".into(),
                 "ACCOUNT NICKNAME · rename for display; omit nickname to reset".into(),
             );
-            for provider in ["codex", "claude", "cursor", "grok"]
+            for provider in ["codex", "claude", "grok-build", "opencode"]
                 .into_iter()
                 .filter(|_| typed.starts_with("/use add"))
             {
@@ -496,8 +496,8 @@ mod argument_tests {
             "/use codex-2"
         );
         assert_eq!(
-            matching_arguments("/use add cu", &accounts, &[])[0].command,
-            "/use add cursor"
+            matching_arguments("/use add gro", &accounts, &[])[0].command,
+            "/use add grok-build"
         );
         assert_eq!(
             matching_arguments("/use remove co", &accounts, &[])[0].command,

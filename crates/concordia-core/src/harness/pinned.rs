@@ -30,7 +30,7 @@ pub fn for_new_session(
             && connection
                 .entries
                 .iter()
-                .any(|entry| entry.connect_ok && entry.provider == provider.as_str())
+                .any(|entry| entry.connect_ok && entry.provider == provider.harness_key())
     }) {
         return Ok(String::new());
     }
@@ -47,7 +47,7 @@ pub fn for_new_session(
     {
         if !connection.entries.iter().any(|entry| {
             entry.connect_ok
-                && entry.provider == provider.as_str()
+                && entry.provider == provider.harness_key()
                 && std::fs::canonicalize(&entry.project).ok().as_ref() == Some(&project)
                 && entry
                     .home

@@ -408,7 +408,7 @@ fn call_agents(root: &Path, params: &Value) -> Result<String, String> {
                 .and_then(Value::as_str)
                 .or(role.provider.as_deref());
             if let Some(provider) = selected_provider {
-                if provider != connected.provider.as_str() {
+                if crate::commands::parse_provider(provider) != Some(connected.provider) {
                     return Err(format!(
                         "agent provider override {provider} does not match connected account {account} ({})",
                         connected.provider.as_str()
@@ -419,9 +419,7 @@ fn call_agents(root: &Path, params: &Value) -> Result<String, String> {
             let record = AgentRecord {
                 agent_id: id.clone(),
                 account: account.into(),
-                provider: selected_provider
-                    .unwrap_or(connected.provider.as_str())
-                    .into(),
+                provider: connected.provider.as_str().into(),
                 role: role_name.into(),
                 model: args
                     .get("model")

@@ -145,7 +145,7 @@ const CURSOR_COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "/feedback",
-        description: "send feedback to Cursor",
+        description: "send feedback to Grok Build",
     },
     CommandSpec {
         name: "/copy-req-id",
@@ -153,25 +153,11 @@ const CURSOR_COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "/logout",
-        description: "sign out of Cursor",
+        description: "sign out of Grok Build",
     },
     CommandSpec {
         name: "/quit",
-        description: "exit Cursor Agent",
-    },
-];
-const GROK_COMMANDS: &[CommandSpec] = &[
-    CommandSpec {
-        name: "/model",
-        description: "choose a Grok model",
-    },
-    CommandSpec {
-        name: "/settings",
-        description: "change Grok Build settings",
-    },
-    CommandSpec {
-        name: "/mcp",
-        description: "manage MCP servers",
+        description: "exit Grok Build",
     },
 ];
 
@@ -179,8 +165,7 @@ pub fn command_specs(kind: ProviderKind) -> &'static [CommandSpec] {
     match kind {
         ProviderKind::Codex => CODEX_COMMANDS,
         ProviderKind::Claude => CLAUDE_COMMANDS,
-        ProviderKind::Cursor => CURSOR_COMMANDS,
-        ProviderKind::Grok => GROK_COMMANDS,
+        ProviderKind::GrokBuild => CURSOR_COMMANDS,
         ProviderKind::Opencode => &[],
     }
 }
@@ -189,7 +174,7 @@ pub fn command_supported(kind: ProviderKind, name: &str) -> bool {
     match kind {
         ProviderKind::Codex => matches!(name, "/compact" | "/review" | "/fork"),
         ProviderKind::Claude => !matches!(name, "/vim" | "/context"),
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => true,
+        ProviderKind::GrokBuild | ProviderKind::Opencode => true,
     }
 }
 
@@ -199,7 +184,7 @@ pub fn command_unavailable_reason(kind: ProviderKind, _name: &str) -> &'static s
         ProviderKind::Claude => {
             "the Claude Agent SDK stream does not expose this interactive terminal command"
         }
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild | ProviderKind::Opencode => {
             "the ACP agent has not advertised this command for the active session"
         }
     }
@@ -214,7 +199,7 @@ mod command_tests {
         for (kind, expected) in [
             (ProviderKind::Codex, "/compact"),
             (ProviderKind::Claude, "/mcp"),
-            (ProviderKind::Cursor, "/auto-run"),
+            (ProviderKind::GrokBuild, "/auto-run"),
         ] {
             assert!(command_specs(kind)
                 .iter()
@@ -247,6 +232,7 @@ pub struct NotFound {
 #[derive(Debug, Clone, Default)]
 pub struct LocateEnv {
     pub override_path: Option<String>,
+    pub grok_override_path: Option<String>,
     pub path: Option<String>,
     pub userprofile: Option<PathBuf>,
     pub appdata: Option<PathBuf>,
@@ -259,12 +245,14 @@ impl LocateEnv {
         let override_var = match kind {
             ProviderKind::Codex => "CONCORDIA_CODEX_BIN",
             ProviderKind::Claude => "CONCORDIA_CLAUDE_BIN",
-            ProviderKind::Cursor => "CONCORDIA_AGENT_BIN",
-            ProviderKind::Grok => "CONCORDIA_GROK_BIN",
+            ProviderKind::GrokBuild => "CONCORDIA_AGENT_BIN",
             ProviderKind::Opencode => "CONCORDIA_OPENCODE_BIN",
         };
         Self {
             override_path: std::env::var(override_var).ok(),
+            grok_override_path: (kind == ProviderKind::GrokBuild)
+                .then(|| std::env::var("CONCORDIA_GROK_BIN").ok())
+                .flatten(),
             path: std::env::var("PATH").ok(),
             userprofile: std::env::var_os("USERPROFILE").map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),
@@ -298,6 +286,9 @@ pub(crate) fn is_untrusted_path_dir(
 }
 
 pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> {
+    if kind == ProviderKind::GrokBuild {
+        return grok::locate_cli(env, None).map(|(located, _)| located);
+    }
     let (name, fallback): (&str, Vec<PathBuf>) = match kind {
         ProviderKind::Claude => (
             "claude",
@@ -323,30 +314,7 @@ pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> 
             .flatten()
             .collect(),
         ),
-        ProviderKind::Cursor => (
-            "agent",
-            vec![
-                env.localappdata
-                    .as_ref()
-                    .map(|p| p.join("cursor-agent/agent.cmd")),
-                env.localappdata
-                    .as_ref()
-                    .map(|p| p.join("cursor-agent/cursor-agent.cmd")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-        ),
-        ProviderKind::Grok => (
-            "grok",
-            vec![env
-                .userprofile
-                .as_ref()
-                .map(|p| p.join(".grok/bin/grok.exe"))]
-            .into_iter()
-            .flatten()
-            .collect(),
-        ),
+        ProviderKind::GrokBuild => unreachable!(),
         ProviderKind::Opencode => (
             "opencode",
             vec![
@@ -360,23 +328,21 @@ pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> 
             .collect(),
         ),
     };
-    let mut searched = Vec::new();
-    if let Some(p) = env
-        .override_path
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-    {
-        let p = PathBuf::from(p);
+    locate_named(name, env.override_path.as_deref(), fallback, env)
+}
+
+fn locate_named(
+    name: &str,
+    override_path: Option<&str>,
+    fallback: Vec<PathBuf>,
+    env: &LocateEnv,
+) -> Result<Located, NotFound> {
+    if let Some(p) = override_path.filter(|p| !p.trim().is_empty()) {
         return Ok(Located {
-            path: p,
+            path: PathBuf::from(p),
             source: LocateSource::Override,
         });
     }
-    let names = if kind == ProviderKind::Cursor {
-        ["agent", "cursor-agent"].as_slice()
-    } else {
-        &[name]
-    };
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let safe_path = env.path.as_deref().map(|raw| {
         std::env::split_paths(raw)
@@ -394,10 +360,7 @@ pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> 
     let safe_path = safe_path
         .as_ref()
         .map(|p| std::env::join_paths(p).unwrap_or_default());
-    if let Some(candidate) = names
-        .iter()
-        .find_map(|n| which::which_in(n, safe_path.as_deref(), "").ok())
-    {
+    if let Ok(candidate) = which::which_in(name, safe_path.as_deref(), "") {
         let parent = candidate.parent().unwrap_or(candidate.as_path());
         if !is_untrusted_path_dir(
             parent,
@@ -411,8 +374,7 @@ pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> 
             });
         }
     }
-    searched.extend(fallback.iter().cloned());
-    for p in fallback {
+    for p in &fallback {
         if p.is_file() {
             return Ok(Located {
                 path: p.clone(),
@@ -420,7 +382,7 @@ pub fn locate(kind: ProviderKind, env: &LocateEnv) -> Result<Located, NotFound> 
             });
         }
     }
-    Err(NotFound { searched })
+    Err(NotFound { searched: fallback })
 }
 
 pub fn locate_real(kind: ProviderKind) -> Result<Located, NotFound> {
@@ -473,7 +435,7 @@ mod tests {
         for kind in [
             ProviderKind::Codex,
             ProviderKind::Claude,
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
         ] {
             let e = env(root.path());
             let first = match kind {
@@ -487,12 +449,11 @@ mod tests {
                     .as_ref()
                     .unwrap()
                     .join(".local/bin/claude.exe"),
-                ProviderKind::Cursor => e
+                ProviderKind::GrokBuild => e
                     .localappdata
                     .as_ref()
                     .unwrap()
-                    .join("cursor-agent/agent.cmd"),
-                ProviderKind::Grok => e.userprofile.as_ref().unwrap().join(".grok/bin/grok.exe"),
+                    .join("cursor-agent/cursor-agent.cmd"),
                 ProviderKind::Opencode => e
                     .localappdata
                     .as_ref()
@@ -502,12 +463,11 @@ mod tests {
             let second = match kind {
                 ProviderKind::Codex => e.appdata.as_ref().unwrap().join("npm/codex.cmd"),
                 ProviderKind::Claude => e.appdata.as_ref().unwrap().join("npm/claude.cmd"),
-                ProviderKind::Cursor => e
+                ProviderKind::GrokBuild => e
                     .localappdata
                     .as_ref()
                     .unwrap()
-                    .join("cursor-agent/cursor-agent.cmd"),
-                ProviderKind::Grok => e.userprofile.as_ref().unwrap().join(".grok/bin/grok.cmd"),
+                    .join("cursor-agent/cursor-agent.exe"),
                 ProviderKind::Opencode => e.appdata.as_ref().unwrap().join("npm/opencode.cmd"),
             };
             fs::create_dir_all(first.parent().unwrap()).unwrap();
@@ -547,17 +507,38 @@ mod tests {
     }
 
     #[test]
-    fn locate_cursor_tries_agent_then_cursor_agent_on_path() {
+    fn locate_grok_build_prefers_cursor_agent_and_ignores_agent() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("bin");
         fs::create_dir_all(&dir).unwrap();
         let cursor_agent = path_fixture(&dir, "cursor-agent");
         let mut e = env(root.path());
         e.path = Some(dir.to_string_lossy().into());
-        assert_eq!(locate(ProviderKind::Cursor, &e).unwrap().path, cursor_agent);
+        assert_eq!(
+            locate(ProviderKind::GrokBuild, &e).unwrap().path,
+            cursor_agent
+        );
 
-        let agent = path_fixture(&dir, "agent");
-        assert_eq!(locate(ProviderKind::Cursor, &e).unwrap().path, agent);
+        let grok = path_fixture(&dir, "grok");
+        path_fixture(&dir, "agent");
+        assert_eq!(
+            locate(ProviderKind::GrokBuild, &e).unwrap().path,
+            cursor_agent
+        );
+        fs::remove_file(cursor_agent).unwrap();
+        let standard_cursor = e
+            .localappdata
+            .as_ref()
+            .unwrap()
+            .join("cursor-agent/cursor-agent.cmd");
+        fs::create_dir_all(standard_cursor.parent().unwrap()).unwrap();
+        fs::write(&standard_cursor, "").unwrap();
+        assert_eq!(
+            locate(ProviderKind::GrokBuild, &e).unwrap().path,
+            standard_cursor
+        );
+        fs::remove_file(standard_cursor).unwrap();
+        assert_eq!(locate(ProviderKind::GrokBuild, &e).unwrap().path, grok);
     }
 
     #[test]
@@ -566,7 +547,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let project_bin = root.path().join("bin");
         fs::create_dir_all(&project_bin).unwrap();
-        for name in ["codex", "claude", "agent"] {
+        for name in ["codex", "claude", "cursor-agent", "grok"] {
             path_fixture(root.path(), name);
         }
         let relative = root.path().join("relative");
@@ -584,7 +565,7 @@ mod tests {
         for kind in [
             ProviderKind::Codex,
             ProviderKind::Claude,
-            ProviderKind::Cursor,
+            ProviderKind::GrokBuild,
         ] {
             assert!(
                 locate(kind, &e).is_err(),
@@ -638,6 +619,7 @@ mod tests {
     fn missing_cli_fails_instead_of_spawning_a_bare_name() {
         let env = LocateEnv {
             override_path: None,
+            grok_override_path: None,
             path: Some(String::new()),
             userprofile: None,
             appdata: None,

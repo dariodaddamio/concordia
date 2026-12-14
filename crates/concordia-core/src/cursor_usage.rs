@@ -182,7 +182,7 @@ pub fn run_usage_in_pty(spec: &PtySpec, timeout: Duration) -> Result<String, Str
     let mut child = pair
         .slave
         .spawn_command(cmd)
-        .map_err(|e| format!("could not start the Cursor agent: {e}"))?;
+        .map_err(|e| format!("could not start cursor-agent: {e}"))?;
     let tree = match crate::process_lifetime::own_pty_process(child.as_ref()) {
         Ok(tree) => tree,
         Err(error) => {
@@ -276,7 +276,7 @@ fn drive(
             return Ok(screen_text(&bytes[base.min(bytes.len())..]));
         }
         if let Ok(Some(_)) = child.try_wait() {
-            return Err("the Cursor agent exited before showing usage".into());
+            return Err("cursor-agent exited before showing usage".into());
         }
         if is_login_prompt(&text) {
             return Err(NOT_LOGGED_IN.into());
@@ -317,7 +317,7 @@ fn count_sub(hay: &[u8], needle: &[u8]) -> usize {
     hay.windows(needle.len()).filter(|w| *w == needle).count()
 }
 
-pub const NOT_LOGGED_IN: &str = "Cursor is not logged in; run `agent login` to see usage";
+pub const NOT_LOGGED_IN: &str = "Grok Build is signed out. Run `cursor-agent login` to see usage.";
 
 fn is_login_prompt(text: &str) -> bool {
     let t = text.to_ascii_lowercase();

@@ -244,7 +244,7 @@ pub fn inspect_cursor_home(home: &Path) -> ProviderIdentity {
     let key = cursor_api_key_for_home(home);
     let logged_in = email.is_some() || key.is_some();
     ProviderIdentity {
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         home_path: home.to_path_buf(),
         login: email.or_else(|| key.map(|_| "api-key".into())),
         account_id: None,
@@ -260,9 +260,9 @@ pub fn inspect_grok_home(home: &Path) -> ProviderIdentity {
         .and_then(|text| parse_toml_model(&text));
     let logged_in = home.join("config.toml").is_file() && home.join("auth.json").is_file();
     ProviderIdentity {
-        provider: ProviderKind::Grok,
+        provider: ProviderKind::GrokBuild,
         home_path: home.to_path_buf(),
-        login: logged_in.then(|| "cached-token".into()),
+        login: None,
         account_id: None,
         team: None,
         plan: None,
@@ -276,8 +276,8 @@ pub fn inspect_provider(provider: ProviderKind, home: &Path) -> ProviderIdentity
     match provider {
         ProviderKind::Codex => inspect_codex_home(home),
         ProviderKind::Claude => inspect_claude_home(home),
-        ProviderKind::Cursor => inspect_cursor_home(home),
-        ProviderKind::Grok => inspect_grok_home(home),
+        ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => inspect_grok_home(home),
+        ProviderKind::GrokBuild => inspect_cursor_home(home),
         ProviderKind::Opencode => ProviderIdentity {
             provider,
             home_path: home.to_path_buf(),

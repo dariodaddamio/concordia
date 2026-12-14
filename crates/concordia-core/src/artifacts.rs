@@ -257,7 +257,7 @@ pub fn from_cursor_event(
     turn: Option<&str>,
     event: &Value,
 ) -> Vec<Record> {
-    if owner.provider != crate::store::ProviderKind::Cursor
+    if owner.provider != crate::store::ProviderKind::GrokBuild
         || event.get("type").and_then(Value::as_str) != Some("tool_call")
         || event.get("subtype").and_then(Value::as_str) != Some("completed")
         || event.to_string().len() > MAX_BYTES

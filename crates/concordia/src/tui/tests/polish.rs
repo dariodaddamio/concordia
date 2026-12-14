@@ -445,12 +445,12 @@ fn cursor_usage_based_api_has_no_quota_bar_or_exhausted_percent() {
     let capped = crate::usage::parse_cursor_usage(&sample.replace("Enabled", "Disabled")).unwrap();
     assert_eq!(crate::usage::usage_tone(&metered), UsageTone::Ok);
     assert_eq!(crate::usage::usage_tone(&capped), UsageTone::Bad);
-    show_home_usage(&mut h, ProviderKind::Cursor, metered.clone());
+    show_home_usage(&mut h, ProviderKind::GrokBuild, metered.clone());
     let screen = h.screen();
     assert!(screen.contains("API usage-based"), "{screen}");
     assert!(!screen.contains("API ["), "{screen}");
     assert!(screen.contains("Included ["), "{screen}");
-    let row = picker_row("fixture", ProviderKind::Cursor, &metered);
+    let row = picker_row("fixture", ProviderKind::GrokBuild, &metered);
     assert!(row.label.contains("API usage-based"));
     assert!(!row.label.contains("API 0% left"));
     let details = h.app.usage_block_text(&metered);

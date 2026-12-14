@@ -1,6 +1,6 @@
 # Command and state audit
 
-The current command surface is maintained by the [source registry](../crates/concordia/src/commands.rs),
+The current command surface is maintained by the [source registry](../crates/concordia-core/src/commands.rs),
 its generated [README table](../README.md), [configuration reference](config.md) and [MCP reference](mcp.md).
 Those documents own current behavior; the previous duplicated command inventory is preserved in
 [the historical audit](archive/command-audit.md).
@@ -42,7 +42,7 @@ different action. This is scoped ACP discovery, not universal provider parity.
 | Claude: `/compact`, `/clear`, `/init`, `/mcp` | Claude Agent SDK stream-json | Sent as streaming user input; Claude dispatches its built-ins and skills |
 | Claude: `/memory`, `/review`, `/rewind`, `/help` | Claude Agent SDK stream-json | Sent as streaming user input; Claude dispatches its built-ins and skills |
 | Claude: `/vim` | Native interface | Interactive terminal-only operation opens the current native session |
-| Cursor, Grok Build and opencode ACP commands | ACP | Advertised session commands populate suggestions and invoke through `session/prompt` |
+| Grok Build and opencode ACP commands | ACP | Advertised session commands populate suggestions and invoke through `session/prompt` |
 | Any other slash name | Active provider | Passed through as the next provider prompt |
 
 Provider references: [Codex app-server protocol](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md),
@@ -53,5 +53,5 @@ and [ACP prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn).
 
 The Codex app-server protocol does not confirm every terminal slash command as an RPC. `/fork`
 uses `thread/fork` from the installed 0.166.0 schema; Concordia adopts the returned thread only
-after checking its workspace and approval policy. Cursor/Grok command names remain
+after checking its workspace and approval policy. Grok Build command names remain
 unverified until their active ACP session advertises them.

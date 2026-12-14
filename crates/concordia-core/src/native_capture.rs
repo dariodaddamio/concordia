@@ -431,7 +431,7 @@ fn tools(value: &Value, provider: ProviderKind) -> Vec<Tool> {
             .as_str()
             .into_iter()
             .collect::<Vec<_>>(),
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => value["params"]
+        ProviderKind::GrokBuild | ProviderKind::Opencode => value["params"]
             ["update"]["toolCallId"]
             .as_str()
             .into_iter()
@@ -464,7 +464,7 @@ fn unavailable_role(value: &Value, provider: ProviderKind, session: &str) -> Opt
     let payload = match provider {
         ProviderKind::Codex => &value["payload"],
         ProviderKind::Claude => &value["message"],
-        ProviderKind::Cursor | ProviderKind::Grok | ProviderKind::Opencode => {
+        ProviderKind::GrokBuild | ProviderKind::Opencode => {
             &value["params"]["update"]
         }
     };
@@ -475,7 +475,7 @@ fn unavailable_role(value: &Value, provider: ProviderKind, session: &str) -> Opt
                 .as_str()
                 .or_else(|| value["type"].as_str())?
         }
-        ProviderKind::Cursor if value["params"]["sessionId"] == session => {
+        ProviderKind::GrokBuild if value["params"]["sessionId"] == session => {
             match payload["sessionUpdate"].as_str()? {
                 "user_message_chunk" => "user",
                 "agent_message_chunk" => "assistant",
@@ -497,7 +497,7 @@ fn unavailable_role(value: &Value, provider: ProviderKind, session: &str) -> Opt
                 ) && block["text"] == Value::Bool(true)
             })
         })
-        || (provider == ProviderKind::Cursor
+        || (provider == ProviderKind::GrokBuild
             && content["type"] == "text"
             && content["text"] == Value::Bool(true));
     oversized.then(|| role.into())
@@ -727,7 +727,7 @@ pub(super) fn text(
         }
         let (_, value) = selected(&mut file, &manifest, i + 1)?;
         let plain = plaintext(&value, manifest.source.binding.provider)?;
-        if seen_text && manifest.source.binding.provider != ProviderKind::Cursor {
+        if seen_text && manifest.source.binding.provider != ProviderKind::GrokBuild {
             if manifest.historical {
                 search.position += 1;
             } else {
@@ -776,7 +776,7 @@ pub(super) fn text(
         .map(|(ordinal, _, _)| *ordinal)
         .collect();
     let start = found - records[first].1;
-    if manifest.source.binding.provider != ProviderKind::Cursor {
+    if manifest.source.binding.provider != ProviderKind::GrokBuild {
         let _ = open_index_source(root, &manifest.source)?;
     }
     let reference = Reference {
@@ -817,7 +817,7 @@ pub(super) fn tool(root: &Path, scope: &CaptureScope, call_id: &str) -> Result<R
         }
     }
     if calls > 1
-        || (manifest.source.binding.provider != ProviderKind::Cursor && outputs > 1)
+        || (manifest.source.binding.provider != ProviderKind::GrokBuild && outputs > 1)
         || messages.is_empty()
         || messages.len() > MAX_MESSAGES
     {
@@ -880,7 +880,7 @@ fn join(
         };
         let separator = call_id.is_none()
             && !text.is_empty()
-            && manifest.source.binding.provider != ProviderKind::Cursor;
+            && manifest.source.binding.provider != ProviderKind::GrokBuild;
         let budget = if call_id.is_some() {
             TEXT_BYTES
         } else {
@@ -899,7 +899,7 @@ fn join(
         }
         text.push_str(&rendered);
     }
-    if manifest.source.binding.provider != ProviderKind::Cursor {
+    if manifest.source.binding.provider != ProviderKind::GrokBuild {
         let _ = open_index_source(root, &manifest.source)?;
     }
     Ok(text)

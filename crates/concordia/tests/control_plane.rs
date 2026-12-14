@@ -179,8 +179,7 @@ fn every_provider_context_names_the_registered_tools_within_budget() {
     for provider in [
         ProviderKind::Claude,
         ProviderKind::Codex,
-        ProviderKind::Cursor,
-        ProviderKind::Grok,
+        ProviderKind::GrokBuild,
         ProviderKind::Opencode,
     ] {
         let context = render(&StandingContextState {
@@ -381,7 +380,7 @@ fn unified_planner_never_emits_last() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         let plan = plan_provider_turn(&ProviderTurnRequest {
             images: &[],
@@ -410,7 +409,7 @@ fn selected_model_effort_and_fast_reach_each_provider_before_the_prompt() {
     for provider in [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ] {
         for bits in 0..8u8 {
             let options = TurnOptions {

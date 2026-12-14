@@ -1155,8 +1155,7 @@ pub(super) fn provider_color(p: ProviderKind) -> Color {
     match p {
         ProviderKind::Codex => Color::Indexed(114),
         ProviderKind::Claude => Color::Indexed(215),
-        ProviderKind::Cursor => Color::Indexed(111),
-        ProviderKind::Grok => Color::Indexed(208),
+        ProviderKind::GrokBuild => Color::Indexed(111),
         ProviderKind::Opencode => Color::Indexed(141),
     }
 }

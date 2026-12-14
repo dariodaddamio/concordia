@@ -181,8 +181,7 @@ pub fn parse_provider(s: &str) -> Option<ProviderKind> {
     match s.trim().to_lowercase().as_str() {
         "codex" => Some(ProviderKind::Codex),
         "claude" => Some(ProviderKind::Claude),
-        "cursor" | "agent" => Some(ProviderKind::Cursor),
-        "grok" | "grok-build" => Some(ProviderKind::Grok),
+        "cursor" | "cursor-agent" | "agent" | "grok" | "grok-build" => Some(ProviderKind::GrokBuild),
         "opencode" | "open-code" => Some(ProviderKind::Opencode),
         _ => None,
     }
@@ -502,13 +501,13 @@ pub fn format_config_help() -> String {
     [
         "config  local CLIs — no concordia cloud".to_string(),
         "connect /use add            pick a provider; concordia makes an isolated home and opens its login".into(),
-        "        /use add codex      (or claude, cursor, grok)".into(),
+        "        /use add codex      (or claude, grok-build, opencode)".into(),
         String::new(),
         "by hand, if the login window cannot open:".into(),
         format!("Codex   $env:CODEX_HOME='{home}\\.codex'; codex login"),
         "Claude  claude login   (optional CLAUDE_CONFIG_DIR)".into(),
-        "Cursor  agent login   (extra accounts: an concordia-api-key file in the account home)".into(),
-        "Grok    grok login    (uses the selected GROK_HOME)".into(),
+        "Grok Build  cursor-agent login, or grok login with GROK_HOME for grok accounts".into(),
+        "Extra cursor-agent accounts use a concordia-api-key file in the account home".into(),
         String::new(),
         "in concordia  /use · /model · /config · /mode · /usage · /new · /resume · /harness · /open · /copy · /doctor · /update".into(),
     ]
@@ -583,7 +582,7 @@ pub fn dispatch_slash(
             None => (
                 CommandOutcome::Ok,
                 vec![format!(
-                    "unknown provider '{p}' - use codex, claude, cursor or grok"
+                    "unknown provider '{p}' - use codex, claude, grok-build or opencode"
                 )],
             ),
         },
@@ -694,7 +693,7 @@ mod tests {
         );
         assert_eq!(
             dispatch_slash(SlashCommand::UseAdd(Some("agent".into())), &ctx).0,
-            CommandOutcome::AddAccount(ProviderKind::Cursor)
+            CommandOutcome::AddAccount(ProviderKind::GrokBuild)
         );
         let (o, lines) = dispatch_slash(SlashCommand::UseAdd(Some("gemini".into())), &ctx);
         assert_eq!(o, CommandOutcome::Ok);

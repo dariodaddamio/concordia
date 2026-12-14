@@ -127,7 +127,7 @@ pub fn read_bound_page(
 ) -> Result<History, String> {
     let message_limit = usize::MAX;
     let byte_limit = HISTORY_NATIVE_BYTES as usize;
-    let history = if provider == ProviderKind::Cursor {
+    let history = if provider == ProviderKind::GrokBuild {
         let home = crate::accounts::get_account(root, account)
             .and_then(|a| a.home_path)
             .ok_or("Cursor account home is unavailable")?;
@@ -205,7 +205,7 @@ pub fn probe_bound(
     session_id: &str,
     path: &Path,
 ) -> Result<(), String> {
-    if provider == ProviderKind::Cursor {
+    if provider == ProviderKind::GrokBuild {
         let home = crate::accounts::get_account(root, account)
             .and_then(|a| a.home_path)
             .ok_or("Cursor account home is unavailable")?;

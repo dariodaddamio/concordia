@@ -45,7 +45,7 @@ fn validate(provider: ProviderKind, policy: &Policy) -> Result<(), String> {
     {
         return Err("rollover percentage must be 50..95".into());
     }
-    if policy.rollover_percent.is_some() && provider == ProviderKind::Cursor {
+    if policy.rollover_percent.is_some() && provider == ProviderKind::GrokBuild {
         return Err(format!(
             "proactive capacity unavailable: {}",
             unavailable_reason(provider)
@@ -169,8 +169,7 @@ pub fn unavailable_reason(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Codex => "no fresh, exact-turn Codex rollout last_token_usage/model_context_window evidence",
         ProviderKind::Claude => "requires native stdio on the qualified Claude CLI and a fresh exact-session/model get_context_usage response",
-        ProviderKind::Cursor => "no negotiated current-context/window signal from the selected Cursor transport; schema fields alone are not capability evidence",
-        ProviderKind::Grok => "Grok ACP does not currently expose a supported current-context/window usage signal",
+        ProviderKind::GrokBuild => "no negotiated current-context/window signal from the selected Grok Build transport; schema fields alone are not capability evidence",
         ProviderKind::Opencode => "opencode ACP does not currently expose a supported current-context/window usage signal",
     }
 }
@@ -248,7 +247,7 @@ mod tests {
             used: u64::MAX,
             window: 0
         })));
-        assert!(validate(ProviderKind::Cursor, &policy).is_err());
+        assert!(validate(ProviderKind::GrokBuild, &policy).is_err());
         assert!(validate(
             ProviderKind::Claude,
             &Policy {
@@ -282,6 +281,6 @@ mod tests {
             compaction: Compaction::Native,
         };
         assert!(!policy.rollover(None));
-        assert!(unavailable_reason(ProviderKind::Cursor).contains("no negotiated"));
+        assert!(unavailable_reason(ProviderKind::GrokBuild).contains("no negotiated"));
     }
 }

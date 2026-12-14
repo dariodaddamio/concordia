@@ -1268,8 +1268,7 @@ impl App {
         match provider {
             ProviderKind::Codex => "Codex",
             ProviderKind::Claude => "Claude Code",
-            ProviderKind::Cursor => "Cursor",
-            ProviderKind::Grok => "Grok Build",
+            ProviderKind::GrokBuild => "Grok Build",
             ProviderKind::Opencode => "opencode",
         }
     }

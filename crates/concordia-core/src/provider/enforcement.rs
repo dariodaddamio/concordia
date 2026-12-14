@@ -155,7 +155,14 @@ fn receipt_matches(
     home: Option<&Path>,
     revision: &str,
 ) -> bool {
-    let path = slot.join(format!("{}.json", provider.as_str()));
+    let key = if provider == ProviderKind::GrokBuild
+        && home.is_some_and(crate::provider::grok::uses_grok_home)
+    {
+        "grok"
+    } else {
+        provider.harness_key()
+    };
+    let path = slot.join(format!("{key}.json"));
     if has_reparse_component(store, &path) {
         return false;
     }
@@ -177,7 +184,7 @@ fn receipt_matches(
         Some(value) => value.as_str().map(Some),
         None => None,
     };
-    value.get("provider").and_then(|v| v.as_str()) == Some(provider.as_str())
+    value.get("provider").and_then(|v| v.as_str()) == Some(key)
         && value.get("result").and_then(|v| v.as_str()) == Some(PROVEN)
         && value.get("policyRevision").and_then(|v| v.as_str()) == Some(revision)
         && recorded_home == home.map(path_key)
@@ -188,7 +195,7 @@ fn receipt_matches(
                         crate::harness::connections::identity_matches(
                             store,
                             &crate::harness::connections::ReceiptTarget {
-                                provider: provider.as_str(),
+                                provider: key,
                                 project: root,
                                 home,
                             },
@@ -332,9 +339,9 @@ pub fn is_read_only_argv(provider: ProviderKind, argv: &[String]) -> bool {
     };
     match provider {
         ProviderKind::Claude => pair(&["--permission-mode"], "plan"),
-        ProviderKind::Cursor => pair(&["--mode"], "plan"),
+        ProviderKind::GrokBuild => pair(&["--mode"], "plan"),
         ProviderKind::Codex => pair(&["-s", "--sandbox"], "read-only"),
-        ProviderKind::Grok | ProviderKind::Opencode => pair(&[], "ACP permission mode"),
+        ProviderKind::Opencode => pair(&[], "ACP permission mode"),
     }
 }
 
@@ -727,7 +734,7 @@ mod tests {
 
     #[test]
     fn only_a_provable_read_only_command_line_passes() {
-        use ProviderKind::{Claude, Codex, Cursor};
+        use ProviderKind::{Claude, Codex, GrokBuild as Cursor};
         assert!(is_read_only_argv(
             Claude,
             &argv(&["-p", "--permission-mode", "plan", "hi"])
@@ -758,12 +765,12 @@ mod tests {
 
     #[test]
     fn ensure_read_only_refuses_a_weaker_command_line_with_a_clear_error() {
-        let err = ensure_read_only(ProviderKind::Cursor, &argv(&["hi"])).unwrap_err();
+        let err = ensure_read_only(ProviderKind::GrokBuild, &argv(&["hi"])).unwrap_err();
         let text = err.to_string();
         assert!(
-            text.contains("cursor") && text.contains("read-only"),
+            text.contains("grok-build") && text.contains("read-only"),
             "{text}"
         );
-        assert!(ensure_read_only(ProviderKind::Cursor, &argv(&["--mode", "plan", "hi"])).is_ok());
+        assert!(ensure_read_only(ProviderKind::GrokBuild, &argv(&["--mode", "plan", "hi"])).is_ok());
     }
 }

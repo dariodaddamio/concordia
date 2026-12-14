@@ -12,6 +12,11 @@ durable worker recovery/quota failover. [Current bounds and evidence](../quality
 distinguish fixture proof from live-provider parity. The rest of this document remains target
 design; historical research is not proof of unsupported provider capabilities.
 
+Grok Build is the current provider name for the earlier Cursor integration. Saved Cursor and
+Grok session records retain their account, home and exact native session ID. The implemented
+history replay still uses `cursor-agent` ACP. The `grok` fallback supports exact-session resume
+through ACP. Its history indexing remains outside the implemented slice.
+
 ## The idea
 
 Concordia wraps the provider CLIs, so it can own what happens when a chat fills up. The

@@ -292,7 +292,7 @@ fn account_picker_distinguishes_connection_from_usage() {
     let screen = h.screen();
     assert!(screen
         .lines()
-        .any(|line| line.contains("Cursor") && line.contains("no usage data")));
+        .any(|line| line.contains("Grok Build") && line.contains("no usage data")));
     assert!(screen
         .lines()
         .any(|line| line.contains("Claude") && line.contains("not connected")));

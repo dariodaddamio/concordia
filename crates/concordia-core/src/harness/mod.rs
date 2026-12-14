@@ -309,7 +309,7 @@ pub fn expand(argv: &[String], ctx: &Context<'_>) -> Result<Vec<String>, String>
                 out.push_str(&rest[..at]);
                 rest = &rest[at..];
                 let replacement = if rest.starts_with("{provider}") {
-                    Some(("{provider}", ctx.provider.as_str().to_owned()))
+                    Some(("{provider}", ctx.provider.harness_key().to_owned()))
                 } else if rest.starts_with("{project}") {
                     Some(("{project}", ctx.project.to_string_lossy().into_owned()))
                 } else if rest.starts_with("{home}") {

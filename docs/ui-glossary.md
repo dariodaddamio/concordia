@@ -89,6 +89,6 @@ cards with a provider-reported timeout also show time remaining and the reported
 
 | Icon group | Glyphs and meaning |
 | --- | --- |
-| Providers | `⚡` Codex, `✻` Claude Code, `➤` Cursor, `⊘` Grok, `◇` opencode |
+| Providers | `⚡` Codex, `✻` Claude Code, `➤` Grok Build, `◇` opencode |
 | Tab status | `◐ ◓ ◑ ◒` running, `●` waiting, `✓` finished, `✗` failed |
 | Tool cards | `❯` shell, `▤` read, `✎` edit, `⌕` search, `⊕` web, `⚙` MCP, `⑂` agent, `?` question, `▣` image |

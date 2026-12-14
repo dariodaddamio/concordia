@@ -79,7 +79,7 @@ impl Replay {
                     }
                     if super::message_role(
                         &value,
-                        crate::store::ProviderKind::Cursor,
+                        crate::store::ProviderKind::GrokBuild,
                         &self.session,
                     )
                     .is_some()
@@ -113,6 +113,9 @@ impl Replay {
 }
 
 pub(super) fn open(root: &std::path::Path, binding: &Binding) -> Result<Source, String> {
+    if crate::provider::grok::uses_grok_home(&binding.home) {
+        return Err("The grok CLI has no supported history replay for this account".into());
+    }
     #[cfg(test)]
     if crate::process_lifetime::bin_override("CONCORDIA_AGENT_BIN").is_none() {
         return Err("Cursor history unit tests require an explicit fake provider".into());
@@ -121,7 +124,7 @@ pub(super) fn open(root: &std::path::Path, binding: &Binding) -> Result<Source, 
     let (session, _) = crate::sessions::find_native_record(
         root,
         &binding.account,
-        Some(crate::store::ProviderKind::Cursor),
+        Some(crate::store::ProviderKind::GrokBuild),
         &binding.session_id,
     )?
     .ok_or("explicit Cursor session metadata is unavailable")?;
@@ -139,7 +142,7 @@ pub(super) fn open(root: &std::path::Path, binding: &Binding) -> Result<Source, 
             let command = crate::provider::cursor::find_agent_bin()?;
             let plan = crate::provider::PlannedTurn {
                 command, argv: vec!["acp".into()], env: Vec::new(), env_remove: Vec::new(), cwd: cwd.to_string_lossy().into_owned(),
-                prompt: "acp".into(), new_session_id: None, provider: crate::store::ProviderKind::Cursor, standing_context: None,
+                prompt: "acp".into(), new_session_id: None, provider: crate::store::ProviderKind::GrokBuild, standing_context: None,
             };
             let launch = crate::provider::launch::prepare(&plan).map_err(|e|e.to_string())?;
         let mut command = crate::process_ui::tokio_command(&launch.program);

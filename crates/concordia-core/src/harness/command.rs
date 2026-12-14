@@ -264,7 +264,7 @@ fn identity<'a>(
 
 fn entry_for(ctx: &Context<'_>, connect_ok: bool, note: String) -> Entry {
     Entry {
-        provider: ctx.provider.as_str().to_string(),
+        provider: ctx.provider.harness_key().to_string(),
         home: ctx.home.map(|h| h.to_string_lossy().into_owned()),
         project: ctx.project.to_string_lossy().into_owned(),
         connect_ok,
@@ -290,7 +290,7 @@ pub fn connect_in(
             "manifest revision changed; refresh and reconnect explicitly".into(),
         );
     }
-    let provider = ctx.provider.as_str();
+    let provider = ctx.provider.harness_key();
     let outcome = manifest
         .providers
         .get(provider)
@@ -362,7 +362,7 @@ pub fn verify_in(
     }
     let env = manifest
         .providers
-        .get(ctx.provider.as_str())
+        .get(ctx.provider.harness_key())
         .map_or(&[][..], |commands| commands.env.as_slice());
     let verdict = verify::verify_in(store, manifest, manifest_path, sha, ctx, &|argv| {
         run_adapter(run, env, argv)
@@ -378,7 +378,7 @@ pub fn verify_in(
         all.iter().any(|c| {
             c.name == manifest.name
                 && c.entries.iter().any(|e| {
-                    e.provider == ctx.provider.as_str()
+                    e.provider == ctx.provider.harness_key()
                         && e.home == home_text
                         && e.project == project_text
                 })
@@ -401,7 +401,7 @@ pub fn verify_in(
     let _ = connections::set_verify(
         store,
         &manifest.name,
-        ctx.provider.as_str(),
+        ctx.provider.harness_key(),
         home_text.as_deref(),
         &project_text,
         state,
@@ -424,7 +424,7 @@ pub fn reconnect_reviewed(
     let provider = match target.provider.as_str() {
         "codex" => ProviderKind::Codex,
         "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
+        "cursor" => ProviderKind::GrokBuild,
         _ => return Err("unsupported provider binding".into()),
     };
     let project = Path::new(&target.project);
@@ -456,7 +456,7 @@ pub fn verify_reviewed(
     let provider = match target.provider.as_str() {
         "codex" => ProviderKind::Codex,
         "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
+        "cursor" => ProviderKind::GrokBuild,
         _ => return Err("unsupported provider binding".into()),
     };
     Ok(verify_in(
@@ -550,7 +550,7 @@ pub fn status_lines(store: &Path) -> Vec<String> {
                         crate::provider::enforcement::gate_in(
                             store,
                             Path::new(&e.project),
-                            ProviderKind::Cursor,
+                            ProviderKind::GrokBuild,
                             e.home.as_deref().map(Path::new),
                         ) == crate::provider::enforcement::Gate::Open
                     }
@@ -609,10 +609,14 @@ fn connect_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Stri
         loaded.manifest.version.as_deref().unwrap_or("")
     )];
     for (provider, home) in targets(session, all) {
-        if !loaded.manifest.providers.contains_key(provider.as_str()) {
+        if provider == ProviderKind::GrokBuild && home.as_deref().is_some_and(crate::provider::grok::uses_grok_home) {
+            lines.push("skipped Grok Build account using the grok CLI: no Harness adapter".into());
+            continue;
+        }
+        if !loaded.manifest.providers.contains_key(provider.harness_key()) {
             lines.push(format!(
                 "skipped {p}: {n} does not declare {p}",
-                p = provider.as_str(),
+                p = provider.harness_key(),
                 n = loaded.manifest.name
             ));
             continue;
@@ -633,12 +637,12 @@ fn connect_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Stri
         lines.push(if entry.connect_ok {
             format!(
                 "connected {} · {} · {}",
-                provider.as_str(),
+                provider.harness_key(),
                 home_label(entry.home.as_deref()),
                 entry.connect_note
             )
         } else {
-            format!("failed {}: {}", provider.as_str(), entry.connect_note)
+            format!("failed {}: {}", provider.harness_key(), entry.connect_note)
         });
     }
     if all {
@@ -665,7 +669,7 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
         match a.to_lowercase().as_str() {
             "codex" => provider_filter = Some(ProviderKind::Codex),
             "claude" => provider_filter = Some(ProviderKind::Claude),
-            "cursor" => provider_filter = Some(ProviderKind::Cursor),
+            "cursor" | "grok" | "grok-build" => provider_filter = Some(ProviderKind::GrokBuild),
             _ => name = Some(a.clone()),
         }
     }
@@ -713,7 +717,7 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
         let project = session.cwd.to_string_lossy().into_owned();
         let home_text = home.as_ref().map(|h| h.to_string_lossy().into_owned());
         let connected = chosen.entries.iter().any(|e| {
-            e.provider == provider.as_str()
+            e.provider == provider.harness_key()
                 && e.home == home_text
                 && e.project == project
                 && e.connect_ok
@@ -721,7 +725,7 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
         if !connected {
             lines.push(format!(
                 "{}: connect it first (/harness connect {})",
-                provider.as_str(),
+                provider.harness_key(),
                 chosen.manifest_path
             ));
             continue;
@@ -742,11 +746,11 @@ fn verify_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<Strin
             ) {
                 Verdict::Verified => format!(
                     "verified {} · {} (the launch gate now accepts it)",
-                    provider.as_str(),
+                    provider.harness_key(),
                     home_label(home_text.as_deref())
                 ),
-                Verdict::Unverified(why) => format!("unverified {}: {why}", provider.as_str()),
-                Verdict::NothingToVerify(why) => format!("{}: {why}", provider.as_str()),
+                Verdict::Unverified(why) => format!("unverified {}: {why}", provider.harness_key()),
+                Verdict::NothingToVerify(why) => format!("{}: {why}", provider.harness_key()),
             },
         );
     }
@@ -845,7 +849,7 @@ pub fn connect_new_reviewed(
     let provider = match target.provider.as_str() {
         "codex" => ProviderKind::Codex,
         "claude" => ProviderKind::Claude,
-        "cursor" => ProviderKind::Cursor,
+        "cursor" => ProviderKind::GrokBuild,
         _ => return Err("unsupported provider binding".into()),
     };
     Ok(connect_in(
@@ -960,7 +964,7 @@ fn skill_cmd(session: &Session<'_>, args: &[String]) -> Vec<String> {
             let label = home_label(home.as_deref().and_then(Path::to_str));
             install_connect_skill(home.as_deref())
                 .into_iter()
-                .map(move |line| format!("{} · {label}: {line}", provider.as_str()))
+                .map(move |line| format!("{} · {label}: {line}", provider.harness_key()))
         })
         .collect()
 }
@@ -1062,7 +1066,7 @@ pub fn tools_cmd(session: &Session<'_>, args: &[String], run: Run<'_>) -> Vec<St
         .into_owned();
     let env = manifest
         .providers
-        .get(session.provider.as_str())
+        .get(session.provider.harness_key())
         .map_or(&[][..], |commands| commands.env.as_slice());
     let outcome = run_adapter(run, env, &argv);
     if outcome.timed_out {
@@ -1156,7 +1160,7 @@ pub fn dispatch_cancellable(
                         Ok(result) => lines.extend(result),
                         Err(error) => lines.push(format!(
                             "{} · {}: {error}; existing links retained for inspection",
-                            provider.as_str(),
+                            provider.harness_key(),
                             home.display()
                         )),
                     }
@@ -1178,18 +1182,18 @@ pub fn dispatch_cancellable(
             let mut lines = Vec::new();
             for (provider, home) in targets(session, all) {
                 let Some(home) = home else {
-                    lines.push(format!("{}: no provider home", provider.as_str()));
+                    lines.push(format!("{}: no provider home", provider.harness_key()));
                     continue;
                 };
                 match super::skills::install(&source, &home, cancel) {
                     Ok(result) => {
                         lines.extend(result.into_iter().map(|line| {
-                            format!("{} · {}: {line}", provider.as_str(), home.display())
+                            format!("{} · {}: {line}", provider.harness_key(), home.display())
                         }))
                     }
                     Err(error) => lines.push(format!(
                         "{} · {}: {error}",
-                        provider.as_str(),
+                        provider.harness_key(),
                         home.display()
                     )),
                 }
@@ -1447,7 +1451,7 @@ mod tests {
         let w = world();
         let arg = format!("connect {}", w.tool.path().display());
         let out = text(&dispatch(
-            &session(&w, ProviderKind::Cursor),
+            &session(&w, ProviderKind::GrokBuild),
             &arg,
             &|_: &[String]| ok(),
         ));
@@ -1798,7 +1802,7 @@ mod tests {
         s.accounts = vec![
             (ProviderKind::Claude, Some(w.home.path().to_path_buf())),
             (ProviderKind::Codex, Some(other.path().to_path_buf())),
-            (ProviderKind::Cursor, Some(other.path().to_path_buf())),
+            (ProviderKind::GrokBuild, Some(other.path().to_path_buf())),
         ];
         let arg = format!("connect {} --all", w.tool.path().display());
         let out = text(&dispatch(&s, &arg, &|_: &[String]| ok()));

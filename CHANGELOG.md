@@ -1,5 +1,9 @@
 # Changelog
 
+### Changed (2026-12-14b, local source)
+
+- Cursor and Grok Build share one Grok Build provider in `/use`, `/usage` and the model picker. Concordia prefers `cursor-agent`, uses `grok` for accounts with Grok CLI homes, and keeps saved account IDs, homes and session IDs.
+
 ### Fixed (2026-12-14a, local source)
 
 - Inbox replies that are waiting for their original session let later prompts through. Deleting a queued reply returns it to the inbox, and reopening the conversation in another pane preserves its delivery receipt.

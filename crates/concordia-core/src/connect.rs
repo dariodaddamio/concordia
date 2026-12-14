@@ -18,17 +18,13 @@ pub struct Slot {
     pub reused: bool,
 }
 
-fn capitalized(p: ProviderKind) -> &'static str {
-    match p {
-        ProviderKind::Codex => "Codex",
-        ProviderKind::Claude => "Claude",
-        ProviderKind::Cursor => "Cursor",
-        ProviderKind::Grok => "Grok Build",
-        ProviderKind::Opencode => "opencode",
-    }
-}
+use crate::accounts::display_provider_name as capitalized;
 
 pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Slot {
+    pick_slot_for_cli(state_root, provider, false)
+}
+
+fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> Slot {
     let accounts = list_all_accounts(state_root);
     let homes = homes_dir(state_root);
 
@@ -37,6 +33,9 @@ pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Slot {
         .filter(|a| a.custom && a.provider == provider)
         .filter_map(|a| a.home_path.as_ref().map(|h| (a, h)))
         .filter(|(_, h)| h.starts_with(&homes) && !is_logged_in(provider, h))
+        .filter(|(_, h)| {
+            provider != ProviderKind::GrokBuild || crate::provider::grok::uses_grok_home(h) == grok
+        })
         .collect();
     abandoned.sort_by(|a, b| a.0.account.cmp(&b.0.account));
     if let Some((a, h)) = abandoned.first() {
@@ -51,9 +50,15 @@ pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Slot {
     let taken: HashSet<&str> = accounts.iter().map(|a| a.account.as_str()).collect();
     let mut n = 1;
     loop {
-        let id = format!("{}-{n}", provider.as_str());
+        let prefix = if grok { "grok" } else { provider.as_str() };
+        let id = format!("{prefix}-{n}");
         let home = homes.join(&id);
-        let in_use = taken.contains(id.as_str()) || home.exists();
+        let in_use = taken.contains(id.as_str())
+            || home.exists()
+            || (provider == ProviderKind::GrokBuild && !grok && {
+                let legacy = format!("cursor-{n}");
+                taken.contains(legacy.as_str()) || homes.join(legacy).exists()
+            });
         if !in_use {
             return Slot {
                 label: format!("{} {n}", capitalized(provider)),
@@ -78,8 +83,8 @@ pub fn official_install_command(provider: ProviderKind) -> Option<&'static str> 
     match provider {
         ProviderKind::Codex => Some("npm install -g @openai/codex"),
         ProviderKind::Claude => Some("irm https://claude.ai/install.ps1 | iex"),
-        ProviderKind::Cursor => Some("irm 'https://cursor.com/install?win32=true' | iex"),
-        ProviderKind::Grok | ProviderKind::Opencode => None,
+        ProviderKind::GrokBuild => Some("irm 'https://cursor.com/install?win32=true' | iex"),
+        ProviderKind::Opencode => None,
     }
 }
 
@@ -143,14 +148,13 @@ pub fn plan_login(
     let (bin, script, env_key): (&'static str, &'static str, Option<&str>) = match provider {
         ProviderKind::Codex => ("codex", "codex login", Some("CODEX_HOME")),
         ProviderKind::Claude => ("claude", "claude login", Some("CLAUDE_CONFIG_DIR")),
-        ProviderKind::Cursor => {
-            if has_bin("agent") {
-                ("agent", "agent login", None)
-            } else {
-                ("cursor-agent", "cursor-agent login", None)
-            }
+        ProviderKind::GrokBuild
+            if home.is_some_and(crate::provider::grok::uses_grok_home)
+                || (home.is_none() && !has_bin("cursor-agent")) =>
+        {
+            ("grok", "grok login", Some("GROK_HOME"))
         }
-        ProviderKind::Grok => ("grok", "grok login", Some("GROK_HOME")),
+        ProviderKind::GrokBuild => ("cursor-agent", "cursor-agent login", None),
         ProviderKind::Opencode => ("opencode", "opencode auth login", Some("OPENCODE_HOME")),
     };
     if !has_bin(bin) {
@@ -180,7 +184,40 @@ pub fn login_command(plan: &LoginPlan) -> Command {
 }
 
 fn launch_login(plan: &LoginPlan) -> Result<(), String> {
-    open_console(login_command(plan), "powershell.exe")
+    let launcher = if plan.provider == ProviderKind::GrokBuild {
+        use base64::Engine;
+        let home = plan
+            .env
+            .iter()
+            .find(|(key, _)| key == "GROK_HOME")
+            .map(|(_, value)| Path::new(value));
+        let (located, _) = crate::provider::grok::locate_for_home(home)?;
+        let script = format!(
+            "& '{}' login",
+            located.path.display().to_string().replace('\'', "''")
+        );
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let mut command = crate::process_ui::command("cmd.exe");
+        command.args([
+            "/c",
+            "start",
+            "Concordia login",
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-NoExit",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &encoded,
+        ]);
+        command.envs(plan.env.iter().map(|(key, value)| (key, value)));
+        command
+    } else {
+        login_command(plan)
+    };
+    open_console(launcher, "powershell.exe")
         .map_err(|e| format!("could not open a login window: {e}"))
 }
 
@@ -329,15 +366,22 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
 }
 
 fn has_bin_on_path(name: &str) -> bool {
-    which::which(name).is_ok()
+    match name {
+        "cursor-agent" => crate::provider::cursor::find_agent_bin().is_ok(),
+        "grok" => crate::provider::grok::locate_cli(
+            &crate::provider::LocateEnv::from_process(ProviderKind::GrokBuild),
+            Some(crate::provider::grok::Cli::Grok),
+        )
+        .is_ok(),
+        _ => which::which(name).is_ok(),
+    }
 }
 
 pub fn cli_missing(provider: ProviderKind) -> bool {
     match provider {
-        ProviderKind::Cursor => !(has_bin_on_path("agent") || has_bin_on_path("cursor-agent")),
+        ProviderKind::GrokBuild => crate::provider::locate_real(provider).is_err(),
         ProviderKind::Codex => !has_bin_on_path("codex"),
         ProviderKind::Claude => !has_bin_on_path("claude"),
-        ProviderKind::Grok => !has_bin_on_path("grok"),
         ProviderKind::Opencode => !has_bin_on_path("opencode"),
     }
 }
@@ -373,21 +417,20 @@ pub fn add_account_with(
     provider: ProviderKind,
     fx: &Effects<'_>,
 ) -> Result<AddResult> {
-    if provider == ProviderKind::Cursor && !((fx.has_bin)("agent") || (fx.has_bin)("cursor-agent"))
-    {
-        return Err(anyhow::anyhow!(
-            "agent not found on PATH — install the Cursor CLI, then try again"
-        ));
+    let cursor_agent = provider == ProviderKind::GrokBuild && (fx.has_bin)("cursor-agent");
+    let grok = provider == ProviderKind::GrokBuild && !cursor_agent;
+    if grok && !(fx.has_bin)("grok") {
+        anyhow::bail!("Grok Build CLI unavailable. Install cursor-agent or grok.");
     }
-    if provider == ProviderKind::Cursor {
+    if cursor_agent {
         if let Some(main) = crate::accounts::builtin_accounts()
             .into_iter()
-            .find(|a| a.provider == ProviderKind::Cursor)
+            .find(|a| a.account == "cursor")
         {
             let ready = main
                 .home_path
                 .as_ref()
-                .map(|h| is_logged_in(ProviderKind::Cursor, h))
+                .map(|h| is_logged_in(ProviderKind::GrokBuild, h))
                 .unwrap_or(false);
             if !ready {
                 return begin_login(
@@ -402,9 +445,9 @@ pub fn add_account_with(
         }
     }
 
-    let slot = pick_slot(state_root, provider);
+    let slot = pick_slot_for_cli(state_root, provider, grok);
 
-    if provider == ProviderKind::Cursor {
+    if cursor_agent {
         return add_cursor_key_slot(state_root, slot);
     }
 
@@ -476,14 +519,14 @@ fn finish_login(
 }
 
 fn add_cursor_key_slot(state_root: &Path, slot: Slot) -> Result<AddResult> {
-    register_slot(state_root, ProviderKind::Cursor, &slot)?;
+    register_slot(state_root, ProviderKind::GrokBuild, &slot)?;
     let key = slot.home.join("concordia-api-key");
     Ok(AddResult {
         account: slot.id,
-        provider: ProviderKind::Cursor,
+        provider: ProviderKind::GrokBuild,
         message: vec![
             format!("adding {}", slot.label),
-            "extra Cursor accounts use an API key file (the CLI's login is global)".into(),
+            "extra cursor-agent accounts use an API key file (the CLI's login is global)".into(),
             format!("save the key as a single line in {}", key.display()),
             "concordia will notice and connect it".into(),
         ],
@@ -580,20 +623,12 @@ mod tests {
         fs::create_dir_all(home).unwrap();
         match provider {
             ProviderKind::Codex => fs::write(home.join("auth.json"), "{}").unwrap(),
-            ProviderKind::Cursor => fs::write(home.join("concordia-api-key"), "k").unwrap(),
+            ProviderKind::GrokBuild => fs::write(home.join("concordia-api-key"), "k").unwrap(),
             ProviderKind::Claude => fs::write(
                 home.join(".credentials.json"),
                 r#"{"claudeAiOauth":{"accessToken":"x"}}"#,
             )
             .unwrap(),
-            ProviderKind::Grok => {
-                fs::write(
-                    home.join("config.toml"),
-                    "[models]\ndefault = \"grok-build\"\n",
-                )
-                .unwrap();
-                fs::write(home.join("auth.json"), "{}").unwrap();
-            }
             ProviderKind::Opencode => {}
         }
     }
@@ -702,10 +737,10 @@ mod tests {
     #[test]
     fn first_cursor_account_uses_the_cli_login_with_no_new_slot() {
         let sb = Sandbox::new();
-        let (r, launched) = run(&sb, ProviderKind::Cursor, &all_bins);
+        let (r, launched) = run(&sb, ProviderKind::GrokBuild, &all_bins);
         let r = r.unwrap();
         assert_eq!(r.account, "cursor");
-        assert_eq!(launched[0].script, "agent login");
+        assert_eq!(launched[0].script, "cursor-agent login");
         assert!(launched[0].env.is_empty());
         assert!(crate::store::list_stored_accounts(sb.state()).is_empty());
     }
@@ -713,11 +748,11 @@ mod tests {
     #[test]
     fn extra_cursor_accounts_are_api_key_files_and_never_launch_a_login() {
         let sb = Sandbox::new();
-        mark_logged_in(ProviderKind::Cursor, &sb.base().join(".cursor"));
-        let (r, launched) = run(&sb, ProviderKind::Cursor, &all_bins);
+        mark_logged_in(ProviderKind::GrokBuild, &sb.base().join(".cursor"));
+        let (r, launched) = run(&sb, ProviderKind::GrokBuild, &all_bins);
         let r = r.unwrap();
         assert!(launched.is_empty());
-        assert_eq!(r.account, "cursor-1");
+        assert_eq!(r.account, "grok-build-1");
         let text = r.message.join("\n");
         assert!(text.contains("concordia-api-key"), "{text}");
         assert!(r.home.is_dir());
@@ -725,12 +760,12 @@ mod tests {
     }
 
     #[test]
-    fn cursor_prefers_agent_but_falls_back_to_cursor_agent() {
+    fn grok_build_prefers_cursor_agent_for_new_logins() {
         let only_alt = |n: &str| n == "cursor-agent";
-        let plan = plan_login(ProviderKind::Cursor, None, &only_alt).unwrap();
+        let plan = plan_login(ProviderKind::GrokBuild, None, &only_alt).unwrap();
         assert_eq!(plan.script, "cursor-agent login");
         let none = |_: &str| false;
-        assert!(plan_login(ProviderKind::Cursor, None, &none).is_err());
+        assert!(plan_login(ProviderKind::GrokBuild, None, &none).is_err());
     }
 
     #[test]

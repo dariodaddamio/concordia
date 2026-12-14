@@ -1,7 +1,7 @@
 # Images and diagrams in Concordia
 
 Guide baseline: `2026-11-09a`; see [verification](e2e-status.md) for the current build and checked scope.
-Provider adapters: Codex, Claude Code and Cursor CLI.
+Provider adapters include Codex, Claude Code and Grok Build.
 Claude's native-stdio gate currently pins CLI `2.1.319`; its initialize exchange was observed
 without a model turn. Earlier `2.1.318` image/PDF and native-control results below are historical
 evidence, not live qualification of `2.1.319`.
@@ -62,7 +62,7 @@ Image input is native, not OCR or vector embeddings:
 | --- | --- |
 | Codex | `--image` file arguments; prompt still uses the normal safe argv/stdin path |
 | Claude Code | `--input-format stream-json` with text and base64 image content on stdin |
-| Cursor | `agent acp`, image prompt capability check, exact session new/load, then `session/prompt` image content |
+| Grok Build | `cursor-agent acp` or `grok agent stdio`, image capability check, exact session new/load, then `session/prompt` image content |
 
 Images are not encoded into model prompt text or command-line strings. A selected model must
 support vision. Native CLI/model limits still apply. Custom batch launchers are rejected for

@@ -11,7 +11,7 @@ use std::time::Duration;
 pub const OBSERVED_INTERFACES: &[(ProviderKind, &[&str])] = &[
     (ProviderKind::Claude, &["2.1.319"]),
     (ProviderKind::Codex, &["0.166.0"]),
-    (ProviderKind::Cursor, &["2026.11.05-86047df"]),
+    (ProviderKind::GrokBuild, &["2026.11.05-86047df"]),
 ];
 
 const PARSER_REV: u32 = 3;
@@ -159,21 +159,12 @@ pub fn parse_help(provider: ProviderKind, help: &str) -> Option<Caps> {
             effort: false,
             known: true,
         },
-        ProviderKind::Cursor => Caps {
+        ProviderKind::GrokBuild => Caps {
             stream_json: has("--output-format") && has("stream-json"),
             permission_mode: false,
             plan_mode: has("--mode") && has("plan") || has("--plan"),
             partial_messages: has("--stream-partial-output"),
             sandbox: has("--sandbox"),
-            effort: false,
-            known: true,
-        },
-        ProviderKind::Grok => Caps {
-            stream_json: false,
-            permission_mode: false,
-            plan_mode: false,
-            partial_messages: false,
-            sandbox: false,
             effort: false,
             known: true,
         },
@@ -275,7 +266,7 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
                 modified.subsec_nanos()
             ))
         }
-        ProviderKind::Cursor => {
+        ProviderKind::GrokBuild => {
             let versions = bin.parent()?.join("versions");
             let newest = std::fs::read_dir(&versions)
                 .ok()?
@@ -296,7 +287,6 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
                 modified.subsec_nanos()
             ))
         }
-        ProviderKind::Grok => Some("grok".into()),
         ProviderKind::Opencode => Some("opencode".into()),
     }
 }
@@ -486,7 +476,7 @@ pub fn start_real_detection(state_root: PathBuf) -> Receiver<(ProviderKind, Comp
     let bins = [
         ProviderKind::Codex,
         ProviderKind::Claude,
-        ProviderKind::Cursor,
+        ProviderKind::GrokBuild,
     ]
     .into_iter()
     .filter_map(|p| {
@@ -531,9 +521,8 @@ pub(super) fn version_for(provider: ProviderKind) -> String {
 fn plan_enforcement_error(provider: ProviderKind) -> String {
     let (cli, flag) = match provider {
         ProviderKind::Claude => ("Claude Code", "--permission-mode plan"),
-        ProviderKind::Cursor => ("Cursor", "--mode plan"),
+        ProviderKind::GrokBuild => ("Grok Build", "--mode plan"),
         ProviderKind::Codex => ("Codex", "--sandbox read-only"),
-        ProviderKind::Grok => ("Grok Build", "ACP permission mode"),
         ProviderKind::Opencode => ("opencode", "ACP permission mode"),
     };
     format!(
@@ -614,7 +603,7 @@ pub fn support_summary(provider: ProviderKind, caps: &Caps) -> String {
     if provider == ProviderKind::Claude && !caps.permission_mode {
         missing.push("explicit permission mode");
     }
-    if provider == ProviderKind::Cursor && !caps.partial_messages {
+    if provider == ProviderKind::GrokBuild && !caps.partial_messages {
         missing.push("partial streaming");
     }
     if !caps.plan_mode {
@@ -677,15 +666,15 @@ mod tests {
             VersionComparison::Newer
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "2026.11.05-abcdef0"),
+            compare_version(ProviderKind::GrokBuild, "2026.11.05-abcdef0"),
             VersionComparison::Unknown
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "2026.11.06-abcdef0"),
+            compare_version(ProviderKind::GrokBuild, "2026.11.06-abcdef0"),
             VersionComparison::Newer
         );
         assert_eq!(
-            compare_version(ProviderKind::Cursor, "garbage"),
+            compare_version(ProviderKind::GrokBuild, "garbage"),
             VersionComparison::Unknown
         );
         assert_eq!(
@@ -701,7 +690,7 @@ mod tests {
         let no_plan = CLAUDE_HELP.replace("\"plan\"", "\"auto\"");
         let c = parse_help(ProviderKind::Claude, &no_plan).unwrap();
         assert!(c.permission_mode && !c.plan_mode);
-        let c = parse_help(ProviderKind::Cursor, CURSOR_HELP).unwrap();
+        let c = parse_help(ProviderKind::GrokBuild, CURSOR_HELP).unwrap();
         assert!(c.stream_json && c.plan_mode && c.partial_messages && c.sandbox);
         let c = parse_help(ProviderKind::Codex, CODEX_EXEC_HELP).unwrap();
         assert!(c.stream_json && c.sandbox && !c.permission_mode);
@@ -856,12 +845,12 @@ mod tests {
                 Ok(CURSOR_HELP.into())
             }
         };
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         std::thread::sleep(Duration::from_millis(20));
         std::fs::create_dir(versions.join("2026.11.01-new")).unwrap();
-        detect(ProviderKind::Cursor, &shim, &run, Some(dir.path())).unwrap();
+        detect(ProviderKind::GrokBuild, &shim, &run, Some(dir.path())).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
@@ -901,7 +890,7 @@ mod tests {
                 CLAUDE_HELP,
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 "agent.exe",
                 "2026.11.05-86047df",
                 CURSOR_HELP,
@@ -980,10 +969,10 @@ mod tests {
                 Err("timed out".to_string())
             }
         };
-        let c = detect(ProviderKind::Cursor, Path::new("agent"), &broken, None).unwrap();
+        let c = detect(ProviderKind::GrokBuild, Path::new("agent"), &broken, None).unwrap();
         assert!(!c.caps.known && !c.caps.stream_json && !c.caps.plan_mode);
         let none = |_: &Path, _: &[&str]| Err("not found".to_string());
-        assert!(detect(ProviderKind::Cursor, Path::new("agent"), &none, None).is_none());
+        assert!(detect(ProviderKind::GrokBuild, Path::new("agent"), &none, None).is_none());
     }
 
     fn argv(v: &[&str]) -> Vec<String> {
@@ -1015,7 +1004,7 @@ mod tests {
     fn cursor_and_codex_require_structured_output_and_unknown_stays_unverified() {
         for (provider, help, args) in [
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 CURSOR_HELP,
                 vec![
                     "--output-format",
@@ -1051,7 +1040,7 @@ mod tests {
                 "--permission-mode",
             ),
             (
-                ProviderKind::Cursor,
+                ProviderKind::GrokBuild,
                 CURSOR_HELP.replace("plan", "review"),
                 "--mode",
             ),
