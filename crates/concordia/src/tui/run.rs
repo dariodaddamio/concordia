@@ -119,6 +119,7 @@ impl RunTab {
 
     fn refresh_chat_ownership(&mut self) -> bool {
         let error = self.acquire_chat_ownership().err();
+        self.app.inbox_chat_owned = error.is_none() && self.conversation_lease.is_some();
         if error == self.app.chat_ownership_error {
             return false;
         }
@@ -134,6 +135,51 @@ impl RunTab {
         self.app.chat_ownership_error = error;
         true
     }
+}
+
+fn focus_inbox_chat(tabs: &mut tabs::TabSet<RunTab>, item_id: &str) -> bool {
+    let index = tabs
+        .tabs
+        .iter()
+        .position(|tab| tab.app.needs_you.items().any(|item| item.id == item_id));
+    if let Some(index) = index {
+        tabs.active = index;
+        tabs.active_mut().app.focus_needs_you_item(item_id);
+    } else {
+        tabs.active_mut()
+            .app
+            .flash("The asking chat is no longer waiting.");
+    }
+    true
+}
+
+fn refresh_inbox_tabs(tabs: &mut tabs::TabSet<RunTab>) {
+    let live = tabs
+        .tabs
+        .iter()
+        .filter(|tab| tab.id != tabs.active().id)
+        .flat_map(|tab| {
+            tab.app
+                .needs_you
+                .items()
+                .filter(|item| item.is_actionable())
+                .cloned()
+        })
+        .collect();
+    let paused = tabs
+        .tabs
+        .iter()
+        .filter(|tab| tab.app.queue.paused)
+        .flat_map(|tab| &tab.app.queue.items)
+        .filter_map(|prompt| crate::inbox::prompt_receipt(prompt).map(str::to_owned))
+        .collect();
+    let open_chats = tabs
+        .tabs
+        .iter()
+        .map(|tab| tab.app.deleg.d.conversation_id().to_owned())
+        .collect();
+    let app = &mut tabs.active_mut().app;
+    inbox_ui::set_tab_items(app, live, paused, open_chats);
 }
 
 impl tabs::TabState for RunTab {
@@ -678,6 +724,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 .tabs
                 .iter()
                 .any(|tab| tabs::TabState::needs_close_confirmation(&tab.app));
+            refresh_inbox_tabs(&mut tabs);
             {
                 let RunTab {
                     app, hits, turn_tx, ..
@@ -710,6 +757,9 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 }
 
                 let mut timeout = tick_rate.saturating_sub(last_tick.elapsed());
+                if let Some(frame) = inbox_ui::frame_due(app) {
+                    timeout = timeout.min(frame);
+                }
                 if app.busy || app.deleg.d.any_active() {
                     timeout = timeout.min(Duration::from_millis(33));
                 } else if app.job.is_some() {
@@ -888,7 +938,9 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                     app.local_terminal.paste(&s);
                                 } else if app.rename_editor.is_some() {
                                     app.paste_text(&s);
-                                } else if !questions::paste(&mut *app, &s) {
+                                } else if !inbox_ui::paste(&mut *app, &s)
+                                    && !questions::paste(&mut *app, &s)
+                                {
                                     if s.is_empty() && clipboard::has_attachment() {
                                         app.paste_clipboard();
                                     } else {
@@ -903,6 +955,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             _ => {}
                         }
                         if app.tab_request.is_some()
+                            || app.inbox_chat_jump.is_some()
                             || app.session_ui.resume_request.is_some()
                             || !terminal_input.poll(Duration::ZERO)?
                         {
@@ -1008,16 +1061,14 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     dirty = true;
                 }
             }
-            if let Some(item_id) = notification_item {
-                if let Some(index) = tabs
-                    .tabs
-                    .iter()
-                    .position(|tab| tab.app.needs_you.items().any(|item| item.id == item_id))
-                {
-                    tabs.active = index;
-                    tabs.active_mut().app.focus_needs_you_item(&item_id);
-                    dirty = true;
-                }
+            let jump = tabs
+                .active_mut()
+                .app
+                .inbox_chat_jump
+                .take()
+                .or(notification_item);
+            if let Some(item_id) = jump {
+                dirty |= focus_inbox_chat(&mut tabs, &item_id);
             }
             if let Some(request) = resume_request {
                 resume_in_tabs(&mut tabs, request, &state_root, use_window);
@@ -1067,6 +1118,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     progress_rx,
                     ..
                 } = tab;
+                if app.inbox_view.is_some() {
+                    dirty |= app.raster.poll();
+                    dirty |= inbox_ui::sync(app);
+                }
                 if app.worker_panel_explicit.is_none() && app.deleg.d.any_active() {
                     app.worker_panel_open = true;
                 }
@@ -1077,11 +1132,15 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     dirty = true;
                 }
 
-                inbox_ui::deliver(app);
                 app.queue_advance(turn_tx);
                 while let Ok(prompt) = turn_rx.try_recv() {
                     dirty = true;
-                    if let Some(error) = app.chat_ownership_error.clone() {
+                    let inbox_route = inbox_ui::queued_route(app, &prompt).transpose();
+                    let dispatch_error = app
+                        .chat_ownership_error
+                        .clone()
+                        .or_else(|| inbox_route.as_ref().err().cloned());
+                    if let Some(error) = dispatch_error {
                         app.queue.items.insert(0, prompt);
                         app.pause_queue();
                         app.queue_changed();
@@ -1091,6 +1150,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         app.push_system(format!("Request kept in the paused queue: {error}"));
                         continue;
                     }
+                    let inbox_route = inbox_route.ok().flatten();
                     let incoming = crate::attachments::Message::decode(&prompt);
                     let image_inputs = incoming.images();
                     if app.discard_cancelled_pending_turn() {
@@ -1303,7 +1363,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             }
                         };
                         let mut rollover = false;
-                        if policy.rollover_percent.is_some() && session.is_some() {
+                        if inbox_route.is_none()
+                            && policy.rollover_percent.is_some()
+                            && session.is_some()
+                        {
                             if let Some(binding) = binding {
                                 let root = state_root.clone();
                                 let selected_model = model.clone();
@@ -1345,7 +1408,9 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             thread_id: thread_id.as_deref(),
                             include_pack_if_needed: need_pack_hint,
                         });
-                        let session_out = if decision.native_resume {
+                        let session_out = if let Some(route) = inbox_route {
+                            Some(route.session)
+                        } else if decision.native_resume {
                             decision.session_id.clone().or_else(|| {
                                 if rollover {
                                     None
@@ -1499,6 +1564,17 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                                 return;
                             }
                         };
+                        if let Some(session) = session_out.as_deref() {
+                            if let Err(error) =
+                                inbox_ui::save_chat_run(&state_root, &owner, session)
+                            {
+                                let _ = progress_tx
+                                    .send(TurnProgress::Notice(format!(
+                                        "Could not save inbox destination: {error}"
+                                    )))
+                                    .await;
+                            }
+                        }
                         let original =
                             crate::attachments::Message::decode(&original_reference_prompt);
                         let raw_reference_prompt = if incoming.has_pdfs() {
@@ -1939,6 +2015,167 @@ mod redraw_tests {
             h.draw_if_dirty();
         }
         assert_eq!(h.draws, 6);
+    }
+
+    #[test]
+    fn inbox_navigation_selects_the_tab_that_published_the_live_item() {
+        let root = tempfile::tempdir().unwrap();
+        let mut tabs = tabs::TabSet::new(RunTab::new(App::new(
+            root.path().into(),
+            root.path().into(),
+        )));
+        tabs.add(RunTab::new(App::new(
+            root.path().into(),
+            root.path().into(),
+        )));
+        tabs.active_mut().app.queue.items.push("waiting".into());
+        tabs.active_mut().app.queue.paused = true;
+        tabs.active_mut().app.sync_needs_you();
+        let item = tabs
+            .active()
+            .app
+            .needs_you
+            .items()
+            .find(|item| item.kind == crate::needs_you::ItemKind::PausedQueue)
+            .unwrap()
+            .clone();
+        tabs.active = 0;
+        refresh_inbox_tabs(&mut tabs);
+        inbox_ui::open(&mut tabs.active_mut().app);
+        let RunTab {
+            app, hits, turn_tx, ..
+        } = tabs.active_mut();
+        handle_key(
+            app,
+            hits,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            turn_tx,
+        );
+        let jump = tabs.active_mut().app.inbox_chat_jump.take().unwrap();
+        assert_eq!(jump, item.id);
+        assert!(focus_inbox_chat(&mut tabs, &jump));
+        assert_eq!(tabs.active, 1);
+        crate::needs_you::withdraw(&item.id);
+    }
+
+    #[test]
+    fn inbox_delivery_requires_ownership_and_recovers_a_saved_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("state");
+        let cwd = dir.path().join("workspace");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let mut tab = RunTab::new(App::new(root.clone(), cwd.clone()));
+        tab.app.home_path = Some(dir.path().to_path_buf());
+        tab.app.account = "synthetic-inbox".to_string();
+        tab.app.restore_state();
+        let session = uuid::Uuid::new_v4().to_string();
+        let caller = crate::inbox::Caller {
+            conversation: tab.app.deleg.d.conversation_id().into(),
+            run: tab.app.continuation.run_id().into(),
+            attempt: Some(uuid::Uuid::new_v4().to_string()),
+            workspace: cwd.clone(),
+        };
+        tab.app.native_owner = Some(crate::provider::interaction::InteractionOwner {
+            conversation_id: caller.conversation.clone(),
+            workspace: cwd.clone(),
+            execution_cwd: cwd.clone(),
+            run_id: caller.run.clone(),
+            attempt_id: caller.attempt.clone().unwrap(),
+            provider: tab.app.provider,
+            account: tab.app.account.clone(),
+            home: tab.app.home_path.clone(),
+        });
+        tab.app.apply_progress(TurnProgress::Session(session));
+        let item = crate::inbox::create(
+            &root,
+            &caller,
+            &serde_json::json!({"title":"Review", "severity":"soon"}),
+        )
+        .unwrap();
+        crate::inbox::answer(&root, &item.id, "continue", None, vec![]).unwrap();
+        tab.app.on_tick(false);
+        assert!(tab.app.queue.items.is_empty());
+        tab.refresh_chat_ownership();
+        let record = tab.app.keep.lease.as_ref().unwrap().record_id();
+        let save = super::recovery::recovery_root(&root, &cwd)
+            .unwrap()
+            .join(&record)
+            .join("recovery.json");
+        let backup = save.with_extension("backup");
+        std::fs::rename(&save, &backup).unwrap();
+        std::fs::create_dir(&save).unwrap();
+        tab.app.inbox_polled = None;
+        tab.app.on_tick(false);
+        assert!(tab.app.queue.items.is_empty());
+        assert_eq!(
+            crate::inbox::read(&root, &item.id).unwrap().status,
+            crate::inbox::Status::Answered
+        );
+        std::fs::remove_dir(&save).unwrap();
+        std::fs::rename(&backup, &save).unwrap();
+
+        let lock = root.join("inbox").join(format!("{}.lock", item.id));
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        tab.app.inbox_polled = None;
+        tab.app.on_tick(false);
+        assert_eq!(tab.app.queue.items.len(), 1);
+        assert_eq!(
+            crate::inbox::read(&root, &item.id).unwrap().status,
+            crate::inbox::Status::Answered
+        );
+        assert_eq!(
+            tab.app
+                .keep
+                .lease
+                .as_ref()
+                .unwrap()
+                .data()
+                .unwrap()
+                .inbox_receipts
+                .len(),
+            1
+        );
+        std::fs::remove_dir(&lock).unwrap();
+        let session = tab.app.native_session_id.clone();
+        let provider = tab.app.provider;
+        let account = tab.app.account.clone();
+        let home = tab.app.home_path.clone();
+        drop(tab);
+        let mut restored = RunTab::new(App::new(root.clone(), cwd));
+        restored
+            .app
+            .deleg
+            .d
+            .restore_conversation_identity(&caller.conversation)
+            .unwrap();
+        restored.app.restore_state_for_record(Some(&record));
+        restored.app.provider = provider;
+        restored.app.account = account;
+        restored.app.home_path = home;
+        restored.app.native_session_id = session;
+        restored.refresh_chat_ownership();
+        restored.app.on_tick(false);
+        assert_eq!(restored.app.queue.items.len(), 1);
+        assert!(restored.app.queue.paused);
+        assert_eq!(
+            crate::inbox::read(&root, &item.id).unwrap().status,
+            crate::inbox::Status::Delivered
+        );
+        let account = std::mem::replace(&mut restored.app.account, "switched-account".into());
+        restored.app.queue.dispatch.set_explicit();
+        restored.app.queue_advance(&restored.turn_tx);
+        assert!(restored.turn_rx.try_recv().is_err());
+        assert_eq!(restored.app.queue.items.len(), 1);
+        restored.app.account = account;
+        restored.app.queue.dispatch.set_explicit();
+        restored.app.queue_advance(&restored.turn_tx);
+        let dispatched = restored.turn_rx.try_recv().unwrap();
+        assert_eq!(
+            crate::inbox::prompt_receipt(&dispatched),
+            Some(item.id.as_str())
+        );
+        assert!(restored.app.queue.items.is_empty());
     }
 
     #[test]

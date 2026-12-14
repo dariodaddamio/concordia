@@ -94,6 +94,15 @@ pub(super) fn dispatch_key_burst(
         );
         return false;
     }
+    if burst.text && inbox_ui::paste(app, burst.text_content.as_deref().unwrap_or_default()) {
+        return false;
+    }
+    if app.inbox_view.is_some() && !burst.text {
+        return burst
+            .keys
+            .into_iter()
+            .any(|key| handle_key(app, hits, key, turn_tx));
+    }
     if !burst.text && burst.keys.len() > 1 {
         let dropped: Option<String> = burst
             .keys

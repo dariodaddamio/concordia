@@ -543,6 +543,65 @@ mod tests {
     }
 
     #[test]
+    fn inbox_reply_is_saved_for_the_asking_worker_and_its_native_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let pane = dir.path().join("pane");
+        let mut delegates = Delegates::default();
+        delegates
+            .attach_recovery(&pane, dir.path(), dir.path())
+            .unwrap();
+        let a = delegates.push_test_job(
+            "synthetic",
+            ProviderKind::Codex,
+            WorkerState::Done,
+            "done",
+            0,
+        );
+        let b = delegates.push_test_job(
+            "synthetic",
+            ProviderKind::Codex,
+            WorkerState::Done,
+            "done",
+            0,
+        );
+        let session = uuid::Uuid::new_v4().to_string();
+        for id in [a, b] {
+            let job = delegates.get_mut(id).unwrap();
+            job.spec.cwd = dir.path().into();
+            job.spec.home = Some(dir.path().into());
+            job.session_id = Some(session.clone());
+        }
+        let worker = delegates.get(b).unwrap();
+        let caller = crate::inbox::Caller {
+            run: worker.run_id.clone(),
+            attempt: None,
+            conversation: worker.conversation_id.clone(),
+            workspace: dir.path().into(),
+        };
+        let item = crate::inbox::create(
+            dir.path(),
+            &caller,
+            &serde_json::json!({
+                "title":"Worker review", "severity":"blocking"
+            }),
+        )
+        .unwrap();
+        crate::inbox::answer(dir.path(), &item.id, "Ship it", None, vec![]).unwrap();
+        assert!(delegates.accept_inbox_answers().is_empty());
+        assert_eq!(delegates.get(a).unwrap().inbox_reply, None);
+        let worker = delegates.get(b).unwrap();
+        assert_eq!(worker.inbox_reply.as_deref(), Some(item.id.as_str()));
+        assert_eq!(worker.session_id.as_deref(), Some(session.as_str()));
+        assert_eq!(
+            crate::inbox::read(dir.path(), &item.id).unwrap().status,
+            crate::inbox::Status::Delivered
+        );
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(pane.join("workers.json")).unwrap()).unwrap();
+        assert_eq!(data["jobs"][1]["inbox_receipts"][0], item.id);
+    }
+
+    #[test]
     fn dependency_proposals_persist_pause_and_never_dispatch() {
         let dir = tempfile::tempdir().unwrap();
         let recovery = dir.path().join("pane");
@@ -646,6 +705,10 @@ struct SavedJob {
     #[serde(default)]
     mcp_agent_id: Option<String>,
     conversation: String,
+    #[serde(default)]
+    inbox_receipts: Vec<String>,
+    #[serde(default)]
+    inbox_reply: Option<String>,
     account: String,
     provider: ProviderKind,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -942,6 +1005,8 @@ impl Delegates {
                 }
                 jobs.push(Job {
                     input:input::State::default(),
+                    inbox_receipts: saved.inbox_receipts,
+                    inbox_reply: saved.inbox_reply,
                     run_id:saved.run_id, mcp_agent_id:saved.mcp_agent_id, conversation_id:saved.conversation, source_id:saved.source, reference_storage:saved.reference_storage, task_reference:saved.task_reference, task_reference_unavailable,
                     workspace:saved.workspace, workspace_notice:saved.workspace_notice, workspace_next_check:None, workspace_invoked:None, preparation_cancel:Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     attempts:saved.attempts, attempt_records:saved.attempt_records, id:saved.id, account:saved.account, provider:saved.provider,
@@ -1019,6 +1084,8 @@ impl Delegates {
                     run_id: j.run_id.clone(),
                     mcp_agent_id: j.mcp_agent_id.clone(),
                     conversation: j.conversation_id.clone(),
+                    inbox_receipts: j.inbox_receipts.clone(),
+                    inbox_reply: j.inbox_reply.clone(),
                     account: j.account.clone(),
                     provider: j.provider,
                     reference_storage: j.reference_storage,

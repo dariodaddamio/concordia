@@ -5,25 +5,28 @@ use std::path::PathBuf;
 pub(super) const LIST_FOOTER: &str =
     "↑↓ move · Enter open · f kind · p project · / search · c closed · Esc close";
 pub(super) const ITEM_FOOTER: &str =
-    "1-9 answer · r reply · drag, then q quotes · [ ] image · space play · v video · Esc back";
+    "1-9 select · Ctrl+Enter send · r reply · q quote · [ ] image · v video · Esc back";
 const LIVE_FOOTER: &str = "Enter go to the chat that is waiting · Esc back to list";
 const TYPING_FOOTER: &str = "Ctrl+Enter or Ctrl+S send · Enter new line · Esc stop typing";
 
 const IMAGE_ROWS: usize = 12;
 const RELOAD: Duration = Duration::from_secs(2);
-const FRAME_EVERY: Duration = Duration::from_millis(200);
+const DELIVERY_CHAT_CLOSED: &str = "Asking chat is closed. The answer is saved until it reopens.";
+const DELIVERY_WAITING: &str = "Answer saved. Waiting for the original session.";
+const DELIVERY_PAUSED: &str = "Answer is in a paused prompt queue. Resume it in the asking chat.";
+const DELIVERY_ACCEPTED: &str = "Answer accepted by the asking chat or worker.";
 const ADDED_BG: Color = Color::Rgb(25, 48, 38);
 const REMOVED_BG: Color = Color::Rgb(54, 31, 36);
 
 enum Body {
     Text(String),
     Image(PathBuf),
-    Video(PathBuf),
+    Video(PathBuf, Option<u64>),
     Failed(String),
 }
 
 struct Detail {
-    id: String,
+    item: Item,
     scroll: usize,
     image: usize,
     started: Option<PathBuf>,
@@ -33,9 +36,10 @@ struct Detail {
     chosen: Option<usize>,
     quotes: Vec<inbox::Quote>,
     selection: Option<(Cell, Cell)>,
+    selection_frame: Option<(u32, u32)>,
     dragging: bool,
     playing: bool,
-    stepped: Instant,
+    frame_since: Option<Instant>,
 }
 
 type Cell = (usize, usize);
@@ -58,7 +62,9 @@ pub(super) struct DetailGeometry {
     pub area: Rect,
     pub scroll: usize,
     pub image: Option<(Rect, u32, u32)>,
+    pub image_frame: Option<(u32, u32)>,
     pub options: Vec<(Rect, usize)>,
+    pub videos: Vec<(Rect, usize)>,
     pub lines: Vec<String>,
 }
 
@@ -97,13 +103,21 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 impl InboxView {
-    fn reload(&mut self, state_root: &Path, waiting: &crate::needs_you::Queue) {
+    fn reload(
+        &mut self,
+        state_root: &Path,
+        waiting: &crate::needs_you::Queue,
+        tabs: &[crate::needs_you::Item],
+    ) {
         let keep = self.selected_item().map(|item| item.id.clone());
         let at = inbox::unix_now();
+        let mut live = crate::needs_you::Queue::default();
+        for item in waiting.items().chain(tabs) {
+            live.add(item.clone());
+        }
         self.items = inbox::with_live(
-            inbox::list_all(state_root),
-            waiting
-                .items()
+            inbox::list_for_view(state_root, self.filter.closed),
+            live.items()
                 .filter(|item| item.is_actionable())
                 .map(|item| inbox::live_item(item, at)),
         );
@@ -196,7 +210,7 @@ pub(super) fn open(app: &mut App) {
         detail: None,
         loaded: Instant::now(),
     };
-    view.reload(&app.state_root, &app.needs_you);
+    view.reload(&app.state_root, &app.needs_you, &app.inbox_live_tabs);
     app.inbox_view = Some(view);
     app.footer_left = LIST_FOOTER.into();
 }
@@ -207,82 +221,223 @@ pub(super) fn close(app: &mut App) {
     }
 }
 
+pub(super) fn set_tab_items(
+    app: &mut App,
+    live: Vec<crate::needs_you::Item>,
+    paused: Vec<String>,
+    open_chats: Vec<String>,
+) {
+    if app.inbox_live_tabs != live {
+        app.inbox_live_tabs = live;
+        if let Some(view) = app.inbox_view.as_mut() {
+            view.loaded = Instant::now() - RELOAD;
+        }
+    }
+    app.inbox_paused_items = paused;
+    app.inbox_open_chats = open_chats;
+}
+
 pub(super) fn sync(app: &mut App) -> bool {
     let root = app.state_root.clone();
     let Some(view) = app.inbox_view.as_mut() else {
         return false;
     };
-    if view.loaded.elapsed() >= RELOAD {
-        view.reload(&root, &app.needs_you);
+    let reloaded = view.loaded.elapsed() >= RELOAD;
+    if reloaded {
+        view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
     }
-    let wanted = view.detail.as_ref().and_then(|detail| {
-        let paths: Vec<&PathBuf> = detail
-            .bodies
-            .iter()
-            .filter_map(|body| match body {
-                Body::Image(path) => Some(path),
-                _ => None,
-            })
-            .collect();
-        paths
-            .get(detail.image)
-            .map(|path| (*path).clone())
-            .filter(|path| detail.started.as_ref() != Some(path))
-    });
-    if let Some(path) = wanted {
-        if let Some(detail) = view.detail.as_mut() {
-            detail.started = Some(path.clone());
-            detail.stepped = Instant::now();
+    let Some(detail) = view.detail.as_mut() else {
+        return reloaded;
+    };
+    let wanted = detail
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(index, body)| match body {
+            Body::Image(path) => Some((index, path)),
+            _ => None,
+        })
+        .nth(detail.image)
+        .filter(|(_, path)| detail.started.as_ref() != Some(*path));
+    if let Some((index, path)) = wanted {
+        let path = path.clone();
+        let bytes = if detail.item.previews[index].kind == PreviewKind::Video {
+            inbox::media::read_video_gif(&root, &detail.item, index)
+        } else {
+            inbox::media::read_preview(&detail.item, index)
+        };
+        detail.started = Some(path.clone());
+        detail.frame_since = None;
+        app.raster.close();
+        match bytes {
+            Ok(bytes) => app.start_inbox_raster(path, bytes),
+            Err(error) => app.flash(format!("Preview unavailable: {error}")),
         }
-        app.start_raster_in_pane(path);
         return true;
     }
-    let due = view
-        .detail
-        .as_ref()
-        .is_some_and(|d| d.playing && d.started.is_some() && d.stepped.elapsed() >= FRAME_EVERY);
-    if due && app.step_inline_page(1) {
+    if !detail.playing || detail.started.is_none() {
+        return reloaded;
+    }
+    let since = *detail.frame_since.get_or_insert_with(Instant::now);
+    if app
+        .inline_frame_delay()
+        .is_some_and(|delay| since.elapsed() >= delay)
+        && app.step_inline_page(1)
+    {
         if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
-            detail.stepped = Instant::now();
+            detail.frame_since = Some(Instant::now());
         }
         return true;
     }
-    false
+    if app.inline_frame_delay().is_none() {
+        if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
+            detail.frame_since = None;
+        }
+    }
+    reloaded
 }
 
-pub(super) fn deliver(app: &mut App) {
+pub(super) fn frame_due(app: &App) -> Option<Duration> {
+    let detail = app.inbox_view.as_ref()?.detail.as_ref()?;
+    if !detail.playing || detail.started.is_none() {
+        return None;
+    }
+    if app.inline_decoding() {
+        return Some(Duration::from_millis(16));
+    }
+    app.inline_page().filter(|(_, count)| *count > 1)?;
+    Some(
+        app.inline_frame_delay()?.saturating_sub(
+            detail
+                .frame_since
+                .map_or(Duration::ZERO, |since| since.elapsed()),
+        ),
+    )
+}
+
+fn home_id(home: Option<&Path>) -> Option<String> {
+    let path = home.and_then(|path| path.canonicalize().ok());
+    crate::token_log::Attribution::bound_home(path.as_deref())
+}
+
+pub(super) fn remember_chat_run(app: &mut App, session: &str) {
+    let Some(owner) = app.native_owner.as_ref() else {
+        return;
+    };
+    if owner.conversation_id != app.deleg.d.conversation_id() {
+        return;
+    }
+    if let Err(error) = save_chat_run(&app.state_root, owner, session) {
+        app.flash(format!("Could not save inbox destination: {error}"));
+    }
+}
+
+pub(super) fn save_chat_run(
+    root: &Path,
+    owner: &crate::provider::interaction::InteractionOwner,
+    session: &str,
+) -> Result<(), String> {
+    let route = inbox::ChatRoute {
+        run: owner.run_id.clone(),
+        attempt: Some(owner.attempt_id.clone()),
+        conversation: owner.conversation_id.clone(),
+        provider: owner.provider,
+        account: owner.account.clone(),
+        home: home_id(owner.home.as_deref()),
+        workspace: owner
+            .execution_cwd
+            .canonicalize()
+            .map_err(|error| error.to_string())?,
+        session: session.into(),
+    };
+    inbox::remember_chat_route(root, &route)?;
+    let legacy = inbox::ChatRoute {
+        attempt: None,
+        ..route
+    };
+    inbox::remember_chat_route(root, &legacy)
+}
+
+fn route_matches(app: &App, route: &inbox::ChatRoute) -> bool {
+    route.conversation == app.deleg.d.conversation_id()
+        && route.provider == app.provider
+        && route.account == app.account
+        && route.home == home_id(app.home_path.as_deref())
+        && app.cwd.canonicalize().ok().as_ref() == Some(&route.workspace)
+        && app.native_session_id.as_deref() == Some(route.session.as_str())
+}
+
+pub(super) fn queued_route(app: &App, prompt: &str) -> Option<Result<inbox::ChatRoute, String>> {
+    let id = inbox::prompt_receipt(prompt)?;
+    Some(inbox::read(&app.state_root, id).and_then(|item| {
+        inbox::chat_route(&app.state_root, &item)
+            .filter(|route| route.conversation == item.conversation && route_matches(app, route))
+            .ok_or_else(|| "Inbox answer is waiting for its original session.".into())
+    }))
+}
+
+pub(super) fn can_dispatch(app: &App, prompt: &str) -> bool {
+    queued_route(app, prompt).is_none_or(|route| route.is_ok())
+}
+
+pub(super) fn deliver(app: &mut App) -> bool {
     if app
         .inbox_polled
         .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
     {
-        return;
+        return false;
     }
     app.inbox_polled = Some(Instant::now());
     let root = app.state_root.clone();
-    app.inbox_badge = inbox::badge_count(&inbox::list_all(&root));
+    let badge = inbox::badge_count(&inbox::open_items(&root));
+    let mut changed = app.inbox_badge != badge;
+    app.inbox_badge = badge;
     let conversation = app.deleg.d.conversation_id().to_owned();
-    if conversation.is_empty() {
-        return;
+    if conversation.is_empty() || !app.inbox_chat_owned || app.chat_ownership_error.is_some() {
+        return changed;
     }
-    for item in inbox::answered_for(&root, &conversation) {
+    for error in app.deleg.d.accept_inbox_answers() {
+        app.flash(error);
+        changed = true;
+    }
+    app.queue
+        .inbox_receipts
+        .retain(|id| inbox::read(&root, id).map_or(true, |item| item.status == Status::Answered));
+    let items = inbox::answered_matching(&root, &conversation, |item| {
+        app.queue.inbox_receipts.contains(&item.id)
+            || inbox::chat_route(&root, item).is_some_and(|route| route_matches(app, &route))
+    });
+    for item in items {
         let Some(text) = inbox::delivery_text(&item) else {
             continue;
         };
-        app.queue.items.push(
-            crate::attachments::Message {
-                text,
-                attachments: Vec::new(),
-                invalid: None,
+        if !app.queue.inbox_receipts.contains(&item.id) {
+            app.queue.items.push(text);
+            app.queue.inbox_receipts.push(item.id.clone());
+            if let Err(error) = app.persist_draft_checked() {
+                app.queue.items.pop();
+                app.queue.inbox_receipts.pop();
+                app.mirror_recovery_snapshot();
+                app.flash(format!(
+                    "Inbox answer is still waiting: queue save failed ({error})"
+                ));
+                changed = true;
+                break;
             }
-            .encode(),
-        );
-        app.queue.dispatch.set_automatic();
-        app.queue_changed();
+            if !app.queue.paused {
+                app.queue.dispatch.set_automatic();
+            }
+        }
+        changed = true;
         match inbox::mark_delivered(&root, &item.id) {
+            Ok(()) if app.queue.paused => {
+                app.push_system(format!("Inbox answer in paused queue: {}", item.title))
+            }
             Ok(()) => app.push_system(format!("Inbox answer queued: {}", item.title)),
             Err(error) => app.flash(format!("Inbox answer queued but not marked: {error}")),
         }
     }
+    changed
 }
 
 fn open_item(app: &mut App) {
@@ -293,16 +448,35 @@ fn open_item(app: &mut App) {
         return;
     };
     let live = inbox::is_live(&item);
+    if live
+        && !app
+            .needs_you
+            .items()
+            .any(|entry| Some(entry.id.as_str()) == item.id.strip_prefix("live:"))
+    {
+        go_to_chat(app, &item.id);
+        return;
+    }
     let bodies = item
         .previews
         .iter()
+        .enumerate()
         .map(
-            |preview| match (preview.kind, &preview.text, &preview.path) {
+            |(index, preview)| match (preview.kind, &preview.text, &preview.path) {
                 (PreviewKind::Image, _, Some(path)) => Body::Image(path.clone()),
-                (PreviewKind::Video, _, Some(path)) => Body::Video(path.clone()),
+                (PreviewKind::Video, _, Some(path)) => {
+                    if item.video_gifs.get(index).is_some_and(Option::is_some) {
+                        Body::Image(path.clone())
+                    } else {
+                        let size = inbox::media::video_info(&item, index)
+                            .ok()
+                            .map(|(_, size)| size);
+                        Body::Video(path.clone(), size)
+                    }
+                }
                 (_, Some(text), _) => Body::Text(text.clone()),
-                (_, None, Some(path)) => match inbox::read_text_file(path) {
-                    Ok(text) => Body::Text(text),
+                (_, None, Some(_)) => match inbox::media::read_preview(&item, index) {
+                    Ok(bytes) => Body::Text(String::from_utf8_lossy(&bytes).into_owned()),
                     Err(error) => Body::Failed(error),
                 },
                 _ => Body::Failed("this preview has nothing to show".into()),
@@ -310,7 +484,7 @@ fn open_item(app: &mut App) {
         )
         .collect();
     view.detail = Some(Detail {
-        id: item.id,
+        item,
         scroll: 0,
         image: 0,
         started: None,
@@ -320,9 +494,10 @@ fn open_item(app: &mut App) {
         chosen: None,
         quotes: Vec::new(),
         selection: None,
+        selection_frame: None,
         dragging: false,
         playing: true,
-        stepped: Instant::now(),
+        frame_since: None,
     });
     app.footer_left = if live {
         LIVE_FOOTER.into()
@@ -380,6 +555,12 @@ pub(super) fn key(app: &mut App, hits: &Hits, key: KeyEvent) {
     let Some(view) = app.inbox_view.as_mut() else {
         return;
     };
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return;
+    }
     if view.searching {
         match key.code {
             KeyCode::Esc | KeyCode::Enter => view.searching = false,
@@ -414,7 +595,7 @@ pub(super) fn key(app: &mut App, hits: &Hits, key: KeyEvent) {
         KeyCode::Char('p') => cycle_project(view),
         KeyCode::Char('c') => {
             view.filter.closed = !view.filter.closed;
-            view.refilter();
+            view.reload(&app.state_root, &app.needs_you, &app.inbox_live_tabs);
         }
         KeyCode::Char('/') => view.searching = true,
         _ => {}
@@ -426,39 +607,52 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     let Some(view) = app.inbox_view.as_mut() else {
         return;
     };
-    let open = view
-        .detail
-        .as_ref()
-        .and_then(|d| view.items.iter().find(|i| i.id == d.id))
-        .is_some_and(|item| item.status == Status::Open && !inbox::is_live(item));
-    let live_id = view
-        .detail
-        .as_ref()
-        .filter(|d| d.id.starts_with("live:"))
-        .map(|d| d.id.clone());
-    if let (Some(id), KeyCode::Enter) = (live_id, key.code) {
-        go_to_chat(app, &id);
-        return;
-    }
     let Some(detail) = view.detail.as_mut() else {
         return;
     };
+    let open = detail.item.status == Status::Open && !inbox::is_live(&detail.item);
+    let ctrl = key.modifiers == KeyModifiers::CONTROL;
+    if ctrl
+        && open
+        && (key.code == KeyCode::Enter
+            || detail.typing && matches!(key.code, KeyCode::Char('s' | 'S')))
+    {
+        send_reply(app);
+        return;
+    }
+    if ctrl && detail.typing && matches!(key.code, KeyCode::Char('v' | 'V')) {
+        match clipboard::get_text() {
+            Ok(text) => {
+                paste(app, &text);
+            }
+            Err(error) => app.flash(error),
+        }
+        return;
+    }
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return;
+    }
+    if key.code == KeyCode::Enter && inbox::is_live(&detail.item) {
+        let id = detail.item.id.clone();
+        go_to_chat(app, &id);
+        return;
+    }
     let page = geometry.page.max(1);
     detail.scroll = detail.scroll.min(geometry.max_scroll);
     if detail.typing {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Esc => {
                 detail.typing = false;
                 app.footer_left = ITEM_FOOTER.into();
             }
-            KeyCode::Enter if ctrl => send_reply(app),
-            KeyCode::Char('s') if ctrl => send_reply(app),
             KeyCode::Enter => detail.reply.push('\n'),
             KeyCode::Backspace => {
                 detail.reply.pop();
             }
-            KeyCode::Char(c) if !ctrl => detail.reply.push(c),
+            KeyCode::Char(c) => detail.reply.push(c),
             _ => {}
         }
         if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
@@ -495,7 +689,10 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
                 };
             }
         }
-        KeyCode::Char(' ') => detail.playing = !detail.playing,
+        KeyCode::Char(' ') => {
+            detail.playing = !detail.playing;
+            detail.frame_since = None;
+        }
         KeyCode::Char(',') | KeyCode::Char('.') => {
             detail.playing = false;
             let delta = if key.code == KeyCode::Char('.') {
@@ -513,13 +710,31 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     sync(app);
 }
 
+pub(super) fn paste(app: &mut App, text: &str) -> bool {
+    let Some(view) = app.inbox_view.as_mut() else {
+        return false;
+    };
+    if let Some(detail) = view.detail.as_mut().filter(|detail| detail.typing) {
+        let remaining = 20_000usize.saturating_sub(detail.reply.chars().count());
+        detail.reply.extend(
+            text.replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .chars()
+                .take(remaining),
+        );
+        detail.scroll = usize::MAX;
+    }
+    true
+}
+
 fn go_to_chat(app: &mut App, id: &str) {
     let live = id.strip_prefix("live:").unwrap_or(id).to_owned();
     if app.needs_you.items().any(|item| item.id == live) {
         close(app);
         app.focus_needs_you_item(&live);
     } else {
-        app.flash("That chat is in another tab; switch to it to answer.");
+        close(app);
+        app.inbox_chat_jump = Some(live);
     }
 }
 
@@ -527,22 +742,18 @@ fn choose_option(app: &mut App, number: usize) {
     let Some(view) = app.inbox_view.as_mut() else {
         return;
     };
-    let count = view
-        .detail
-        .as_ref()
-        .and_then(|d| view.items.iter().find(|i| i.id == d.id))
-        .map_or(0, |item| item.options.len());
     let Some(detail) = view.detail.as_mut() else {
         return;
     };
-    if number > count {
+    let count = detail.item.options.len();
+    if detail.item.status != Status::Open || inbox::is_live(&detail.item) {
+        return;
+    }
+    if number == 0 || number > count {
         app.flash(format!("This item has {count} options."));
         return;
     }
     detail.chosen = Some(number);
-    if detail.reply.trim().is_empty() && detail.quotes.is_empty() {
-        send_reply(app);
-    }
 }
 
 fn send_reply(app: &mut App) {
@@ -550,23 +761,21 @@ fn send_reply(app: &mut App) {
     let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) else {
         return;
     };
-    let result = inbox::answer(
+    let result = inbox::answer_reviewed(
         &root,
-        &detail.id,
+        &detail.item.id,
+        detail.item.revision,
         detail.reply.trim_end(),
         detail.chosen,
-        std::mem::take(&mut detail.quotes),
+        detail.quotes.clone(),
     );
     match result {
         Ok(item) => {
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root, &app.needs_you);
+                view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
             }
             back_to_list(app);
-            app.flash(format!(
-                "Answer sent to the agent that asked: {}",
-                item.title
-            ));
+            app.flash(format!("Answer saved for {}", item.title));
         }
         Err(error) => app.flash(format!("Not sent: {error}")),
     }
@@ -621,9 +830,17 @@ fn quote_selection(app: &mut App, hits: &Hits) {
             inbox::Quote {
                 source: format!(
                     "image {}",
-                    path.display().to_string().trim_start_matches(r"\\?\")
+                    crate::workspace_paths::display_path(path).display()
                 ),
-                text: format!("pixel box x {x0}-{x1}, y {y0}-{y1} of {width}x{height}"),
+                text: format!(
+                    "{}pixel box x {x0}-{x1}, y {y0}-{y1} of {width}x{height}",
+                    detail
+                        .selection_frame
+                        .map_or_else(String::new, |(page, pages)| format!(
+                            "frame {} of {pages}, ",
+                            page + 1
+                        ))
+                ),
             }
         }
         _ => inbox::Quote {
@@ -641,6 +858,7 @@ fn quote_selection(app: &mut App, hits: &Hits) {
     }
     detail.quotes.push(quote);
     detail.selection = None;
+    detail.selection_frame = None;
     detail.typing = true;
     detail.scroll = usize::MAX;
     app.footer_left = TYPING_FOOTER.into();
@@ -688,22 +906,35 @@ fn image_box(
 }
 
 fn open_video(app: &mut App) {
-    let path = app
+    let item = app
         .inbox_view
         .as_ref()
         .and_then(|view| view.detail.as_ref())
-        .and_then(|detail| {
-            detail.bodies.iter().find_map(|body| match body {
-                Body::Video(path) => Some(path.clone()),
-                _ => None,
-            })
+        .map(|detail| detail.item.clone());
+    if let Some(item) = item {
+        let mut images = item.previews.iter().enumerate().filter(|(index, preview)| {
+            preview.kind == PreviewKind::Image
+                || item.video_gifs.get(*index).is_some_and(Option::is_some)
         });
-    match path {
-        Some(path) => {
-            let text = path.to_string_lossy();
-            app.open_host_target(text.trim_start_matches(r"\\?\").into(), "video");
+        let selected = app
+            .inbox_view
+            .as_ref()
+            .and_then(|v| v.detail.as_ref())
+            .and_then(|detail| images.nth(detail.image))
+            .filter(|(_, preview)| preview.kind == PreviewKind::Video)
+            .map(|(index, _)| index);
+        let fallback = item
+            .previews
+            .iter()
+            .enumerate()
+            .filter(|(_, preview)| preview.kind == PreviewKind::Video)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        match selected.or_else(|| (fallback.len() == 1).then(|| fallback[0])) {
+            Some(index) => app.open_inbox_video(item, index),
+            None if fallback.is_empty() => app.flash("This item has no video."),
+            None => app.flash("Click a video card to open it."),
         }
-        None => app.flash("This item has no video."),
     }
 }
 
@@ -711,11 +942,11 @@ fn open_first_link(app: &mut App) {
     let target = app
         .inbox_view
         .as_ref()
-        .and_then(|view| view.selected_item())
-        .and_then(|item| item.links.first())
+        .and_then(|view| view.detail.as_ref())
+        .and_then(|detail| detail.item.links.first())
         .map(|link| link.target.clone());
     match target {
-        Some(target) => app.open_host_target(target, "link"),
+        Some(target) => app.open_web_link(target),
         None => app.flash("This item has no link."),
     }
 }
@@ -725,7 +956,7 @@ fn dismiss(app: &mut App) {
         .inbox_view
         .as_ref()
         .and_then(|view| view.detail.as_ref())
-        .is_some_and(|detail| detail.id.starts_with("live:"))
+        .is_some_and(|detail| inbox::is_live(&detail.item))
     {
         app.flash("This entry closes when its chat is answered.");
         return;
@@ -734,7 +965,7 @@ fn dismiss(app: &mut App) {
         .inbox_view
         .as_ref()
         .and_then(|view| view.detail.as_ref())
-        .map(|detail| detail.id.clone())
+        .map(|detail| detail.item.id.clone())
     else {
         return;
     };
@@ -742,7 +973,7 @@ fn dismiss(app: &mut App) {
         Ok(_) => {
             let root = app.state_root.clone();
             if let Some(view) = app.inbox_view.as_mut() {
-                view.reload(&root, &app.needs_you);
+                view.reload(&root, &app.needs_you, &app.inbox_live_tabs);
             }
             back_to_list(app);
             app.flash("Item dismissed.");
@@ -770,6 +1001,16 @@ pub(super) fn mouse(app: &mut App, hits: &Hits, event: MouseEvent) {
         }
         MouseEventKind::Down(MouseButton::Left) if view.detail.is_some() => {
             let at = Position::new(event.column, event.row);
+            if let Some(&(_, index)) = hits
+                .inbox_detail
+                .videos
+                .iter()
+                .find(|(area, _)| area.contains(at))
+            {
+                let item = view.detail.as_ref().unwrap().item.clone();
+                app.open_inbox_video(item, index);
+                return;
+            }
             if let Some(&(_, number)) = hits
                 .inbox_detail
                 .options
@@ -786,6 +1027,14 @@ pub(super) fn mouse(app: &mut App, hits: &Hits, event: MouseEvent) {
                         (at.x - hits.inbox_detail.area.x) as usize,
                     );
                     detail.selection = Some((cell, cell));
+                    detail.selection_frame = hits
+                        .inbox_detail
+                        .image
+                        .filter(|(area, _, _)| area.contains(at))
+                        .and(hits.inbox_detail.image_frame);
+                    if detail.selection_frame.is_some() {
+                        detail.playing = false;
+                    }
                     detail.dragging = true;
                 }
             }
@@ -809,6 +1058,7 @@ pub(super) fn mouse(app: &mut App, hits: &Hits, event: MouseEvent) {
                 detail.dragging = false;
                 if detail.selection.is_some_and(|(a, b)| a == b) {
                     detail.selection = None;
+                    detail.selection_frame = None;
                 }
             }
         }
@@ -907,6 +1157,7 @@ fn diff_lines(text: &str, width: usize) -> Vec<Line<'static>> {
 struct Column {
     lines: Vec<Line<'static>>,
     option_lines: Vec<(usize, usize)>,
+    video_lines: Vec<(usize, usize)>,
     image_slot: Option<(usize, usize)>,
 }
 
@@ -919,7 +1170,7 @@ fn rule(label: &str, width: usize) -> Line<'static> {
     ))
 }
 
-fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
+fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option<&str>) -> Column {
     let muted = Style::default().fg(theme::muted());
     let mut lines: Vec<Line<'static>> = Vec::new();
     let status = match item.status {
@@ -956,7 +1207,8 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
         .iter()
         .filter(|body| matches!(body, Body::Image(_)))
         .count();
-    for (preview, body) in item.previews.iter().zip(&detail.bodies) {
+    let mut video_lines = Vec::new();
+    for (index, (preview, body)) in item.previews.iter().zip(&detail.bodies).enumerate() {
         let name = if preview.label.is_empty() {
             format!("{:?}", preview.kind).to_lowercase()
         } else {
@@ -985,27 +1237,22 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
                 }
                 image_number += 1;
             }
-            Body::Video(path) => {
+            Body::Video(path, size) => {
                 lines.push(rule(&name, width));
-                let size = std::fs::metadata(path)
-                    .map(|m| format!("{:.1} MB", m.len() as f64 / 1_048_576.0))
+                let size = size
+                    .map(|bytes| format!("{:.1} MB", bytes as f64 / 1_048_576.0))
                     .unwrap_or_else(|_| "file missing".into());
                 let file = path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                lines.push(Line::from(vec![
-                    Span::styled("  ▶ ", Style::default().fg(Color::Cyan)),
-                    Span::styled(
-                        format!("{file} · {size}"),
-                        Style::default().add_modifier(Modifier::BOLD),
-                    ),
-                ]));
+                let start = lines.len();
                 lines.extend(wrap_plain(
-                    "This window cannot play video. Press v to open it in your video player.",
+                    &format!("{file} · {size} · Open video"),
                     width,
-                    muted,
-                    4,
+                    Style::default().fg(Color::Cyan),
+                    2,
                 ));
+                video_lines.extend((start..lines.len()).map(|line| (line, index)));
             }
             Body::Failed(error) => {
                 lines.push(rule(&name, width));
@@ -1021,6 +1268,9 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
             }
         }
         lines.push(Line::default());
+    }
+    for note in &item.media_notes {
+        lines.extend(wrap_plain(note, width, muted, 2));
     }
     if !item.links.is_empty() {
         lines.push(rule("links", width));
@@ -1038,7 +1288,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
     if !item.options.is_empty() {
         lines.push(rule("options", width));
         for (n, option) in item.options.iter().enumerate() {
-            option_lines.push((lines.len(), n + 1));
+            let start = lines.len();
             let picked = detail.chosen == Some(n + 1);
             let tag = if option.recommended {
                 "  (recommended)"
@@ -1050,28 +1300,44 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
             } else {
                 Style::default()
             };
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("{}{}  ", if picked { "▶ " } else { "  " }, n + 1),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(format!("{}{tag}", option.label), style),
-            ]));
+            let marker = if picked { "▶" } else { " " };
+            lines.extend(wrap_plain(
+                &format!("{marker} {}  {}{tag}", n + 1, option.label),
+                width,
+                style,
+                1,
+            ));
+            option_lines.extend((start..lines.len()).map(|line| (line, n + 1)));
         }
         lines.push(Line::default());
     }
     if let Some(answer) = &item.answer {
         lines.push(rule("answer", width));
         if let Some(n) = answer.option {
-            let label = item.options.get(n - 1).map_or("", |o| o.label.as_str());
-            lines.push(Line::from(format!("  Option {n}: {label}")));
+            if let Some(option) = n.checked_sub(1).and_then(|index| item.options.get(index)) {
+                lines.extend(wrap_plain(
+                    &format!("Option {n} · {}", option.label),
+                    width,
+                    muted,
+                    2,
+                ));
+            }
         }
         lines.extend(wrap_plain(&answer.text, width, Style::default(), 2));
-        if item.status == Status::Answered {
-            lines.push(Line::from(Span::styled(
-                "  waiting for the chat that asked to take it",
-                muted,
-            )));
+        if let Some(status) = delivery {
+            let reserved = [
+                DELIVERY_CHAT_CLOSED,
+                DELIVERY_WAITING,
+                DELIVERY_PAUSED,
+                DELIVERY_ACCEPTED,
+            ]
+            .into_iter()
+            .map(|message| wrap_plain(message, width, muted, 2).len())
+            .max()
+            .unwrap_or(1);
+            let start = lines.len();
+            lines.extend(wrap_plain(status, width, muted, 2));
+            lines.resize_with(start + reserved, Line::default);
         }
     }
     if item.status == Status::Open && inbox::is_live(item) {
@@ -1092,7 +1358,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
         }
         if detail.reply.is_empty() && !detail.typing {
             lines.push(Line::from(Span::styled(
-                "  r writes a reply · 1-9 answers with an option · drag over text, then q quotes it",
+                "  r writes a reply · 1-9 selects an option",
                 muted,
             )));
         } else {
@@ -1108,6 +1374,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
     Column {
         lines,
         option_lines,
+        video_lines,
         image_slot,
     }
 }
@@ -1250,15 +1517,37 @@ fn draw_detail(
     detail: &Detail,
     hits: &mut Hits,
 ) {
-    let Some(item) = view.items.iter().find(|item| item.id == detail.id) else {
-        f.render_widget(
-            Paragraph::new("This item is gone. Esc returns to the list."),
-            inner,
-        );
-        return;
+    let item = if detail.item.status == Status::Open {
+        &detail.item
+    } else {
+        view.items
+            .iter()
+            .find(|item| item.id == detail.item.id)
+            .unwrap_or(&detail.item)
     };
     let width = inner.width as usize;
-    let column = column(item, detail, width, inbox::unix_now());
+    let delivery =
+        match item.status {
+            Status::Answered
+                if app.deleg.d.conversation_id() != item.conversation
+                    && !app.inbox_open_chats.contains(&item.conversation) =>
+            {
+                Some(DELIVERY_CHAT_CLOSED)
+            }
+            Status::Answered => Some(DELIVERY_WAITING),
+            Status::Delivered
+                if app.inbox_paused_items.contains(&item.id)
+                    || app.queue.paused
+                        && app.queue.items.iter().any(|prompt| {
+                            inbox::prompt_receipt(prompt) == Some(item.id.as_str())
+                        }) =>
+            {
+                Some(DELIVERY_PAUSED)
+            }
+            Status::Delivered => Some(DELIVERY_ACCEPTED),
+            _ => None,
+        };
+    let column = column(item, detail, width, inbox::unix_now(), delivery);
     let height = inner.height as usize;
     let max_scroll = column.lines.len().saturating_sub(height);
     let scroll = detail.scroll.min(max_scroll);
@@ -1268,6 +1557,7 @@ fn draw_detail(
         area: inner,
         scroll,
         image: None,
+        image_frame: None,
         options: column
             .option_lines
             .iter()
@@ -1276,6 +1566,17 @@ fn draw_detail(
                 (
                     Rect::new(inner.x, inner.y + (line - scroll) as u16, inner.width, 1),
                     number,
+                )
+            })
+            .collect(),
+        videos: column
+            .video_lines
+            .iter()
+            .filter(|(line, _)| *line >= scroll && *line < scroll + height)
+            .map(|&(line, index)| {
+                (
+                    Rect::new(inner.x, inner.y + (line - scroll) as u16, inner.width, 1),
+                    index,
                 )
             })
             .collect(),
@@ -1310,6 +1611,7 @@ fn draw_detail(
             raster::draw_file_pane(f, pane, app, path);
             hits.inbox_detail.image = raster::painted_rect(app, path, slot);
             if let Some((page, pages)) = app.inline_page().filter(|(_, pages)| *pages > 1) {
+                hits.inbox_detail.image_frame = Some((page, pages));
                 let state = if detail.playing { "playing" } else { "paused" };
                 let hint = Rect::new(slot.x, slot.bottom(), slot.width, 1);
                 f.render_widget(Clear, hint);

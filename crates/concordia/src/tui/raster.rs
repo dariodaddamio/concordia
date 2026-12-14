@@ -25,6 +25,28 @@ struct Thumbnail {
     height: u32,
     pixels: image::RgbaImage,
     original: Arc<image::RgbaImage>,
+    animation: Option<Arc<Animation>>,
+}
+
+struct Animation {
+    frames: Vec<(Arc<image::RgbaImage>, Duration)>,
+}
+
+impl Thumbnail {
+    fn animation_page(&self, page: u32) -> Option<Thumbnail> {
+        let animation = self.animation.as_ref()?;
+        let original = animation.frames.get(page as usize)?.0.clone();
+        Some(Thumbnail {
+            hash: self.hash.clone(),
+            page,
+            pages: self.pages,
+            width: self.width,
+            height: self.height,
+            pixels: image::imageops::thumbnail(&*original, THUMB, THUMB),
+            original,
+            animation: Some(animation.clone()),
+        })
+    }
 }
 struct View {
     inline: bool,
@@ -102,7 +124,17 @@ impl State {
                     || self
                         .cache
                         .iter()
-                        .map(|image| image.original.len() + image.pixels.len())
+                        .map(|image| {
+                            image.original.len()
+                                + image.pixels.len()
+                                + image.animation.as_ref().map_or(0, |animation| {
+                                    animation
+                                        .frames
+                                        .iter()
+                                        .map(|(pixels, _)| pixels.len())
+                                        .sum()
+                                })
+                        })
                         .sum::<usize>()
                         > CACHE_BYTES)
             {
@@ -122,34 +154,65 @@ impl Drop for State {
 }
 
 const GIF_FRAMES: usize = 120;
+const GIF_TOTAL_PIXELS: u64 = 16_000_000;
 
-fn gif_frame(
-    bytes: &[u8],
-    page: u32,
-    cancelled: &AtomicBool,
-) -> Result<(image::RgbaImage, u32), String> {
+fn gif_animation(bytes: &[u8], cancelled: &AtomicBool) -> Result<Animation, String> {
     use image::AnimationDecoder;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+    let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
         .map_err(|error| format!("GIF cannot be decoded: {error}"))?;
-    let (width, height) = image::ImageDecoder::dimensions(&decoder);
-    if width == 0 || height == 0 || width > EDGE || height > EDGE {
-        return Err("GIF exceeds preview limits (4096 per edge)".into());
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > GIF_TOTAL_PIXELS {
+        return Err("GIF canvas exceeds the preview pixel limit".into());
     }
-    let mut chosen = None;
-    let mut count = 0u32;
-    for frame in decoder.into_frames().take(GIF_FRAMES) {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(EDGE);
+    limits.max_image_height = Some(EDGE);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    decoder
+        .set_limits(limits)
+        .map_err(|error| format!("GIF exceeds preview limits: {error}"))?;
+    let mut frames = Vec::new();
+    let mut decoder = decoder.into_frames();
+    let allowed = GIF_FRAMES.min((GIF_TOTAL_PIXELS / pixels) as usize);
+    let mut inspect = gif::DecodeOptions::new();
+    inspect.check_frame_consistency(true);
+    inspect.skip_frame_decoding(true);
+    let mut inspect = inspect
+        .read_info(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+    let mut count = 0;
+    while count < allowed {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
-        let frame = frame.map_err(|error| format!("GIF cannot be decoded: {error}"))?;
-        if count == page {
-            chosen = Some(frame.into_buffer());
+        if inspect
+            .next_frame_info()
+            .map_err(|error| format!("GIF frame exceeds its canvas: {error}"))?
+            .is_none()
+        {
+            break;
         }
         count += 1;
     }
-    chosen
-        .map(|frame| (frame, count))
-        .ok_or_else(|| "GIF has no frames".into())
+    for _ in 0..count {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        let Some(frame) = decoder.next() else { break };
+        let frame = frame.map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+        let (numer_ms, denom) = frame.delay().numer_denom_ms();
+        let delay = if numer_ms == 0 {
+            Duration::from_millis(10)
+        } else {
+            Duration::from_nanos(u64::from(numer_ms) * 1_000_000 / u64::from(denom))
+        };
+        frames.push((Arc::new(frame.into_buffer()), delay));
+    }
+    if frames.is_empty() {
+        return Err("GIF has no frames".into());
+    }
+    Ok(Animation { frames })
 }
 
 fn decode(
@@ -195,6 +258,18 @@ fn decode(
         }
         bytes
     };
+    decode_bytes(bytes, pdf, svg, expected, cached, cancelled, page)
+}
+
+fn decode_bytes(
+    bytes: Vec<u8>,
+    pdf: bool,
+    svg: bool,
+    expected: Option<&str>,
+    cached: &[Arc<Thumbnail>],
+    cancelled: &AtomicBool,
+    page: u32,
+) -> Result<Thumbnail, String> {
     let hash = format!("{:x}", Sha256::digest(&bytes));
     if expected.is_some_and(|expected| expected != hash) {
         return Err("Attachment snapshot changed; preview refused".into());
@@ -213,6 +288,27 @@ fn decode(
             height: old.height,
             pixels: old.pixels.clone(),
             original: old.original.clone(),
+            animation: old.animation.clone(),
+        });
+    }
+    if !pdf
+        && !svg
+        && image::guess_format(&bytes).is_ok_and(|format| format == image::ImageFormat::Gif)
+    {
+        let animation = Arc::new(gif_animation(&bytes, cancelled)?);
+        let (original, _) = animation
+            .frames
+            .get(page as usize)
+            .ok_or("GIF frame unavailable")?;
+        return Ok(Thumbnail {
+            hash,
+            page,
+            pages: animation.frames.len() as u32,
+            width: original.width(),
+            height: original.height(),
+            pixels: image::imageops::thumbnail(&**original, THUMB, THUMB),
+            original: original.clone(),
+            animation: Some(animation),
         });
     }
     let (image, pages) = if pdf {
@@ -221,10 +317,7 @@ fn decode(
     } else if svg {
         (image::DynamicImage::ImageRgba8(documents::svg(&bytes)?), 1)
     } else {
-        if image::guess_format(&bytes).is_ok_and(|format| format == image::ImageFormat::Gif) {
-            let (frame, frames) = gif_frame(&bytes, page, cancelled)?;
-            (image::DynamicImage::ImageRgba8(frame), frames)
-        } else {
+        {
             let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
                 .with_guessed_format()
                 .map_err(|_| "Unknown image format")?;
@@ -266,6 +359,7 @@ fn decode(
         height,
         pixels,
         original,
+        animation: None,
     })
 }
 impl App {
@@ -277,7 +371,7 @@ impl App {
         self.start_raster_mode(path, None, true, 0);
     }
     pub(super) fn ensure_inline_raster(&mut self) {
-        if self.raster.active() {
+        if self.raster.active() || self.inbox_view.is_some() {
             return;
         }
         let first = self.images.draft.iter().find_map(|attachment| {
@@ -326,6 +420,21 @@ impl App {
         inline: bool,
         page: u32,
     ) {
+        self.start_raster_job(path, expected, inline, page, None);
+    }
+
+    pub(super) fn start_inbox_raster(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.start_raster_job(path, None, true, 0, Some(bytes));
+    }
+
+    fn start_raster_job(
+        &mut self,
+        path: PathBuf,
+        expected: Option<String>,
+        inline: bool,
+        page: u32,
+        source: Option<Vec<u8>>,
+    ) {
         self.raster.poll();
         if let Some(job) = self.raster.job.take() {
             job.cancelled.store(true, Ordering::Relaxed);
@@ -346,14 +455,18 @@ impl App {
         });
         let cached = self.raster.cache.iter().cloned().collect::<Vec<_>>();
         std::thread::spawn(move || {
-            let result =
-                decode(&path, expected.as_deref(), &cached, &cancelled, page).map(|mut image| {
-                    if inline && (image.width > 512 || image.height > 512) {
-                        image.original =
-                            Arc::new(image::imageops::thumbnail(&*image.original, 512, 512));
-                    }
-                    image
-                });
+            let result = match source {
+                Some(bytes) => decode_bytes(bytes, false, false, None, &cached, &cancelled, page),
+                None => decode(&path, expected.as_deref(), &cached, &cancelled, page),
+            }
+            .map(|mut image| {
+                if inline && image.animation.is_none() && (image.width > 512 || image.height > 512)
+                {
+                    image.original =
+                        Arc::new(image::imageops::thumbnail(&*image.original, 512, 512));
+                }
+                image
+            });
             let _ = tx.send(result);
         });
     }
@@ -375,6 +488,10 @@ impl App {
             return false;
         }
         let next = (i64::from(view.page) + delta).rem_euclid(pages) as u32;
+        if self.show_animation_page(next) {
+            return true;
+        }
+        let view = self.raster.view.as_ref().unwrap();
         let (path, snapshot, previous) = (
             view.path.clone(),
             view.snapshot.clone(),
@@ -390,6 +507,33 @@ impl App {
     pub(super) fn inline_page(&self) -> Option<(u32, u32)> {
         let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
         Some((thumb.page, thumb.pages))
+    }
+
+    fn show_animation_page(&mut self, page: u32) -> bool {
+        let Some(view) = self.raster.view.as_mut() else {
+            return false;
+        };
+        let Some(frame) = view
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|thumb| thumb.animation_page(page))
+        else {
+            return false;
+        };
+        view.page = page;
+        view.result = Some(Ok(Arc::new(frame)));
+        true
+    }
+
+    pub(super) fn inline_frame_delay(&self) -> Option<Duration> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        thumb
+            .animation
+            .as_ref()?
+            .frames
+            .get(thumb.page as usize)
+            .map(|(_, delay)| *delay)
     }
 
     pub(super) fn inline_decoding(&self) -> bool {
@@ -439,7 +583,10 @@ pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
                 (view.page + 1).min(pages.saturating_sub(1))
             };
             if page != view.page {
-                app.start_raster_mode(view.path.clone(), view.snapshot.clone(), inline, page);
+                let (path, snapshot) = (view.path.clone(), view.snapshot.clone());
+                if !app.show_animation_page(page) {
+                    app.start_raster_mode(path, snapshot, inline, page);
+                }
             }
         }
         KeyCode::Char('e' | 'E') => {
@@ -718,6 +865,7 @@ pub(super) fn draw_brand(
         height: pixels.height(),
         pixels: (*pixels).clone(),
         original: pixels,
+        animation: None,
     });
     paint_view(f, area, thumb, app, hits);
 }

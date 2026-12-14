@@ -64,6 +64,7 @@ impl Dispatch {
 #[derive(Default)]
 pub(super) struct Queue {
     pub items: Vec<String>,
+    pub inbox_receipts: Vec<String>,
     pub paused: bool,
     pub sel: usize,
     pub focused: bool,
@@ -501,6 +502,10 @@ pub(super) fn handle_key(app: &mut App, hits: &Hits, key: &KeyEvent) -> bool {
         KeyCode::Down if app.queue.sel + 1 >= n => app.queue.unfocus(),
         KeyCode::Down => app.queue.sel += 1,
         KeyCode::Enter => {
+            if crate::inbox::prompt_receipt(&app.queue.items[app.queue.sel]).is_some() {
+                app.flash("Inbox answers keep their original reply and destination.");
+                return true;
+            }
             let message = crate::attachments::Message::decode(&app.queue.items[app.queue.sel]);
             if let Err(error) = message.validate() {
                 app.flash(error);
@@ -845,6 +850,12 @@ impl App {
         }
         if self.queue.dispatch.is_explicit() || self.queue.dispatch.is_automatic() {
             if let Some(line) = self.queue.items.first() {
+                if !super::inbox_ui::can_dispatch(self, line) {
+                    self.queue.paused = true;
+                    self.queue.dispatch = Dispatch::Idle;
+                    self.flash("Inbox answer is waiting for its original session.");
+                    return;
+                }
                 if let Err(error) = crate::attachments::Message::decode(line).validate() {
                     self.queue.paused = true;
                     self.queue.dispatch = Dispatch::Idle;
@@ -892,6 +903,11 @@ impl App {
             return;
         }
         while !self.busy && !self.queue.paused && !self.queue.items.is_empty() {
+            if !super::inbox_ui::can_dispatch(self, &self.queue.items[0]) {
+                self.queue.paused = true;
+                self.flash("Inbox answer is waiting for its original session.");
+                break;
+            }
             if self.job.as_ref().is_some_and(|j| j.kind == JobKind::Update) {
                 self.queue.paused = true;
                 self.push_system("queue paused · update in progress");

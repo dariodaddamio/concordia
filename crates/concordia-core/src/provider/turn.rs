@@ -830,9 +830,10 @@ async fn run_provider_turn_inner(
     } else {
         plan.env_remove.push("HABENA_RUNTIME_CONTEXT".into());
     }
-    const OWNER_ENV: [&str; 3] = [
+    const OWNER_ENV: [&str; 4] = [
         "CONCORDIA_PARENT_CONVERSATION",
         "CONCORDIA_PARENT_RUN",
+        "CONCORDIA_PARENT_ATTEMPT",
         "CONCORDIA_PROJECT_DIR",
     ];
     plan.env_remove
@@ -846,6 +847,7 @@ async fn run_provider_turn_inner(
                 owner.conversation_id.clone(),
             ),
             ("CONCORDIA_PARENT_RUN".into(), owner.run_id.clone()),
+            ("CONCORDIA_PARENT_ATTEMPT".into(), owner.attempt_id.clone()),
             (
                 "CONCORDIA_PROJECT_DIR".into(),
                 owner.workspace.to_string_lossy().into_owned(),

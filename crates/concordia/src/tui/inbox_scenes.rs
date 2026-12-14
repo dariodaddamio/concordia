@@ -7,7 +7,8 @@ fn caller(root: &Path, project: &str, chat: &str) -> Caller {
     std::fs::create_dir_all(&workspace).unwrap();
     Caller {
         conversation: chat.into(),
-        run: format!("run-{chat}"),
+        run: uuid::Uuid::new_v4().to_string(),
+        attempt: None,
         workspace,
     }
 }
@@ -43,7 +44,8 @@ fn seed(s: &Shot) -> (PathBuf, PathBuf) {
     let root = s.app.state_root.clone();
     let work = s._dir.path().join("work");
     let chat = s.app.deleg.d.conversation_id().to_owned();
-    let a = caller(&work, "concordia", &chat);
+    let mut a = caller(&work, "concordia", &chat);
+    a.run = s.app.continuation.run_id().into();
     let b = caller(&work, "habena-site", "chat-b");
     let shots = a.workspace.join("shots");
     std::fs::create_dir_all(&shots).unwrap();
@@ -75,7 +77,7 @@ fn seed(s: &Shot) -> (PathBuf, PathBuf) {
 fn wait_for_image(s: &mut Shot) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        s.app.raster.poll();
+        s.app.on_tick(false);
         s.draw();
         if s.term
             .backend()
@@ -89,6 +91,312 @@ fn wait_for_image(s: &mut Shot) {
         assert!(Instant::now() < deadline, "inbox image did not appear");
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn stable_geometry_inbox_preview_survives_app_ticks_without_a_composer_image() {
+    let mut shot = Shot::new(110, 42);
+    let (before, _) = seed(&shot);
+    open_inbox(&mut shot);
+    move_to_title(&mut shot, "layout for the review inbox");
+    press(&mut shot, KeyCode::Enter);
+    let loading = shot.hits.inbox_detail.clone();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while shot.app.inline_page().is_none() && Instant::now() < deadline {
+        shot.app.on_tick(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(shot.app.inline_page(), Some((0, 1)), "{}", before.display());
+    shot.app.on_tick(false);
+    assert_eq!(shot.app.inline_page(), Some((0, 1)));
+    shot.draw();
+    assert_eq!(shot.hits.inbox_detail.area, loading.area);
+    assert_eq!(shot.hits.inbox_detail.max_scroll, loading.max_scroll);
+    assert_eq!(shot.hits.inbox_detail.options, loading.options);
+}
+
+#[test]
+fn stable_geometry_inbox_option_selection_and_paste_stay_in_the_reply() {
+    let mut shot = Shot::new(80, 24);
+    let caller = caller(
+        shot._dir.path(),
+        "project",
+        shot.app.deleg.d.conversation_id(),
+    );
+    let prefix = "shared prefix ".repeat(9);
+    let item = crate::inbox::create(
+        &shot.app.state_root,
+        &caller,
+        &json!({
+            "title":"Choose", "severity":"blocking",
+            "options":[{"label":format!("{prefix}first")},{"label":format!("{prefix}second")}],
+            "links":[{"label":"Review","target":"https://example.invalid/review"}]
+        }),
+    )
+    .unwrap();
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Enter);
+    assert!(shot
+        .hits
+        .inbox_detail
+        .lines
+        .iter()
+        .any(|line| line.ends_with("second")));
+    let unselected = shot.hits.inbox_detail.clone();
+    let (tx, _) = mpsc::unbounded_channel();
+    let key = |shot: &mut Shot, code, mods| {
+        handle_key(
+            &mut shot.app,
+            &mut shot.hits,
+            KeyEvent::new(code, mods),
+            &tx,
+        );
+    };
+    key(&mut shot, KeyCode::Char('o'), KeyModifiers::CONTROL);
+    assert!(shot
+        .app
+        .flash
+        .as_ref()
+        .is_none_or(|(text, _)| !text.contains("opened")));
+    press(&mut shot, KeyCode::Char('2'));
+    assert_eq!(shot.hits.inbox_detail.options, unselected.options);
+    assert_eq!(shot.hits.inbox_detail.max_scroll, unselected.max_scroll);
+    assert_eq!(
+        crate::inbox::read(&shot.app.state_root, &item.id)
+            .unwrap()
+            .status,
+        crate::inbox::Status::Open
+    );
+    press(&mut shot, KeyCode::Char('r'));
+    super::input_dispatch::dispatch_key_burst(
+        &mut shot.app,
+        &mut shot.hits,
+        input::KeyBurst {
+            keys: Vec::new(),
+            text: true,
+            text_content: Some("This is the reply".into()),
+            continues_paste: false,
+        },
+        &tx,
+    );
+    assert!(shot.app.editor.text().is_empty());
+    key(&mut shot, KeyCode::Enter, KeyModifiers::CONTROL);
+    let answer = crate::inbox::read(&shot.app.state_root, &item.id)
+        .unwrap()
+        .answer
+        .unwrap();
+    assert_eq!(answer.option, Some(2));
+    assert_eq!(answer.text, "This is the reply");
+}
+
+#[test]
+fn stable_geometry_inbox_delivery_status_keeps_the_answer_anchored() {
+    for width in [56, 110] {
+        let mut shot = Shot::new(width, 24);
+        let asker = caller(shot._dir.path(), "project", "closed-chat");
+        let body = (0..20)
+            .map(|line| format!("Review line {line}\n\n"))
+            .collect::<String>();
+        let item = crate::inbox::create(
+            &shot.app.state_root,
+            &asker,
+            &json!({
+                "title":"Delivery status", "body":body, "severity":"blocking",
+                "options":[{"label":"Proceed"}],
+            }),
+        )
+        .unwrap();
+        crate::inbox::answer(&shot.app.state_root, &item.id, "Ready", Some(1), vec![]).unwrap();
+        open_inbox(&mut shot);
+        press(&mut shot, KeyCode::Enter);
+        press(&mut shot, KeyCode::End);
+        let waiting = shot.hits.inbox_detail.clone();
+        assert!(waiting
+            .lines
+            .iter()
+            .any(|line| line.contains("Asking chat is closed")));
+        assert!(waiting.scroll > 0);
+        assert!(!waiting.options.is_empty());
+        crate::inbox::mark_delivered(&shot.app.state_root, &item.id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            shot.app.on_tick(false);
+            shot.draw();
+            if shot
+                .hits
+                .inbox_detail
+                .lines
+                .iter()
+                .any(|line| line.contains("Answer accepted"))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "delivered item was not refreshed"
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(shot.hits.inbox_detail.area, waiting.area);
+        assert_eq!(shot.hits.inbox_detail.max_scroll, waiting.max_scroll);
+        assert_eq!(shot.hits.inbox_detail.scroll, waiting.scroll);
+        assert_eq!(shot.hits.inbox_detail.options, waiting.options);
+    }
+}
+
+#[test]
+fn inbox_gif_ticks_respect_frame_delays_and_the_canvas_work_budget() {
+    use image::codecs::gif::GifEncoder;
+    use image::{Delay, Frame, Rgba, RgbaImage};
+    let mut shot = Shot::new(105, 42);
+    let asker = caller(
+        shot._dir.path(),
+        "project",
+        shot.app.deleg.d.conversation_id(),
+    );
+    let mut encoder =
+        GifEncoder::new(std::fs::File::create(asker.workspace.join("frames.gif")).unwrap());
+    for index in 0..65 {
+        let duration = if index == 0 { 600 } else { 30 };
+        encoder
+            .encode_frame(Frame::from_parts(
+                RgbaImage::from_pixel(512, 512, Rgba([index, 40, 80, 255])),
+                0,
+                0,
+                Delay::from_numer_denom_ms(duration, 1),
+            ))
+            .unwrap();
+    }
+    drop(encoder);
+    crate::inbox::create(
+        &shot.app.state_root,
+        &asker,
+        &json!({
+            "title":"Animated preview", "severity":"blocking",
+            "previews":[{"kind":"image","path":"frames.gif"}]
+        }),
+    )
+    .unwrap();
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Enter);
+    wait_for_image(&mut shot);
+    assert_eq!(shot.app.inline_page(), Some((0, 61)));
+    assert_eq!(
+        shot.app.inline_frame_delay(),
+        Some(Duration::from_millis(600))
+    );
+    std::thread::sleep(Duration::from_millis(230));
+    shot.app.on_tick(false);
+    assert_eq!(shot.app.inline_page(), Some((0, 61)));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while shot.app.inline_page() == Some((0, 61)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        shot.app.on_tick(false);
+    }
+    assert_eq!(shot.app.inline_page(), Some((1, 61)));
+    assert_eq!(
+        shot.app.inline_frame_delay(),
+        Some(Duration::from_millis(30))
+    );
+    shot.draw();
+    let painted = shot.hits.inbox_detail.image.unwrap().0;
+    let start = (painted.x, painted.y);
+    let end = (painted.x + 1, painted.y + 1);
+    mouse(
+        &mut shot,
+        MouseEventKind::Down(MouseButton::Left),
+        start.0,
+        start.1,
+    );
+    mouse(
+        &mut shot,
+        MouseEventKind::Drag(MouseButton::Left),
+        end.0,
+        end.1,
+    );
+    mouse(
+        &mut shot,
+        MouseEventKind::Up(MouseButton::Left),
+        end.0,
+        end.1,
+    );
+    press(&mut shot, KeyCode::Char('q'));
+    type_text(&mut shot, "Use this frame");
+    let (tx, _rx) = mpsc::unbounded_channel();
+    handle_key(
+        &mut shot.app,
+        &mut shot.hits,
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+        &tx,
+    );
+    let item = crate::inbox::list_all(&shot.app.state_root).remove(0);
+    let answer = item.answer.unwrap();
+    assert!(answer.quotes[0].text.contains("frame 2 of 61"));
+}
+
+#[test]
+fn inbox_video_cards_open_the_selected_file_and_recheck_it_at_launch() {
+    let mut shot = Shot::new(100, 35);
+    let asker = caller(
+        shot._dir.path(),
+        "project",
+        shot.app.deleg.d.conversation_id(),
+    );
+    for name in ["first.mp4", "second.mp4"] {
+        std::fs::write(asker.workspace.join(name), b"\0\0\0\x0cftypisom").unwrap();
+    }
+    crate::inbox::create(
+        &shot.app.state_root,
+        &asker,
+        &json!({
+            "title":"Two recordings", "severity":"blocking",
+            "previews":[{"kind":"video","path":"first.mp4"},{"kind":"video","path":"second.mp4"}]
+        }),
+    )
+    .unwrap();
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Enter);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    handle_key(
+        &mut shot.app,
+        &mut shot.hits,
+        KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    assert!(shot.app.flash.is_none());
+    let area = shot
+        .hits
+        .inbox_detail
+        .videos
+        .iter()
+        .find(|(_, index)| *index == 1)
+        .unwrap()
+        .0;
+    mouse(
+        &mut shot,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    let (opened, _) = shot.app.flash.as_ref().unwrap();
+    assert!(opened.starts_with("opened video "));
+    assert!(opened.ends_with("second.mp4"));
+    let second = asker.workspace.join("second.mp4");
+    std::fs::remove_file(&second).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    mouse(
+        &mut shot,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    assert!(shot
+        .app
+        .flash
+        .as_ref()
+        .unwrap()
+        .0
+        .starts_with("Could not open video"));
 }
 
 fn mouse(s: &mut Shot, kind: MouseEventKind, column: u16, row: u16) {
@@ -127,7 +435,7 @@ fn select_text(s: &mut Shot, needle: &str) {
 fn wait_for_frame(s: &mut Shot, page: u32) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        s.app.raster.poll();
+        s.app.on_tick(false);
         s.draw();
         if s.app.inline_page().is_some_and(|(shown, _)| shown == page) && !s.app.inline_decoding() {
             return;
@@ -170,7 +478,9 @@ fn media_item(s: &Shot) {
             .unwrap();
     }
     drop(encoder);
-    std::fs::write(shots.join("demo.mp4"), vec![0u8; 3_400_000]).unwrap();
+    let mut video = vec![0u8; 3_400_000];
+    video[..12].copy_from_slice(b"\0\0\0\x0cftypisom");
+    std::fs::write(shots.join("demo.mp4"), video).unwrap();
     crate::inbox::create(
         &s.app.state_root,
         &who,
@@ -343,8 +653,21 @@ pub(super) fn scenes() -> Vec<(&'static str, String)> {
         "inbox-after-send",
         s.svg("concordia \u{2014} inbox after sending"),
     ));
+    let session = uuid::Uuid::new_v4().to_string();
+    s.app.native_owner = Some(crate::provider::interaction::InteractionOwner {
+        conversation_id: s.app.deleg.d.conversation_id().into(),
+        workspace: s.app.cwd.clone(),
+        execution_cwd: s.app.cwd.clone(),
+        run_id: s.app.continuation.run_id().into(),
+        attempt_id: uuid::Uuid::new_v4().to_string(),
+        provider: s.app.provider,
+        account: s.app.account.clone(),
+        home: s.app.home_path.clone(),
+    });
+    s.app.apply_progress(TurnProgress::Session(session));
+    s.app.inbox_chat_owned = true;
     s.app.inbox_polled = None;
-    inbox_ui::deliver(&mut s.app);
+    s.app.on_tick(false);
     let queued = s
         .app
         .queue

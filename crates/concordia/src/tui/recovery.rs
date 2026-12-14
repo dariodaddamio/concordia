@@ -52,6 +52,8 @@ pub struct RecoveryData {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fresh_prompt: bool,
     pub queue: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_receipts: Vec<String>,
     #[serde(default)]
     pub pending_edit: Option<RecoveryEdit>,
     #[serde(default)]
@@ -81,6 +83,12 @@ pub struct RecoveryLease {
     #[cfg(test)]
     id: String,
     _lock: File,
+}
+
+#[derive(Default)]
+pub(super) struct QueueSnapshot<'a> {
+    pub items: &'a [String],
+    pub inbox_receipts: &'a [String],
 }
 
 impl RecoveryLease {
@@ -144,7 +152,10 @@ impl RecoveryLease {
     ) -> io::Result<()> {
         self.save_with_questions(
             draft,
-            queue,
+            QueueSnapshot {
+                items: queue,
+                inbox_receipts: &[],
+            },
             pending,
             alternate,
             false,
@@ -154,7 +165,7 @@ impl RecoveryLease {
     pub(super) fn save_with_questions(
         &self,
         draft: &str,
-        queue: &[String],
+        queue: QueueSnapshot<'_>,
         pending: Option<&RecoveryEdit>,
         alternate: Option<&str>,
         fresh_prompt: bool,
@@ -177,6 +188,8 @@ impl RecoveryLease {
             queue: &'a [String],
             pending_edit: Option<&'a RecoveryEdit>,
             questions: &'a super::questions::Saved,
+            #[serde(skip_serializing_if = "<[String]>::is_empty")]
+            inbox_receipts: &'a [String],
             updated_unix_ms: u128,
         }
         let data = Snapshot {
@@ -184,9 +197,10 @@ impl RecoveryLease {
             draft,
             alternate_draft: alternate,
             fresh_prompt: fresh_prompt && alternate.is_some(),
-            queue,
+            queue: queue.items,
             pending_edit: pending,
             questions,
+            inbox_receipts: queue.inbox_receipts,
             updated_unix_ms: now_ms(),
         };
         let bytes = bounded_json(&data, RECORD_BYTES)?;

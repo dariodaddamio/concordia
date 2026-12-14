@@ -5,7 +5,7 @@ mod actions;
 
 impl App {
     pub(super) fn open_web_link(&mut self, url: String) {
-        if !markdown::web_target(&url) {
+        if !crate::inbox::media::web_target(&url) {
             self.flash("unsupported link destination");
             return;
         }
@@ -13,15 +13,36 @@ impl App {
     }
 
     pub(super) fn open_host_target(&mut self, target: String, label: &'static str) {
+        self.open_checked_target(label, move || Ok(target.into()));
+    }
+
+    pub(super) fn open_inbox_video(&mut self, item: crate::inbox::Item, index: usize) {
+        self.open_checked_target("video", move || {
+            crate::inbox::media::video_path(&item, index)
+                .map(|path| crate::workspace_paths::display_path(&path))
+        });
+    }
+
+    fn open_checked_target(
+        &mut self,
+        label: &'static str,
+        target: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+    ) {
         #[cfg(test)]
         {
-            self.flash(format!("opened {label} {target}"));
+            match target() {
+                Ok(target) => self.flash(format!("opened {label} {}", target.display())),
+                Err(error) => self.flash(format!("Could not open {label}: {error}")),
+            }
         }
         #[cfg(not(test))]
         {
             let opener = std::env::var_os("CONCORDIA_OPENER");
             if opener.is_none() && std::env::var_os("CONCORDIA_TEST_CONTROL").is_some() {
-                self.flash(format!("opened {label} {target}"));
+                match target() {
+                    Ok(target) => self.flash(format!("opened {label} {}", target.display())),
+                    Err(error) => self.flash(format!("Could not open {label}: {error}")),
+                }
                 return;
             }
             if self.file_jobs.len() >= 8 {
@@ -30,31 +51,35 @@ impl App {
             }
             let (tx, rx) = mpsc::unbounded_channel();
             self.file_jobs.push(rx);
-            tokio::spawn(async move {
-                let mut command = if let Some(opener) = opener {
-                    let mut command = crate::process_ui::visible_tokio_command(opener);
-                    command.args(["start", label, &target]);
-                    command
-                } else if label == "link" {
-                    let mut command = crate::process_ui::visible_tokio_command("cmd.exe");
-                    command.args(["/C", "start", "", &target]);
-                    crate::process_ui::background(&mut command);
-                    command
-                } else {
-                    let mut command = crate::process_ui::visible_tokio_command("explorer.exe");
-                    command.arg(&target);
-                    command
-                };
-                let result = command
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .await;
+            tokio::task::spawn_blocking(move || {
+                let result = target().and_then(|target| {
+                    if let Some(opener) = opener {
+                        let executable = which::which(opener).map_err(|e| e.to_string())?;
+                        if cfg!(windows)
+                            && !executable
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                        {
+                            return Err("configured opener must be an executable".into());
+                        }
+                        let status = std::process::Command::new(executable)
+                            .args(["start", label])
+                            .arg(target)
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status()
+                            .map_err(|e| e.to_string())?;
+                        return status
+                            .success()
+                            .then_some(())
+                            .ok_or_else(|| format!("opener exited: {status}"));
+                    }
+                    open_with_system(&target)
+                });
                 let _ = tx.send(match result {
-                    Ok(status) if status.success() => format!("{label} opened"),
-                    Ok(status) => format!("{label} opener exited: {status}"),
-                    Err(error) => format!("could not open {label}: {error}"),
+                    Ok(()) => format!("{label} opened"),
+                    Err(error) => format!("Could not open {label}: {error}"),
                 });
             });
         }
@@ -188,4 +213,50 @@ impl App {
         }
         received
     }
+}
+
+#[cfg(all(windows, not(test)))]
+fn open_with_system(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    let target: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let open = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    let result = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            open.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    } as isize;
+    (result > 32)
+        .then_some(())
+        .ok_or_else(|| format!("system opener returned {result}"))
+}
+
+#[cfg(all(not(windows), not(test)))]
+fn open_with_system(path: &Path) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        let mut command = std::process::Command::new("gio");
+        command.arg("open");
+        command
+    };
+    let status = command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| format!("system opener exited: {status}"))
 }

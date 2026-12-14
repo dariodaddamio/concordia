@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+#[path = "inbox_media.rs"]
+pub mod media;
 
 const MAX_ITEM_BYTES: u64 = 512 * 1024;
 const MAX_TITLE: usize = 200;
@@ -135,15 +139,26 @@ pub struct Item {
     pub status: Status,
     pub conversation: String,
     pub run: String,
+    #[serde(default)]
+    pub attempt: Option<String>,
     pub answer: Option<Answer>,
     pub created: u64,
     pub updated: u64,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub workspace: Option<PathBuf>,
+    #[serde(default)]
+    pub video_gifs: Vec<Option<String>>,
+    #[serde(default)]
+    pub media_notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub conversation: String,
     pub run: String,
+    pub attempt: Option<String>,
     pub workspace: PathBuf,
 }
 
@@ -194,6 +209,22 @@ pub fn read(root: &Path, id: &str) -> Result<Item, String> {
     if item.id != id {
         return Err(format!("inbox item identity mismatch: {id}"));
     }
+    if item.title.chars().count() > MAX_TITLE
+        || item.media_notes.len() > MAX_PREVIEWS
+        || item.media_notes.iter().any(|note| note.len() > 160)
+    {
+        return Err(format!(
+            "inbox item display fields exceed their limits: {id}"
+        ));
+    }
+    if item
+        .answer
+        .as_ref()
+        .and_then(|answer| answer.option)
+        .is_some_and(|number| number == 0 || number > item.options.len())
+    {
+        return Err(format!("inbox item has an invalid option: {id}"));
+    }
     Ok(item)
 }
 
@@ -217,44 +248,71 @@ fn modify<T>(
     let lock = path(root, id)?.with_extension("lock");
     crate::state_io::with_lock(&lock, || {
         let mut item = read(root, id).map_err(std::io::Error::other)?;
-        let result = change(&mut item).map_err(std::io::Error::other)?;
         item.updated = now();
+        item.revision = item
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| std::io::Error::other("inbox item revision is exhausted"))?;
+        let result = change(&mut item).map_err(std::io::Error::other)?;
         write(root, &item).map_err(std::io::Error::other)?;
         Ok(result)
     })
     .map_err(|e| e.to_string())
 }
 
-pub fn list_all(root: &Path) -> Vec<Item> {
+fn scan(root: &Path, mut visit: impl FnMut(Item)) {
     let Ok(entries) = std::fs::read_dir(dir(root)) else {
-        return Vec::new();
+        return;
     };
-    let mut items: Vec<Item> = entries
-        .flatten()
-        .take(MAX_LISTED * 4)
-        .filter_map(|entry| {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                return None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("json") {
+            if let Some(item) = path
+                .file_stem()
+                .and_then(|id| id.to_str())
+                .and_then(|id| read(root, id).ok())
+            {
+                visit(item);
             }
-            read(root, path.file_stem()?.to_str()?).ok()
-        })
-        .collect();
-    items.sort_by(|a, b| {
-        a.severity
-            .cmp(&b.severity)
-            .then(a.created.cmp(&b.created))
-            .then(a.id.cmp(&b.id))
+        }
+    }
+}
+
+fn list_matching(root: &Path, keep: impl Fn(&Item) -> bool) -> Vec<Item> {
+    let order =
+        |a: &Item, b: &Item| (a.severity, a.created, &a.id).cmp(&(b.severity, b.created, &b.id));
+    let mut items = Vec::new();
+    scan(root, |item| {
+        if keep(&item) {
+            items.push(item);
+            if items.len() >= MAX_LISTED * 2 {
+                items.sort_unstable_by(order);
+                items.truncate(MAX_LISTED);
+            }
+        }
     });
+    items.sort_unstable_by(order);
     items.truncate(MAX_LISTED);
     items
 }
 
+pub fn list_all(root: &Path) -> Vec<Item> {
+    list_for_view(root, true)
+}
+
+pub fn list_for_view(root: &Path, closed: bool) -> Vec<Item> {
+    let mut items = open_items(root);
+    items.extend(list_matching(root, |item| item.status == Status::Answered));
+    if closed {
+        items.extend(list_matching(root, |item| {
+            !matches!(item.status, Status::Open | Status::Answered)
+        }));
+    }
+    with_live(items, std::iter::empty())
+}
+
 pub fn open_items(root: &Path) -> Vec<Item> {
-    list_all(root)
-        .into_iter()
-        .filter(|item| item.status == Status::Open)
-        .collect()
+    list_matching(root, |item| item.status == Status::Open)
 }
 
 fn text_arg(args: &Value, name: &str, max: usize) -> Result<Option<String>, String> {
@@ -301,9 +359,6 @@ fn check_previews(previews: &mut [Preview], workspace: &Path) -> Result<(), Stri
         match (preview.kind, &preview.text, &preview.path) {
             (PreviewKind::Image, _, None) => return Err("an image preview needs a path".into()),
             (PreviewKind::Video, _, None) => return Err("a video preview needs a path".into()),
-            (PreviewKind::Video, _, Some(path)) if !is_video_file(path) => {
-                return Err("a video preview needs an mp4, webm, mov, m4v, mkv or avi file".into())
-            }
             (_, None, None) => return Err("a preview needs text or a path".into()),
             (_, Some(text), _) if text.chars().count() > MAX_BODY => {
                 return Err("a preview text is too long".into())
@@ -316,12 +371,7 @@ fn check_previews(previews: &mut [Preview], workspace: &Path) -> Result<(), Stri
             } else {
                 workspace.join(path)
             };
-            let full = full
-                .canonicalize()
-                .map_err(|_| format!("preview path not found: {}", path.display()))?;
-            if !full.starts_with(&workspace) {
-                return Err("a preview path must be inside the project".into());
-            }
+            let (full, _) = media::open_attachment(&workspace, &full, preview.kind)?;
             preview.path = Some(full);
         }
     }
@@ -339,10 +389,11 @@ fn check_options(options: &[ItemOption]) -> Result<(), String> {
 }
 
 fn check_links(links: &[Link]) -> Result<(), String> {
-    if links.iter().any(|l| {
-        l.label.trim().is_empty() || l.target.trim().is_empty() || l.target.chars().count() > 2000
-    }) {
-        return Err("a link needs a label and a target".into());
+    if links
+        .iter()
+        .any(|l| l.label.trim().is_empty() || !media::web_target(&l.target))
+    {
+        return Err("a link needs a label and an HTTP or HTTPS address".into());
     }
     Ok(())
 }
@@ -357,11 +408,15 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
     let mut previews = list_arg::<Preview>(args, "previews", MAX_PREVIEWS)?.unwrap_or_default();
     let links = list_arg::<Link>(args, "links", MAX_LINKS)?.unwrap_or_default();
     let options = list_arg::<ItemOption>(args, "options", MAX_OPTIONS)?.unwrap_or_default();
-    check_previews(&mut previews, &caller.workspace)?;
+    let workspace = caller
+        .workspace
+        .canonicalize()
+        .map_err(|_| "inbox workspace is unavailable")?;
+    check_previews(&mut previews, &workspace)?;
     check_options(&options)?;
     check_links(&links)?;
     let stamp = now();
-    let item = Item {
+    let mut item = Item {
         id: uuid::Uuid::new_v4().to_string(),
         project: project_name(&caller.workspace),
         kind,
@@ -374,16 +429,22 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         status: Status::Open,
         conversation: caller.conversation.clone(),
         run: caller.run.clone(),
+        attempt: caller.attempt.clone(),
         answer: None,
         created: stamp,
         updated: stamp,
+        revision: 0,
+        workspace: Some(workspace),
+        video_gifs: Vec::new(),
+        media_notes: Vec::new(),
     };
+    media::prepare_videos(root, &mut item);
     write(root, &item)?;
     Ok(item)
 }
 
 fn owned(item: &Item, caller: &Caller) -> Result<(), String> {
-    if item.conversation != caller.conversation {
+    if item.conversation != caller.conversation || item.run != caller.run {
         return Err(format!("unknown inbox item: {}", item.id));
     }
     Ok(())
@@ -427,6 +488,8 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
         }
         if let Some(previews) = previews {
             item.previews = previews;
+            item.workspace = Some(caller.workspace.canonicalize().map_err(|e| e.to_string())?);
+            media::prepare_videos(root, item);
         }
         if let Some(links) = links {
             item.links = links;
@@ -449,15 +512,24 @@ pub fn withdraw(root: &Path, caller: &Caller, id: &str) -> Result<Item, String> 
 }
 
 pub fn list_own(root: &Path, caller: &Caller) -> Vec<Item> {
-    list_all(root)
-        .into_iter()
-        .filter(|item| item.conversation == caller.conversation)
-        .collect()
+    list_matching(root, |item| owned(item, caller).is_ok())
 }
 
 pub fn answer(
     root: &Path,
     id: &str,
+    text: &str,
+    option: Option<usize>,
+    quotes: Vec<Quote>,
+) -> Result<Item, String> {
+    let revision = read(root, id)?.revision;
+    answer_reviewed(root, id, revision, text, option, quotes)
+}
+
+pub fn answer_reviewed(
+    root: &Path,
+    id: &str,
+    revision: u64,
     text: &str,
     option: Option<usize>,
     quotes: Vec<Quote>,
@@ -469,6 +541,9 @@ pub fn answer(
         return Err(format!("an answer allows at most {MAX_QUOTES} quotes"));
     }
     modify(root, id, |item| {
+        if item.revision != revision.saturating_add(1) {
+            return Err("Item changed. Open it again to review the current version.".into());
+        }
         if item.status != Status::Open {
             return Err("this inbox item is not open".into());
         }
@@ -508,23 +583,54 @@ pub fn mark_delivered(root: &Path, id: &str) -> Result<(), String> {
 }
 
 pub fn answered_for(root: &Path, conversation: &str) -> Vec<Item> {
-    list_all(root)
-        .into_iter()
-        .filter(|item| item.conversation == conversation && item.status == Status::Answered)
-        .collect()
+    answered_matching(root, conversation, |_| true)
+}
+
+pub fn answered_matching(
+    root: &Path,
+    conversation: &str,
+    filter: impl Fn(&Item) -> bool,
+) -> Vec<Item> {
+    list_matching(root, |item| {
+        item.conversation == conversation && item.status == Status::Answered && filter(item)
+    })
+}
+
+pub fn answers_for_run(root: &Path, conversation: &str, run: &str) -> Vec<Item> {
+    list_matching(root, |item| {
+        item.conversation == conversation && item.run == run && item.status == Status::Answered
+    })
+}
+
+pub(crate) fn pending_runs(
+    root: &Path,
+    conversation: &str,
+    runs: &mut std::collections::HashSet<String>,
+) {
+    scan(root, |item| {
+        if item.conversation == conversation
+            && matches!(item.status, Status::Open | Status::Answered)
+        {
+            runs.insert(item.run);
+        }
+    });
 }
 
 pub fn delivery_text(item: &Item) -> Option<String> {
     let answer = item.answer.as_ref()?;
-    let mut out = format!("Re: inbox item \"{}\" ({})\n", item.title, item.id);
+    let title = item.title.replace(['\r', '\n'], " ");
+    let mut out = format!("Re: inbox item \"{title}\" ({})\n", item.id);
     for quote in &answer.quotes {
         out.push_str(&format!("> [{}]\n", quote.source));
         for line in quote.text.lines() {
             out.push_str(&format!("> {line}\n"));
         }
     }
+    if !answer.quotes.is_empty() {
+        out.push('\n');
+    }
     if let Some(n) = answer.option {
-        let label = item.options.get(n - 1).map_or("", |o| o.label.as_str());
+        let label = item.options.get(n.checked_sub(1)?)?.label.as_str();
         out.push_str(&format!("Chosen option {n}: {label}\n"));
     }
     if !answer.text.trim().is_empty() {
@@ -534,8 +640,69 @@ pub fn delivery_text(item: &Item) -> Option<String> {
     Some(out)
 }
 
+pub fn prompt_receipt(prompt: &str) -> Option<&str> {
+    let title = prompt.lines().next()?.strip_prefix("Re: inbox item \"")?;
+    let (_, id) = title.rsplit_once("\" (")?;
+    id.strip_suffix(')').filter(|id| valid_id(id))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatRoute {
+    pub conversation: String,
+    pub run: String,
+    pub attempt: Option<String>,
+    pub provider: crate::store::ProviderKind,
+    pub account: String,
+    pub home: Option<String>,
+    pub workspace: PathBuf,
+    pub session: String,
+}
+
+fn route_file(root: &Path, run: &str) -> Result<PathBuf, String> {
+    let canonical = uuid::Uuid::parse_str(run).map_err(|_| "invalid inbox run")?;
+    Ok(root.join("inbox-runs").join(format!("{canonical}.json")))
+}
+
+pub fn chat_route(root: &Path, item: &Item) -> Option<ChatRoute> {
+    let path = route_file(root, item.attempt.as_deref().unwrap_or(&item.run)).ok()?;
+    let directory = crate::fs_safe::resolved_directory(path.parent()?)?;
+    if !crate::fs_safe::regular_owned_file(&path, &directory) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(16_385)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 16_384 {
+        return None;
+    }
+    let route: ChatRoute = serde_json::from_slice(&bytes).ok()?;
+    (route.run == item.run
+        && route.conversation == item.conversation
+        && item
+            .attempt
+            .as_ref()
+            .is_none_or(|attempt| route.attempt.as_ref() == Some(attempt)))
+    .then_some(route)
+}
+
+pub fn remember_chat_route(root: &Path, route: &ChatRoute) -> Result<(), String> {
+    let path = route_file(root, route.attempt.as_deref().unwrap_or(&route.run))?;
+    let parent = path.parent().ok_or("inbox run directory unavailable")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    crate::fs_safe::resolved_directory(parent).ok_or("inbox run directory is linked")?;
+    let bytes = serde_json::to_vec(route).map_err(|e| e.to_string())?;
+    match crate::state_io::write_atomic_new(&path, &bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 pub fn tool_schema() -> Value {
-    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The owner's answer comes back to this conversation as a new message, also after your turn has ended; call status to read it sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
+    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The answer goes to the asking run and resumes its native session after the turn ends. Call status to read a saved answer sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page. For status, concatenate content fragments and parse the item JSON."},"revision":{"type":"integer","minimum":0,"description":"Pass the first status page revision on later pages."},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
 }
 
 pub fn caller_from_env() -> Result<Caller, String> {
@@ -547,6 +714,9 @@ pub fn caller_from_env() -> Result<Caller, String> {
         .ok()
         .filter(|v| uuid::Uuid::parse_str(v).is_ok())
         .ok_or("inbox requires a verified parent run")?;
+    let attempt = std::env::var("CONCORDIA_PARENT_ATTEMPT")
+        .ok()
+        .filter(|v| uuid::Uuid::parse_str(v).is_ok());
     let workspace = std::env::var_os("CONCORDIA_PROJECT_DIR")
         .map(PathBuf::from)
         .ok_or("inbox requires a verified workspace")?
@@ -555,12 +725,35 @@ pub fn caller_from_env() -> Result<Caller, String> {
     Ok(Caller {
         conversation,
         run,
+        attempt,
         workspace,
     })
 }
 
-fn item_json(item: &Item) -> Value {
-    serde_json::to_value(item).unwrap_or(Value::Null)
+fn summary(item: &Item) -> Value {
+    json!({"item_id":item.id,"title":item.title,"severity":item.severity,
+           "status":item.status,"revision":item.revision,"media_notes":item.media_notes})
+}
+
+fn status_page(item: &Item, offset: usize) -> Result<String, String> {
+    let serialized = serde_json::to_string(item).map_err(|e| e.to_string())?;
+    if !serialized.is_char_boundary(offset) {
+        return Err("inbox status offset is outside the item or a UTF-8 boundary".into());
+    }
+    let mut end = (offset + 2048).min(serialized.len());
+    while !serialized.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut page = summary(item);
+    page["content"] = json!(&serialized[offset..end]);
+    page["next_offset"] = json!((end < serialized.len()).then_some(end));
+    if offset == 0 {
+        let with_answer = json!(item.answer);
+        if with_answer.to_string().len() <= 4096 {
+            page["answer"] = with_answer;
+        }
+    }
+    Ok(page.to_string())
 }
 
 pub fn call(root: &Path, caller: &Caller, args: &Value) -> Result<String, String> {
@@ -574,20 +767,57 @@ pub fn call(root: &Path, caller: &Caller, args: &Value) -> Result<String, String
             .filter(|v| !v.is_empty())
             .ok_or_else(|| "inbox needs item_id".to_string())
     };
+    let offset = || -> Result<usize, String> {
+        match args.get("offset") {
+            None => Ok(0),
+            Some(value) => value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| "inbox offset must be a nonnegative integer".into()),
+        }
+    };
     match action {
         "create" => {
             let item = create(root, caller, args)?;
-            Ok(json!({"item_id":item.id,"status":"open"}).to_string())
+            Ok(summary(&item).to_string())
         }
-        "update" => Ok(item_json(&update(root, caller, id()?, args)?).to_string()),
-        "withdraw" => Ok(item_json(&withdraw(root, caller, id()?)?).to_string()),
-        "status" => Ok(item_json(&read_own(root, caller, id()?)?).to_string()),
+        "update" => Ok(summary(&update(root, caller, id()?, args)?).to_string()),
+        "withdraw" => Ok(summary(&withdraw(root, caller, id()?)?).to_string()),
+        "status" => {
+            let item = read_own(root, caller, id()?)?;
+            if args
+                .get("revision")
+                .is_some_and(|revision| revision.as_u64() != Some(item.revision))
+            {
+                return Err("inbox item changed; restart status pagination".into());
+            }
+            status_page(&item, offset()?)
+        }
         "list" => {
-            let items: Vec<Value> = list_own(root, caller)
-                .iter()
-                .map(|i| json!({"item_id":i.id,"title":i.title,"severity":i.severity,"status":i.status}))
-                .collect();
-            Ok(json!({"items":items}).to_string())
+            let offset = offset()?;
+            let mut entries = Vec::new();
+            scan(root, |item| {
+                if item.conversation == caller.conversation && item.run == caller.run {
+                    let priority = if item.status == Status::Open { 0 } else { 1 };
+                    entries.push((
+                        (priority, item.severity, item.created, item.id.clone()),
+                        summary(&item),
+                    ));
+                }
+            });
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            let mut remaining = entries.into_iter().skip(offset).peekable();
+            let mut items = Vec::new();
+            let mut bytes = 0;
+            while let Some((_, item)) = remaining.peek() {
+                bytes += item.to_string().len() + 1;
+                if bytes > 16_000 {
+                    break;
+                }
+                items.push(remaining.next().unwrap().1);
+            }
+            let next = remaining.peek().map(|_| offset + items.len());
+            Ok(json!({"items":items,"next_offset":next}).to_string())
         }
         other => Err(format!("unknown inbox action: {other}")),
     }
@@ -621,7 +851,7 @@ pub fn rows(items: &[Item], filter: &Filter) -> Vec<Row> {
     let query = filter.query.trim().to_lowercase();
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        if !filter.closed && item.status != Status::Open {
+        if !filter.closed && !matches!(item.status, Status::Open | Status::Answered) {
             continue;
         }
         if filter.kind.is_some_and(|kind| kind != item.kind)
@@ -696,9 +926,14 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         status: Status::Open,
         conversation: live.session_id.clone(),
         run: String::new(),
+        attempt: None,
         answer: None,
         created,
         updated: created,
+        revision: 0,
+        workspace: None,
+        video_gifs: Vec::new(),
+        media_notes: Vec::new(),
     }
 }
 
@@ -739,17 +974,6 @@ pub fn unix_now() -> u64 {
     now()
 }
 
-pub fn read_text_file(path: &Path) -> Result<String, String> {
-    const LIMIT: u64 = 256 * 1024;
-    let file =
-        std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(LIMIT)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,6 +982,7 @@ mod tests {
         Caller {
             conversation: conversation.into(),
             run: uuid::Uuid::new_v4().to_string(),
+            attempt: None,
             workspace: workspace.to_path_buf(),
         }
     }
@@ -773,6 +998,265 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    #[test]
+    fn inbox_sibling_runs_cannot_read_or_change_each_others_items() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "shared-chat");
+        let sibling = caller(root.path(), "shared-chat");
+        let id = make(root.path(), &asker, "blocking");
+        assert!(read_own(root.path(), &sibling, &id).is_err());
+        assert!(update(root.path(), &sibling, &id, &json!({"title":"changed"})).is_err());
+        assert!(withdraw(root.path(), &sibling, &id).is_err());
+        assert!(list_own(root.path(), &sibling).is_empty());
+    }
+
+    #[test]
+    fn inbox_urgent_history_cannot_hide_open_items_or_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let history = caller(root.path(), "history");
+        for _ in 0..MAX_LISTED {
+            let id = make(root.path(), &history, "urgent");
+            dismiss(root.path(), &id).unwrap();
+        }
+        for index in 0..2_000 {
+            std::fs::File::create(dir(root.path()).join(format!("000-{index:04}.lock"))).unwrap();
+        }
+        let id = make(root.path(), &asker, "blocking");
+        assert!(open_items(root.path()).iter().any(|item| item.id == id));
+        assert_eq!(list_own(root.path(), &asker)[0].id, id);
+        answer(root.path(), &id, "ready", None, vec![]).unwrap();
+        assert_eq!(answered_for(root.path(), "asker")[0].id, id);
+    }
+
+    #[test]
+    fn inbox_attachment_boundary_rejects_non_files_unsupported_images_and_large_files() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        std::fs::create_dir(root.path().join("directory.png")).unwrap();
+        std::fs::write(root.path().join("plain.png"), b"plain text").unwrap();
+        std::fs::File::create(root.path().join("large.txt"))
+            .unwrap()
+            .set_len(1024 * 1024)
+            .unwrap();
+        for (kind, path) in [
+            ("image", "directory.png"),
+            ("image", "plain.png"),
+            ("text", "large.txt"),
+        ] {
+            assert!(
+                call(
+                    root.path(),
+                    &asker,
+                    &json!({
+                        "action":"create", "title":"Review", "severity":"soon",
+                        "previews":[{"kind":kind,"path":path}]
+                    })
+                )
+                .is_err(),
+                "{path}"
+            );
+        }
+        assert!(call(
+            root.path(),
+            &asker,
+            &json!({
+                "action":"create", "title":"Review", "severity":"soon",
+                "links":[{"label":"local file","target":"file:///sample.txt"}]
+            })
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn inbox_video_without_a_gif_retains_the_original_card() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let video = root.path().join("unreadable.mp4");
+        std::fs::write(&video, b"\0\0\0\x0cftypisom").unwrap();
+        let result = call(
+            root.path(),
+            &asker,
+            &json!({
+                "action":"create", "title":"Recording", "severity":"soon",
+                "previews":[{"kind":"video","path":"unreadable.mp4"}]
+            }),
+        )
+        .unwrap();
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert!(!result["media_notes"].as_array().unwrap().is_empty());
+        let item = read(root.path(), result["item_id"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            media::video_path(&item, 0).unwrap(),
+            video.canonicalize().unwrap()
+        );
+        assert!(media::read_video_gif(root.path(), &item, 0).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg on PATH"]
+    fn inbox_filing_creates_a_gif_from_a_real_video() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let output = root.path().join("sample.mp4");
+        let ffmpeg = which::which(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        })
+        .unwrap();
+        let status = std::process::Command::new(ffmpeg)
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=32x32:r=12",
+                "-t",
+                "0.25",
+                "-c:v",
+                "mpeg4",
+                "-threads",
+                "1",
+            ])
+            .arg(output)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let item = create(
+            root.path(),
+            &asker,
+            &json!({
+                "title":"Recording", "severity":"soon",
+                "previews":[{"kind":"video","path":"sample.mp4"}]
+            }),
+        )
+        .unwrap();
+        assert!(item.media_notes.is_empty(), "{:?}", item.media_notes);
+        let data = media::read_video_gif(root.path(), &item, 0).unwrap();
+        assert!(matches!(
+            image::guess_format(&data),
+            Ok(image::ImageFormat::Gif)
+        ));
+    }
+
+    #[test]
+    fn inbox_mcp_pages_fit_the_transport_even_with_escaped_text() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let id = create(
+            root.path(),
+            &asker,
+            &json!({
+                "title":"Review", "severity":"soon", "body":"\n".repeat(25_000)
+            }),
+        )
+        .unwrap()
+        .id;
+        answer(root.path(), &id, "yes", None, vec![]).unwrap();
+        let status = call(
+            root.path(),
+            &asker,
+            &json!({"action":"status","item_id":id}),
+        )
+        .unwrap();
+        assert!(status.len() < crate::mcp::MAX_RESULT_CHARS);
+        let first: Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(first["answer"]["text"], "yes");
+        assert!(first["next_offset"].is_number());
+        let mut snapshot = first["content"].as_str().unwrap().to_string();
+        let mut next = first["next_offset"].as_u64();
+        while let Some(offset) = next {
+            let page = call(
+                root.path(),
+                &asker,
+                &json!({
+                    "action":"status", "item_id":id, "offset":offset, "revision":first["revision"]
+                }),
+            )
+            .unwrap();
+            assert!(page.len() < crate::mcp::MAX_RESULT_CHARS);
+            let page: Value = serde_json::from_str(&page).unwrap();
+            snapshot.push_str(page["content"].as_str().unwrap());
+            next = page["next_offset"].as_u64();
+        }
+        assert_eq!(
+            serde_json::from_str::<Item>(&snapshot).unwrap().body,
+            "\n".repeat(25_000)
+        );
+        for _ in 0..100 {
+            create(
+                root.path(),
+                &asker,
+                &json!({"title":"a".repeat(200),"severity":"soon"}),
+            )
+            .unwrap();
+        }
+        let list = call(root.path(), &asker, &json!({"action":"list"})).unwrap();
+        assert!(list.len() < crate::mcp::MAX_RESULT_CHARS);
+        let page: Value = serde_json::from_str(&list).unwrap();
+        let next = page["next_offset"].as_u64().unwrap();
+        let later = call(root.path(), &asker, &json!({"action":"list","offset":next})).unwrap();
+        let later: Value = serde_json::from_str(&later).unwrap();
+        assert_ne!(page["items"][0]["item_id"], later["items"][0]["item_id"]);
+    }
+
+    #[test]
+    fn inbox_persisted_option_zero_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let id = make(root.path(), &asker, "blocking");
+        let item = answer(root.path(), &id, "", Some(1), vec![]).unwrap();
+        let mut raw = serde_json::to_value(item).unwrap();
+        raw["answer"]["option"] = json!(0);
+        std::fs::write(path(root.path(), &id).unwrap(), raw.to_string()).unwrap();
+        assert!(read(root.path(), &id).is_err());
+        assert!(answered_for(root.path(), "asker").is_empty());
+    }
+
+    #[test]
+    fn inbox_an_update_invalidates_an_open_reply_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let asker = caller(root.path(), "asker");
+        let id = make(root.path(), &asker, "blocking");
+        let reviewed = read(root.path(), &id).unwrap();
+        update(
+            root.path(),
+            &asker,
+            &id,
+            &json!({"options":[{"label":"replaced"}]}),
+        )
+        .unwrap();
+        assert!(answer_reviewed(root.path(), &id, reviewed.revision, "", Some(1), vec![]).is_err());
+        assert_eq!(read(root.path(), &id).unwrap().status, Status::Open);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inbox_a_filed_preview_cannot_follow_a_replaced_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("project");
+        let asker = caller(&workspace, "asker");
+        std::fs::create_dir_all(workspace.join("previews")).unwrap();
+        std::fs::write(workspace.join("previews/detail.txt"), "original").unwrap();
+        let item = create(
+            root.path(),
+            &asker,
+            &json!({
+                "title":"Review", "severity":"soon",
+                "previews":[{"kind":"text","path":"previews/detail.txt"}]
+            }),
+        )
+        .unwrap();
+        std::fs::rename(workspace.join("previews"), workspace.join("archive")).unwrap();
+        std::fs::write(outside.path().join("detail.txt"), "outside").unwrap();
+        std::os::unix::fs::symlink(outside.path(), workspace.join("previews")).unwrap();
+        assert!(media::read_preview(&read(root.path(), &item.id).unwrap(), 0).is_err());
     }
 
     #[test]
@@ -811,7 +1295,7 @@ mod tests {
         .unwrap();
         assert_eq!(item.status, Status::Answered);
         let text = delivery_text(&item).unwrap();
-        assert!(text.contains("> line two"));
+        assert!(text.contains("> line two\n\nChosen option"));
         assert!(text.contains("Chosen option 2: B"));
         assert!(text.contains("go with it"));
         assert_eq!(answered_for(root.path(), "chat-a").len(), 1);
@@ -859,7 +1343,9 @@ mod tests {
     fn a_preview_inside_the_project_is_accepted() {
         let root = tempfile::tempdir().unwrap();
         let ws = tempfile::tempdir().unwrap();
-        std::fs::write(ws.path().join("shot.png"), b"x").unwrap();
+        image::RgbaImage::new(1, 1)
+            .save(ws.path().join("shot.png"))
+            .unwrap();
         let a = caller(ws.path(), "chat-a");
         let item = create(
             root.path(),
@@ -922,7 +1408,7 @@ mod tests {
         assert!(none.is_empty());
         answer(root.path(), &urgent, "ok", None, vec![]).unwrap();
         let items = list_all(root.path());
-        assert_eq!(rows(&items, &Filter::default()).len(), 3);
+        assert_eq!(rows(&items, &Filter::default()).len(), 5);
         assert_eq!(
             rows(
                 &items,

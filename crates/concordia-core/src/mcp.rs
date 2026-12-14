@@ -150,7 +150,7 @@ pub fn handle_line(root: &Path, line: &str) -> Option<String> {
         "tools/list" => result_reply(id, json!({"tools": advertised_tools(root)})),
         "tools/call" if params.get("name").and_then(Value::as_str) == Some("inbox") => {
             match call_inbox(root, &params) {
-                Ok(text) => result_reply(id, text_result(text, false)),
+                Ok(text) => result_reply(id, inbox_result(&text)),
                 Err(e) => result_reply(id, text_result(e, true)),
             }
         }
@@ -290,6 +290,18 @@ fn remote_sequence(
 
 fn text_result(text: String, is_error: bool) -> Value {
     json!({"content":[{"type":"text","text":crate::redact::redact(&text).chars().take(MAX_RESULT_CHARS).collect::<String>()}],"isError":is_error})
+}
+
+fn inbox_result(text: &str) -> Value {
+    let Ok(value) = serde_json::from_str(text) else {
+        return text_result("Inbox returned an invalid result.".into(), true);
+    };
+    let value = redact_value(value);
+    let text = value.to_string();
+    if text.len() > MAX_RESULT_CHARS {
+        return text_result("Inbox result exceeded its page budget.".into(), true);
+    }
+    json!({"content":[{"type":"text","text":text}],"structuredContent":value,"isError":false})
 }
 
 fn redact_value(mut value: Value) -> Value {

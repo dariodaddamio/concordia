@@ -43,6 +43,22 @@ impl State {
 }
 
 impl Job {
+    pub(super) fn inbox_session<'a>(&'a self, item: &crate::inbox::Item) -> Option<&'a str> {
+        let session = self.session_id.as_deref()?;
+        (item.run == self.run_id
+            && item.conversation == self.conversation_id
+            && item.attempt.as_ref().is_none_or(|id| {
+                self.attempt_records.iter().any(|attempt| {
+                    attempt.id.as_ref() == Some(id)
+                        && attempt.native_session.as_deref() == Some(session)
+                        && attempt.account == self.account
+                        && attempt.provider == self.provider
+                        && attempt.home == self.spec.home
+                })
+            }))
+        .then_some(session)
+    }
+
     pub fn native_inputs(&self) -> Vec<Arc<NativeRequest>> {
         self.input
             .pending
@@ -120,6 +136,75 @@ impl Job {
 }
 
 impl Delegates {
+    pub fn accept_inbox_answers(&mut self) -> Vec<String> {
+        let Some(root) = self.recovery.as_ref().map(|owner| owner.state_root.clone()) else {
+            return Vec::new();
+        };
+        let mut errors = Vec::new();
+        for index in 0..self.jobs.len() {
+            let job = &mut self.jobs[index];
+            job.inbox_receipts.retain(|id| {
+                crate::inbox::read(&root, id)
+                    .map_or(true, |item| item.status == crate::inbox::Status::Answered)
+            });
+            let answers = crate::inbox::answers_for_run(&root, &job.conversation_id, &job.run_id);
+            for answer in answers {
+                let job = &mut self.jobs[index];
+                if !job.inbox_receipts.contains(&answer.id) {
+                    if job.state != WorkerState::Done
+                        || job.inbox_reply.is_some()
+                        || job.inbox_session(&answer).is_none()
+                        || job.spec.home.is_none()
+                    {
+                        continue;
+                    }
+                    let previous_attempts = job.attempt_records.clone();
+                    if job.attempt_records.len() >= 4 {
+                        let Some(oldest) = job.attempt_records.iter().position(|attempt| {
+                            attempt.accounted && attempt.id.as_ref() != answer.attempt.as_ref()
+                        }) else {
+                            continue;
+                        };
+                        job.attempt_records.remove(oldest);
+                    }
+                    job.attempt_records.push(Attempt::new(
+                        &job.account,
+                        job.provider,
+                        job.spec.home.clone(),
+                        job.spec.model.clone(),
+                    ));
+                    job.inbox_reply = Some(answer.id.clone());
+                    job.inbox_receipts.push(answer.id.clone());
+                    job.state = WorkerState::Queued;
+                    if let Err(error) = self.save_recovery() {
+                        let job = &mut self.jobs[index];
+                        job.state = WorkerState::Done;
+                        job.inbox_reply = None;
+                        job.inbox_receipts.pop();
+                        job.attempt_records = previous_attempts;
+                        errors.push(format!("Worker inbox queue save failed: {error}"));
+                        break;
+                    }
+                    let job = &mut self.jobs[index];
+                    job.started = None;
+                    job.finished = None;
+                    job.cancel_requested = false;
+                    job.announced = false;
+                    job.collected = false;
+                    job.cards.clear();
+                    job.text.clear();
+                    job.thinking.clear();
+                }
+                if let Err(error) = crate::inbox::mark_delivered(&root, &answer.id) {
+                    errors.push(format!(
+                        "Worker inbox answer queued but not marked: {error}"
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
     pub fn refresh_native_inputs(&mut self) {
         for job in &mut self.jobs {
             job.refresh_native_input();

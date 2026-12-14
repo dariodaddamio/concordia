@@ -176,6 +176,8 @@ pub struct Job {
     pub run_id: String,
     pub mcp_agent_id: Option<String>,
     pub conversation_id: String,
+    inbox_receipts: Vec<String>,
+    inbox_reply: Option<String>,
     pub source_id: Option<String>,
     reference_storage: bool,
     task_reference: Option<TaskReferences>,
@@ -574,6 +576,8 @@ impl Delegates {
         self.jobs.push(Job {
             input: input::State::default(),
             run_id,
+            inbox_receipts: Vec::new(),
+            inbox_reply: None,
             mcp_agent_id: mcp.map(|(id, _)| id.to_owned()),
             conversation_id: self.conversation_id.clone(),
             source_id: None,
@@ -778,6 +782,35 @@ impl Delegates {
         }
         let tx = self.tx.clone();
         let state_root = self.recovery.as_ref().map(|r| r.state_root.clone());
+        let inbox_resume = self
+            .get(id)
+            .and_then(|job| {
+                job.inbox_reply.as_ref().map(|receipt| {
+                    let root = state_root
+                        .as_deref()
+                        .ok_or("worker inbox storage unavailable")?;
+                    let item = crate::inbox::read(root, receipt)?;
+                    if item.run != job.run_id || item.conversation != job.conversation_id {
+                        return Err("inbox answer belongs to another worker".into());
+                    }
+                    let session = job
+                        .inbox_session(&item)
+                        .ok_or("worker session unavailable")?
+                        .to_string();
+                    let prompt =
+                        crate::inbox::delivery_text(&item).ok_or("worker answer unavailable")?;
+                    Ok::<_, String>((session, prompt))
+                })
+            })
+            .transpose();
+        let inbox_resume = match inbox_resume {
+            Ok(resume) => resume,
+            Err(error) => {
+                self.finish_workspace(id, true, false);
+                self.pause_dependency_job(id, error, now);
+                return;
+            }
+        };
         let Some(job) = self.get_mut(id) else { return };
         job.state = WorkerState::Starting;
         job.started = Some(now);
@@ -790,7 +823,10 @@ impl Delegates {
             attempt.home_id = crate::token_log::Attribution::bound_home(canonical.as_deref());
         }
         let mut spec = job.spec.clone();
-        let reference_storage = job.reference_storage;
+        if let Some((_, prompt)) = &inbox_resume {
+            spec.prompt = prompt.clone();
+        }
+        let reference_storage = job.reference_storage && inbox_resume.is_none();
         let reference_task = job.task.clone();
         if let Some(workspace) = job
             .workspace
@@ -942,7 +978,7 @@ impl Delegates {
                 model: spec.model.as_deref(),
                 effort: spec.effort.as_deref(),
                 fast: false,
-                native_session_id: None,
+                native_session_id: inbox_resume.as_ref().map(|(session, _)| session.as_str()),
                 trust: spec.trust,
                 context_prefix: Some(&standing_prefix),
                 local_time: state_root
@@ -1239,6 +1275,9 @@ impl Delegates {
                     }
                     if let Some(j) = self.get_mut(id) {
                         apply_outcome(j, *out, now);
+                        if j.state == WorkerState::Done {
+                            j.inbox_reply = None;
+                        }
                     }
                 }
                 Event::Source(id, source) => {
@@ -1317,12 +1356,21 @@ impl Delegates {
             .collect();
         let finished = self.jobs.iter().filter(|j| j.state.is_finished()).count();
         let mut drop_n = finished.saturating_sub(KEEP_FINISHED);
+        if drop_n == 0 {
+            return;
+        }
+        let mut inbox_runs = std::collections::HashSet::new();
+        if let Some(root) = self.recovery.as_ref().map(|owner| &owner.state_root) {
+            crate::inbox::pending_runs(root, &self.conversation_id, &mut inbox_runs);
+        }
         self.jobs.retain(|j| {
             if drop_n > 0
                 && j.state.is_finished()
                 && j.state != WorkerState::Paused
                 && !(durable_accounting && accounting::pending(j))
                 && !referenced.contains(&j.run_id)
+                && !inbox_runs.contains(&j.run_id)
+                && j.inbox_receipts.is_empty()
             {
                 drop_n -= 1;
                 false
@@ -1439,6 +1487,8 @@ impl Delegates {
         self.jobs.push(Job {
             input: input::State::default(),
             run_id: uuid::Uuid::new_v4().to_string(),
+            inbox_receipts: Vec::new(),
+            inbox_reply: None,
             mcp_agent_id: None,
             conversation_id: self.conversation_id.clone(),
             source_id: None,
