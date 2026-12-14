@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-13d, local source)
+
+- Restore the Concordia build with inbox video cards and cross-tab inbox tests.
+- An open inbox detail shows when the asking chat or worker accepts the answer and keeps its scroll position.
+
 ### Fixed (2026-12-13c, local source)
 
 - Inbox video previews launch FFmpeg through Concordia's shared background-process helper.

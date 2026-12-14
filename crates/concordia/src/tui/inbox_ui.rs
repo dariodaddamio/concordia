@@ -249,6 +249,12 @@ pub(super) fn sync(app: &mut App) -> bool {
     let Some(detail) = view.detail.as_mut() else {
         return reloaded;
     };
+    if reloaded
+        && detail.item.status == Status::Answered
+        && inbox::read(&root, &detail.item.id).is_ok_and(|item| item.status == Status::Delivered)
+    {
+        detail.item.status = Status::Delivered;
+    }
     let wanted = detail
         .bodies
         .iter()
@@ -1241,7 +1247,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
                 lines.push(rule(&name, width));
                 let size = size
                     .map(|bytes| format!("{:.1} MB", bytes as f64 / 1_048_576.0))
-                    .unwrap_or_else(|_| "file missing".into());
+                    .unwrap_or_else(|| "file missing".into());
                 let file = path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -1416,7 +1422,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         return;
     }
     if let Some(detail) = &view.detail {
-        draw_detail(f, inner, app, view, detail, hits);
+        draw_detail(f, inner, app, detail, hits);
     } else {
         draw_list(f, inner, view, hits);
     }
@@ -1509,22 +1515,8 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
     }
 }
 
-fn draw_detail(
-    f: &mut Frame,
-    inner: Rect,
-    app: &App,
-    view: &InboxView,
-    detail: &Detail,
-    hits: &mut Hits,
-) {
-    let item = if detail.item.status == Status::Open {
-        &detail.item
-    } else {
-        view.items
-            .iter()
-            .find(|item| item.id == detail.item.id)
-            .unwrap_or(&detail.item)
-    };
+fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mut Hits) {
+    let item = &detail.item;
     let width = inner.width as usize;
     let delivery =
         match item.status {

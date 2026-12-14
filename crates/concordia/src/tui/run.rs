@@ -1933,6 +1933,11 @@ pub(super) fn write_osc_title(title: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod redraw_tests {
+    use super::{
+        focus_inbox_chat, handle_key, inbox_ui, refresh_inbox_tabs, tabs, App, KeyCode, KeyEvent,
+        KeyModifiers, RunTab, TurnProgress,
+    };
+
     #[derive(Default)]
     struct RedrawHarness {
         dirty: bool,
