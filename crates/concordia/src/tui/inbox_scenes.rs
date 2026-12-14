@@ -127,6 +127,66 @@ fn select_text(s: &mut Shot, needle: &str) {
     mouse(s, MouseEventKind::Up(MouseButton::Left), end, y);
 }
 
+fn wait_for_frame(s: &mut Shot, page: u32) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        s.app.raster.poll();
+        s.draw();
+        if s.app.inline_page().is_some_and(|(shown, _)| shown == page) && !s.app.inline_decoding() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "frame {page} did not appear");
+        std::thread::yield_now();
+    }
+}
+
+/// An item that carries a GIF, a video and two stills, the way an agent would attach them.
+fn media_item(s: &Shot) {
+    use image::codecs::gif::GifEncoder;
+    use image::{Delay, Frame, Rgba, RgbaImage};
+    let chat = s.app.deleg.d.conversation_id().to_owned();
+    let who = caller(&s._dir.path().join("work"), "concordia", &chat);
+    let shots = who.workspace.join("shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    png(&shots.join("before.png"), [40, 70, 120], [30, 50, 90]);
+    png(&shots.join("after.png"), [40, 130, 90], [30, 100, 70]);
+    let file = std::fs::File::create(shots.join("demo.gif")).unwrap();
+    let mut encoder = GifEncoder::new(file);
+    for (n, color) in [[200, 60, 60], [220, 170, 40], [60, 170, 90], [70, 110, 210]]
+        .into_iter()
+        .enumerate()
+    {
+        let frame = RgbaImage::from_fn(240, 120, |x, y| {
+            let bar = x / 8 == (n as u32 * 12) + 6 && y > 20;
+            if bar {
+                Rgba([255, 255, 255, 255])
+            } else {
+                Rgba([color[0], color[1], color[2], 255])
+            }
+        });
+        encoder
+            .encode_frame(Frame::from_parts(
+                frame,
+                0,
+                0,
+                Delay::from_numer_denom_ms(200, 1),
+            ))
+            .unwrap();
+    }
+    drop(encoder);
+    std::fs::write(shots.join("demo.mp4"), vec![0u8; 3_400_000]).unwrap();
+    crate::inbox::create(
+        &s.app.state_root,
+        &who,
+        &json!({"title":"Screen recording: the header after the fix","severity":"soon","kind":"review","body":"The recording shows the header resizing. **Frame 3** is the one that used to break.","previews":[
+            {"kind":"image","label":"recording (GIF)","path":"shots/demo.gif"},
+            {"kind":"video","label":"full recording","path":"shots/demo.mp4"},
+            {"kind":"image","label":"before","path":"shots/before.png"},
+            {"kind":"image","label":"after","path":"shots/after.png"}]}),
+    )
+    .unwrap();
+}
+
 fn open_inbox(s: &mut Shot) {
     let (tx, _rx) = mpsc::unbounded_channel();
     handle_key(
@@ -156,6 +216,39 @@ fn move_to_title(s: &mut Shot, needle: &str) {
 
 pub(super) fn scenes() -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
+    {
+        let mut media = Shot::new(W, H);
+        seed(&media);
+        media_item(&media);
+        open_inbox(&mut media);
+        move_to_title(&mut media, "Screen recording");
+        press(&mut media, KeyCode::Enter);
+        press(&mut media, KeyCode::Char(' '));
+        wait_for_frame(&mut media, 0);
+        let first = media.svg("concordia \u{2014} GIF in the item, frame 1");
+        out.push(("inbox-media-gif-frame1", first.clone()));
+        press(&mut media, KeyCode::Char('.'));
+        wait_for_frame(&mut media, 1);
+        press(&mut media, KeyCode::Char('.'));
+        wait_for_frame(&mut media, 2);
+        let third = media.svg("concordia \u{2014} GIF in the item, frame 3");
+        assert_ne!(first, third, "stepping changed the picture");
+        out.push(("inbox-media-gif-frame3", third));
+        for _ in 0..2 {
+            press(&mut media, KeyCode::PageDown);
+        }
+        out.push((
+            "inbox-media-video-card",
+            media.svg("concordia \u{2014} video card in the item"),
+        ));
+        press(&mut media, KeyCode::Home);
+        press(&mut media, KeyCode::Char(']'));
+        wait_for_image(&mut media);
+        out.push((
+            "inbox-media-strip",
+            media.svg("concordia \u{2014} second image of three"),
+        ));
+    }
     {
         // What a chat is waiting on shows in the same list as stored items.
         let mut live = Shot::new(W, H);

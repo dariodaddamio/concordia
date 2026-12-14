@@ -762,6 +762,7 @@ impl App {
         visible_change |= self.questions.refresh_native();
         visible_change |= self.poll_images();
         visible_change |= self.raster.poll();
+        visible_change |= inbox_ui::sync(self);
         self.tick_count = self.tick_count.wrapping_add(1);
         if self.busy {
             self.pulse_on = self.tick_count.is_multiple_of(2);

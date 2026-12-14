@@ -58,7 +58,7 @@ parent chat's permission mode. Task text is the Agents view title, never raw tas
 The second tool, `inbox`, puts an item in the owner's review inbox (design: `docs/plans/inbox.md`).
 Actions: `create`, `update`, `withdraw`, `status`, `list`. An item has a kind, a severity (`urgent`,
 `blocking`, `soon`, `whenever`), a title, Markdown body, up to 8 previews (text, Markdown, diff or an
-image path inside the project), up to 8 links and up to 9 options. The asker is the verified parent
+image or GIF path inside the project, or a video path that opens in the owner's player), up to 8 links and up to 9 options. The asker is the verified parent
 conversation and run, never an argument; an agent sees only its own items. Items are redacted JSON
 files under `<state root>/inbox/`, written atomically and size-capped.
 

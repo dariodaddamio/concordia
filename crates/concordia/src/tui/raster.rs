@@ -121,6 +121,39 @@ impl Drop for State {
     }
 }
 
+/// Most GIF frames read; longer animations show their first frames only.
+const GIF_FRAMES: usize = 120;
+
+/// Frame number `page` of a GIF, composed to full size, and the number of frames (capped).
+fn gif_frame(
+    bytes: &[u8],
+    page: u32,
+    cancelled: &AtomicBool,
+) -> Result<(image::RgbaImage, u32), String> {
+    use image::AnimationDecoder;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+    let (width, height) = image::ImageDecoder::dimensions(&decoder);
+    if width == 0 || height == 0 || width > EDGE || height > EDGE {
+        return Err("GIF exceeds preview limits (4096 per edge)".into());
+    }
+    let mut chosen = None;
+    let mut count = 0u32;
+    for frame in decoder.into_frames().take(GIF_FRAMES) {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        let frame = frame.map_err(|error| format!("GIF cannot be decoded: {error}"))?;
+        if count == page {
+            chosen = Some(frame.into_buffer());
+        }
+        count += 1;
+    }
+    chosen
+        .map(|frame| (frame, count))
+        .ok_or_else(|| "GIF has no frames".into())
+}
+
 fn decode(
     path: &Path,
     expected: Option<&str>,
@@ -190,31 +223,36 @@ fn decode(
     } else if svg {
         (image::DynamicImage::ImageRgba8(documents::svg(&bytes)?), 1)
     } else {
-        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|_| "Unknown image format")?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(EDGE);
-        limits.max_image_height = Some(EDGE);
-        limits.max_alloc = Some(96 * 1024 * 1024);
-        reader.limits(limits);
-        let decoder = reader
-            .into_decoder()
-            .map_err(|error| format!("Image cannot be decoded: {error}"))?;
-        let (width, height) = decoder.dimensions();
-        if width == 0
-            || height == 0
-            || u64::from(width) * u64::from(height) > PIXELS
-            || decoder.total_bytes() > 64 * 1024 * 1024
-        {
-            return Err(
-                "Image exceeds preview limits (4096 per edge / 16 megapixels / 64 MiB pixels)"
-                    .into(),
-            );
+        if image::guess_format(&bytes).is_ok_and(|format| format == image::ImageFormat::Gif) {
+            let (frame, frames) = gif_frame(&bytes, page, cancelled)?;
+            (image::DynamicImage::ImageRgba8(frame), frames)
+        } else {
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|_| "Unknown image format")?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(EDGE);
+            limits.max_image_height = Some(EDGE);
+            limits.max_alloc = Some(96 * 1024 * 1024);
+            reader.limits(limits);
+            let decoder = reader
+                .into_decoder()
+                .map_err(|error| format!("Image cannot be decoded: {error}"))?;
+            let (width, height) = decoder.dimensions();
+            if width == 0
+                || height == 0
+                || u64::from(width) * u64::from(height) > PIXELS
+                || decoder.total_bytes() > 64 * 1024 * 1024
+            {
+                return Err(
+                    "Image exceeds preview limits (4096 per edge / 16 megapixels / 64 MiB pixels)"
+                        .into(),
+                );
+            }
+            let image = image::DynamicImage::from_decoder(decoder)
+                .map_err(|error| format!("Image cannot be decoded: {error}"))?;
+            (image, 1)
         }
-        let image = image::DynamicImage::from_decoder(decoder)
-            .map_err(|error| format!("Image cannot be decoded: {error}"))?;
-        (image, 1)
     };
     let (width, height) = (image.width(), image.height());
     if cancelled.load(Ordering::Relaxed) {
@@ -322,6 +360,48 @@ impl App {
         });
     }
 }
+impl App {
+    /// Moves the inline preview to the previous or next page or GIF frame, wrapping. The picture
+    /// on screen stays until the next one is ready, so playing does not flicker.
+    pub(super) fn step_inline_page(&mut self, delta: i64) -> bool {
+        if self.raster.job.is_some() {
+            return false;
+        }
+        let Some(view) = self.raster.view.as_ref().filter(|view| view.inline) else {
+            return false;
+        };
+        let pages = view
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map_or(1, |thumb| i64::from(thumb.pages));
+        if pages < 2 {
+            return false;
+        }
+        let next = (i64::from(view.page) + delta).rem_euclid(pages) as u32;
+        let (path, snapshot, previous) = (
+            view.path.clone(),
+            view.snapshot.clone(),
+            view.result.clone(),
+        );
+        self.start_raster_mode(path, snapshot, true, next);
+        if let Some(view) = self.raster.view.as_mut() {
+            view.result = previous;
+        }
+        true
+    }
+
+    /// Page (or GIF frame) now on screen, and how many there are.
+    pub(super) fn inline_page(&self) -> Option<(u32, u32)> {
+        let thumb = self.raster.view.as_ref()?.result.as_ref()?.as_ref().ok()?;
+        Some((thumb.page, thumb.pages))
+    }
+
+    pub(super) fn inline_decoding(&self) -> bool {
+        self.raster.job.is_some()
+    }
+}
+
 pub(super) fn key(app: &mut App, key: &KeyEvent) -> bool {
     if app.raster.view.is_none() {
         return false;

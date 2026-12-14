@@ -7,19 +7,21 @@ use std::path::PathBuf;
 pub(super) const LIST_FOOTER: &str =
     "↑↓ move · Enter open · f kind · p project · / search · c closed · Esc close";
 pub(super) const ITEM_FOOTER: &str =
-    "1-9 answer with option · r reply · drag to select, q quotes it · [ ] image · d dismiss · Esc back";
+    "1-9 answer · r reply · drag, then q quotes · [ ] image · space play · v video · Esc back";
 const LIVE_FOOTER: &str = "Enter go to the chat that is waiting · Esc back to list";
 const TYPING_FOOTER: &str = "Ctrl+Enter or Ctrl+S send · Enter new line · Esc stop typing";
 
 /// Image rows reserved in the item column for the painted preview.
 const IMAGE_ROWS: usize = 12;
 const RELOAD: Duration = Duration::from_secs(2);
+const FRAME_EVERY: Duration = Duration::from_millis(200);
 const ADDED_BG: Color = Color::Rgb(25, 48, 38);
 const REMOVED_BG: Color = Color::Rgb(54, 31, 36);
 
 enum Body {
     Text(String),
     Image(PathBuf),
+    Video(PathBuf),
     Failed(String),
 }
 
@@ -37,6 +39,9 @@ struct Detail {
     quotes: Vec<inbox::Quote>,
     selection: Option<(Cell, Cell)>,
     dragging: bool,
+    /// A GIF plays on its own until paused with space or stepped by hand.
+    playing: bool,
+    stepped: Instant,
 }
 
 /// A position in the item column: line index and display column.
@@ -213,10 +218,10 @@ pub(super) fn close(app: &mut App) {
 }
 
 /// Keeps the list current while it is open and starts the decode for the open item's image.
-pub(super) fn sync(app: &mut App) {
+pub(super) fn sync(app: &mut App) -> bool {
     let root = app.state_root.clone();
     let Some(view) = app.inbox_view.as_mut() else {
-        return;
+        return false;
     };
     if view.loaded.elapsed() >= RELOAD {
         view.reload(&root, &app.needs_you);
@@ -238,9 +243,22 @@ pub(super) fn sync(app: &mut App) {
     if let Some(path) = wanted {
         if let Some(detail) = view.detail.as_mut() {
             detail.started = Some(path.clone());
+            detail.stepped = Instant::now();
         }
         app.start_raster_in_pane(path);
+        return true;
     }
+    let due = view
+        .detail
+        .as_ref()
+        .is_some_and(|d| d.playing && d.started.is_some() && d.stepped.elapsed() >= FRAME_EVERY);
+    if due && app.step_inline_page(1) {
+        if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
+            detail.stepped = Instant::now();
+        }
+        return true;
+    }
+    false
 }
 
 /// Hands answers the owner gave in the inbox to the chat that asked: each one becomes a queued
@@ -295,6 +313,7 @@ fn open_item(app: &mut App) {
         .map(
             |preview| match (preview.kind, &preview.text, &preview.path) {
                 (PreviewKind::Image, _, Some(path)) => Body::Image(path.clone()),
+                (PreviewKind::Video, _, Some(path)) => Body::Video(path.clone()),
                 (_, Some(text), _) => Body::Text(text.clone()),
                 (_, None, Some(path)) => match inbox::read_text_file(path) {
                     Ok(text) => Body::Text(text),
@@ -316,6 +335,8 @@ fn open_item(app: &mut App) {
         quotes: Vec::new(),
         selection: None,
         dragging: false,
+        playing: true,
+        stepped: Instant::now(),
     });
     app.footer_left = if live {
         LIVE_FOOTER.into()
@@ -488,6 +509,17 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
                 };
             }
         }
+        KeyCode::Char(' ') => detail.playing = !detail.playing,
+        KeyCode::Char(',') | KeyCode::Char('.') => {
+            detail.playing = false;
+            let delta = if key.code == KeyCode::Char('.') {
+                1
+            } else {
+                -1
+            };
+            app.step_inline_page(delta);
+        }
+        KeyCode::Char('v') => open_video(app),
         KeyCode::Char('o') => open_first_link(app),
         KeyCode::Char('d') => dismiss(app),
         _ => {}
@@ -671,6 +703,26 @@ fn image_box(
     let x1 = scale_x(right + 1).min(width);
     let y1 = scale_y(bottom + 1).min(height);
     (scale_x(left), scale_y(top), x1, y1)
+}
+
+fn open_video(app: &mut App) {
+    let path = app
+        .inbox_view
+        .as_ref()
+        .and_then(|view| view.detail.as_ref())
+        .and_then(|detail| {
+            detail.bodies.iter().find_map(|body| match body {
+                Body::Video(path) => Some(path.clone()),
+                _ => None,
+            })
+        });
+    match path {
+        Some(path) => {
+            let text = path.to_string_lossy();
+            app.open_host_target(text.trim_start_matches(r"\\?\").into(), "video");
+        }
+        None => app.flash("This item has no video."),
+    }
 }
 
 fn open_first_link(app: &mut App) {
@@ -952,6 +1004,28 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64) -> Column {
                     )));
                 }
                 image_number += 1;
+            }
+            Body::Video(path) => {
+                lines.push(rule(&name, width));
+                let size = std::fs::metadata(path)
+                    .map(|m| format!("{:.1} MB", m.len() as f64 / 1_048_576.0))
+                    .unwrap_or_else(|_| "file missing".into());
+                let file = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                lines.push(Line::from(vec![
+                    Span::styled("  ▶ ", Style::default().fg(Color::Cyan)),
+                    Span::styled(
+                        format!("{file} · {size}"),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ),
+                ]));
+                lines.extend(wrap_plain(
+                    "This window cannot play video. Press v to open it in your video player.",
+                    width,
+                    muted,
+                    4,
+                ));
             }
             Body::Failed(error) => {
                 lines.push(rule(&name, width));
@@ -1257,6 +1331,19 @@ fn draw_detail(
             );
             raster::draw_file_pane(f, pane, app, path);
             hits.inbox_detail.image = raster::painted_rect(app, path, slot);
+            if let Some((page, pages)) = app.inline_page().filter(|(_, pages)| *pages > 1) {
+                let state = if detail.playing { "playing" } else { "paused" };
+                let hint = Rect::new(slot.x, slot.bottom(), slot.width, 1);
+                f.render_widget(Clear, hint);
+                f.render_widget(
+                    Paragraph::new(format!(
+                        "frame {} of {pages} · {state} · space pauses · , . step",
+                        page + 1
+                    ))
+                    .style(Style::default().fg(theme::muted())),
+                    hint,
+                );
+            }
         }
     }
     if let Some(((first, from), (last, to))) = detail.selection.map(ordered) {

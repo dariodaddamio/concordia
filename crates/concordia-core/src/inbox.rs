@@ -77,6 +77,9 @@ pub enum PreviewKind {
     Markdown,
     Diff,
     Image,
+    /// A video file. The character-grid renderer cannot play it; the item shows a card and `v`
+    /// opens it in the system player.
+    Video,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +302,10 @@ fn check_previews(previews: &mut [Preview], workspace: &Path) -> Result<(), Stri
     for preview in previews.iter_mut() {
         match (preview.kind, &preview.text, &preview.path) {
             (PreviewKind::Image, _, None) => return Err("an image preview needs a path".into()),
+            (PreviewKind::Video, _, None) => return Err("a video preview needs a path".into()),
+            (PreviewKind::Video, _, Some(path)) if !is_video_file(path) => {
+                return Err("a video preview needs an mp4, webm, mov, m4v, mkv or avi file".into())
+            }
             (_, None, None) => return Err("a preview needs text or a path".into()),
             (_, Some(text), _) if text.chars().count() > MAX_BODY => {
                 return Err("a preview text is too long".into())
@@ -531,7 +538,7 @@ pub fn delivery_text(item: &Item) -> Option<String> {
 }
 
 pub fn tool_schema() -> Value {
-    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The owner's answer comes back to this conversation as a new message, also after your turn has ended; call status to read it sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
+    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The owner's answer comes back to this conversation as a new message, also after your turn has ended; call status to read it sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
 }
 
 pub fn caller_from_env() -> Result<Caller, String> {
@@ -706,6 +713,14 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         created,
         updated: created,
     }
+}
+
+pub fn is_video_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp4", "webm", "mov", "m4v", "mkv", "avi"]
+            .iter()
+            .any(|v| e.eq_ignore_ascii_case(v))
+    })
 }
 
 pub fn is_live(item: &Item) -> bool {
