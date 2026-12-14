@@ -446,48 +446,39 @@ mod tests {
     #[test]
     fn locate_finds_each_provider_at_its_standard_location_and_first_wins() {
         let root = tempfile::tempdir().unwrap();
-        for kind in [
-            ProviderKind::Codex,
-            ProviderKind::Claude,
-            ProviderKind::GrokBuild,
+        let e = env(root.path());
+        let local = e.localappdata.as_ref().unwrap();
+        let app = e.appdata.as_ref().unwrap();
+        let profile = e.userprofile.as_ref().unwrap();
+        for (kind, first, second) in [
+            (
+                ProviderKind::Codex,
+                local.join("Programs/OpenAI/Codex/bin/codex.exe"),
+                Some(app.join("npm/codex.cmd")),
+            ),
+            (
+                ProviderKind::Claude,
+                profile.join(".local/bin/claude.exe"),
+                Some(app.join("npm/claude.cmd")),
+            ),
+            (
+                ProviderKind::GrokBuild,
+                local.join("cursor-agent/cursor-agent.cmd"),
+                Some(local.join("cursor-agent/cursor-agent.exe")),
+            ),
+            (
+                ProviderKind::Opencode,
+                local.join("opencode/opencode.exe"),
+                Some(app.join("npm/opencode.cmd")),
+            ),
+            (ProviderKind::Antigravity, local.join("agy/bin/agy.exe"), None),
         ] {
-            let e = env(root.path());
-            let first = match kind {
-                ProviderKind::Codex => e
-                    .localappdata
-                    .as_ref()
-                    .unwrap()
-                    .join("Programs/OpenAI/Codex/bin/codex.exe"),
-                ProviderKind::Claude => e
-                    .userprofile
-                    .as_ref()
-                    .unwrap()
-                    .join(".local/bin/claude.exe"),
-                ProviderKind::GrokBuild => e
-                    .localappdata
-                    .as_ref()
-                    .unwrap()
-                    .join("cursor-agent/cursor-agent.cmd"),
-                ProviderKind::Opencode => e
-                    .localappdata
-                    .as_ref()
-                    .unwrap()
-                    .join("opencode/opencode.exe"),
-            };
-            let second = match kind {
-                ProviderKind::Codex => e.appdata.as_ref().unwrap().join("npm/codex.cmd"),
-                ProviderKind::Claude => e.appdata.as_ref().unwrap().join("npm/claude.cmd"),
-                ProviderKind::GrokBuild => e
-                    .localappdata
-                    .as_ref()
-                    .unwrap()
-                    .join("cursor-agent/cursor-agent.exe"),
-                ProviderKind::Opencode => e.appdata.as_ref().unwrap().join("npm/opencode.cmd"),
-            };
             fs::create_dir_all(first.parent().unwrap()).unwrap();
             fs::write(&first, "").unwrap();
-            fs::create_dir_all(second.parent().unwrap()).unwrap();
-            fs::write(&second, "").unwrap();
+            if let Some(second) = second {
+                fs::create_dir_all(second.parent().unwrap()).unwrap();
+                fs::write(&second, "").unwrap();
+            }
             let found = locate(kind, &e).unwrap();
             assert_eq!(found.path, first);
             assert_eq!(found.source, LocateSource::Fallback);

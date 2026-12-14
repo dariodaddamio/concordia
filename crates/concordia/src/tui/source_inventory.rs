@@ -367,12 +367,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                         native_rows(native, &mut rows);
                     }
                 }
-                ProviderKind::Antigravity => hook_row(
-                    &home.join(".gemini/antigravity-cli/settings.json"),
-                    "User",
-                    native.as_ref(),
-                    &mut rows,
-                ),
+                ProviderKind::Antigravity => {}
                 _ => hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows),
             }
         } else {

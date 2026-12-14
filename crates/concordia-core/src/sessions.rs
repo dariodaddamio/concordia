@@ -1,6 +1,7 @@
 use crate::accounts::list_all_accounts;
 use crate::store::ProviderKind;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -634,6 +635,56 @@ fn antigravity_conversations(home: &Path) -> Option<PathBuf> {
     directory.starts_with(&home).then_some(directory)
 }
 
+fn antigravity_metadata(home: &Path) -> Option<Value> {
+    let home = home.canonicalize().ok()?;
+    [".gemini/antigravity-cli/cache", ".gemini/cache"]
+        .into_iter()
+        .find_map(|cache| {
+            let directory = crate::fs_safe::resolved_directory(&home.join(cache))?;
+            let path = directory.join("conversation_metadata.json");
+            if !directory.starts_with(&home)
+                || !crate::fs_safe::regular_owned_file(&path, &directory)
+            {
+                return None;
+            }
+            let text = crate::fs_safe::read_text_bounded(&path, MAX_SUMMARY_BYTES as usize)?;
+            serde_json::from_str::<Value>(&text).ok()
+        })
+}
+
+fn summarize_antigravity(
+    account: &str,
+    path: &Path,
+    modified_ms: u128,
+    metadata: Option<&Value>,
+) -> Option<SessionSummary> {
+    let session_id = path.file_stem()?.to_str()?;
+    let preview = metadata.and_then(|metadata| {
+        let row = metadata["conversations"].get(session_id)?;
+        let summary = &row["summary"];
+        if row["is_internal"] == true
+            || summary["Internal"] == true
+            || summary["ID"].as_str().is_some_and(|id| id != session_id)
+        {
+            return None;
+        }
+        ["Title", "Preview"].into_iter().find_map(|key| {
+            let text = crate::text_safe::terminal_safe(summary[key].as_str()?);
+            let text = text.trim();
+            (!text.is_empty()).then(|| bounded_text(text, 512))
+        })
+    });
+    Some(SessionSummary {
+        account: account.to_owned(),
+        provider: ProviderKind::Antigravity,
+        session_id: session_id.to_owned(),
+        cwd: None,
+        preview,
+        modified_ms,
+        user_messages: 0,
+    })
+}
+
 fn discover_antigravity(home: &Path, file_limit: usize, entry_limit: usize) -> Discovery {
     let mut discovery = Discovery {
         files: Vec::new(),
@@ -936,16 +987,7 @@ fn summarize_one(
         ProviderKind::Codex => summarize_codex(account, path, ms),
         ProviderKind::Claude => summarize_claude(account, path, ms),
         ProviderKind::GrokBuild => summarize_cursor(account, path, ms),
-        ProviderKind::Antigravity => Some(SessionSummary {
-            account: account.to_owned(),
-            provider,
-            session_id: path.file_stem()?.to_str()?.to_owned(),
-            cwd: None,
-            preview: None,
-            modified_ms: ms,
-            user_messages: 0,
-        }),
-        ProviderKind::Opencode => None,
+        ProviderKind::Antigravity | ProviderKind::Opencode => None,
     }?;
     Some((summary, path.to_path_buf()))
 }
@@ -1011,6 +1053,7 @@ fn scan_native_records(
         );
     }
     candidates.sort_by_key(|(_, _, _, _, ms)| std::cmp::Reverse(*ms));
+    let mut agy_metadata = HashMap::new();
     for (index, (account, provider, home, path, ms)) in candidates.iter().enumerate() {
         if records.len() >= limit {
             break;
@@ -1023,6 +1066,12 @@ fn scan_native_records(
             summarize_codex_with_child(account, path, *ms)
                 .filter(|(_, child)| !*child)
                 .map(|(summary, _)| (summary, path.clone()))
+        } else if *provider == ProviderKind::Antigravity {
+            let metadata = agy_metadata
+                .entry(home)
+                .or_insert_with(|| antigravity_metadata(home));
+            summarize_antigravity(account, path, *ms, metadata.as_ref())
+                .map(|summary| (summary, path.clone()))
         } else {
             summarize_one(account, *provider, path, *ms)
         };
@@ -1048,9 +1097,12 @@ fn scan_native_records(
             ) {
                 record.0.preview = Some(title);
             }
+            if *provider == ProviderKind::Antigravity && record.0.preview.is_none() {
+                continue;
+            }
             if !include_child_agents
-                && record.0.user_messages == 0
                 && *provider != ProviderKind::Antigravity
+                && record.0.user_messages == 0
             {
                 continue;
             }
@@ -1228,17 +1280,20 @@ fn find_native_record_cached(
         if !crate::fs_safe::regular_owned_file(&path, &directory) {
             return Ok(None);
         }
+        let metadata = antigravity_metadata(home);
         return Ok(
-            summarize_one(account, account_def.provider, &path, mtime_ms(&path)).map(
-                |mut record| {
-                    record.0.preview = crate::session_titles::get(
+            summarize_antigravity(account, &path, mtime_ms(&path), metadata.as_ref()).map(
+                |mut summary| {
+                    if let Some(title) = crate::session_titles::get(
                         state_root,
                         account_def.provider,
                         account,
                         home,
                         session_id,
-                    );
-                    record
+                    ) {
+                        summary.preview = Some(title);
+                    }
+                    (summary, path)
                 },
             ),
         );

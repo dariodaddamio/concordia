@@ -32,7 +32,14 @@ fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> S
         .iter()
         .filter(|a| a.custom && a.provider == provider)
         .filter_map(|a| a.home_path.as_ref().map(|h| (a, h)))
-        .filter(|(_, h)| h.starts_with(&homes) && !is_logged_in(provider, h))
+        .filter(|(_, h)| {
+            h.starts_with(&homes)
+                && if provider == ProviderKind::Antigravity {
+                    crate::provider::antigravity::home_status(h) == Some(false)
+                } else {
+                    !is_logged_in(provider, h)
+                }
+        })
         .filter(|(_, h)| {
             provider != ProviderKind::GrokBuild || crate::provider::grok::uses_grok_home(h) == grok
         })
@@ -77,6 +84,7 @@ pub struct LoginPlan {
     pub script: &'static str,
     pub env: Vec<(String, String)>,
     pub bin: &'static str,
+    executable: Option<PathBuf>,
 }
 
 pub fn official_install_command(provider: ProviderKind) -> Option<&'static str> {
@@ -157,7 +165,7 @@ pub fn plan_login(
         }
         ProviderKind::GrokBuild => ("cursor-agent", "cursor-agent login", None),
         ProviderKind::Opencode => ("opencode", "opencode auth login", Some("OPENCODE_HOME")),
-        ProviderKind::Antigravity => ("agy", "& $env:CONCORDIA_AGY_LOGIN_BIN login", None),
+        ProviderKind::Antigravity => ("agy", "agy login", None),
     };
     if !has_bin(bin) {
         if provider == ProviderKind::Antigravity {
@@ -172,42 +180,77 @@ pub fn plan_login(
         (Some(k), Some(h)) => vec![(k.to_string(), h.to_string_lossy().into_owned())],
         _ => Vec::new(),
     };
-    if provider == ProviderKind::Antigravity {
+    let executable = if provider == ProviderKind::Antigravity {
         env.extend(crate::provider::antigravity::account_env(home));
-        let bin = crate::provider::locate_real(provider)
-            .map(|found| found.path.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| bin.into());
-        env.push(("CONCORDIA_AGY_LOGIN_BIN".into(), bin));
-    }
+        Some(crate::provider::antigravity::binary().map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
     Ok(LoginPlan {
         provider,
         script,
         env,
         bin,
+        executable,
     })
 }
 
 pub fn login_command(plan: &LoginPlan) -> Command {
+    if let Some(executable) = &plan.executable {
+        return encoded_login_command(&antigravity_login_script(plan, executable));
+    }
     let mut cmd = console_command("Concordia login", "powershell.exe", plan.script);
     for (k, v) in &plan.env {
         cmd.env(k, v);
     }
-    if plan.provider == ProviderKind::Antigravity {
-        let home = plan
-            .env
-            .iter()
-            .find(|(key, _)| key == "USERPROFILE")
-            .map(|(_, value)| Path::new(value));
-        for key in crate::provider::antigravity::account_env_remove(home) {
-            cmd.env_remove(key);
+    cmd
+}
+
+fn encoded_login_command(script: &str) -> Command {
+    use base64::Engine;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut command = crate::process_ui::command("cmd.exe");
+    command.args([
+        "/c",
+        "start",
+        "Concordia login",
+        "powershell.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &encoded,
+    ]);
+    command
+}
+
+fn antigravity_login_script(plan: &LoginPlan, executable: &Path) -> String {
+    let mut script = format!(
+        "& {{ $agyStart = New-Object System.Diagnostics.ProcessStartInfo; \
+         $agyStart.FileName = '{}'; $agyStart.Arguments = 'login'; \
+         $agyStart.UseShellExecute = $false; ",
+        executable.to_string_lossy().replace('\'', "''")
+    );
+    if !plan.env.is_empty() {
+        for key in crate::provider::antigravity::ISOLATED_ENV_REMOVE {
+            script.push_str(&format!("$agyStart.EnvironmentVariables.Remove('{key}'); "));
+        }
+        for (key, value) in &plan.env {
+            script.push_str(&format!(
+                "$agyStart.EnvironmentVariables['{key}'] = '{}'; ",
+                value.replace('\'', "''")
+            ));
         }
     }
-    cmd
+    script.push_str("[System.Diagnostics.Process]::Start($agyStart).WaitForExit() }");
+    script
 }
 
 fn launch_login(plan: &LoginPlan) -> Result<(), String> {
     let launcher = if plan.provider == ProviderKind::GrokBuild {
-        use base64::Engine;
         let home = plan
             .env
             .iter()
@@ -218,22 +261,7 @@ fn launch_login(plan: &LoginPlan) -> Result<(), String> {
             "& '{}' login",
             located.path.display().to_string().replace('\'', "''")
         );
-        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let mut command = crate::process_ui::command("cmd.exe");
-        command.args([
-            "/c",
-            "start",
-            "Concordia login",
-            "powershell.exe",
-            "-NoLogo",
-            "-NoProfile",
-            "-NoExit",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-EncodedCommand",
-            &encoded,
-        ]);
+        let mut command = encoded_login_command(&script);
         command.envs(plan.env.iter().map(|(key, value)| (key, value)));
         command
     } else {
@@ -244,6 +272,9 @@ fn launch_login(plan: &LoginPlan) -> Result<(), String> {
 }
 
 pub fn manual_login_hint(plan: &LoginPlan) -> String {
+    if let Some(executable) = &plan.executable {
+        return antigravity_login_script(plan, executable);
+    }
     let env: String = plan
         .env
         .iter()

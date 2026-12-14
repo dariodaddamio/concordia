@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-14g, local source)
+
+- Antigravity streams replies and tool progress, counts tokens for the current turn, and shows the shared weekly quota and reset time. Recent chats use native titles, and account sign-in checks run in the background.
+
 ### Added (2026-12-14f, local source)
 
 - Connect Antigravity accounts with `/use add antigravity`. Concordia discovers `agy`, uses native print mode, resumes by conversation ID, and queries the CLI for models and quota.

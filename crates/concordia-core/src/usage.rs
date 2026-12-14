@@ -1193,12 +1193,6 @@ pub fn peek_cached_usage_for_model(
         .iter()
         .filter(|window| !window.usage_based)
         .filter(|window| other_pool != Some(window.label.as_str()))
-        .filter(|window| {
-            provider != crate::store::ProviderKind::Antigravity
-                || model.is_some_and(|model| {
-                    window.bucket.as_deref().unwrap_or(&window.label).eq_ignore_ascii_case(model)
-                })
-        })
         .filter(|window| match window.bucket.as_deref() {
             Some(bucket) if provider == crate::store::ProviderKind::Codex => bucket_applies(bucket),
             _ => true,
@@ -1242,6 +1236,14 @@ fn load_cache(state_root: &Path, identity: &UsageIdentity) -> Option<CachedUsage
     let mut cached: CachedUsage = serde_json::from_str(&raw).ok()?;
     if identity.provider == crate::store::ProviderKind::GrokBuild {
         classify_cursor_billing(&mut cached.windows, &cached.note);
+    }
+    if identity.provider == crate::store::ProviderKind::Antigravity {
+        for window in &mut cached.windows {
+            if window.label == "weekly" {
+                window.label = "Weekly limit".into();
+                window.bucket = None;
+            }
+        }
     }
     (cached.identity == *identity
         && cached.fetched_at <= unix_now()
@@ -1337,6 +1339,7 @@ pub struct UsageFetcher {
     runner: UsageRunner,
     cursor_runner: UsageRunner,
     codex_runner: UsageRunner,
+    antigravity_runner: UsageRunner,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
     entries: HashMap<UsageIdentity, Entry>,
@@ -1354,6 +1357,14 @@ impl UsageFetcher {
             runner,
             cursor_runner: default_cursor_runner(),
             codex_runner: Arc::new(crate::usage_codex::fetch),
+            antigravity_runner: Arc::new(|home| {
+                crate::provider::antigravity::command_output(
+                    home,
+                    "usage",
+                    &["--json"],
+                    FETCH_TIMEOUT,
+                )
+            }),
             tx,
             rx,
             entries: HashMap::new(),
@@ -1366,6 +1377,11 @@ impl UsageFetcher {
     }
     pub fn with_codex_runner(mut self, runner: UsageRunner) -> Self {
         self.codex_runner = runner;
+        self
+    }
+
+    pub fn with_antigravity_runner(mut self, runner: UsageRunner) -> Self {
+        self.antigravity_runner = runner;
         self
     }
 
@@ -1552,22 +1568,15 @@ impl UsageFetcher {
             &self.cursor_runner
         } else if codex {
             &self.codex_runner
+        } else if antigravity {
+            &self.antigravity_runner
         } else {
             &self.runner
         });
         let tx = self.tx.clone();
         let root = self.state_root.clone();
         std::thread::spawn(move || {
-            let report = if antigravity {
-                crate::provider::antigravity::command_output(
-                    &home,
-                    &["usage", "--json"],
-                    FETCH_TIMEOUT,
-                )
-            } else {
-                runner(&home)
-            };
-            let result = report.and_then(|text| {
+            let result = runner(&home).and_then(|text| {
                 let parsed_limits = codex.then(|| parse_rate_limits_blob(&text)).flatten();
                 let codex_limits = parsed_limits.clone();
                 let (windows, note) = if codex {
@@ -1632,11 +1641,7 @@ impl UsageFetcher {
 
 fn parse_antigravity_windows(text: &str) -> Option<Vec<UsageWindow>> {
     let report: serde_json::Value = serde_json::from_str(text).ok()?;
-    let groups = report
-        .pointer("/command/data/groups")
-        .or_else(|| report.pointer("/command/data/quota/groups"))
-        .or_else(|| report.get("groups"))?
-        .as_array()?;
+    let groups = report.pointer("/command/data/groups")?.as_array()?;
     let mut windows = Vec::new();
     for group in groups {
         let Some(buckets) = group["buckets"].as_array() else {
@@ -1652,14 +1657,21 @@ fn parse_antigravity_windows(text: &str) -> Option<Vec<UsageWindow>> {
             if bucket["disabled"] == true || !(0.0..=1.0).contains(&left) {
                 continue;
             }
-            let label = bucket["window"].as_str().filter(|label| !label.is_empty());
+            let label = match bucket["window"].as_str() {
+                Some("weekly") if groups.len() == 1 => "Weekly limit".into(),
+                Some("weekly") => match group["name"].as_str().filter(|name| !name.is_empty()) {
+                    Some(group) => format!("{group} weekly limit"),
+                    None => "Weekly limit".into(),
+                },
+                _ => name.into(),
+            };
             windows.push(UsageWindow {
-                label: crate::text_safe::terminal_safe(label.unwrap_or(name)),
+                label: crate::text_safe::terminal_safe(&label),
                 used_pct: (1.0 - left) * 100.0,
                 resets: bucket["reset_time"]
                     .as_str()
                     .map(crate::text_safe::terminal_safe),
-                bucket: label.map(|_| crate::text_safe::terminal_safe(name)),
+                bucket: None,
                 usage_based: false,
             });
         }

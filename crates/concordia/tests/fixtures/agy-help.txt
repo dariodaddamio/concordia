@@ -27,7 +27,7 @@ Usage of agy.exe:
   --resume                        Alias for --conversation
   --sandbox                       Run in a sandbox with terminal restrictions enabled
   --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path
-System.Management.Automation.RemoteException
+
 Available subcommands:
   acp             Start the Agent Client Protocol (ACP) stdio server
   agent           List available agents

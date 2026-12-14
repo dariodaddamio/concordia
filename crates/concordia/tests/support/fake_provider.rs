@@ -684,18 +684,29 @@ fn main() {
                 println!("1.5.30");
                 return;
             }
-            ["login", "--status"] => return,
-            ["--output-format", "json", "models"] => {
-                println!(
+            ["login", "--status"] => {
+                std::thread::sleep(std::time::Duration::from_millis(550));
+                print!(
                     "{}",
-                    serde_json::json!({"status":"SUCCESS","command":{"name":"models","data":{"models":[{"id":"fixture-model","label":"Fixture Model"}]}}})
+                    include_str!("../fixtures/streams/agy/1.5.30/login-status.stdout.txt")
                 );
                 return;
             }
-            ["usage", "--json"] => {
-                println!(
+            ["models"] if std::env::var_os("FAKE_AGY_MODELS_FAIL").is_none() => {
+                print!(
                     "{}",
-                    serde_json::json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Plan","buckets":[{"name":"Fixture Model","remaining_fraction":0.75}]}]}}})
+                    include_str!("../fixtures/streams/agy/1.5.30/models.stdout.txt")
+                );
+                return;
+            }
+            [.., "models"] => {
+                eprintln!("private provider diagnostic");
+                std::process::exit(1);
+            }
+            ["usage", "--json"] => {
+                print!(
+                    "{}",
+                    include_str!("../fixtures/streams/agy/1.5.30/usage-json.stdout.txt")
                 );
                 return;
             }
@@ -834,6 +845,11 @@ fn main() {
                 rec.push_str(&format!("ENV:{key}={}\n", hex(&v)));
             }
         }
+        if std::env::var_os("FAKE_PROVIDER_AGY").is_some()
+            && std::env::var_os("GEMINI_API_KEY").is_some()
+        {
+            rec.push_str("ENV:GEMINI_API_KEY=70726573656e74\n");
+        }
         if let Ok(cwd) = std::env::current_dir() {
             rec.push_str(&format!("CWD:{}\n", hex(&cwd.to_string_lossy())));
         }
@@ -865,7 +881,9 @@ fn main() {
                 for line in body.lines() {
                     let _ = writeln!(stdout, "{line}");
                     let _ = stdout.flush();
-                    if mode == "gated-stream" && line.contains("item.started") {
+                    if mode == "gated-stream"
+                        && (line.contains("item.started") || line.contains(r#""text_delta":"ok""#))
+                    {
                         let gate = std::env::var("FAKE_PROVIDER_GATE").expect("fake stream gate");
                         let deadline =
                             std::time::Instant::now() + std::time::Duration::from_secs(15);

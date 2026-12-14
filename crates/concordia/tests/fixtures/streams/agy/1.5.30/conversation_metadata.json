@@ -1,0 +1,18 @@
+{
+  "conversations": {
+    "11111111-aaaa-bbbb-cccc-222222222222": {
+      "summary": {
+        "ID": "11111111-aaaa-bbbb-cccc-222222222222",
+        "Title": "Captured turn",
+        "Preview": "Fixture preview",
+        "NumSteps": 5,
+        "WorkspaceURIs": [
+          "file:///C:/fixture/work"
+        ],
+        "UpdatedAt": "2026-12-14T18:51:32Z"
+      },
+      "is_internal": false,
+      "last_modified_time": "2026-12-14T18:51:32Z"
+    }
+  }
+}

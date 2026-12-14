@@ -36,7 +36,7 @@ report it.
 
 Run `winget install Google.AntigravityCLI` if `/doctor` reports that `agy` is missing. Concordia also finds the standard Windows installation under `%LOCALAPPDATA%\agy\bin` without a PATH entry. Use `/use add antigravity` to open native sign-in in an isolated profile.
 
-Refresh `/model` to query `agy models`. `/usage` reads quota buckets returned by `agy usage --json` when available. Concordia resumes by exact conversation ID. Use `/terminal native` to read earlier messages and open Antigravity commands such as `/model` and `/hooks`. Use `agy mcp` to manage Antigravity's MCP servers in `.gemini/config/mcp_config.json` under the selected profile.
+Refresh `/model` to query `agy models`. `/usage` shows the shared weekly limit and reset time reported by `agy usage --json`. Concordia resumes by exact conversation ID. Use `/terminal native` to read earlier messages or respond to interactive approvals. Use `agy mcp` to manage Antigravity's MCP servers in `.gemini/config/mcp_config.json` under the selected profile.
 
 The CLI interface was checked offline with 1.5.30. Authenticated turns and quota reports still need a live check.
 

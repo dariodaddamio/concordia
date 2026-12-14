@@ -366,30 +366,10 @@ fn list_cursor(home: &Path) -> Result<Vec<ModelEntry>, String> {
 }
 
 fn list_antigravity(home: &Path) -> Result<Vec<ModelEntry>, String> {
-    let text = crate::provider::antigravity::command_output(
-        home,
-        &["--output-format", "json", "models"],
-        REFRESH_TIMEOUT,
-    )?;
-    let report = serde_json::from_str::<serde_json::Value>(&text).ok();
-    let rows: Vec<(&str, &str)> = if let Some(report) = &report {
-        report
-            .pointer("/command/data/models")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|model| {
-                Some((model["id"].as_str()?, model["label"].as_str().unwrap_or("")))
-            })
-            .collect()
-    } else {
-        text.lines()
-            .filter_map(|line| line.trim().split_once("  "))
-            .collect()
-    };
+    let text = crate::provider::antigravity::command_output(home, "models", &[], REFRESH_TIMEOUT)?;
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    for (id, label) in rows {
+    for (id, label) in text.lines().filter_map(|line| line.split_once('\t')) {
         let id = id.trim();
         if id.is_empty()
             || !id.bytes().all(|byte| {

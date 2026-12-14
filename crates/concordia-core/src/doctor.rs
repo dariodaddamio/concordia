@@ -863,7 +863,7 @@ fn check_providers(env: &Env<'_>) -> Vec<Check> {
                 rows.push(check(
                     level,
                     name,
-                    format_provider_cli(name, &Ok(located.clone())) + &format!("{version}{shim}"),
+                    format_provider_cli(kind, &Ok(located.clone())) + &format!("{version}{shim}"),
                 ));
             }
         }
@@ -1031,9 +1031,10 @@ pub fn resolve_provider_bin(
 }
 
 pub fn format_provider_cli(
-    name: &str,
+    kind: ProviderKind,
     result: &Result<crate::provider::Located, crate::provider::NotFound>,
 ) -> String {
+    let name = kind.as_str();
     match result {
         Ok(located) => {
             let source = match located.source {
@@ -1042,7 +1043,9 @@ pub fn format_provider_cli(
                 crate::provider::LocateSource::Fallback => "standard location",
             };
             let mut line = format!("{name}: {} ({source})", located.path.display());
-            if located.source == crate::provider::LocateSource::Fallback && name != "antigravity" {
+            if located.source == crate::provider::LocateSource::Fallback
+                && kind != ProviderKind::Antigravity
+            {
                 if let Some(dir) = located.path.parent() {
                     line.push_str(&format!("; not on PATH; append with [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';{}', 'User')", dir.display()));
                 }
@@ -1113,6 +1116,16 @@ pub fn probe_version_within(
 pub fn run_cli_report() -> (String, bool) {
     let provider_bin = resolve_provider_bin;
     let which = |n: &str| which::which(n).ok();
+    let env = real_env(&provider_bin, &which, None);
+    let agy_homes: Vec<_> = list_all_accounts(&env.state_root)
+        .into_iter()
+        .filter(|account| account.provider == ProviderKind::Antigravity)
+        .filter_map(|account| account.home_path)
+        .collect();
+    let login_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    for home in &agy_homes {
+        let _ = crate::provider::antigravity::home_status(home);
+    }
     let probes: Vec<_> = [
         ProviderKind::Codex,
         ProviderKind::Claude,
@@ -1165,7 +1178,17 @@ pub fn run_cli_report() -> (String, bool) {
             .map(|(_, r)| r.clone())
             .unwrap_or_else(|| Err("not probed".into()))
     };
-    let checks = run(&real_env(&provider_bin, &which, Some(&version_of)));
+    while std::time::Instant::now() < login_deadline
+        && agy_homes
+            .iter()
+            .any(|home| crate::provider::antigravity::home_status(home).is_none())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let checks = run(&Env {
+        version_of: Some(&version_of),
+        ..env
+    });
     let (_, fails) = summary(&checks);
     (format_report(&checks), fails == 0)
 }
@@ -1650,7 +1673,7 @@ mod tests {
     fn doctor_cli_lines_cover_path_fallback_and_missing() {
         let path = PathBuf::from("C:\\bin\\claude.exe");
         let line = format_provider_cli(
-            "Claude Code",
+            ProviderKind::Claude,
             &Ok(crate::provider::Located {
                 path: path.clone(),
                 source: crate::provider::LocateSource::Path,
@@ -1658,7 +1681,7 @@ mod tests {
         );
         assert!(line.contains("PATH"));
         let line = format_provider_cli(
-            "Claude Code",
+            ProviderKind::Claude,
             &Ok(crate::provider::Located {
                 path: path.clone(),
                 source: crate::provider::LocateSource::Fallback,
@@ -1670,7 +1693,7 @@ mod tests {
                 && line.contains("C:\\bin")
         );
         let line = format_provider_cli(
-            "Claude Code",
+            ProviderKind::Claude,
             &Err(crate::provider::NotFound {
                 searched: vec![PathBuf::from("C:\\one"), PathBuf::from("C:\\two")],
             }),
