@@ -227,7 +227,7 @@ fn navigate_home(tabs: &mut tabs::TabSet<RunTab>, state_root: &Path, cwd: &Path,
                 && current.composer_images().count() == 0
                 && !current.composer_images().importing()))
     {
-        landing::open_home_tab(&mut tabs.active_mut().app);
+        landing::open_home_from_chat(&mut tabs.active_mut().app);
         return;
     }
     let origin = tabs.active().id;
@@ -240,7 +240,7 @@ fn navigate_home(tabs: &mut tabs::TabSet<RunTab>, state_root: &Path, cwd: &Path,
     } else {
         tabs.add(RunTab::new(new_tab_app(state_root, cwd, use_window)));
     }
-    landing::open_home_tab(&mut tabs.active_mut().app);
+    landing::open_home_from_chat(&mut tabs.active_mut().app);
     tabs.active_mut().home_origin = Some(origin);
 }
 

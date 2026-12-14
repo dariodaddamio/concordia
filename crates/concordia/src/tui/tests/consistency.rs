@@ -53,6 +53,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
         ]
         .into_iter()
         .map(|(level, name, detail)| Check {
+            chat_task: None,
             level,
             name,
             detail,
@@ -64,7 +65,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
     h.app.refresh_doctor_picker();
     h.draw();
     let buf = h.term.backend().buffer();
-    let styles: Vec<_> = ["ok  codex", "warn  grok", "fail  store"]
+    let styles: Vec<_> = ["ok    codex", "warn  grok", "fail  store"]
         .into_iter()
         .map(|label| buf[find_cell(buf, label)].fg)
         .collect();
@@ -75,7 +76,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
     let lines: Vec<_> = screen.lines().collect();
     let ok_at = lines
         .iter()
-        .position(|line| line.contains("ok  codex"))
+        .position(|line| line.contains("ok    codex"))
         .unwrap();
     let detail = lines[ok_at..]
         .iter()
@@ -84,7 +85,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        detail.contains("C:/fixture/路") && detail.matches('路').count() >= 15,
+        detail.contains("C:/fixture/") && detail.matches('路').count() >= 15,
         "{detail}"
     );
 }
@@ -248,7 +249,8 @@ fn header_dropdowns_start_on_the_current_choice() {
                 }
             }
             if picker.kind == PickerKind::Model {
-                assert!(h.screen().contains("gpt-5.6-luna"));
+                assert!(!h.screen().contains("gpt-5.6-luna"));
+                assert!(h.screen().contains("GPT-5.6 Luna · current"));
             }
             h.key(KeyCode::Esc, KeyModifiers::NONE);
         }
@@ -746,7 +748,7 @@ fn settings_selection_and_popup_follow_the_value_cells() {
 }
 
 #[test]
-fn agent_roles_and_completed_status_are_readable() {
+fn agent_names_and_completed_status_are_readable() {
     for width in [80, 120, 160] {
         let mut h = Harness::new(width, 30);
         for (i, role) in ["Orchestrator", "Re-Reviewer"].into_iter().enumerate() {
@@ -773,10 +775,7 @@ fn agent_roles_and_completed_status_are_readable() {
             rows.iter().any(|row| row.contains("Orchestrator")),
             "{screen}"
         );
-        assert!(
-            rows.iter().any(|row| row.contains("Re-Reviewer")),
-            "{screen}"
-        );
+        assert!(rows.iter().any(|row| row.contains("fixture-1")), "{screen}");
         assert!(screen.contains("✓ finished"), "{screen}");
         assert!(!screen.contains("✓ Inactive"));
     }

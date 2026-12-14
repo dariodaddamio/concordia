@@ -60,8 +60,10 @@ impl App {
         self.footer_left = "↑↓ move · Enter select · type to filter · Esc close".into();
         let state_root = self.state_root.clone();
         let cwd = self.cwd.clone();
+        let current_task = self.task_id.clone();
         self.start_picker_load(PickerKind::Resume, "concordia-resume-list", move || {
-            let (title, rows) = build_resume_picker_payload(&state_root, &cwd);
+            let (title, rows) =
+                build_resume_picker_payload(&state_root, &cwd, current_task.as_deref());
             PickerLoadPayload::Resume { title, rows }
         });
     }
@@ -757,7 +759,17 @@ impl App {
         }
     }
     pub(in crate::tui) fn open_remove_picker(&mut self, named: Option<String>) {
-        let all = crate::connect::removable(&self.state_root);
+        let mut all = crate::connect::removable(&self.state_root);
+        let ready = accounts_with_auth(&self.state_root);
+        all.sort_by_key(|r| {
+            (
+                r.id != self.account,
+                ready
+                    .iter()
+                    .position(|a| a.account == r.id)
+                    .unwrap_or(usize::MAX),
+            )
+        });
         if all.is_empty() {
             self.push_system("no accounts to remove");
             return;
@@ -776,7 +788,7 @@ impl App {
                 let what = if r.owned {
                     "Concordia login · folder can be deleted"
                 } else if r.stored {
-                    "added to Concordia · files are kept"
+                    ""
                 } else {
                     "your own login · can only be hidden"
                 };
@@ -786,19 +798,34 @@ impl App {
                     .map(|home| {
                         let mut identity = inspect_provider(r.provider, home);
                         identity.logged_in = crate::accounts::is_logged_in(r.provider, home);
+                        if !self.header_email_revealed || r.id != self.account {
+                            identity.login = None;
+                        }
                         format_identity_label(&identity)
                     })
                     .unwrap_or_default();
                 PickerRow {
                     id: format!("rmpick:{}", r.id),
-                    label: format!("{}  {who}", self.named_account(r.provider, &r.id)),
-                    detail: what.into(),
+                    label: format!(
+                        "{}{}",
+                        self.named_account(r.provider, &r.id),
+                        if r.id == self.account {
+                            " · current"
+                        } else {
+                            ""
+                        }
+                    ),
+                    detail: if what.is_empty() {
+                        who
+                    } else {
+                        format!("{who} · {what}")
+                    },
                 }
             })
             .collect();
         self.show_picker(
             PickerKind::Remove,
-            "remove which account?".into(),
+            "remove account · files kept unless you choose to delete".into(),
             rows,
             true,
         );
@@ -841,8 +868,14 @@ impl App {
             label: "Cancel".into(),
             detail: String::new(),
         });
-        let title = format!("remove {}?", display_account_name(r.provider, &r.id));
-        self.show_picker(PickerKind::RemoveConfirm, title, rows, false);
+        let current = r.id == self.account;
+        let title = format!(
+            "remove {}{}?",
+            if current { "current account " } else { "" },
+            self.named_account(r.provider, &r.id)
+        );
+        let selected = if current { rows.len() - 1 } else { 0 };
+        self.show_picker_at(PickerKind::RemoveConfirm, title, rows, false, selected);
     }
     pub(in crate::tui) fn perform_remove(&mut self, id: &str, mode: crate::connect::RemoveMode) {
         if self.account_changes_blocked
@@ -894,30 +927,87 @@ impl App {
         }
     }
     pub(in crate::tui) fn open_add_provider_picker(&mut self) {
-        let rows = [
-            (ProviderKind::Codex, "Codex", "codex"),
-            (ProviderKind::Claude, "Claude", "claude"),
-            (ProviderKind::GrokBuild, "Grok Build", "cursor-agent or grok"),
-        ]
-        .into_iter()
-        .map(|(p, title, bin)| PickerRow {
-            id: format!("add:{}", p.as_str()),
-            label: title.to_string(),
-            detail: if !crate::connect::cli_missing(p) {
-                "CLI found".into()
-            } else {
-                format!("{bin} not found on PATH")
-            },
-        })
-        .collect();
-        self.show_picker(PickerKind::AddProvider, "add account".into(), rows, false);
+        use crate::provider::grok::Cli;
+        let options = [
+            (
+                "codex",
+                "Codex",
+                !crate::connect::cli_missing(ProviderKind::Codex),
+            ),
+            (
+                "claude",
+                "Claude Code",
+                !crate::connect::cli_missing(ProviderKind::Claude),
+            ),
+            (
+                "grok-build",
+                "Cursor CLI",
+                crate::connect::grok_cli_found(Cli::CursorAgent),
+            ),
+            (
+                "grok-cli",
+                "Grok CLI",
+                crate::connect::grok_cli_found(Cli::Grok),
+            ),
+            (
+                "opencode",
+                "opencode",
+                !crate::connect::cli_missing(ProviderKind::Opencode),
+            ),
+        ];
+        let mut rows: Vec<_> = options
+            .into_iter()
+            .map(|(id, label, found)| PickerRow {
+                id: if found {
+                    format!("add:{id}")
+                } else {
+                    format!("add-unavailable:{id}")
+                },
+                label: label.into(),
+                detail: if found { "CLI found" } else { "CLI not found" }.into(),
+            })
+            .collect();
+        let selected = rows
+            .iter()
+            .position(|row| !row.disabled())
+            .unwrap_or(rows.len());
+        for (id, label, found) in options {
+            if !found
+                && crate::commands::parse_provider(id)
+                    .and_then(crate::connect::official_install_command)
+                    .is_some()
+                && id != "grok-cli"
+            {
+                rows.push(PickerRow {
+                    id: format!("add-install:{id}"),
+                    label: format!("Install {label}"),
+                    detail: "Review the official installer".into(),
+                });
+            }
+        }
+        self.show_picker_at(
+            PickerKind::AddProvider,
+            "add account".into(),
+            rows,
+            false,
+            selected,
+        );
     }
     pub(in crate::tui) fn begin_add_account(&mut self, provider: ProviderKind) {
+        self.begin_add_account_for(provider, false);
+    }
+
+    fn begin_add_account_for(&mut self, provider: ProviderKind, grok_cli: bool) {
         if self.pending_login.is_some() {
             self.push_system("a login is already in progress · finish it first");
             return;
         }
-        match (self.connect)(&self.state_root, provider) {
+        let result = if grok_cli {
+            crate::connect::add_grok_cli_account(&self.state_root)
+        } else {
+            (self.connect)(&self.state_root, provider)
+        };
+        match result {
             Ok(AddResult {
                 account,
                 provider,
@@ -1379,8 +1469,10 @@ impl App {
         );
         self.footer_left = "Esc close".into();
         let state_root = self.state_root.clone();
+        let current_task = self.task_id.clone();
         self.start_picker_load(PickerKind::Doctor, "concordia-doctor", move || {
-            let checks = crate::doctor::run_fast_checks_at(&state_root);
+            let checks =
+                crate::doctor::run_fast_checks_for_chat(&state_root, current_task.as_deref());
             let fixes = crate::doctor::proposed_fixes(&state_root, &checks);
             PickerLoadPayload::Doctor { checks, fixes }
         });
@@ -1389,10 +1481,26 @@ impl App {
         let Some(doctor) = self.doctor.as_ref() else {
             return;
         };
-        let rows = doctor
-            .checks
+        let mut checks: Vec<_> = doctor.checks.iter().enumerate().collect();
+        checks.sort_by_key(|(_, check)| {
+            let severity = match check.level {
+                crate::doctor::Level::Fail => 0,
+                crate::doctor::Level::Warn => 1,
+                crate::doctor::Level::Ok => 2,
+            };
+            let actionable = check.chat_task.is_some()
+                || doctor.fixes.iter().any(|fix| fix.finding == check.detail);
+            (severity, !actionable)
+        });
+        let merge_install = checks
             .iter()
-            .enumerate()
+            .any(|(_, check)| check.name == "install" && check.level == crate::doctor::Level::Warn)
+            && checks
+                .iter()
+                .any(|(_, check)| check.name == "path" && check.detail.contains("not on PATH"));
+        let rows = checks
+            .into_iter()
+            .filter(|(_, check)| !(merge_install && check.name == "install"))
             .map(|(index, check)| {
                 let tag = check.level.tag();
                 let fix_index = doctor
@@ -1404,10 +1512,11 @@ impl App {
                     .get(&index)
                     .map(|s| format!(" · fixed ({s})"))
                     .unwrap_or_default();
-                let id = fix_index.map_or_else(
-                    || format!("doctor:check:{index}"),
-                    |i| format!("doctor:fix:{i}"),
-                );
+                let id = if let Some(task_id) = &check.chat_task {
+                    format!("doctor:chat:{task_id}")
+                } else {
+                    fix_index.map_or_else(|| format!("doctor:check:{index}"), |i| format!("doctor:fix:{i}"))
+                };
                 let tone = match check.level {
                     crate::doctor::Level::Ok => UsageTone::Ok,
                     crate::doctor::Level::Warn => UsageTone::Warn,
@@ -1415,17 +1524,23 @@ impl App {
                 };
                 self.picker_tones.insert(id.clone(), tone);
                 let detail = fix_index.map_or_else(
-                    || check.detail.clone(),
+                    || {
+                        if merge_install && check.name == "path" {
+                            "From this checkout, run `.\\scripts\\install-dev.ps1 -Install`, then open a new terminal.".into()
+                        } else {
+                            check.detail.clone()
+                        }
+                    },
                     |i| {
                         format!(
-                            "now: {} · after the fix: {} · Enter reviews the fix",
+                            "Now: {} · After: {}",
                             doctor.fixes[i].before, doctor.fixes[i].after
                         )
                     },
                 );
                 PickerRow {
                     id,
-                    label: format!("{tag}  {}{suffix}\n    {detail}", check.name),
+                    label: format!("{tag:4}  {}{suffix}\n{detail}", check.name),
                     detail: String::new(),
                 }
             })
@@ -1507,7 +1622,6 @@ impl App {
             title,
             rows,
             filter: String::new(),
-            filterable,
             state,
             usage_scroll: 0,
             usage_cols: 1,
@@ -1831,6 +1945,13 @@ impl App {
             return;
         }
         if kind == PickerKind::Doctor {
+            if let Some(task_id) = id.strip_prefix("doctor:chat:") {
+                if let Some(task) = crate::store::task(&self.state_root, task_id) {
+                    let diagnostic = crate::sessions::diagnose_task(&self.state_root, &task);
+                    self.open_chat_repair(task, diagnostic);
+                }
+                return;
+            }
             if let Some(index) = id.strip_prefix("doctor:fix:").and_then(|s| s.parse().ok()) {
                 self.open_doctor_confirmation(index);
             }
@@ -1935,7 +2056,7 @@ impl App {
                         local_terminal::command(self, "close");
                         self.push_system("Closed the terminal and stopped its process. Undo: run /terminal open.");
                     }
-                    "rename:set" => {
+                    "rename:set" if !self.is_home_tab() => {
                         let mut editor = Editor::default();
                         editor.set_text(self.session_ui.title.as_deref().unwrap_or_default());
                         editor.select_all();
@@ -2079,6 +2200,10 @@ impl App {
                         self.push_system("resume failed: task is no longer present");
                         return;
                     };
+                    if self.task_id.as_deref() == Some(task_id) {
+                        landing::close(self);
+                        return;
+                    }
                     let diagnostic = crate::sessions::diagnose_task(&self.state_root, &task);
                     if diagnostic.cause().is_some() {
                         self.open_chat_repair(task, diagnostic);
@@ -2151,6 +2276,21 @@ impl App {
                 }
             }
             PickerKind::AddProvider => {
+                if id == "add:grok-cli" {
+                    self.begin_add_account_for(ProviderKind::GrokBuild, true);
+                    return;
+                }
+                if let Some(provider) = id.strip_prefix("add-install:").and_then(crate::commands::parse_provider) {
+                    if let Some(command) = crate::connect::official_install_command(provider) {
+                        self.show_picker(PickerKind::AddProvider, format!("install {} CLI?", provider.as_str()), vec![PickerRow {
+                            id: format!("install:{}", provider.as_str()),
+                            label: format!("Install {} CLI", provider.as_str()),
+                            detail: command.into(),
+                        }], false);
+                        self.footer_left = "Enter run official installer · Esc close".into();
+                    }
+                    return;
+                }
                 if let Some(provider) = id
                     .strip_prefix("install:")
                     .and_then(crate::commands::parse_provider)
@@ -2397,7 +2537,11 @@ impl App {
     }
 }
 
-fn build_resume_picker_payload(state_root: &Path, cwd: &Path) -> (String, Vec<PickerRow>) {
+fn build_resume_picker_payload(
+    state_root: &Path,
+    cwd: &Path,
+    current_task: Option<&str>,
+) -> (String, Vec<PickerRow>) {
     let sessions = list_recent_sessions(state_root, 40);
     let tasks = crate::store::list_tasks(state_root);
     let persisted_ids: std::collections::HashSet<_> = tasks
@@ -2424,28 +2568,25 @@ fn build_resume_picker_payload(state_root: &Path, cwd: &Path) -> (String, Vec<Pi
         .cloned()
         .collect();
     let mut rows = tasks_to_picker_rows(&tasks);
-    let diagnostics = crate::sessions::diagnose_tasks(state_root, &tasks);
+    let diagnostics = crate::sessions::diagnose_tasks_except(state_root, &tasks, current_task);
     for row in &mut rows {
         let Some(task_id) = row.id.strip_prefix("task:") else {
             continue;
         };
-        if let Some(diagnostic) = diagnostics.iter().find(|d| d.task_id == task_id) {
+        if current_task == Some(task_id) {
+            row.detail = "current chat".into();
+        } else if let Some(diagnostic) = diagnostics.iter().find(|d| d.task_id == task_id) {
             if let Some(cause) = diagnostic.cause() {
-                row.detail = format!("can't open: {} · Enter repairs", cause.label());
+                row.detail = format!("Enter repair · {}", cause.label());
             }
         }
     }
     rows.extend(native_session_picker_rows(&native));
-    let here = count_sessions_here(&sessions, Some(cwd));
     let folder = cwd
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "cwd".into());
-    let title = if here > 0 {
-        format!("chats · {folder} ({here})")
-    } else {
-        format!("chats · {}", sessions.len())
-    };
+    let title = format!("chats · {folder} · {} total", rows.len());
     if rows.is_empty() {
         rows.push(PickerRow {
             id: "none".into(),

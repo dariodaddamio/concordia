@@ -72,23 +72,13 @@ pub(super) fn push_documentation(lines: &mut Vec<Line<'_>>, area: Rect) -> Optio
 }
 
 pub(super) fn whats_new(count: usize, width: usize) -> Vec<String> {
-    include_str!("../../../../CHANGELOG.md")
-        .split("\n### ")
-        .filter_map(|entry| {
-            let mut lines = entry.lines();
-            let first = lines.find_map(|line| line.strip_prefix("- "))?;
-            let mut bullet = first.to_owned();
-            for continuation in
-                lines.take_while(|line| line.starts_with("  ") && !line.trim().is_empty())
-            {
-                bullet.push(' ');
-                bullet.push_str(continuation.trim());
-            }
-            Some(super::draw::ellipsis(
-                &format!("· {}", bullet.replace('`', "")),
-                width,
-            ))
-        })
-        .take(count)
-        .collect()
+    [
+        "· Claude questions close when you send an answer.",
+        "· /worktree list shows worktrees directly.",
+        "· Harness supports standalone Grok CLI accounts.",
+    ]
+    .into_iter()
+    .map(|note| super::draw::ellipsis(note, width))
+    .take(count)
+    .collect()
 }

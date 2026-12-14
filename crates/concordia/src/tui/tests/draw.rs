@@ -889,7 +889,7 @@ fn shift_tab_never_reaches_full() {
     assert!(popup.width <= 54 && popup.x >= 40);
     assert_eq!(popup.bottom(), mode.y);
     assert!(h.hits.areas.input.width > 0);
-    assert!(!h.screen().contains("message · paused"));
+    assert!(h.screen().contains("message · paused"));
     let input = h.hits.areas.input;
     h.click(input.x + 2, input.y);
     assert!(
@@ -1035,9 +1035,12 @@ fn the_token_line_shows_reported_fields_and_the_turn_time() {
     );
     let s = h.screen();
     assert!(
-        s.contains("in 12.3k · out 1.4k · cached 9.8k")
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("12.3k input tokens · 1.4k output tokens · 9.8k cached tokens")
             && s.contains("Worked for")
-            && s.contains("stopped"),
+            && s.contains("finished"),
         "{s}"
     );
     assert_eq!((h.app.session_input, h.app.session_output), (12_345, 1400));
@@ -1056,7 +1059,7 @@ fn the_token_line_with_nothing_reported_is_just_the_time() {
     assert!(last.role == MsgRole::Meta);
     assert!(
         last.text.starts_with("Worked for")
-            && last.text.contains("stopped")
+            && last.text.contains("finished")
             && !last.text.contains("in "),
         "{}",
         last.text
@@ -1071,7 +1074,7 @@ fn the_token_line_with_nothing_reported_is_just_the_time() {
     );
     let t = &h.app.messages.last().unwrap().text;
     assert!(
-        t.starts_with("Worked for") && t.ends_with("out 7") && t.contains("stopped"),
+        t.starts_with("Worked for") && t.ends_with("7 output tokens") && t.contains("finished"),
         "{t}"
     );
 }
@@ -1109,7 +1112,7 @@ fn the_token_line_is_dim_and_italic_and_survives_no_color() {
         .flat_map(|y| (0..buf.area.width - 1).map(move |x| (x, y)))
         .find(|&(x, y)| {
             x + 4 < buf.area.width
-                && (0..4).map(|d| buf[(x + d, y)].symbol()).collect::<String>() == "in 1"
+                && (0..4).map(|d| buf[(x + d, y)].symbol()).collect::<String>() == "10 i"
         })
         .expect("token line drawn");
     let m = buf[(x, y)].modifier;
@@ -1506,6 +1509,7 @@ fn doctor_rows_show_their_whole_detail_at_80_columns() {
     let detail = "not installed from this checkout yet; run scripts\\install-dev.ps1 so every shortcut opens the same build";
     h.app.doctor = Some(DoctorUi {
         checks: vec![crate::doctor::Check {
+            chat_task: None,
             level: crate::doctor::Level::Warn,
             name: "install",
             detail: detail.into(),

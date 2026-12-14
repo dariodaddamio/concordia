@@ -958,6 +958,29 @@ pub(super) fn draw_in(f: &mut Frame, app: &App, screen: Rect, hits: &mut Hits) -
     chat
 }
 
+fn file_line_clipped(line: &str, column: usize, width: usize) -> bool {
+    let right = column.saturating_add(width);
+    let mut end = 0;
+    width > 0
+        && line.chars().any(|ch| {
+            end += crate::file_document::display_width(ch);
+            end > right
+        })
+}
+
+fn visible_file_line(line: &str, column: usize, width: usize) -> String {
+    let clipped = file_line_clipped(line, column, width);
+    let mut line = crate::file_document::visible_line(
+        line,
+        column,
+        width.saturating_sub(usize::from(clipped)),
+    );
+    if clipped {
+        line.push('…');
+    }
+    line
+}
+
 fn draw_pane(
     f: &mut Frame,
     pane: &mut Pane,
@@ -1114,13 +1137,7 @@ fn draw_pane(
             .lines()
             .skip(pane.scroll)
             .take(inner.height as usize)
-            .map(|line| {
-                Line::raw(crate::file_document::visible_line(
-                    line,
-                    pane.column,
-                    inner.width as usize,
-                ))
-            })
+            .map(|line| Line::raw(visible_file_line(line, pane.column, inner.width as usize)))
             .collect()
     } else if pane.formatted_mode && pane.formatted.is_some() {
         rebuild_formatted(pane, inner);
@@ -1139,13 +1156,20 @@ fn draw_pane(
                 } else {
                     &[]
                 };
+                let raw = doc.line(row);
+                let width = inner.width.saturating_sub(5) as usize;
+                let clipped = file_line_clipped(raw, pane.column, width);
                 let mut line = syntax::line(
-                    doc.line(row),
+                    raw,
                     pane.column,
-                    inner.width.saturating_sub(5) as usize,
+                    width.saturating_sub(usize::from(clipped)),
                     colors,
                     doc.selection_columns(row),
                 );
+                if clipped {
+                    line.spans
+                        .push(Span::styled("…", Style::default().fg(Color::DarkGray)));
+                }
                 line.spans.insert(
                     0,
                     Span::styled(gutter, Style::default().fg(Color::DarkGray)),
@@ -1158,13 +1182,7 @@ fn draw_pane(
             .iter()
             .skip(pane.scroll)
             .take(inner.height as usize)
-            .map(|line| {
-                Line::raw(crate::file_document::visible_line(
-                    line,
-                    pane.column,
-                    inner.width as usize,
-                ))
-            })
+            .map(|line| Line::raw(visible_file_line(line, pane.column, inner.width as usize)))
             .collect()
     };
     f.render_widget(Paragraph::new(lines), inner);

@@ -581,12 +581,18 @@ pub fn read_codex_usage(codex_home: &Path) -> UsageSnapshot {
     )
 }
 
+fn cursor_usage_reason(reason: &str) -> &'static str {
+    match reason {
+        crate::cursor_usage::NOT_LOGGED_IN => "Sign in to Cursor to see limits.",
+        "agent binary is overridden" => "The selected Cursor CLI cannot report usage here.",
+        reason if reason.contains("timed out") => "Cursor took too long to report limits.",
+        _ => "Cursor did not report readable limits.",
+    }
+}
+
 pub fn cursor_usage(reason: &str) -> UsageSnapshot {
-    let detail = if reason == crate::cursor_usage::NOT_LOGGED_IN {
-        reason.to_string()
-    } else {
-        format!("could not read Grok Build limits ({reason}); /usage tries again. See cursor.com/dashboard/usage")
-    };
+    let reason = cursor_usage_reason(reason);
+    let detail = format!("{reason} See cursor.com/dashboard/usage.");
     UsageSnapshot::no_data(NO_USAGE_DATA, detail)
 }
 
@@ -618,7 +624,7 @@ pub fn usage_rows_for_accounts(
     for (id, provider, home) in accounts {
         let snap = fetcher.snapshot(*provider, id, home);
         let mut identity = crate::identity::inspect_provider(*provider, home);
-        if !show_email {
+        if !show_email || id != current_account {
             identity.login = None;
         }
         let row = profiled_picker_row(id, *provider, &snap, &identity);
@@ -1393,7 +1399,7 @@ impl UsageFetcher {
         {
             return UsageSnapshot::no_data(
                 NO_USAGE_DATA,
-                "The grok CLI has no supported account usage display",
+                "Grok CLI does not report limits here. See grok.com.",
             );
         }
         let cursor = provider == crate::store::ProviderKind::GrokBuild;
@@ -1482,9 +1488,16 @@ impl UsageFetcher {
                     );
                 }
                 if let Some(error) = refresh_error {
-                    snap.detail.push_str(&format!(
-                        "\nRefresh unavailable: {error}. /usage tries again."
-                    ));
+                    if cursor {
+                        snap.detail.push_str(&format!(
+                            "\n{} See cursor.com/dashboard/usage.",
+                            cursor_usage_reason(&error)
+                        ));
+                    } else {
+                        snap.detail.push_str(&format!(
+                            "\nRefresh unavailable: {error}. /usage tries again."
+                        ));
+                    }
                 }
                 snap
             }
@@ -1507,7 +1520,7 @@ impl UsageFetcher {
                 snap.summary.push_str(if reason.is_none() {
                     " · refreshing"
                 } else {
-                    " · recorded"
+                    " · from last chat"
                 });
                 snap
             }
@@ -1516,8 +1529,13 @@ impl UsageFetcher {
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
                 format!(
-                    "Couldn't read {} limits: {err}. /usage tries again.",
-                    crate::accounts::display_account_name(provider, provider.as_str())
+                    "Couldn't read {} limits: {err}. /usage tries again.{}",
+                    crate::accounts::display_account_name(provider, provider.as_str()),
+                    if provider == crate::store::ProviderKind::Claude {
+                        " See claude.ai/settings/usage."
+                    } else {
+                        ""
+                    }
                 ),
             ),
         }
@@ -2222,10 +2240,10 @@ mod tests {
     fn cursor_and_codex_no_data_wording() {
         let c = cursor_usage("timed out");
         assert_eq!(c.summary, NO_USAGE_DATA);
-        assert!(c.detail.contains("timed out"));
+        assert!(c.detail.contains("took too long"));
         assert!(c.detail.contains("cursor.com/dashboard/usage"));
         let logged_out = cursor_usage(crate::cursor_usage::NOT_LOGGED_IN);
-        assert_eq!(logged_out.detail, crate::cursor_usage::NOT_LOGGED_IN);
+        assert!(logged_out.detail.contains("Sign in to Cursor"));
         assert_eq!(usage_tone(&c), UsageTone::Mute);
         let dir = tempfile::tempdir().unwrap();
         let x = read_codex_usage(dir.path());

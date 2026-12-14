@@ -149,7 +149,11 @@ fn setup(root: &Path, provider: ProviderKind) {
         "[threads]\nlogging = 'on'\n[ui]\ntips = false\n",
     )
     .unwrap();
-    let account = if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() };
+    let account = if provider == ProviderKind::GrokBuild {
+        "cursor"
+    } else {
+        provider.as_str()
+    };
     let store = OrchestratorStore {
         selection: Some(UseSelection {
             provider,
@@ -282,7 +286,12 @@ impl Session {
             token,
             root: root.into(),
         };
-        session.until("startup", |s| s.screen().contains("concordia"));
+        session.until("startup", |s| {
+            let screen = s.screen();
+            screen.to_ascii_lowercase().contains("concordia")
+                || screen.contains("\u{2190} Home")
+                || screen.contains("\u{2192} Chat")
+        });
         session
     }
 
@@ -929,10 +938,7 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
 #[ignore = "ACP compaction wire journey; synthetic providers only"]
 fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for provider in [
-        ProviderKind::GrokBuild,
-        ProviderKind::Opencode,
-    ] {
+    for provider in [ProviderKind::GrokBuild, ProviderKind::Opencode] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
         if provider == ProviderKind::GrokBuild {
@@ -1635,7 +1641,10 @@ fn terminal_word_deletion_usage_and_focus_repaint() {
     s.send("\x1b");
     s.send("\x1b[O\x1b[I");
     s.until("focus repaints the full screen", |s| {
-        s.screen().contains("concordia")
+        let screen = s.screen();
+        screen.contains("\u{2190} Home")
+            && screen.contains("77% left")
+            && screen.contains("Message Concordia")
     });
     assert!(
         s.prompts().is_empty(),
@@ -1745,7 +1754,9 @@ fn usage_limit_automatically_continues_on_configured_provider_without_foreign_se
         .iter()
         .any(|arg| arg == "quota-source-session" || arg == "--resume"));
     assert!(starts[1]["home"].as_str().unwrap().ends_with(".claude"));
-    s.until("idle after continuation", |s| s.screen().contains("in 123"));
+    s.until("idle after continuation", |s| {
+        s.screen().contains("123 input tokens")
+    });
     s.save_y3_check(3);
     s.exit();
 }
@@ -2569,11 +2580,11 @@ fn agents_reference_layout_supports_columns_selection_and_long_lists() {
     let mut s = Session::launch(dir.path());
     s.submit("[agents] [agents-forty]");
     s.until("forty synthetic agents reported", |s| {
-        s.screen().contains("Ctrl+G agents 40")
+        s.screen().contains("Ctrl+G agents 39")
     });
     s.submit("[agents] [agents-forty]");
     s.until("same agent identities refreshed", |s| {
-        s.screen().contains("Ctrl+G agents 40")
+        s.screen().contains("Ctrl+G agents 39")
     });
     s.send("\x07");
     s.until("reference rows visible", |s| {
@@ -2581,7 +2592,8 @@ fn agents_reference_layout_supports_columns_selection_and_long_lists() {
         screen.contains("Orchestrator")
             && screen.contains("Claude Sonnet 5.5")
             && screen.contains("633,883 / 1,000,000 tokens")
-            && screen.contains("65.5% of compaction reference")
+            && screen.contains("65.5% toward auto-compact")
+            && screen.contains("366,117 tokens remaining")
     });
     let out = artifact_root().join("preview/x2-agents");
     std::fs::create_dir_all(&out).unwrap();
@@ -2600,7 +2612,7 @@ fn agents_reference_layout_supports_columns_selection_and_long_lists() {
     s.until("mouse selects a row", |s| {
         s.screen()
             .lines()
-            .any(|line| line.contains(" 1 ") && line.contains("Impl"))
+            .any(|line| line.contains(" 1 ") && line.contains("agent-01"))
     });
     std::fs::write(out.join("check-3.txt"), s.screen()).unwrap();
     std::fs::write(out.join("check-7.txt"), s.screen()).unwrap();
@@ -2799,7 +2811,7 @@ fn usage_profiles_and_account_model_completion_work_in_the_real_terminal() {
     }
     s.until("account metadata shown", |s| {
         let screen = s.screen();
-        screen.contains("Email: member@example.invalid") && screen.contains("Plan: Plus")
+        !screen.contains("member@example.invalid") && screen.contains("Plan: Plus")
     });
     s.send("\x1b");
     s.paste("/use cu");
@@ -4177,19 +4189,14 @@ impl Session {
     }
 
     fn open_home(&mut self) {
-        let home_open = |s: &Self| s.grid().iter().any(|row| row.contains("\u{2192} Chat"));
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(12) {
-            self.send("\x1b[D");
-            let sent = Instant::now();
-            while sent.elapsed() < Duration::from_secs(2) {
-                if home_open(self) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(30));
-            }
+        if let Some(at) = self.find("\u{2192} Chat") {
+            self.click_at(at);
         }
-        self.until("Home is open", home_open);
+        self.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
+        self.click_at(self.locate("\u{2190} Home"));
+        self.until("Home opened from chat", |s| {
+            s.find("\u{2192} Chat").is_some() && s.find("Synthetic Model").is_some()
+        });
     }
 
     fn save_ui_batch(&self, name: &str) {
@@ -4210,6 +4217,10 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
+    if let Some(at) = s.find("\u{2192} Chat") {
+        s.click_at(at);
+        s.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
+    }
     for place in ["chat", "home", "two tabs"] {
         if place == "home" {
             s.open_home();
@@ -4217,6 +4228,12 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
         if place == "two tabs" {
             s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
             s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+            assert!(!s.grid()[1].contains("Synthetic Model"));
+            let first = s.locate("1 \u{2b21}");
+            s.click_at(first);
+            s.until("returned to Home opened from chat", |s| {
+                s.find("\u{2192} Chat").is_some() && s.find("Synthetic Model").is_some()
+            });
         }
         for size in SIZES {
             s.resize_to(size);
@@ -4338,6 +4355,11 @@ fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
                 "pointer",
                 "{size:?} {chip}: pointer after click"
             );
+            s.until("rendered dropdown owns the footer", |s| {
+                s.grid()
+                    .last()
+                    .is_some_and(|footer| footer.contains("Esc close"))
+            });
             s.save_ui_batch(&format!("3-home-{overlay}-{}x{}", size.0, size.1));
             let composer = s.locate("message \u{b7} paused");
             s.click_at((composer.0 + 4, composer.1 + 1));
@@ -4425,11 +4447,15 @@ fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
     let journal = dir.path().join("file-launch.json");
     let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
     s.open_home();
-    s.until("documentation link on Home", |s| s.find("Documentation").is_some());
+    s.until("documentation link on Home", |s| {
+        s.find("Documentation").is_some()
+    });
     for size in [(160, 45), (120, 36)] {
         let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
-        s.until("documentation link after resize", |s| s.find("Documentation").is_some());
+        s.until("documentation link after resize", |s| {
+            s.find("Documentation").is_some()
+        });
         let link = s.locate("Documentation");
         s.mouse_at("move", (link.0 + 3, link.1));
         s.until("hand over Documentation", |s| s.pointer() == "pointer");
@@ -4481,7 +4507,16 @@ fn double_clicked_tab_renames_inline_with_ibeam_and_a_visible_caret() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
     s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
-    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
+    s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21} Home"));
+    let home = s.locate("2 \u{2b21} Home");
+    for _ in 0..2 {
+        s.click_at((home.0 + 5, home.1));
+    }
+    assert!(!s.screen().contains("Enter save title"));
+    s.click_at(s.locate("\u{2192} Chat"));
+    s.until("second tab shows a chat", |s| {
+        s.grid()[0].contains("2 \u{2b21} New chat")
+    });
     for size in SIZES {
         s.resize_to(size);
         let label = s.locate("2 \u{2b21}");

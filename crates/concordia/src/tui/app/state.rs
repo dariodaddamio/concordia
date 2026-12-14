@@ -144,7 +144,6 @@ pub(in crate::tui) struct Picker {
     pub(in crate::tui) title: String,
     pub(in crate::tui) rows: Vec<PickerRow>,
     pub(in crate::tui) filter: String,
-    pub(in crate::tui) filterable: bool,
     pub(in crate::tui) state: PickerState,
     pub(in crate::tui) usage_scroll: usize,
     pub(in crate::tui) usage_cols: usize,
@@ -243,6 +242,7 @@ impl Picker {
             .filter(|r| {
                 r.label.to_ascii_lowercase().contains(&q)
                     || r.detail.to_ascii_lowercase().contains(&q)
+                    || (self.kind == PickerKind::Model && r.id.to_ascii_lowercase().contains(&q))
             })
             .collect()
     }
@@ -438,6 +438,7 @@ pub(crate) struct App {
     pub(in crate::tui) user_cmds: Vec<crate::user_commands::UserCommand>,
     pub(in crate::tui) queue: queue::Queue,
     pub(in crate::tui) last_sent: Option<String>,
+    pub(in crate::tui) retry_draft_revision: Option<u64>,
     pub(in crate::tui) keep: persist::Keep,
     pub(in crate::tui) signed_out_confirmation: Option<(String, String)>,
     pub(in crate::tui) signed_out_overrides: HashSet<String>,
@@ -615,6 +616,13 @@ impl App {
             self.header_email_revealed = false;
         }
         self.account_email = email;
+    }
+
+    pub(in crate::tui) fn is_home_tab(&self) -> bool {
+        self.landing.is_some()
+            && self.task_id.is_none()
+            && self.native_session_id.is_none()
+            && self.session_ui.title.is_none()
     }
 
     pub(in crate::tui) fn tab_label(&self) -> String {
@@ -1834,6 +1842,7 @@ impl App {
             self.submitted_prompt = None;
             return;
         }
+        self.retry_draft_revision = None;
         self.last_sent = Some(request.clone());
         self.ensure_session_title(&line);
         if !line.starts_with('/') && self.task_id.is_none() {
@@ -2083,6 +2092,7 @@ impl App {
             user_cmds: crate::user_commands::scan(&state_root_for_cmds).commands,
             queue: queue::Queue::default(),
             last_sent: None,
+            retry_draft_revision: None,
             keep: persist::Keep::new(&state_root_for_cmds),
             signed_out_confirmation: None,
             signed_out_overrides: HashSet::new(),
@@ -2146,10 +2156,10 @@ pub(in crate::tui) fn model_picker_rows(
                         model.display_name
                     }
                 },
-                detail: if model.efforts.is_empty() {
-                    model.id
+                detail: if efforts.is_empty() {
+                    String::new()
                 } else {
-                    format!("{} · Effort: {efforts}", model.id)
+                    format!("Effort: {efforts}")
                 },
             }
         })

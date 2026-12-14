@@ -15,10 +15,11 @@ const RECENT_CHATS: usize = 40;
 const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
-const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
+const HOME_PROVIDERS: [crate::store::ProviderKind; 4] = [
     crate::store::ProviderKind::Codex,
     crate::store::ProviderKind::Claude,
     crate::store::ProviderKind::GrokBuild,
+    crate::store::ProviderKind::Opencode,
 ];
 
 #[derive(Debug, Clone)]
@@ -279,6 +280,7 @@ pub struct Landing {
     provider_health: Vec<(crate::store::ProviderKind, bool)>,
     provider_health_ready: bool,
     from_chat: bool,
+    show_chat_controls: bool,
     all_sessions: Vec<SessionSummary>,
     hidden_total: usize,
     show_all: bool,
@@ -768,11 +770,26 @@ fn write_home_cache(state_root: &Path, sessions: &[SessionSummary]) {
 }
 
 pub(super) fn open_home_tab(app: &mut App) {
+    open_home_tab_mode(app, false);
+}
+
+pub(super) fn open_home_from_chat(app: &mut App) {
+    open_home_tab_mode(app, true);
+}
+
+pub(super) fn show_chat_controls(app: &App) -> bool {
+    app.landing
+        .as_ref()
+        .is_some_and(|landing| landing.show_chat_controls)
+}
+
+fn open_home_tab_mode(app: &mut App, show_chat_controls: bool) {
     let accounts = crate::accounts::accounts_with_auth(&app.state_root);
     let cached = cached_recent_chats(&app.state_root);
     let (sessions, generation) = cached.clone().unwrap_or_default();
     open_with_mode(app, sessions.clone(), None, true);
     if let Some(landing) = app.landing.as_mut() {
+        landing.show_chat_controls = show_chat_controls;
         landing.accounts = accounts;
         landing.accounts_ready = true;
         landing.chats_ready = cached.is_some();
@@ -1112,6 +1129,7 @@ fn open_with_mode(
             .collect(),
         provider_health_ready: false,
         from_chat,
+        show_chat_controls: false,
         hidden_total: hidden_count(&sessions, &app.cwd, hidden_temp_root.as_deref()),
         all_sessions: sessions,
         show_all: false,
@@ -1666,7 +1684,7 @@ fn meter_window(window: &crate::usage::UsageWindow, cells: usize) -> String {
     let left = window.left_pct().round() as usize;
     let filled = (left * cells / 100).min(cells);
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(cells - filled));
-    format!("{} [{bar}] {left}%", window.label)
+    format!("{} [{bar}] {left}% left", window.label)
 }
 
 fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<(String, Option<Color>)> {
@@ -1782,7 +1800,7 @@ pub(super) fn apply_usage(
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let welcome_visible = welcome_visible(app);
     let area = super::brand::draw(f, area, app, hits);
-    if let Some(landing) = app.landing.as_ref() {
+    if let Some(landing) = app.landing.as_ref().filter(|_| app.picker.is_none()) {
         hits.footer_left = landing.hint(welcome_visible, !app.editor.text().is_empty());
     }
     let now = std::time::SystemTime::now()
@@ -1861,19 +1879,17 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         {
             let day = super::token_line::compact(landing.tokens_24h);
             let total = super::token_line::compact(landing.tokens_all_time);
-            let coverage = if landing.tokens_partial {
-                " (incomplete)"
+            let history = if landing.tokens_partial {
+                "available history"
             } else {
-                ""
+                "local history"
             };
-            let full = format!(
-                " {day} tokens logged in the last 24h · {total} in local history{coverage} "
-            );
+            let full = format!(" {day} tokens logged in the last 24h · {total} in {history} ");
             let width = usize::from(panes[0].width.saturating_sub(2));
             if full.chars().count() <= width {
                 Some(full)
             } else {
-                let short = format!(" {day} tokens logged in the last 24h{coverage} ");
+                let short = format!(" {day} tokens logged in the last 24h ");
                 (short.len() <= width).then_some(short)
             }
         } else {
