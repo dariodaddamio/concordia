@@ -43,6 +43,10 @@ multiple older orphaned records remain retained and are restored into their own 
 Open modal controls own their keys. Esc dismisses saved-draft offers for the saved revision
 without deleting work. Attention and
 Ctrl+N open pending questions, approvals, queued work, worker results or account controls.
+When the review inbox holds items, Ctrl+N opens it instead: a list sorted by severity and grouped by
+project (`f` kind, `p` project, `/` search, `c` closed items), and an item view with the body, text,
+Markdown, diff and image previews, links and options (`[` `]` step images, `d` dismisses, Esc goes
+back). Design: [inbox](plans/inbox.md).
 
 While a turn runs, Enter first preserves the draft and explains the interrupt action. A second
 Enter within five seconds interrupts and sends after settlement; Tab queues instead. Editing,

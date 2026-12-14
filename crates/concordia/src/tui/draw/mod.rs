@@ -104,6 +104,22 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
             worker_panel::draw(f, panel_screen, app);
         }
     }
+    if app.inbox_view.is_some() && app.settings_view.is_none() {
+        hits.areas = Areas::default();
+        let page = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(screen);
+        f.render_widget(Clear, screen);
+        draw_header(f, page[0], app, hits);
+        raster::begin_frame(hits);
+        inbox_ui::draw(f, page[1], app, hits);
+        draw_footer(f, page[2], app, hits);
+        theme::apply(f.buffer_mut(), app.no_color, app.raster.native);
+        return;
+    }
     if app.settings_view.is_some() {
         hits.areas = Areas::default();
         let page = Layout::vertical([
@@ -3076,6 +3092,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let (left, left_style) = if app.key_sheet && flash.is_none() {
         (
             "↑↓ or PgUp/PgDn scroll \u{b7} Esc / ? / F1 close",
+            Style::default().fg(theme::muted()),
+        )
+    } else if app.inbox_view.is_some() && flash.is_none() {
+        (
+            app.footer_left.as_str(),
             Style::default().fg(theme::muted()),
         )
     } else if app.settings_view.is_some() && app.picker.is_none() && flash.is_none() {

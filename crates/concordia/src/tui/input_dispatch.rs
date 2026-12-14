@@ -192,6 +192,15 @@ pub(super) fn handle_key(
         }
         return false;
     }
+    if app.inbox_view.is_some() {
+        let quit = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Char('c' | 'C'));
+        if !quit {
+            inbox_ui::key(app, hits, key);
+            return false;
+        }
+    }
     if app.settings_view.is_some() && app.picker.is_none() {
         let quit = key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT)
@@ -620,7 +629,9 @@ pub(super) fn handle_key(
         return false;
     }
     if ctrl && !alt && matches!(key.code, KeyCode::Char('n' | 'N')) {
-        app.open_needs_you_picker();
+        if !inbox_ui::open(app) {
+            app.open_needs_you_picker();
+        }
         return false;
     }
     let tw = hits.areas.input_text_w.max(1);
@@ -1000,6 +1011,10 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
     if local_terminal::mouse(app, m) {
         return;
     }
+    if app.inbox_view.is_some() && !app.key_sheet {
+        inbox_ui::mouse(app, hits, m);
+        return;
+    }
     if app.settings_view.is_some() && app.picker.is_none() && !app.key_sheet {
         settings::mouse(app, hits, m);
         return;
@@ -1115,7 +1130,9 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         && std::mem::take(&mut hits.header_attention_pressed)
     {
         if attention_hit {
-            app.open_needs_you_picker();
+            if !inbox_ui::open(app) {
+                app.open_needs_you_picker();
+            }
         }
         return;
     }
