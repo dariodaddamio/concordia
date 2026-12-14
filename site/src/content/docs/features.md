@@ -8,7 +8,7 @@ intended direction so the site does not promise unfinished work.
 
 ## Provider coordination
 
-- Run Claude Code, Codex, Cursor, Grok Build and opencode through their supported interfaces.
+- Run Claude Code, Codex, Grok Build and opencode through their supported interfaces.
 - Configure explicit provider, account, model and effort defaults for delegation roles.
 - Delegate work through the `agents` MCP tool and inspect provider-native and delegated runs in
   the Agents view.

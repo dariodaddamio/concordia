@@ -9,8 +9,7 @@ Concordia starts official provider tools under your accounts. Provider tools own
 | --- | --- | --- |
 | Claude Code | Agent SDK stream-json | Native login and session behavior remain with Claude Code. |
 | Codex | App Server or standard CLI | Native thread identity and approvals remain with Codex. |
-| Cursor | Agent Client Protocol or standard CLI | ACP capabilities come from the active session. |
-| Grok Build | Agent Client Protocol | `grok agent stdio` provides session and permission messages. |
+| Grok Build | `cursor-agent` standard CLI or ACP, with `grok agent stdio` as the fallback | ACP capabilities come from the active session. |
 | opencode | Agent Client Protocol | ACP capabilities and model metadata come from the active session. |
 | Grok Bot | Webhook and localhost callback | Concordia starts a registered routine and accepts one bounded callback. |
 
@@ -22,13 +21,9 @@ Concordia launches the unmodified Claude Code executable. Sign in through Claude
 
 Concordia uses Codex app-server when the installed version supports the required protocol. It binds turns to the explicit thread ID and maps native questions and approvals into the existing interaction UI.
 
-## Cursor
-
-Concordia uses Cursor's ACP session when available. Cursor commands are enabled only when the active session advertises them. A standard CLI path remains available where the installed version supports it.
-
 ## Grok Build
 
-Concordia launches `grok agent stdio` through ACP. The account home is explicit, and login checks inspect metadata without copying credentials. Usage is shown as unavailable when no supported signal exists.
+`/use add grok-build` connects a Grok Build account. Concordia prefers `cursor-agent` and uses `grok agent stdio` for accounts with a Grok CLI home. Saved Cursor and Grok accounts appear in the same list and keep their IDs and homes. The model picker and `/usage` use `cursor-agent` account data when available.
 
 ## opencode
 
