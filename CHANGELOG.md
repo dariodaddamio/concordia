@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-14g, local source)
+
+- Home shows three recent changes and marks any clipped bullet with an ellipsis.
+
 ### Added (2026-12-14f, local source)
 
 - Concordia confirms the installed build on the first launch after an update. Scroll through the changes or reopen them with `/whats-new`. The next launch also reports a failed or cancelled update.
