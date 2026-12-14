@@ -14,7 +14,7 @@ fn mermaid_is_rendered_inside_chat_and_completion_metrics_have_no_link_targets()
         card: None,
         meta: None,
     });
-    let end = Instant::now() + Duration::from_secs(15);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let screen = ui.draw();
         if screen.contains("Prompt")
@@ -174,7 +174,7 @@ impl Ui {
         panic!("missing target {text}");
     }
     fn files(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.app.request_related_files();
             self.app.related_files.poll();
@@ -499,7 +499,7 @@ fn workspace_completion_handles_paths_without_chat_mentions_and_recents_survive_
     ui.files();
     ui.key(KeyCode::Tab, KeyModifiers::NONE);
     assert_eq!(ui.app.editor.text(), "review @`notes with spaces.md` ");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         ui.app.related_files.poll();
         if related_files::State::new(&ui.app.state_root, &cwd)

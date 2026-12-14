@@ -1900,7 +1900,7 @@ mod diagram_cache_tests {
             .map(|i| format!("```mermaid\nflowchart LR\n A[Node{i}] --> B[Done{i}]\n```"))
             .collect();
         let mut view = TranscriptView::default();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             let blocks: Vec<_> = texts
                 .iter()

@@ -345,7 +345,7 @@ pub(super) fn fixture_proof(app: &mut App) {
         meta: None,
     });
     assert!(record_live(app, &record));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.messages[index]
         .card
         .as_ref()

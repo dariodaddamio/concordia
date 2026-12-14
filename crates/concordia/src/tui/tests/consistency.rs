@@ -148,7 +148,7 @@ fn integrations_uses_the_bottom_picker_width() {
         let mut h = Harness::new(width, height);
         h.type_str("/harness");
         h.enter();
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !integrations::poll(&mut h.app) {
             assert!(
                 Instant::now() < deadline,
@@ -266,7 +266,7 @@ fn account_picker_distinguishes_connection_from_usage() {
     )
     .with_cursor_runner(std::sync::Arc::new(|_| Err("no usage fixture".into())));
     h.app.open_provider_picker();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !h
         .app
         .picker

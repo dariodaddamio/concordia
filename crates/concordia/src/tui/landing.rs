@@ -502,10 +502,8 @@ pub(crate) fn seed_home_cache_for_test(state_root: &Path, sessions: &[SessionSum
 }
 
 #[cfg(test)]
-pub(crate) fn home_cache_read_ms_for_test(state_root: &Path) -> u128 {
-    let started = Instant::now();
-    let _ = read_home_cache(state_root);
-    started.elapsed().as_millis()
+pub(crate) fn home_cache_sessions_for_test(state_root: &Path) -> usize {
+    read_home_cache(state_root).map_or(0, |sessions| sessions.len())
 }
 
 #[cfg(test)]

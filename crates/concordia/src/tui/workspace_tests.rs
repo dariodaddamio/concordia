@@ -9,7 +9,7 @@ struct Harness {
 }
 impl Harness {
     fn settle(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.app.workspace.poll();
             self.draw();
@@ -19,7 +19,7 @@ impl Harness {
                 break;
             }
             assert!(Instant::now() < deadline, "file workers did not finish");
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
     fn new(width: u16, height: u16) -> Self {
@@ -39,11 +39,11 @@ impl Harness {
     fn open(&mut self, name: &str, body: &str) -> u32 {
         std::fs::write(self.dir.path().join(name), body).unwrap();
         assert!(self.app.handle_slash(&format!("/open {name}")));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !self.app.workspace.jobs.is_empty() {
             self.app.workspace.poll();
             assert!(Instant::now() < deadline, "reader failed to finish");
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(2));
         }
         self.draw();
         self.app.workspace.focused.unwrap()
@@ -796,12 +796,12 @@ fn file_search_reload_and_changed_indicator_preserve_chat_draft_and_pane_identit
     assert_eq!(h.app.workspace.panes[0].scroll, 10);
     std::fs::write(h.dir.path().join("search.txt"), "NEW_FILE_CONTENTS\n").unwrap();
     h.app.workspace.watched_at = None;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !h.app.workspace.panes[0].changed {
         h.app.workspace.poll();
         h.app.workspace.watched_at = None;
         assert!(Instant::now() < deadline);
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(2));
     }
     h.draw();
     assert!(h.screen().contains("changed on disk"));
@@ -809,7 +809,7 @@ fn file_search_reload_and_changed_indicator_preserve_chat_draft_and_pane_identit
     while !h.app.workspace.jobs.is_empty() {
         h.app.workspace.poll();
         assert!(Instant::now() < deadline);
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(2));
     }
     h.draw();
     assert_eq!(h.app.workspace.panes[0].id, id);

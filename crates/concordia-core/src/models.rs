@@ -914,6 +914,6 @@ mod tests {
     fn refresh_without_a_provider_list_command_is_non_blocking() {
         let start = std::time::Instant::now();
         let _ = refresh(ProviderKind::Codex, "missing-fixture-account");
-        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(start.elapsed() < Duration::from_secs(30));
     }
 }

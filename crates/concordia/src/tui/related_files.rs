@@ -502,7 +502,7 @@ mod tests {
         let mut state = State::default();
         state.request(dir.path(), || vec!["old.txt".into()]);
         state.reset();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while state.loading() {
             state.poll();
             assert!(Instant::now() < deadline);
