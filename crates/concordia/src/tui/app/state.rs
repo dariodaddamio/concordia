@@ -1149,10 +1149,13 @@ impl App {
                     chat: chat.clone(),
                     agent: self.provider.as_str().into(),
                     request: suffix.into(),
-                    context: self
-                        .questions
-                        .native_session_id()
-                        .unwrap_or_else(|| "Waiting for a response".into()),
+                    context: if matches!(suffix, "question" | "approval") {
+                        self.questions
+                            .origin_session_id()
+                            .map_or_else(String::new, |id| format!("Full session ID: {id}"))
+                    } else {
+                        "Waiting for a response".into()
+                    },
                     source: "conversation".into(),
                     created: std::time::Instant::now(),
                 };
