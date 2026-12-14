@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-14i, local source)
+
+- Antigravity Ask turns can run past two minutes. An idle turn shows the existing idle notice and remains open for cancellation.
+- Adding an Antigravity account skips homes with unknown sign-in status and can allocate a new home.
+
 ### Fixed (2026-12-14h, local source)
 
 - Antigravity passes dash-prefixed prompts intact and reports prompts that exceed the print limit before starting a turn. Ask print turns time out after two minutes, and failed results show the CLI's diagnostic.

@@ -36,26 +36,16 @@ fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> R
         .filter(|(_, h)| {
             provider != ProviderKind::GrokBuild || crate::provider::grok::uses_grok_home(h) == grok
         });
-    let mut unknown = false;
     for (account, home) in candidates {
-        match login_status(provider, home) {
-            Some(false) => {
-                return Ok(Slot {
-                    id: account.account.clone(),
-                    label: account.label.clone(),
-                    home: home.clone(),
-                    reused: true,
-                });
-            }
-            Some(true) => {}
-            None => unknown = true,
+        if login_status(provider, home) == Some(false) {
+            return Ok(Slot {
+                id: account.account.clone(),
+                label: account.label.clone(),
+                home: home.clone(),
+                reused: true,
+            });
         }
     }
-    anyhow::ensure!(
-        !unknown,
-        "Existing {} sign-in status is unavailable. Wait for the status check and try adding the account again.",
-        capitalized(provider)
-    );
 
     let taken: HashSet<&str> = accounts.iter().map(|a| a.account.as_str()).collect();
     let mut n = 1;

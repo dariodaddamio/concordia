@@ -38,7 +38,7 @@ Run `winget install Google.AntigravityCLI` if `/doctor` reports that `agy` is mi
 
 Refresh `/model` to query `agy models`. `/usage` shows the shared weekly limit and reset time reported by `agy usage --json`. Concordia resumes by exact conversation ID. Use `/terminal native` to read earlier messages or respond to interactive approvals. Use `agy mcp` to manage Antigravity's MCP servers in `.gemini/config/mcp_config.json` under the selected profile.
 
-agy 1.5.30 captures cover an authenticated first turn, a workspace write, a resumed turn, the model catalog, quota, and sign-in status. Ask print turns have a two-minute native timeout. Interactive approvals, resume with an unknown ID, and sign-in to an added account still need a live check.
+agy 1.5.30 captures cover an authenticated first turn, a workspace write, a resumed turn, the model catalog, quota, and sign-in status. Ask print turns use Concordia's idle notice and stay open for cancellation. Interactive approvals, resume with an unknown ID, and sign-in to an added account still need a live check.
 
 ## Grok Bot
 

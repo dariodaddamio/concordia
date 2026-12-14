@@ -125,10 +125,7 @@ async fn agy_launch_passes_native_options_and_the_exact_conversation() {
     run_provider_turn(&request, None).await.unwrap();
     let actual = read_received(&received);
     assert_eq!(actual.args.last().unwrap(), "--print=--mode auto");
-    assert!(actual
-        .args
-        .windows(2)
-        .any(|pair| pair == ["--print-timeout", "120s"]));
+    assert!(!actual.args.iter().any(|arg| arg == "--print-timeout"));
     assert!(!actual.args.iter().any(|arg| arg == "--mode" || arg == "--"));
     assert!(actual.stdin.is_none());
     assert!(!actual
@@ -362,7 +359,7 @@ async fn agy_sign_in_updates_without_blocking_account_checks() {
 }
 
 #[tokio::test]
-async fn agy_add_account_waits_for_status_then_reuses_a_signed_out_slot() {
+async fn agy_add_account_skips_unknown_status_and_reuses_a_signed_out_slot() {
     let (mut env, _, _, _) = agy_fixture();
     env.set("FAKE_AGY_SIGNED_OUT", "1");
     let state = env.path("state");
@@ -372,23 +369,25 @@ async fn agy_add_account_waits_for_status_then_reuses_a_signed_out_slot() {
     };
     let add = || concordia::connect::add_account_with(&state, agy_kind(), &fx);
     let first = add().unwrap();
-    assert!(
-        add().is_err(),
-        "allocated a slot while sign-in status was unknown"
-    );
-    let retry = tokio::time::timeout(Duration::from_secs(4), async {
+    let second = add().unwrap();
+    assert_ne!(first.account, second.account);
+    assert_ne!(first.home, second.home);
+    tokio::time::timeout(Duration::from_secs(4), async {
         loop {
-            if let Ok(retry) = add() {
-                break retry;
+            let slot = concordia::connect::pick_slot(&state, agy_kind()).unwrap();
+            if slot.reused {
+                break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(first.account, retry.account);
-    assert_eq!(first.home, retry.home);
-    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 1);
+    let retry = add().unwrap();
+    assert!([first, second]
+        .iter()
+        .any(|slot| slot.account == retry.account && slot.home == retry.home));
+    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 2);
 }
 
 #[test]

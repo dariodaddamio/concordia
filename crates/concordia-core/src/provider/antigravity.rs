@@ -91,7 +91,7 @@ pub(super) fn plan(req: &ProviderTurnRequest<'_>, prompt: String) -> Result<Plan
     match req.trust {
         TrustMode::Plan => argv.extend(["--mode".into(), "plan".into()]),
         TrustMode::Edit | TrustMode::Full => argv.extend(["--mode".into(), "accept-edits".into()]),
-        TrustMode::Ask => argv.extend(["--print-timeout".into(), "120s".into()]),
+        TrustMode::Ask => {}
     }
     argv.extend(conversation_args(req.native_session_id)?);
     if prompt.starts_with('-') {

@@ -110,8 +110,8 @@ Trust modes have an ordered local meaning, but providers do not expose the same 
 | Full | `--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` | `--force` | Same permissions as Edit (`--mode accept-edits`) |
 
 The agy 1.5.30 request-review capture allowed a workspace write without an approval event.
-Ask print turns pass `--print-timeout 120s` to agy. Use `/terminal native` to answer interactive
-approvals.
+Ask print turns use the configured idle notice and keep running until completion or cancellation.
+Use `/terminal native` to answer interactive approvals.
 
 Native trust translation reads planner-owned options before stdin/image transport rewriting. It
 excludes the final prompt and consumes model/config/session values as data, including `--flag=value`
