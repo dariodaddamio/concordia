@@ -31,6 +31,176 @@ fn type_text(s: &mut Shot, text: &str) {
 }
 
 #[test]
+fn inbox_claude_blocked_ask_and_native_retry_leave_no_followup() {
+    use crate::provider::interaction::{InteractionConnection, InteractionOwner};
+
+    let mut shot = Shot::new(110, 36);
+    let session = "synthetic-claude-session";
+    let question = "Which of these two colours do you prefer?";
+    shot.app.provider = ProviderKind::Claude;
+    shot.app.account = "claude".into();
+    shot.app.home_path = None;
+    shot.app.busy = true;
+    shot.app.push_user("Ask which colour I prefer.".into());
+    let owner = InteractionOwner {
+        conversation_id: shot.app.deleg.d.conversation_id().into(),
+        workspace: shot.app.cwd.clone(),
+        execution_cwd: shot.app.cwd.clone(),
+        run_id: shot.app.continuation.run_id().into(),
+        attempt_id: uuid::Uuid::new_v4().to_string(),
+        provider: ProviderKind::Claude,
+        account: shot.app.account.clone(),
+        home: None,
+    };
+    shot.app.native_owner = Some(owner.clone());
+    shot.app
+        .apply_progress(TurnProgress::Session(session.into()));
+    let input =
+        json!({"questions":[{"question":question,"options":[{"label":"Blue"},{"label":"Green"}]}]});
+    let card = |id: &str, status| {
+        TurnProgress::Card(StreamCard {
+            id: id.into(),
+            title: "AskUserQuestion".into(),
+            detail: Some(input.to_string()),
+            status,
+        })
+    };
+    shot.app
+        .apply_progress(card("blocked-ask", CardStatus::Running));
+    shot.app
+        .apply_progress(card("blocked-ask", CardStatus::Error));
+    shot.draw();
+    let blocked_targets = shot.hits.question_targets.len();
+    shot.app
+        .apply_progress(card("retry-ask", CardStatus::Running));
+
+    let mut connection = InteractionConnection::new(
+        Some(owner),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    connection
+        .initialized_claude(crate::capacity::claude_capacity::CLI_VERSION)
+        .unwrap();
+    let (request, mut answer) = connection
+        .request(
+            session,
+            json!("retry-control"),
+            "claude/ask_question".into(),
+            json!({"sessionId":session,"toolCall":{"toolCallId":"retry-ask"},
+            "questions":[{"id":"colour","prompt":question,
+                "options":[{"id":"Blue","label":"Blue"},{"id":"Green","label":"Green"}]}]}),
+        )
+        .unwrap()
+        .unwrap();
+    shot.app
+        .apply_progress(TurnProgress::Interaction(Box::new(request)));
+    shot.draw();
+    let waiting = shot.svg("Claude question before the answer");
+    open_inbox(&mut shot);
+    press(&mut shot, KeyCode::Enter);
+    assert!(shot
+        .hits
+        .inbox_detail
+        .lines
+        .iter()
+        .any(|line| { line.contains("Full session ID: synthetic-claude-session") }));
+    press(&mut shot, KeyCode::Esc);
+    press(&mut shot, KeyCode::Esc);
+    let click_green = |shot: &mut Shot| {
+        let Some(green) = shot
+            .hits
+            .question_targets
+            .iter()
+            .find(|(_, i)| *i == 1)
+            .map(|(area, _)| *area)
+        else {
+            return;
+        };
+        mouse(
+            shot,
+            MouseEventKind::Down(MouseButton::Left),
+            green.x,
+            green.y,
+        );
+        mouse(
+            shot,
+            MouseEventKind::Up(MouseButton::Left),
+            green.x,
+            green.y,
+        );
+    };
+    click_green(&mut shot);
+    assert_eq!(
+        answer
+            .try_recv()
+            .unwrap()
+            .pointer("/outcome/answers/0/selectedOptionIds/0"),
+        Some(&json!("Green"))
+    );
+    let answered_targets = shot.hits.question_targets.len();
+    click_green(&mut shot);
+    click_green(&mut shot);
+    shot.app.apply_progress(card("retry-ask", CardStatus::Done));
+    shot.app
+        .apply_progress(TurnProgress::Text("You picked green over blue.".into()));
+    let (tx, mut sent) = mpsc::unbounded_channel();
+    let cards = shot.app.live_cards.clone();
+    shot.app.on_turn_done(
+        TurnOutcome {
+            cards,
+            exit_code: Some(0),
+            ..Default::default()
+        },
+        &tx,
+    );
+    shot.draw();
+    let finished = shot.svg("Claude question after the answer");
+    assert_eq!(
+        (
+            blocked_targets,
+            waiting.contains("more waiting"),
+            answered_targets,
+            shot.hits.question_targets.len(),
+            shot.app.queue.items.len(),
+            !shot.hits.queue_send_targets.is_empty(),
+            shot.app.queue.paused
+        ),
+        (0, false, 0, 0, 0, false, false),
+        "a blocked or answered question remained actionable"
+    );
+    assert!(finished.contains("You picked green over blue."));
+    assert!(sent.try_recv().is_err());
+    open_inbox(&mut shot);
+    assert!(!shot
+        .app
+        .needs_you
+        .items()
+        .any(|item| item.kind == crate::needs_you::ItemKind::Question));
+}
+
+#[test]
+fn inbox_chat_does_not_echo_the_worktree_list_command() {
+    let mut shot = Shot::new(110, 36);
+    shot.app.editor.set_text("/worktree list");
+    press(&mut shot, KeyCode::Enter);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shot.app.poll_managed_workspaces() {
+        assert!(Instant::now() < deadline, "worktree list did not finish");
+        std::thread::yield_now();
+    }
+    shot.draw();
+    let screen = shot.svg("Worktree list in the chat");
+    assert!(
+        screen.contains("No managed workspaces for this chat"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("/worktree list"),
+        "worktree list echoed into the chat"
+    );
+}
+
+#[test]
 fn inbox_review_fast_search_burst_filters_the_list() {
     let mut shot = Shot::new(100, 35);
     seed(&shot);

@@ -342,6 +342,10 @@ impl State {
             .map(|request| request.envelope().native_session_id.clone())
     }
 
+    pub(super) fn origin_session_id(&self) -> Option<&str> {
+        self.origin.as_ref()?.session.as_deref()
+    }
+
     pub fn refresh_native(&mut self) -> bool {
         if self
             .native
@@ -1205,7 +1209,7 @@ struct DocRow {
     note: bool,
 }
 struct Doc {
-    prompt: Vec<(String, bool)>,
+    prompt: Vec<String>,
     rows: Vec<DocRow>,
 }
 impl Doc {
@@ -1227,7 +1231,6 @@ impl State {
         } else {
             q.prompt.clone()
         };
-        let mut full_session = None;
         if let Some(origin) = &self.origin {
             let session = origin.session.as_deref().unwrap_or("unreported");
             let shortened = origin
@@ -1243,12 +1246,15 @@ impl State {
                 origin.provider.as_str(),
                 origin.account,
             ));
-            if !self.pending.is_empty() {
-                title.push_str(&format!(" · {} more waiting", self.pending.len()));
-            }
-            if shortened.is_some() {
-                full_session = Some(format!("Full session ID: {session}"));
-            }
+        }
+        let more_waiting = self.pending.len()
+            + self
+                .pending_native
+                .iter()
+                .filter(|request| request.is_active())
+                .count();
+        if more_waiting > 0 {
+            title.push_str(&format!(" · {more_waiting} more waiting"));
         }
         let multiple = self.allows_multiple();
         let mut rows = Vec::new();
@@ -1274,17 +1280,7 @@ impl State {
                 note: true,
             });
         }
-        let width = inner.saturating_sub(1);
-        let prompt = wrap(&title, width)
-            .into_iter()
-            .map(|line| (line, false))
-            .chain(
-                full_session
-                    .iter()
-                    .flat_map(|id| wrap(id, width))
-                    .map(|line| (line, true)),
-            )
-            .collect();
+        let prompt = wrap(&title, inner.saturating_sub(1));
         Some(Doc { prompt, rows })
     }
 }
@@ -1384,12 +1380,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .fg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(Color::DarkGray);
-    let title_line = |(text, secondary): &(String, bool)| {
-        Line::styled(
-            format!(" {text}"),
-            if *secondary { dim } else { title_style },
-        )
-    };
+    let title_line = |text: &str| Line::styled(format!(" {text}"), title_style);
     for (i, text) in doc.prompt.iter().take(pinned).enumerate() {
         f.render_widget(
             Paragraph::new(title_line(text)),
@@ -2312,6 +2303,9 @@ mod tests {
                         }),
                     )
                 }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
+                }
             };
             let (request, _rx) = connection
                 .request(session, serde_json::json!(1), method.into(), params)
@@ -2341,10 +2335,7 @@ mod tests {
             );
             assert!(first_row.contains("session syntheti…"), "{first_row}");
             let prompt_style = &buffer[(1, first_content_row)];
-            let session_style = &buffer[(1, first_content_row + 1)];
             assert!(prompt_style.modifier.contains(Modifier::BOLD));
-            assert!(!session_style.modifier.contains(Modifier::BOLD));
-            assert_eq!(session_style.fg, Color::DarkGray);
             let screen: String = terminal
                 .backend()
                 .buffer()
@@ -2352,10 +2343,7 @@ mod tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect();
-            assert!(
-                screen.contains("Full session ID: synthetic-session"),
-                "{screen}"
-            );
+            assert!(!screen.contains("synthetic-session"), "{screen}");
             assert!(
                 screen.contains("Direct"),
                 "{provider:?} popup omitted first choice"
@@ -2434,6 +2422,9 @@ mod tests {
                         "cursor/ask_question",
                         serde_json::json!({"sessionId":session,"toolCallId":"ask","questions":[{"id":"route","prompt":"Route?","options":[{"id":"Direct","label":"Direct"},{"id":"Review","label":"Review"}]}]}),
                     )
+                }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
                 }
             };
             let (request, mut rx) = connection

@@ -299,7 +299,10 @@ fn add_account_flow_from_the_picker_to_a_connected_announcement() {
     let picker = h.app.picker.as_ref().expect("provider picker");
     assert!(picker.kind == PickerKind::AddProvider);
     let ids: Vec<_> = picker.rows.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, ["add:codex", "add:claude", "add:grok-build"]);
+    assert_eq!(
+        ids,
+        ["add:codex", "add:claude", "add:grok-build", "add:antigravity"]
+    );
     assert_eq!(picker.rows[2].label, "Grok Build");
 
     h.enter();
