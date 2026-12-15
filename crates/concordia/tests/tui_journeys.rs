@@ -4457,18 +4457,14 @@ fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connecti
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
-    let header = if s.find("\u{2192} Chat  Concordia").is_some() {
-        "\u{2192} Chat  Concordia"
-    } else {
-        "\u{2190} Home"
-    };
     let started = Instant::now();
     let reply = s.request(serde_json::json!({"op":"stall","ms":6000}));
     assert_eq!(reply["ok"], true, "slow request lost its reply: {reply}");
     assert!(started.elapsed() >= Duration::from_secs(6));
+    let screen = s.screen();
     assert!(
-        s.find(header).is_some(),
-        "the control connection must stay usable after a slow request"
+        screen.contains("\u{2192} Chat  Concordia") || screen.contains("\u{2190} Home"),
+        "the control connection must stay usable after a slow request:\n{screen}"
     );
     s.exit();
 }
