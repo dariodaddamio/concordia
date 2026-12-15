@@ -2319,7 +2319,7 @@ fn detached_file_windows_close_locally_and_can_be_reopened() {
     });
     close_window(detached_window(s.child.id(), "first close"));
     s.until("title-bar close keeps Concordia alive", |s| {
-        process_windows(s.child.id()).len() == 1 && s.screen().contains("concordia")
+        process_windows(s.child.id()).len() == 1 && s.screen().contains("Message Concordia")
     });
     std::fs::write(artifact.join("check-1.txt"), s.screen()).unwrap();
 
