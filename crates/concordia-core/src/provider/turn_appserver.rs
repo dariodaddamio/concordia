@@ -569,10 +569,12 @@ pub(super) async fn run(
             planned_options(&plan.argv).any(|(flag, _)| flag == "--approve-for-me"),
             "Final Codex plan has no verified sandbox policy; prompt withheld"
         );
+        let network_access = planned_options(&plan.argv)
+            .any(|(flag, value)| flag == "-c" && value == Some(super::codex::ENABLE_NETWORK));
         (
             "workspace-write",
             "on-request",
-            json!({"type":"workspaceWrite","writableRoots":[plan.cwd],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}),
+            json!({"type":"workspaceWrite","writableRoots":[plan.cwd],"networkAccess":network_access,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}),
         )
     };
     let mut content = vec![json!({"type":"text","text":plan.prompt})];

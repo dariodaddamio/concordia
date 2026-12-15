@@ -113,6 +113,8 @@ daily cap before dispatch.
 | opencode | `opencode` |
 | Grok Bot | Optional routine webhook |
 
+Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
+
 Saved Cursor and Grok accounts appear together under Grok Build. Their account IDs and native
 homes stay available for selection. See the [provider guide](site/src/content/docs/providers.md).
 
