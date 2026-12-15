@@ -3175,13 +3175,12 @@ fn mcp_panel_and_doctor_show_provider_delivery_status_without_secret_values() {
     std::fs::write(out.join("check-1.txt"), s.screen()).unwrap();
     std::fs::write(out.join("check-3.txt"), s.screen()).unwrap();
     s.send("\x1b");
-    s.resize_to((160, 30));
+    s.resize_to((220, 45));
     s.submit("/doctor");
-    if s.screen().contains("choose who runs it") {
+    s.until("doctor command opened", |s| s.overlays().contains("doctor"));
+    if s.overlays().contains("choose who runs it") {
         s.enter();
     }
-    s.until("doctor checks loaded", |s| s.screen().contains("ok  build"));
-    s.send("\x1b[6~\x1b[6~");
     s.until("doctor MCP status", |s| {
         let screen = s.screen();
         screen.contains("needs-login · Grok Build: needs sign-in")
