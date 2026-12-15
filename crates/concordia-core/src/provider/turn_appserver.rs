@@ -507,7 +507,6 @@ impl Connection {
     }
 }
 
-const QUALIFIED_VERSION: &str = "codex-cli 0.166.0";
 const QUALIFIED_CLI_VERSION: &str = "0.166.0";
 pub(super) const UNAVAILABLE: &str = "Codex native protocol unavailable before the prompt was sent";
 pub(super) const INCOMPATIBLE: &str =
@@ -549,26 +548,6 @@ pub(super) async fn run(
         !crate::provider::launch::is_batch_shim(&program),
         "Native Codex input requires the verified stock npm bridge or a native executable"
     );
-    let version_program = program.clone();
-    let version_prefix = bridge
-        .as_ref()
-        .map(|(_, script)| script.to_string_lossy().into_owned());
-    let version = tokio::task::spawn_blocking(move || {
-        let mut args = Vec::new();
-        if let Some(script) = version_prefix.as_deref() {
-            args.push(script);
-        }
-        args.push("--version");
-        crate::provider::compat::run_cli(Path::new(&version_program), &args)
-    })
-    .await?
-    .map_err(anyhow::Error::msg)?;
-    if version.trim() != QUALIFIED_VERSION {
-        crate::logging::info(&format!(
-            "codex app-server: installed {} differs from the qualified {QUALIFIED_VERSION}",
-            version.trim()
-        ));
-    }
     let read_only = planned_options(&plan.argv)
         .any(|(flag, value)| matches!(flag, "-s" | "--sandbox") && value == Some("read-only"));
     let full = planned_options(&plan.argv)
