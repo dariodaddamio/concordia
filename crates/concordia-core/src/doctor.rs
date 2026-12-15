@@ -980,18 +980,6 @@ pub fn format_report_with_fixes(state_root: &Path, checks: &[Check]) -> String {
     out
 }
 
-pub fn fast_provider_status() -> Vec<(ProviderKind, bool)> {
-    [
-        ProviderKind::Codex,
-        ProviderKind::Claude,
-        ProviderKind::GrokBuild,
-        ProviderKind::Opencode,
-    ]
-    .into_iter()
-    .map(|kind| (kind, resolve_provider_bin(kind).is_ok()))
-    .collect()
-}
-
 pub fn summary(checks: &[Check]) -> (usize, usize) {
     let w = checks.iter().filter(|c| c.level == Level::Warn).count();
     let f = checks.iter().filter(|c| c.level == Level::Fail).count();

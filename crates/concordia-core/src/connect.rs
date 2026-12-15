@@ -371,6 +371,18 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
     }
 }
 
+pub const ACCOUNT_CLIS: [(&str, &str, &str); 5] = [
+    ("codex", "Codex", "codex"),
+    ("claude", "Claude Code", "claude"),
+    ("grok-build", "Cursor CLI", "cursor-agent"),
+    ("grok-cli", "Grok CLI", "grok"),
+    ("opencode", "opencode", "opencode"),
+];
+
+pub fn account_cli_status() -> [(&'static str, &'static str, bool); ACCOUNT_CLIS.len()] {
+    ACCOUNT_CLIS.map(|(id, label, bin)| (id, label, has_bin_on_path(bin)))
+}
+
 fn has_bin_on_path(name: &str) -> bool {
     match name {
         "cursor-agent" => crate::provider::cursor::find_agent_bin().is_ok(),

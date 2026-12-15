@@ -431,14 +431,14 @@ fn home_token_totals_explain_the_time_period_and_incomplete_history() {
     while Instant::now() < deadline {
         h.app.on_tick(false);
         h.draw();
-        if h.screen().contains("8.3k in available history") {
+        if h.screen().contains("8.3k logged locally (partial)") {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     let screen = h.screen();
     assert!(
-        screen.contains("3.3k tokens logged in the last 24h · 8.3k in available history"),
+        screen.contains("3.3k tokens in last 24h · 8.3k logged locally (partial)"),
         "{screen}"
     );
 }

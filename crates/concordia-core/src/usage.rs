@@ -581,19 +581,18 @@ pub fn read_codex_usage(codex_home: &Path) -> UsageSnapshot {
     )
 }
 
-fn cursor_usage_reason(reason: &str) -> &'static str {
-    match reason {
-        crate::cursor_usage::NOT_LOGGED_IN => "Sign in to Cursor to see limits.",
-        "agent binary is overridden" => "The selected Cursor CLI cannot report usage here.",
-        reason if reason.contains("timed out") => "Cursor took too long to report limits.",
-        _ => "Cursor did not report readable limits.",
-    }
+fn grok_build_usage_detail(reason: &str) -> String {
+    let detail = match reason {
+        crate::cursor_usage::NOT_LOGGED_IN => "Sign in to see limits.",
+        "agent binary is overridden" => "Couldn't read Grok Build limits with this launcher.",
+        reason if reason.contains("timed out") => "The usage check took too long.",
+        _ => "Couldn't read Grok Build limits.",
+    };
+    format!("{detail} See grok.com.")
 }
 
 pub fn cursor_usage(reason: &str) -> UsageSnapshot {
-    let reason = cursor_usage_reason(reason);
-    let detail = format!("{reason} See cursor.com/dashboard/usage.");
-    UsageSnapshot::no_data(NO_USAGE_DATA, detail)
+    UsageSnapshot::no_data(NO_USAGE_DATA, grok_build_usage_detail(reason))
 }
 
 fn waiting(provider: crate::store::ProviderKind) -> UsageSnapshot {
@@ -1394,6 +1393,12 @@ impl UsageFetcher {
         home: &Path,
         force: bool,
     ) -> UsageSnapshot {
+        if provider == crate::store::ProviderKind::Opencode {
+            return UsageSnapshot::no_data(
+                NO_USAGE_DATA,
+                "opencode does not report limits here. See opencode.ai/docs/providers/.",
+            );
+        }
         if provider == crate::store::ProviderKind::GrokBuild
             && crate::provider::grok::uses_grok_home(home)
         {
@@ -1489,10 +1494,8 @@ impl UsageFetcher {
                 }
                 if let Some(error) = refresh_error {
                     if cursor {
-                        snap.detail.push_str(&format!(
-                            "\n{} See cursor.com/dashboard/usage.",
-                            cursor_usage_reason(&error)
-                        ));
+                        snap.detail.push('\n');
+                        snap.detail.push_str(&grok_build_usage_detail(&error));
                     } else {
                         snap.detail.push_str(&format!(
                             "\nRefresh unavailable: {error}. /usage tries again."
@@ -1528,15 +1531,7 @@ impl UsageFetcher {
             Err(Some(err)) if cursor => cursor_usage(&err),
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
-                format!(
-                    "Couldn't read {} limits: {err}. /usage tries again.{}",
-                    crate::accounts::display_account_name(provider, provider.as_str()),
-                    if provider == crate::store::ProviderKind::Claude {
-                        " See claude.ai/settings/usage."
-                    } else {
-                        ""
-                    }
-                ),
+                format!("Couldn't read Claude limits: {err}. /usage tries again. See claude.ai/settings/usage."),
             ),
         }
     }
@@ -2241,9 +2236,9 @@ mod tests {
         let c = cursor_usage("timed out");
         assert_eq!(c.summary, NO_USAGE_DATA);
         assert!(c.detail.contains("took too long"));
-        assert!(c.detail.contains("cursor.com/dashboard/usage"));
+        assert!(c.detail.contains("grok.com"));
         let logged_out = cursor_usage(crate::cursor_usage::NOT_LOGGED_IN);
-        assert!(logged_out.detail.contains("Sign in to Cursor"));
+        assert!(logged_out.detail.contains("Sign in to see limits"));
         assert_eq!(usage_tone(&c), UsageTone::Mute);
         let dir = tempfile::tempdir().unwrap();
         let x = read_codex_usage(dir.path());

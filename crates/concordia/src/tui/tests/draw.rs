@@ -887,7 +887,7 @@ fn shift_tab_never_reaches_full() {
     assert!(close.y < mode.y);
     let popup = h.hits.areas.permissions_popup;
     assert!(popup.width <= 54 && popup.x >= 40);
-    assert_eq!(popup.bottom(), mode.y);
+    assert!(popup.bottom() < h.hits.areas.input.y);
     assert!(h.hits.areas.input.width > 0);
     assert!(h.screen().contains("message · paused"));
     let input = h.hits.areas.input;

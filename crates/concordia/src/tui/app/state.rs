@@ -1715,7 +1715,17 @@ impl App {
         self.editor.clear();
         self.clear_selections();
         let was_busy = self.busy;
-        if line != "/config" && !line.starts_with("/config ") {
+        let home_picker = self.landing.is_some()
+            && user_prompt.is_none()
+            && crate::commands::parse_slash(&line).is_some_and(|(command, _)| {
+                matches!(
+                    command,
+                    crate::commands::SlashCommand::Model
+                        | crate::commands::SlashCommand::Effort(None)
+                        | crate::commands::SlashCommand::Use
+                )
+            });
+        if !home_picker && line != "/config" && !line.starts_with("/config ") {
             landing::close(self);
         }
         self.run_line(dispatch, turn_tx);

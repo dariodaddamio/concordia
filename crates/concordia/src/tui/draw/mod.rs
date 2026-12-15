@@ -23,7 +23,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
     hits.areas.pinned_card = None;
     hits.areas.modal_close = None;
     let (screen, rename_cursor) = draw_tab_strip(f, app, hits);
-    let header_height = if app.is_home_tab() && !landing::show_chat_controls(app) {
+    let header_height = if landing::visible(app) || app.is_home_tab() {
         1
     } else {
         2
@@ -87,10 +87,11 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
             Some(picker) if picker.kind == PickerKind::Agents => {
                 picker.filtered().len().saturating_add(2) as u16
             }
+            Some(picker) if picker.kind == PickerKind::Trust && app.settings_view.is_none() => 10,
             Some(_) if idle_menu => 5,
             _ => 0,
         };
-        let picker_area = if menu_rows > 0 {
+        let mut picker_area = if menu_rows > 0 {
             let menu_rows = chunks[1].height.saturating_sub(3).min(menu_rows);
             chunks[1].height -= menu_rows;
             Rect::new(chunks[1].x, chunks[1].bottom(), chunks[1].width, menu_rows)
@@ -100,7 +101,20 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
 
         draw_header(f, chunks[0], app, hits);
         if landing::visible(app) {
-            landing::draw(f, chunks[1], app, hits);
+            let mut home_area = brand::draw(f, chunks[1], app, hits);
+            if let Some(picker) = app.picker.as_ref() {
+                let row_width = home_area.width.saturating_sub(10).max(1) as usize;
+                let menu_height = (picker_rows_height(picker, row_width).clamp(1, 24) as u16 + 2)
+                    .min(home_area.height.saturating_sub(5));
+                home_area.height -= menu_height;
+                picker_area = Rect::new(
+                    home_area.x,
+                    home_area.bottom(),
+                    home_area.width,
+                    menu_height,
+                );
+            }
+            landing::draw(f, home_area, app, hits);
         } else {
             draw_transcript(f, chunks[1], app, hits);
         }
@@ -126,6 +140,14 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         draw_palette(f, chunks[1], chunks[2], app, hits);
         chatref::draw(f, chunks[1], chunks[2], app, hits);
         draw_footer(f, chunks[3], app, hits);
+        if app
+            .picker
+            .as_ref()
+            .is_some_and(|p| p.kind == PickerKind::Trust)
+            && app.settings_view.is_none()
+        {
+            draw_picker(f, picker_area, app, hits);
+        }
         workers::draw(f, strip, chunks[1], app, hits);
         if panel_screen.width > 0 {
             worker_panel::draw(f, panel_screen, app);
@@ -180,13 +202,6 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         theme::apply(f.buffer_mut(), app.no_color, app.raster.native);
         return;
     }
-    if app
-        .picker
-        .as_ref()
-        .is_some_and(|p| p.kind == PickerKind::Trust)
-    {
-        draw_picker(f, screen, app, hits);
-    }
     if worker_input::active(app) {
         hits.areas = Areas::default();
         worker_input::draw(f, app, hits);
@@ -211,7 +226,7 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         .filter(|_| app.header_dropdown.is_some() && app.activity.detail.is_none());
     if let Some(dropdown) = dropdown {
         raster::keep_clear_of(hits, dropdown);
-    } else if app.picker.is_some() || app.activity.detail.is_some() {
+    } else if (app.picker.is_some() && !landing::visible(app)) || app.activity.detail.is_some() {
         raster::begin_frame(hits);
     }
     for cell in &mut f.buffer_mut().content {
@@ -1246,14 +1261,19 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let available = area.width as usize;
     let compact = available < 60;
     let effort_allowed = !model_unset && app.effort.is_some();
-    let home_tab = app.is_home_tab() && !landing::show_chat_controls(app);
+    let home_tab = landing::visible(app) || app.is_home_tab();
     let title = if home_tab || welcome {
         " Concordia ".into()
     } else {
+        let title = app
+            .rename_editor
+            .as_ref()
+            .filter(|_| !app.mcp_add_editor)
+            .map_or_else(|| app.tab_label(), Editor::text);
         format!(
             " {}  ",
             ellipsis(
-                &app.tab_label(),
+                &title,
                 if compact {
                     7
                 } else if available >= 110 {
@@ -2469,6 +2489,28 @@ fn doctor_row(label: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     lines
 }
 
+fn picker_rows_height(picker: &Picker, row_width: usize) -> usize {
+    picker
+        .filtered()
+        .iter()
+        .map(|row| {
+            if picker.kind == PickerKind::Doctor {
+                doctor_row(&row.label, row_width, Style::default()).len()
+            } else if row.label.contains('\n') {
+                row.label
+                    .lines()
+                    .map(|line| {
+                        text::wrap_ranges(&line.chars().collect::<Vec<_>>(), row_width).len()
+                    })
+                    .sum::<usize>()
+                    + usize::from(!row.detail.is_empty())
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
 fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     hits.picker_rows.clear();
     let agents_panel = app
@@ -2789,8 +2831,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let row_width = width.saturating_sub(6).max(1) as usize;
     let permission_lines = (picker.kind == PickerKind::Trust).then(|| {
-        let bottom = hits.areas.permissions.y;
-        let available = bottom.saturating_sub(area.y).saturating_sub(2);
+        let available = area.height.saturating_sub(2);
         let rows = &filtered_rows;
         let expanded_height = rows
             .iter()
@@ -2865,28 +2906,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let height = (permission_lines
         .as_ref()
         .map_or_else(
-            || {
-                picker
-                    .filtered()
-                    .iter()
-                    .map(|r| {
-                        if picker.kind == PickerKind::Doctor {
-                            doctor_row(&r.label, row_width, Style::default()).len()
-                        } else if r.label.contains('\n') {
-                            r.label
-                                .lines()
-                                .map(|line| {
-                                    text::wrap_ranges(&line.chars().collect::<Vec<_>>(), row_width)
-                                        .len()
-                                })
-                                .sum::<usize>()
-                                + usize::from(!r.detail.is_empty())
-                        } else {
-                            1
-                        }
-                    })
-                    .sum::<usize>()
-            },
+            || picker_rows_height(picker, row_width),
             |rows| rows.iter().map(Vec::len).sum::<usize>(),
         )
         .min(if dropdown.is_some() {
@@ -2938,11 +2958,8 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         hits.areas.permissions_popup = popup;
     } else if picker.kind == PickerKind::Trust {
         let right = hits.areas.permissions.right().min(area.right());
-        let bottom = hits.areas.permissions.y;
         popup.width = popup.width.min(right.saturating_sub(area.x));
-        popup.height = popup.height.min(bottom.saturating_sub(area.y));
         popup.x = right.saturating_sub(popup.width);
-        popup.y = bottom.saturating_sub(popup.height);
         hits.areas.permissions_popup = popup;
     }
     let backdrop =

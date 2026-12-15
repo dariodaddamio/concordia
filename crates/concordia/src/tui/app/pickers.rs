@@ -927,34 +927,7 @@ impl App {
         }
     }
     pub(in crate::tui) fn open_add_provider_picker(&mut self) {
-        use crate::provider::grok::Cli;
-        let options = [
-            (
-                "codex",
-                "Codex",
-                !crate::connect::cli_missing(ProviderKind::Codex),
-            ),
-            (
-                "claude",
-                "Claude Code",
-                !crate::connect::cli_missing(ProviderKind::Claude),
-            ),
-            (
-                "grok-build",
-                "Cursor CLI",
-                crate::connect::grok_cli_found(Cli::CursorAgent),
-            ),
-            (
-                "grok-cli",
-                "Grok CLI",
-                crate::connect::grok_cli_found(Cli::Grok),
-            ),
-            (
-                "opencode",
-                "opencode",
-                !crate::connect::cli_missing(ProviderKind::Opencode),
-            ),
-        ];
+        let options = crate::connect::account_cli_status();
         let mut rows: Vec<_> = options
             .into_iter()
             .map(|(id, label, found)| PickerRow {
