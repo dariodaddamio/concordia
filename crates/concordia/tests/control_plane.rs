@@ -72,6 +72,8 @@ fn codex_workspace_argv_is_stable() {
             "gpt-5.6-sol",
             "--skip-git-repo-check",
             "--approve-for-me",
+            "-c",
+            "sandbox_workspace_write.network_access=true",
             "resume",
             "sess-1",
             "hello world",
