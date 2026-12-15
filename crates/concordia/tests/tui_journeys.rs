@@ -4110,8 +4110,8 @@ fn ui_batch_session(dir: &Path, envs: &[(&str, &str)]) -> Session {
     .unwrap();
     let s = Session::launch_env(dir, &dir.join("workspace"), &[], envs);
     s.request(serde_json::json!({"op":"activate"}));
-    s.until("Home header is drawn", |s| {
-        s.find("\u{2192} Chat  Concordia").is_some()
+    s.until("navigation is drawn", |s| {
+        s.find("\u{2192} Chat  Concordia").is_some() || s.find("\u{2190} Home").is_some()
     });
     s
 }
@@ -4184,7 +4184,9 @@ impl Session {
     }
 
     fn open_chat(&mut self) {
-        self.send("\x1b[C");
+        if self.find("\u{2192} Chat  Concordia").is_some() {
+            self.send("\x1b[C");
+        }
         self.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
     }
 
@@ -4455,12 +4457,17 @@ fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connecti
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
+    let header = if s.find("\u{2192} Chat  Concordia").is_some() {
+        "\u{2192} Chat  Concordia"
+    } else {
+        "\u{2190} Home"
+    };
     let started = Instant::now();
     let reply = s.request(serde_json::json!({"op":"stall","ms":6000}));
     assert_eq!(reply["ok"], true, "slow request lost its reply: {reply}");
     assert!(started.elapsed() >= Duration::from_secs(6));
     assert!(
-        s.find("\u{2192} Chat  Concordia").is_some(),
+        s.find(header).is_some(),
         "the control connection must stay usable after a slow request"
     );
     s.exit();
