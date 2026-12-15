@@ -4140,13 +4140,6 @@ impl Session {
             .unwrap_or_else(|| panic!("{needle} not on screen:\n{}", self.screen()))
     }
 
-    fn locate_any(&self, needles: &[&str]) -> (u16, u16) {
-        needles
-            .iter()
-            .find_map(|needle| self.find(needle))
-            .unwrap_or_else(|| panic!("none of {needles:?} on screen:\n{}", self.screen()))
-    }
-
     fn mouse_at(&self, kind: &str, (x, y): (u16, u16)) {
         self.request(serde_json::json!({"op":"mouse","kind":kind,"x":x,"y":y}));
     }
@@ -4188,14 +4181,23 @@ impl Session {
         });
     }
 
-    fn open_home(&mut self) {
+    fn open_chat(&self) {
+        self.until("Home or Chat navigation is ready", |s| {
+            s.grid().iter().take(2).any(|row| {
+                row.contains("\u{2192} Chat  Concordia") || row.contains("\u{2190} Home")
+            })
+        });
         if let Some(at) = self.find("\u{2192} Chat") {
             self.click_at(at);
         }
         self.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
+    }
+
+    fn open_home(&self) {
+        self.open_chat();
         self.click_at(self.locate("\u{2190} Home"));
         self.until("Home opened from chat", |s| {
-            s.find("\u{2192} Chat").is_some() && s.find("Synthetic Model").is_some()
+            s.find("\u{2192} Chat  Concordia").is_some()
         });
     }
 
@@ -4217,52 +4219,60 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
-    if let Some(at) = s.find("\u{2192} Chat") {
-        s.click_at(at);
-        s.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
-    }
+    s.open_chat();
     for place in ["chat", "home", "two tabs"] {
         if place == "home" {
             s.open_home();
         }
         if place == "two tabs" {
             s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
-            s.until("second tab", |s| s.grid()[0].contains("2 \u{2b21}"));
-            assert!(!s.grid()[1].contains("Synthetic Model"));
-            let first = s.locate("1 \u{2b21}");
-            s.click_at(first);
-            s.until("returned to Home opened from chat", |s| {
-                s.find("\u{2192} Chat").is_some() && s.find("Synthetic Model").is_some()
+            s.until("second Home tab", |s| {
+                s.grid()[0].contains("2 \u{2b21} Home")
             });
+            assert!(!s.grid()[1].contains("Synthetic Model"));
+            s.open_chat();
         }
         for size in SIZES {
             s.resize_to(size);
-            let chip = s.locate(" Codex ");
-            s.click_at(chip);
-            s.until("account dropdown open", |s| {
-                s.overlays().contains("providers and accounts")
+            let chip = if place == "home" {
+                s.submit("/use");
+                None
+            } else {
+                let chip = s.locate(" Codex ");
+                s.click_at(chip);
+                Some(chip)
+            };
+            s.until("account picker open", |s| {
+                if chip.is_some() {
+                    s.overlays().contains("providers and accounts")
+                        && s.find("Codex \u{b7} current").is_some()
+                } else {
+                    s.find("\u{250c} accounts").is_some() && s.find(" > Codex").is_some()
+                }
             });
             let grid = s.grid();
-            let top = &grid[usize::from(chip.1) + 1];
-            let corner = top.chars().position(|c| c == '\u{250c}');
-            assert!(
-                corner.is_some_and(|x| x <= usize::from(chip.0) + 1),
-                "{place} {size:?}: dropdown is not anchored under the chip:\n{}",
-                grid.join("\n")
-            );
-            let current = grid
-                .iter()
-                .position(|row| row.contains("Codex \u{b7} current"))
-                .unwrap();
-            assert!(
-                current > usize::from(chip.1) && current <= usize::from(chip.1) + 4,
-                "{place} {size:?}: account list opened away from the header:\n{}",
-                grid.join("\n")
-            );
-            if place != "chat" {
+            if let Some(chip) = chip {
+                let top = &grid[usize::from(chip.1) + 1];
+                let corner = top.chars().position(|c| c == '\u{250c}');
                 assert!(
-                    grid.iter().any(|row| row.contains("\u{2502}\u{2502}")),
-                    "{place} {size:?}: Home was replaced while the dropdown is open:\n{}",
+                    corner.is_some_and(|x| x <= usize::from(chip.0) + 1),
+                    "{place} {size:?}: dropdown is not anchored under the chip:\n{}",
+                    grid.join("\n")
+                );
+                let current = grid
+                    .iter()
+                    .position(|row| row.contains("Codex \u{b7} current"))
+                    .unwrap();
+                assert!(
+                    current > usize::from(chip.1) && current <= usize::from(chip.1) + 4,
+                    "{place} {size:?}: account list opened away from the header:\n{}",
+                    grid.join("\n")
+                );
+            } else {
+                assert!(
+                    s.find("\u{2192} Chat  Concordia").is_some()
+                        && s.find("\u{250c} chats").is_some(),
+                    "{size:?}: Home was replaced while the account picker is open:\n{}",
                     grid.join("\n")
                 );
             }
@@ -4273,7 +4283,7 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
                 size.1
             ));
             s.send("\x1b");
-            s.until("dropdown closed", |s| !s.overlays().contains("providers"));
+            s.until("account picker closed", |s| s.overlays() == "[]");
         }
     }
     s.exit();
@@ -4287,13 +4297,13 @@ fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
     s.open_home();
     for size in SIZES {
         s.resize_to(size);
-        s.click_at(s.locate("Synthetic Model"));
+        s.submit("/model");
         s.until("paused composer", |s| {
             s.find("message \u{b7} paused").is_some()
         });
         let (border, row) = s.locate("message \u{b7} paused");
         assert_eq!(
-            s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+            s.locate("> Chat input is paused."),
             (border.saturating_sub(2) + 1, row + 1),
             "{size:?}: paused composer must start with the composer chevron"
         );
@@ -4315,7 +4325,7 @@ fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
     });
     let (border, row) = s.locate("message \u{b7} paused");
     assert_eq!(
-        s.locate_any(&["> Typing filters", "> Chat input is paused"]),
+        s.locate("> Chat input is paused."),
         (border.saturating_sub(2) + 1, row + 1)
     );
     s.send("\x1b");
@@ -4327,48 +4337,68 @@ fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
-    s.open_home();
-    for size in SIZES {
-        s.resize_to(size);
-        for (chip, overlay) in [("Synthetic Model", "model"), ("Effort low", "effort")] {
-            let at = s.locate(chip);
-            s.mouse_at("move", at);
-            s.until("hand over the chip", |s| s.pointer() == "pointer");
-            s.click_at(at);
-            s.until("dropdown open", |s| {
-                s.overlays().to_lowercase().contains(overlay)
-            });
-            let grid = s.grid();
-            assert!(
-                grid.iter().any(|row| row.contains("\u{2192} Chat"))
-                    && grid.iter().any(|row| row.contains("\u{2502}\u{2502}")),
-                "{size:?} {chip}: Home was replaced by a blank chat:\n{}",
-                grid.join("\n")
-            );
-            assert!(
-                grid[usize::from(at.1) + 1].contains('\u{250c}'),
-                "{size:?} {chip}: dropdown is not under its chip:\n{}",
-                grid.join("\n")
-            );
-            assert_eq!(
-                s.pointer(),
-                "pointer",
-                "{size:?} {chip}: pointer after click"
-            );
-            s.until("rendered dropdown owns the footer", |s| {
-                s.grid()
-                    .last()
-                    .is_some_and(|footer| footer.contains("Esc close"))
-            });
-            s.save_ui_batch(&format!("3-home-{overlay}-{}x{}", size.0, size.1));
-            let composer = s.locate("message \u{b7} paused");
-            s.click_at((composer.0 + 4, composer.1 + 1));
-            s.until("click outside closes the dropdown", |s| {
-                !s.overlays().to_lowercase().contains(overlay)
-            });
-            s.until("pointer follows the closed dropdown without a move", |s| {
-                s.pointer() == "text"
-            });
+    s.open_chat();
+    for home in [false, true] {
+        if home {
+            s.open_home();
+        }
+        for size in SIZES {
+            s.resize_to(size);
+            for (chip, command, overlay) in [
+                ("Synthetic Model", "/model", "model"),
+                ("Effort low", "/effort", "effort"),
+            ] {
+                let at = if home {
+                    s.submit(command);
+                    None
+                } else {
+                    let at = s.locate(chip);
+                    s.mouse_at("move", at);
+                    s.until("hand over the chip", |s| s.pointer() == "pointer");
+                    s.click_at(at);
+                    Some(at)
+                };
+                s.until("dropdown open with its footer", |s| {
+                    s.overlays().to_lowercase().contains(overlay)
+                        && s.grid()
+                            .last()
+                            .is_some_and(|footer| footer.contains("Esc close"))
+                });
+                let grid = s.grid();
+                if let Some(at) = at {
+                    assert!(
+                        grid[usize::from(at.1) + 1].contains('\u{250c}'),
+                        "{size:?} {chip}: dropdown is not under its chip:\n{}",
+                        grid.join("\n")
+                    );
+                    assert_eq!(
+                        s.pointer(),
+                        "pointer",
+                        "{size:?} {chip}: pointer after click"
+                    );
+                } else {
+                    assert!(
+                        s.find("\u{2192} Chat  Concordia").is_some()
+                            && s.find("\u{250c} chats").is_some(),
+                        "{size:?} {command}: Home was replaced by a blank chat:\n{}",
+                        grid.join("\n")
+                    );
+                    s.save_ui_batch(&format!("3-home-{overlay}-{}x{}", size.0, size.1));
+                    s.send("\x1b");
+                    s.until("Home picker closed", |s| {
+                        !s.overlays().to_lowercase().contains(overlay)
+                    });
+                    continue;
+                }
+                let composer = s.locate("message \u{b7} paused");
+                s.click_at((composer.0 + 4, composer.1 + 1));
+                s.until("click outside closes the dropdown", |s| {
+                    !s.overlays().to_lowercase().contains(overlay)
+                });
+                s.until("pointer follows the closed dropdown without a move", |s| {
+                    s.pointer() == "text"
+                });
+            }
         }
     }
     s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
@@ -4429,12 +4459,13 @@ fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connecti
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
+    s.open_home();
     let started = Instant::now();
     let reply = s.request(serde_json::json!({"op":"stall","ms":6000}));
     assert_eq!(reply["ok"], true, "slow request lost its reply: {reply}");
     assert!(started.elapsed() >= Duration::from_secs(6));
     assert!(
-        s.screen().contains("concordia"),
+        s.find("\u{2192} Chat  Concordia").is_some(),
         "the control connection must stay usable after a slow request"
     );
     s.exit();
