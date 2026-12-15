@@ -59,13 +59,14 @@ pub fn fetch_cursor_usage_text(home: &Path) -> Result<String, String> {
         return Err("agent binary is overridden".into());
     }
     let bin = crate::provider::cursor::find_agent_bin()?;
-    let (program, args, mut env) = interactive_launch(&bin);
+    let (program, mut args, mut env) = interactive_launch(&bin);
     if let Some(key) = crate::identity::cursor_api_key_for_home(home) {
         env.push(("CURSOR_API_KEY".into(), key));
     }
     let cwd = probe_dir();
     std::fs::create_dir_all(&cwd).map_err(|e| format!("temp dir: {e}"))?;
     confirm_logged_in(&program, &args, &env, &cwd)?;
+    args.push("--trust".into());
     let started = std::time::SystemTime::now();
     let text = run_usage_in_pty(
         &PtySpec {
@@ -244,10 +245,7 @@ fn drive(
     let mut sent = false;
     let mut enters = 0u8;
     let mut sent_at = Instant::now();
-    let mut trusted = false;
     let mut dsr_answered = 0usize;
-    let mut base = 0usize;
-    let mut epoch: Option<Instant> = None;
     let mut visible: Option<Instant> = None;
     loop {
         if start.elapsed() >= timeout {
@@ -269,14 +267,15 @@ fn drive(
             let _ = writer.flush();
             dsr_answered += 1;
         }
-        let text = screen_text(&bytes[base.min(bytes.len())..]);
+        let text = screen_text(&bytes);
         if visible.is_none() && !text.trim().is_empty() {
             visible = Some(Instant::now());
         }
         if sent && table_complete(&text) {
             std::thread::sleep(Duration::from_millis(250));
             let bytes = shared.lock().map_err(|_| "poisoned")?.buf.clone();
-            return Ok(screen_text(&bytes[base.min(bytes.len())..]));
+            let settled = screen_text(&bytes);
+            return Ok(if table_complete(&settled) { settled } else { text });
         }
         if let Ok(Some(_)) = child.try_wait() {
             return Err("cursor-agent exited before showing usage".into());
@@ -284,33 +283,26 @@ fn drive(
         if is_login_prompt(&text) {
             return Err(NOT_LOGGED_IN.into());
         }
-        if !trusted && is_trust_prompt(&text) {
-            let _ = writer.write_all(b"a");
+        if is_trust_prompt(&text) {
+            return Err("cursor-agent could not open the usage probe workspace".into());
+        }
+        let ready = visible.is_some_and(|first| {
+            last.elapsed() >= QUIET_READY || first.elapsed() >= READY_CAP
+        });
+        if !sent && ready {
+            let _ = writer.write_all(b"/usage");
             let _ = writer.flush();
-            trusted = true;
-            sent = false;
-            base = bytes.len();
-            epoch = Some(Instant::now());
-        } else {
-            let since = epoch.or(visible);
-            let ready = since.is_some_and(|e| {
-                (last > e && last.elapsed() >= QUIET_READY) || e.elapsed() >= READY_CAP
-            });
-            if !sent && ready {
-                let _ = writer.write_all(b"/usage");
-                let _ = writer.flush();
-                std::thread::sleep(Duration::from_millis(500));
-                let _ = writer.write_all(ENTER_KEY);
-                let _ = writer.flush();
-                sent = true;
-                enters = 1;
-                sent_at = Instant::now();
-            } else if sent && enters < 3 && sent_at.elapsed() >= Duration::from_secs(4) {
-                let _ = writer.write_all(ENTER_KEY);
-                let _ = writer.flush();
-                enters += 1;
-                sent_at = Instant::now();
-            }
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = writer.write_all(ENTER_KEY);
+            let _ = writer.flush();
+            sent = true;
+            enters = 1;
+            sent_at = Instant::now();
+        } else if sent && enters < 3 && sent_at.elapsed() >= Duration::from_secs(4) {
+            let _ = writer.write_all(ENTER_KEY);
+            let _ = writer.flush();
+            enters += 1;
+            sent_at = Instant::now();
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -337,11 +329,16 @@ fn is_login_prompt(text: &str) -> bool {
 
 fn is_trust_prompt(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    t.contains("trust this workspace") || t.contains("workspace trust")
+    t.contains("trust this workspace")
+        || t.contains("workspace trust")
+        || t.contains("trust the contents of this directory")
 }
 
 fn table_complete(text: &str) -> bool {
-    text.contains("Included") && text.contains("% used") && text.contains("On-Demand")
+    crate::usage::parse_cursor_windows(text).is_some_and(|(windows, note)| {
+        windows.iter().any(|window| window.label == "Included")
+            && matches!(note.rsplit(", ").next(), Some("on-demand on" | "on-demand off"))
+    })
 }
 
 pub fn screen_text(bytes: &[u8]) -> String {
@@ -456,6 +453,14 @@ if ([Text.Encoding]::UTF8.GetString($bytes) -ne "/usage$([char]27)[13u") {{ exit
             env,
             cwd: dir.to_path_buf(),
         }
+    }
+
+    #[test]
+    fn daily_usage_accepts_a_complete_metered_table_without_a_percentage() {
+        let text = TABLE.replace("27% used", "Usage-based");
+        assert!(crate::usage::parse_cursor_usage(&text).is_some());
+        assert!(table_complete(&text));
+        assert!(!table_complete("Included 27% used\nOn-Demand"));
     }
 
     #[test]

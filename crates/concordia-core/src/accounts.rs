@@ -220,7 +220,7 @@ pub fn builtin_accounts() -> Vec<AccountDef> {
             home_path: Some(
                 std::env::var("AO_OPENCODE_HOME")
                     .map(PathBuf::from)
-                    .unwrap_or_else(|_| home.join(".opencode")),
+                    .unwrap_or_else(|_| crate::provider::opencode::default_home(&home)),
             ),
             label: "opencode".into(),
             custom: false,
@@ -230,6 +230,21 @@ pub fn builtin_accounts() -> Vec<AccountDef> {
 
 pub fn list_all_accounts(state_root: &Path) -> Vec<AccountDef> {
     list_accounts(state_root, false)
+}
+
+#[cfg(test)]
+#[test]
+fn daily_opencode_is_detected_from_the_native_auth_location() {
+    let root = tempfile::tempdir().unwrap();
+    let home = profile_home().join(".local/share/opencode");
+    std::fs::create_dir_all(&home).unwrap();
+    let auth = home.join("auth.json");
+    std::fs::write(&auth, "synthetic auth marker").unwrap();
+    let account = accounts_with_auth(root.path())
+        .into_iter()
+        .find(|account| account.provider == ProviderKind::Opencode);
+    std::fs::remove_file(auth).unwrap();
+    assert_eq!(account.and_then(|account| account.home_path), Some(home));
 }
 
 pub fn setup_accounts(state_root: &Path) -> Vec<AccountDef> {

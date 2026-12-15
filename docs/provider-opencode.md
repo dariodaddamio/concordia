@@ -2,7 +2,7 @@
 
 Concordia launches the official OpenCode CLI as `opencode acp`. OpenCode speaks ACP over newline-delimited JSON on standard input and output. Concordia keeps the native session id and uses ACP `session/load` for an explicit resume when OpenCode advertises `loadSession`.
 
-OpenCode owns authentication, model configuration, permissions and provider credentials. Concordia checks only bounded file existence and safe model fields in the selected configuration. It does not read `auth.json`, API keys or tokens. OpenCode documents `opencode auth login`, `opencode debug paths`, and the Windows configuration locations. If the installed release uses a different data path, set `AO_OPENCODE_HOME` to the directory reported by `opencode debug paths data` before starting Concordia.
+OpenCode owns authentication, model configuration, permissions and provider credentials. Concordia discovers the default account in `~/.local/share/opencode` and reads model settings from `~/.config/opencode`. It follows `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when set. It checks for `auth.json` by file existence and never reads its contents. Use `/use add opencode` to open the native sign-in flow. For an existing nonstandard data directory, `opencode debug paths` shows the data path to set as `AO_OPENCODE_HOME`.
 
 The ACP session reports model options. Concordia exposes those reported models in `/model`, `/use`, and the role picker. OpenCode permission requests use the normal ACP allow-once, allow-always and reject choices. OpenCode form questions appear as Concordia questions and return to OpenCode as an ACP elicitation response.
 
