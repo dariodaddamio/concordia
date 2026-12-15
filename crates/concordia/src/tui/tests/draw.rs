@@ -890,6 +890,7 @@ fn shift_tab_never_reaches_full() {
     assert!(popup.bottom() < h.hits.areas.input.y);
     assert!(h.hits.areas.input.width > 0);
     assert!(h.screen().contains("message · paused"));
+    assert_eq!(h.hits.permission_rows.len(), 4);
     let input = h.hits.areas.input;
     h.click(input.x + 2, input.y);
     assert!(
@@ -906,7 +907,8 @@ fn shift_tab_never_reaches_full() {
         "opening and dismissing grants nothing"
     );
     h.click(mode.x + 1, mode.y);
-    let (row, _) = h.hits.permission_rows[0];
+    let (row, index) = h.hits.permission_rows[0];
+    assert_eq!(index, 0);
     assert_eq!(pointer::shape(&h.app, &h.hits, row.x + 2, row.y), "pointer");
     h.app.busy = true;
     h.click(row.x + 2, row.y);

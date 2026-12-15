@@ -854,7 +854,8 @@ fn the_tokens_screen_shows_the_log_and_closes_with_esc() {
 
 #[test]
 fn the_landing_page_shows_the_last_24_hours_of_tokens() {
-    let mut h = Harness::new(100, 24);
+    let mut h = Harness::new(120, 24);
+    let label = "3.3k tokens in last 24h · 3.3k logged locally";
     log_turn(&h, "cursor", (1_000, 2_000, 300));
     let here = h.app.cwd.clone();
     landing::open_with(
@@ -866,18 +867,12 @@ fn the_landing_page_shows_the_last_24_hours_of_tokens() {
     while Instant::now() < deadline {
         h.app.on_tick(false);
         h.draw();
-        if landing::usage_generation(&h.app).is_none()
-            && h.screen().contains("3.3k tokens logged in the last 24h")
-        {
+        if landing::usage_generation(&h.app).is_none() && h.screen().contains(label) {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(
-        h.screen().contains("3.3k tokens logged in the last 24h"),
-        "{}",
-        h.screen()
-    );
+    assert!(h.screen().contains(label), "{}", h.screen());
 }
 
 #[test]

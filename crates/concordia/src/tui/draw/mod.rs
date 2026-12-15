@@ -83,16 +83,23 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
                 Rect::default()
             };
 
-        let menu_rows = match app.picker.as_ref() {
+        let (menu_rows, min_menu_rows) = match app.picker.as_ref() {
             Some(picker) if picker.kind == PickerKind::Agents => {
-                picker.filtered().len().saturating_add(2) as u16
+                (picker.filtered().len().saturating_add(2) as u16, 0)
             }
-            Some(picker) if picker.kind == PickerKind::Trust && app.settings_view.is_none() => 10,
-            Some(_) if idle_menu => 5,
-            _ => 0,
+            Some(picker) if picker.kind == PickerKind::Trust && app.settings_view.is_none() => {
+                (10, picker.filtered().len().saturating_add(2) as u16)
+            }
+            Some(_) if idle_menu => (5, 0),
+            _ => (0, 0),
         };
         let mut picker_area = if menu_rows > 0 {
-            let menu_rows = chunks[1].height.saturating_sub(3).min(menu_rows);
+            let available = chunks[1].height;
+            let menu_rows = available
+                .saturating_sub(3)
+                .max(min_menu_rows)
+                .min(available)
+                .min(menu_rows);
             chunks[1].height -= menu_rows;
             Rect::new(chunks[1].x, chunks[1].bottom(), chunks[1].width, menu_rows)
         } else {
