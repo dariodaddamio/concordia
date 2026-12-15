@@ -6,7 +6,6 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 const NETWORK_ACCESS_KEY: &str = "sandbox_workspace_write.network_access";
-pub(super) const ENABLE_NETWORK: &str = "sandbox_workspace_write.network_access=true";
 
 fn network_disabled(path: &Path) -> bool {
     crate::fs_safe::read_text_bounded(path, 1024 * 1024)
@@ -20,27 +19,23 @@ fn network_disabled(path: &Path) -> bool {
         == Some(false)
 }
 
-fn workspace_network_override(req: &TurnRequest<'_>) -> String {
+pub(super) fn workspace_network_enabled(cwd: &Path, home: Option<&Path>) -> bool {
     let default_home = || {
         std::env::var_os("CODEX_HOME")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
     };
-    let home = req.codex_home.map(Path::to_path_buf).or_else(default_home);
-    let cwd = req
-        .cwd
-        .canonicalize()
-        .unwrap_or_else(|_| req.cwd.to_path_buf());
-    let disabled = home.is_some_and(|home| network_disabled(&home.join("config.toml")))
+    let home = home.map(Path::to_path_buf).or_else(default_home);
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    !(home.is_some_and(|home| network_disabled(&home.join("config.toml")))
         || cwd
             .ancestors()
-            .any(|dir| network_disabled(&dir.join(".codex/config.toml")));
-    if disabled {
-        format!("{NETWORK_ACCESS_KEY}=false")
-    } else {
-        ENABLE_NETWORK.into()
-    }
+            .any(|dir| network_disabled(&dir.join(".codex/config.toml"))))
+}
+
+pub(super) fn workspace_network_override(enabled: bool) -> String {
+    format!("{NETWORK_ACCESS_KEY}={enabled}")
 }
 
 #[derive(Debug, Clone)]
@@ -97,8 +92,6 @@ pub fn plan_turn_argv_with(req: &TurnRequest<'_>, env: &super::LocateEnv) -> Res
         TrustMode::Edit => {
             argv.push("--skip-git-repo-check".into());
             argv.push("--approve-for-me".into());
-            argv.push("-c".into());
-            argv.push(workspace_network_override(req));
         }
         TrustMode::Full => {
             argv.push("--skip-git-repo-check".into());
@@ -187,13 +180,7 @@ mod tests {
             trust: TrustMode::Edit,
             standing_context: None,
         };
-        let network_enabled = |req: &TurnRequest<'_>| {
-            let plan = plan_turn_argv_with(req, &env).unwrap();
-            plan.argv
-                .windows(2)
-                .any(|pair| pair == ["-c", "sandbox_workspace_write.network_access=true"])
-        };
-        assert!(network_enabled(&req));
+        assert!(workspace_network_enabled(&cwd, Some(&home)));
 
         for config in [home.join("config.toml"), cwd.join(".codex/config.toml")] {
             std::fs::write(
@@ -201,7 +188,7 @@ mod tests {
                 "[sandbox_workspace_write]\nnetwork_access = false\n",
             )
             .unwrap();
-            assert!(!network_enabled(&req));
+            assert!(!workspace_network_enabled(&cwd, Some(&home)));
             std::fs::remove_file(config).unwrap();
         }
 
@@ -209,7 +196,7 @@ mod tests {
             req.trust = trust;
             let plan = plan_turn_argv_with(&req, &env).unwrap();
             assert!(plan.argv.windows(2).any(|pair| pair == ["-s", "read-only"]));
-            assert!(!network_enabled(&req));
+            assert!(!plan.argv.iter().any(|arg| arg == "-c"));
         }
     }
 }

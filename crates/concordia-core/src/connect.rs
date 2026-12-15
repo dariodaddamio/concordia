@@ -259,7 +259,7 @@ impl Removable {
     }
 }
 
-fn is_owned_home(state_root: &Path, home: &Path) -> bool {
+pub(crate) fn is_owned_home(state_root: &Path, home: &Path) -> bool {
     if crate::workspaces::directory_id(&homes_dir(state_root)).is_err()
         || crate::workspaces::directory_id(home).is_err()
     {
