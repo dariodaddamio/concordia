@@ -1,9 +1,9 @@
 # Concordia
 
-Concordia allows any supported provider to share context, continue the same task on another account after a usage limit, delegate work across providers with a model per role, and hand off exact pointers into provider history instead of summaries, among others ([full feature list](site/src/content/docs/features.md)).
-
-Concordia runs official provider CLIs under your accounts. Providers keep ownership of their
-authentication, sessions, approvals and tools. Concordia is independent and unofficial.
+Concordia is an independent Windows app for running coding agents, delegating tasks, and continuing
+work across provider sessions. Use your own authorized account or seat with the provider's installed
+CLI. The provider handles sign-in, approvals, tools and billing.
+[Features](site/src/content/docs/features.md) · [Provider terms and release audit](docs/provider-terms.md)
 
 Local source candidate `2026-11-18b` adds a steer-or-queue choice for plain text during Codex
 app-server turns. A draft clears only after acceptance. Cursor 2026.11.17 usage works again through
@@ -97,24 +97,40 @@ item in the latest message, while Ctrl+Shift+O expands every item there.
 During `/update`, the progress page shows the actual Prepare, Build/Download, Verify, Install and
 Restart stages. Warnings stay separate from progress; press D for compiler details and Esc to cancel.
 
-Ctrl+G is the current recovery surface for native agent reports and Concordia worker runs. The
-`/delegate` recovery view inspects or retries a selected run; older stop/use/collect command names
-are not advertised. Same-provider automatic account handoff is disabled unless the user accepts
-the provider-specific terms; manual continuation remains available. Automatic handoff reserves its
-daily cap before dispatch.
+Ctrl+G opens recovery for native agent reports and Concordia worker runs. The `/delegate` recovery
+view inspects or retries a selected run.
 
 ## Providers
 
-| Provider | CLI or connection |
-| --- | --- |
-| Claude Code | `claude` |
-| Codex | `codex` |
-| Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
-| opencode | `opencode` |
-| Grok Bot | Optional routine webhook |
+Policy information checked December 16, 2026.
 
-Saved Cursor and Grok accounts appear together under Grok Build. Their account IDs and native
-homes stay available for selection. See the [provider guide](site/src/content/docs/providers.md).
+| Tool/client | Backend/provider | Interface used | Subscription auth | API/metered auth | Required conditions | Evidence/status |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | Anthropic | `claude -p`, stream JSON or native stdio | Native Claude sign-in for ordinary individual use | Native API billing or a configured inference provider | Keep sign-in in Claude Code. Product distribution has Commercial Terms conditions. | [Claude Code](docs/provider-terms.md#claude-code) |
+| Codex | OpenAI | `codex exec` or local App Server | Codex-managed ChatGPT sign-in | Native OpenAI API-key login | Subscription CI is limited to documented trusted private runners. Commercial and hosted App Server auth is restricted. | [Codex](docs/provider-terms.md#codex) |
+| Legacy Cursor Agent | Anysphere / applicable Grok Build plan | `cursor-agent --print` or ACP | Native login in the default home | Local key file injected as `CURSOR_API_KEY` | Verify the client channel and plan. Keep quota rotation off. | [Cursor Agent](docs/provider-terms.md#legacy-cursor-agent) |
+| Native Grok Build | xAI / SpaceXSI | `grok agent stdio` (ACP) | Native Grok sign-in | Provider documents `XAI_API_KEY`. Concordia clears it on this route. | Use the installed Grok CLI and its own account home. | [Grok Build](docs/provider-terms.md#native-grok-build) |
+| OpenCode | Direct API, Console, gateway or local model | `opencode acp` | Depends on backend and login method | Configure authorized billing in OpenCode | Check the actual model service, account and data terms before handoff. | [OpenCode](docs/provider-terms.md#opencode-and-its-backends) |
+| Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
+| Antigravity | Google | No Concordia adapter | Unavailable in Concordia | Unavailable in Concordia | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
+
+The app groups `cursor-agent` and `grok` under Grok Build. Their transports and account homes are
+distinct. See the [provider guide](site/src/content/docs/providers.md).
+
+### What a handoff sends
+
+At a usage stop, Concordia can pause for a choice or automatically submit the interrupted request
+to another account or model. Automatic mode can try other accounts when a preferred target is
+unavailable. A fresh destination can receive the original request and supported attachments, a
+bounded map of recent work, file paths and native history pointers, and pending questions or answers.
+The history files stay local. A later tool call can bring excerpts into a provider turn. The handoff
+card records context preparation without pausing automatic submission.
+
+Choose **Choose when the limit is reached** and leave same-provider automatic handoff off. Continue
+only on an independently authorized destination that may receive your code, prompts and prior output.
+Wait for the provider's reset or use its billing options when its allowance is exhausted. Check the
+[release blockers and deployment limits](docs/provider-terms.md#release-blockers) before enabling
+automatic routing, running in CI, or distributing an integration.
 
 Needs attention uses the taskbar status and Windows notifications for actionable questions and
 approvals. Each item is notified once across focus changes and restarts. `/config` can turn off
