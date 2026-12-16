@@ -305,6 +305,45 @@ fn update_rebuilds_and_installs_from_any_directory_once_the_checkout_is_recorded
     assert!(sb.concordia_exe().is_file());
 }
 
+#[test]
+fn restart_failure_keeps_the_successful_install_notice() {
+    use concordia::update::{notice, restart_after_install, PreviewLine};
+
+    let sb = Sandbox::new();
+    let state = sb.dir.path().join("state");
+    assert!(matches!(
+        notice::on_start(&state).unwrap(),
+        notice::Startup::Welcome
+    ));
+    let installed = install_binary(Path::new(CONCORDIA)).unwrap();
+    let missing_workspace = sb.dir.path().join("missing-workspace");
+    for use_window in [true, false] {
+        let error = restart_after_install(&installed, &missing_workspace, use_window).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Update installed. Restart failed"));
+    }
+    assert!(installed.is_file());
+
+    let notice_path = state.join("update-notice.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&notice_path).unwrap()).unwrap();
+    saved["last_started"]["revision"] = "abc1234".into();
+    std::fs::write(notice_path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let notice::Startup::Notice(lines) = notice::on_start(&state).unwrap() else {
+        panic!("expected an update notice");
+    };
+    assert!(matches!(
+        lines.first(),
+        Some(PreviewLine::Title(title)) if title.starts_with("Updated to ")
+    ));
+    assert!(!lines.iter().any(|line| match line {
+        PreviewLine::Title(text) | PreviewLine::Text(text) =>
+            text.contains("Last update failed") || text.contains("/update to try again"),
+        _ => false,
+    }));
+}
+
 #[cfg(windows)]
 #[test]
 fn install_repairs_a_stale_start_shortcut_and_leaves_a_current_one_untouched() {

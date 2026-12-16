@@ -4130,7 +4130,8 @@ fn after_update_shows_changes_once_and_reopens_them() {
     let screen = s.screen();
     assert!(screen.contains(&title), "{screen}");
     assert!(screen.contains("Changed"), "{screen}");
-    assert!(screen.contains("scroll"), "{screen}");
+    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    assert!(!screen.contains("/whats-new for changes"), "{screen}");
     assert!(!screen.contains("Ctrl+N shows waiting"), "{screen}");
     let evidence = artifact_root().join("preview/after-update");
     std::fs::create_dir_all(&evidence).unwrap();
@@ -4147,6 +4148,8 @@ fn after_update_shows_changes_once_and_reopens_them() {
     let screen = s.screen();
     assert!(screen.contains("Ctrl+N shows waiting"), "{screen}");
     assert!(!screen.contains("Agents can put an item"), "{screen}");
+    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    assert!(!screen.contains("/whats-new for changes"), "{screen}");
     std::fs::write(evidence.join("reopened-and-scrolled.txt"), screen).unwrap();
     s.send("\x1b");
     s.exit();
@@ -4202,6 +4205,9 @@ fn after_update_reports_previous_failure_or_cancellation_once() {
         let mut s = launch_after_update(dir.path());
         let screen = s.screen();
         assert!(screen.contains(notice), "{screen}");
+        assert!(screen.contains("Esc close"), "{screen}");
+        assert!(!screen.contains("↑↓ scroll"), "{screen}");
+        assert!(!screen.contains("/whats-new for changes"), "{screen}");
         s.send("\x1b");
         s.exit();
         let mut s = launch_after_update(dir.path());

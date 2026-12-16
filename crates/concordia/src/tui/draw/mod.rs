@@ -3226,9 +3226,9 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     {
         (
             if hits.update_rows > hits.update_view {
-                "↑↓ scroll · Esc close · /whats-new for changes"
+                "↑↓ scroll · Esc close"
             } else {
-                "Esc close · /whats-new for changes"
+                "Esc close"
             },
             Style::default().fg(theme::muted()),
         )

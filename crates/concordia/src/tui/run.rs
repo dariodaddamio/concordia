@@ -1844,20 +1844,8 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
     input_result?;
     crate::logging::info("quit");
     if let Some(path) = reexec {
-        let relaunched = if use_window {
-            crate::logging::info("relaunch after update");
-            crate::update::relaunch_window(&path, &cwd).map(|()| None)
-        } else {
-            crate::update::reexec_into(&path, &cwd).map(Some)
-        };
-        match relaunched {
-            Ok(Some(code)) => std::process::exit(code),
-            Ok(None) => {}
-            Err(error) => {
-                use crate::update::notice::{record_outcome, Problem};
-                record_outcome(&state_root, Some(Problem::Failed));
-                return Err(error);
-            }
+        if let Some(code) = crate::update::restart_after_install(&path, &cwd, use_window)? {
+            std::process::exit(code);
         }
     }
     Ok(())

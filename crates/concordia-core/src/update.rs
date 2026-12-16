@@ -1583,6 +1583,16 @@ pub fn ensure_on_user_path(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+pub fn restart_after_install(new_exe: &Path, cwd: &Path, use_window: bool) -> Result<Option<i32>> {
+    let restart = if use_window {
+        crate::logging::info("relaunch after update");
+        relaunch_window(new_exe, cwd).map(|()| None)
+    } else {
+        reexec_into(new_exe, cwd).map(Some)
+    };
+    restart.context("Update installed. Restart failed. Open Concordia again")
+}
+
 pub fn reexec_into(new_exe: &Path, cwd: &Path) -> Result<i32> {
     persist_concordia_exe_env(new_exe);
     let mut command = crate::process_ui::visible_command(new_exe);
