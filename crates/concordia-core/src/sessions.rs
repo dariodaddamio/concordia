@@ -680,7 +680,7 @@ fn antigravity_metadata(home: &Path) -> (HashMap<String, String>, bool) {
                 .filter(|(id, _)| is_uuid(id))
                 .filter_map(|(id, row)| antigravity_title(id, row).map(|title| (id.clone(), title)))
                 .collect();
-            return (titles, truncated);
+            return (titles, false);
         }
     }
     (HashMap::new(), truncated)

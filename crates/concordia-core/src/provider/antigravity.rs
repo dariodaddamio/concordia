@@ -214,7 +214,6 @@ impl Stream {
                     parts.push(StreamPart::TextDelta(text.to_owned()));
                 }
                 let usage = TurnUsage::from_json(step.get("usage"), "cache_read_tokens");
-                // Completed agent responses are ordered by conversation step index.
                 if let Some(index) = index.filter(|index| {
                     state == Some("DONE")
                         && self.last_usage_step.is_none_or(|last| *index > last)
@@ -392,5 +391,5 @@ pub(crate) fn home_status(home: &Path) -> Option<bool> {
             })
             .is_ok();
     }
-    ready.filter(|ready| *ready || fresh)
+    ready
 }

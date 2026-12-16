@@ -1,23 +1,5 @@
 # Changelog
 
-### Fixed (2026-12-14i, local source)
-
-- Antigravity Ask turns can run past two minutes. An idle turn shows the existing idle notice and remains open for cancellation.
-- Adding an Antigravity account skips homes with unknown sign-in status and can allocate a new home.
-
-### Fixed (2026-12-14h, local source)
-
-- Antigravity passes dash-prefixed prompts intact and reports prompts that exceed the print limit before starting a turn. Ask print turns time out after two minutes, and failed results show the CLI's diagnostic.
-- Adding an Antigravity account waits for existing sign-in status before reserving another home. Recent chats support larger native metadata files and report when the scan reaches its limit.
-
-### Fixed (2026-12-14g, local source)
-
-- Antigravity streams replies and tool progress, counts tokens for the current turn, and shows the shared weekly quota and reset time. Recent chats use native titles, and account sign-in checks run in the background.
-
-### Added (2026-12-14f, local source)
-
-- Connect Antigravity accounts with `/use add antigravity`. Concordia discovers `agy`, uses native print mode, resumes by conversation ID, and queries the CLI for models and quota.
-
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

@@ -119,6 +119,20 @@ async fn agy_launch_passes_native_options_and_the_exact_conversation() {
         .env
         .contains(&("AGY_ENABLE_SHARED_SERVER".into(), "false".into())));
 
+    for trust in [TrustMode::Edit, TrustMode::Full] {
+        request.trust = trust;
+        run_provider_turn(&request, None).await.unwrap();
+        let actual = read_received(&received);
+        assert!(actual
+            .args
+            .windows(2)
+            .any(|pair| pair == ["--mode", "accept-edits"]));
+        assert!(!actual
+            .args
+            .iter()
+            .any(|arg| arg == "--dangerously-skip-permissions"));
+    }
+
     request.trust = TrustMode::Ask;
     request.prompt = "--mode auto";
     request.home_path = None;
@@ -390,6 +404,35 @@ async fn agy_add_account_skips_unknown_status_and_reuses_a_signed_out_slot() {
     assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 2);
 }
 
+#[tokio::test]
+async fn agy_add_account_reuses_a_signed_out_slot_during_status_refresh() {
+    let (mut env, _, _, _) = agy_fixture();
+    env.set("FAKE_AGY_SIGNED_OUT", "1");
+    let state = env.path("state");
+    let fx = concordia::connect::Effects {
+        has_bin: &|_| true,
+        launch: &|_| Err("fixture login could not start".into()),
+    };
+    let add = || concordia::connect::add_account_with(&state, agy_kind(), &fx);
+    let first = add().unwrap();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !concordia::connect::pick_slot(&state, agy_kind())
+            .unwrap()
+            .reused
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let retry = add().unwrap();
+    assert_eq!(retry.account, first.account);
+    assert_eq!(retry.home, first.home);
+    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 1);
+}
+
 #[test]
 fn agy_models_reads_the_four_tsv_rows() {
     let (env, _, home, _) = agy_fixture();
@@ -436,7 +479,6 @@ async fn agy_weekly_usage_applies_with_or_without_a_model() {
         Some("2026-12-21T18:51:32Z")
     );
     assert_eq!(snapshot.windows[0].left_pct().round(), 98.0);
-    // Keep the model-selection check valid after the recorded weekly window expires.
     let future_report = include_str!("fixtures/streams/agy/1.5.30/usage-json.stdout.txt")
         .trim_start_matches('\u{feff}')
         .replace("2026-12-21T18:51:32Z", "2099-12-21T18:51:32Z");
@@ -554,6 +596,24 @@ fn agy_recent_sessions_use_native_metadata_titles() {
     assert!(scan.truncated);
     assert!(scan.antigravity_metadata_truncated);
     assert!(scan.records.is_empty());
+
+    let fallback_cache = home.join(".gemini/cache");
+    std::fs::create_dir_all(&fallback_cache).unwrap();
+    std::fs::write(
+        fallback_cache.join("conversation_metadata.json"),
+        include_bytes!("fixtures/streams/agy/1.5.30/conversation_metadata.json"),
+    )
+    .unwrap();
+    let scan = concordia::sessions::list_native_records_bounded(
+        &state,
+        20,
+        Some("agy-recent"),
+        Some(agy_kind()),
+    );
+    assert!(!scan.truncated);
+    assert!(!scan.antigravity_metadata_truncated);
+    assert_eq!(scan.records.len(), 1);
+    assert_eq!(scan.records[0].0.preview.as_deref(), Some("Captured turn"));
 }
 
 struct Env {
