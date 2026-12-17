@@ -1,3 +1,4 @@
+pub use crate::store::NativeSessionBinding as Binding;
 use crate::{accounts, sessions, store::ProviderKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -257,14 +258,6 @@ impl Source {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Binding {
-    pub provider: ProviderKind,
-    pub account: String,
-    pub home: PathBuf,
-    pub session_id: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Span {
     pub start: u64,
@@ -432,6 +425,7 @@ pub fn verified_claude_session(
     root: &Path,
     binding: &Binding,
     workspace: &Path,
+    require_new_prompt: bool,
 ) -> Result<(sessions::SessionSummary, PathBuf), String> {
     if binding.provider != ProviderKind::Claude
         || uuid::Uuid::parse_str(&binding.session_id).is_err()
@@ -456,12 +450,40 @@ pub fn verified_claude_session(
     }
     let path = fs::canonicalize(path).map_err(|_| "Claude session transcript is unavailable")?;
     let mut header = Vec::new();
-    open_source(&path, &allowed)?
+    let mut source = open_source(&path, &allowed)?;
+    (&mut source)
         .take(IDENTITY_BYTES)
         .read_to_end(&mut header)
         .map_err(|e| e.to_string())?;
     if !sessions::identity_matches(binding.provider, &header, &binding.session_id)? {
         return Err("Claude transcript does not confirm the session ID".into());
+    }
+    if require_new_prompt {
+        let len = source.metadata().map_err(|e| e.to_string())?.len();
+        let start = len.saturating_sub(TAIL_BYTES);
+        source
+            .seek(SeekFrom::Start(start))
+            .map_err(|e| e.to_string())?;
+        let mut tail = Vec::new();
+        source
+            .take(TAIL_BYTES)
+            .read_to_end(&mut tail)
+            .map_err(|e| e.to_string())?;
+        let has_prompt = tail
+            .split(|byte| *byte == b'\n')
+            .skip(usize::from(start > 0))
+            .filter(|line| line.len() <= LINE_BYTES)
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .any(|row| {
+                row["type"] == "user"
+                    && row["sessionId"] == binding.session_id
+                    && row["forkedFrom"].is_null()
+                    && row["isMeta"] != true
+                    && sessions::claude_user_text(&row).is_some_and(|text| !text.starts_with('/'))
+            });
+        if !has_prompt {
+            return Err("Claude did not record a user message in the child chat".into());
+        }
     }
     Ok((summary, path))
 }
@@ -1185,7 +1207,8 @@ pub fn index_session(
 }
 
 pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
-    let (mut file, index, _) = recent_index(root, binding, &mut sessions::DiscoveryCache::default())?;
+    let (mut file, index, _) =
+        recent_index(root, binding, &mut sessions::DiscoveryCache::default())?;
     save_index(root, &mut file, index)
 }
 

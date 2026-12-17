@@ -342,7 +342,9 @@ fn resume_in_tabs(
         None => Some(tabs.active().app.cwd.clone()),
     };
     let Some(workspace) = workspace else {
-        tabs.active_mut().app.push_system("Cannot open this chat: its original workspace is unavailable.");
+        tabs.active_mut()
+            .app
+            .push_system("Cannot open this chat: its original workspace is unavailable.");
         return;
     };
     let expected_workspace = request.workspace.as_ref().map(|_| workspace.clone());
@@ -387,7 +389,11 @@ fn resume_in_tabs(
         }
     } else {
         let tab = tabs.active_mut();
-        if tab.app.resume_session_in_workspace(&request.account, &request.session, expected_workspace) {
+        if tab.app.resume_session_in_workspace(
+            &request.account,
+            &request.session,
+            expected_workspace,
+        ) {
             tab.app.task_id = request.task;
             tab.chat_lease = Some(native_lease);
             if let Err(error) = tab.acquire_chat_ownership() {
@@ -1387,7 +1393,8 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         };
                         let mut rollover = false;
                         if inbox_route.is_none()
-                            && !(provider == crate::store::ProviderKind::Codex && prompt.trim() == "/fork")
+                            && !(provider == crate::store::ProviderKind::Codex
+                                && crate::provider::turn::is_fork_command(&prompt))
                             && policy.rollover_percent.is_some()
                             && session.is_some()
                         {

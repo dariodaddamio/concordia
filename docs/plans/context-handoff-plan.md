@@ -30,6 +30,10 @@ In a saved Claude chat, `/fork` opens the native terminal on the exact parent an
 requests a new child ID. Home records the lineage once the verified child transcript contains a
 user message under the same account, native home and workspace. The fork terminal owns the
 child session until it exits or the user closes it.
+Build `2026-12-17a` passes the verified parent transcript path and reserved child ID to
+Claude Code. `/fork <name>` passes the name to the native CLI. Open Home tabs pick up
+saved lineage changes. For Claude transcripts without a working directory, Home checks
+existing directories against the native project key and requires a unique match.
 The content-derived groups and handoff behavior below describe the target design.
 
 ## The idea

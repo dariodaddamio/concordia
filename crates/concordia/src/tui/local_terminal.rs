@@ -85,6 +85,8 @@ struct ClaudeFork {
     root: PathBuf,
     workspace: PathBuf,
     parent: String,
+    parent_path: PathBuf,
+    name: Option<String>,
     child: crate::native_memory::Binding,
     path: PathBuf,
     lease: Option<super::chat_ownership::Lease>,
@@ -94,7 +96,10 @@ struct ClaudeFork {
 }
 
 impl ClaudeFork {
-    fn prepare(app: &App) -> Result<Self, String> {
+    fn prepare(app: &App, name: &str) -> Result<Self, String> {
+        if name.chars().any(char::is_control) {
+            return Err("A fork name must be on one line".into());
+        }
         let parent = app
             .native_session_id
             .clone()
@@ -105,8 +110,12 @@ impl ClaudeFork {
             .ok_or("The Claude account has no native home")?;
         let binding =
             crate::native_memory::Binding::new(app.provider, &app.account, home, &parent)?;
-        let (_, path) =
-            crate::native_memory::verified_claude_session(&app.state_root, &binding, &app.cwd)?;
+        let (_, path) = crate::native_memory::verified_claude_session(
+            &app.state_root,
+            &binding,
+            &app.cwd,
+            false,
+        )?;
         let child_id = uuid::Uuid::new_v4().to_string();
         let key = super::chat_ownership::Key::native(binding.provider, &binding.home, &child_id)?;
         let lease = super::chat_ownership::Lease::acquire(&app.state_root, &key)?;
@@ -115,6 +124,8 @@ impl ClaudeFork {
             workspace: app.cwd.clone(),
             parent,
             path: path.with_file_name(format!("{child_id}.jsonl")),
+            parent_path: crate::workspace_paths::display_path(&path),
+            name: (!name.is_empty()).then(|| name.to_owned()),
             child: crate::native_memory::Binding {
                 session_id: child_id,
                 ..binding
@@ -145,21 +156,23 @@ impl ClaudeFork {
         }
         self.checked_file = file;
         let result = if file.is_some() {
-            crate::native_memory::verified_claude_session(&self.root, &self.child, &self.workspace)
-                .and_then(|(summary, path)| {
-                    if path != self.path {
-                        return Err("the child transcript moved from its expected workspace".into());
-                    }
-                    if summary.user_messages == 0 {
-                        return Err("Claude did not record a user message in the child chat".into());
-                    }
-                    crate::chat_library::change(
-                        &self.root,
-                        &self.child,
-                        &summary,
-                        crate::chat_library::Change::ForkedFrom(self.parent.clone()),
-                    )
-                })
+            crate::native_memory::verified_claude_session(
+                &self.root,
+                &self.child,
+                &self.workspace,
+                true,
+            )
+            .and_then(|(summary, path)| {
+                if path != self.path {
+                    return Err("the child transcript moved from its expected workspace".into());
+                }
+                crate::chat_library::change(
+                    &self.root,
+                    &self.child,
+                    &summary,
+                    crate::chat_library::Change::ForkedFrom(self.parent.clone()),
+                )
+            })
         } else {
             Err("Claude did not write a child transcript".into())
         };
@@ -297,13 +310,13 @@ impl State {
         }
         if let Some(fork) = session.fork.as_mut() {
             let exited = matches!(session.phase, Phase::Exited(_));
+            if exited && fork.lease.is_some() {
+                session.name = "Claude Code fork · F11 Back to chat".into();
+            }
             if let Some(update) = fork.record(exited) {
-                session.name = if exited {
-                    "Claude Code fork · F11 Back to chat"
-                } else {
-                    "Claude Code fork · Ctrl+Shift+W Close"
+                if !exited {
+                    session.name = "Claude Code fork · Ctrl+Shift+W Close".into();
                 }
-                .into();
                 self.notice = Some(update.clone());
                 self.fork_update = Some(update);
                 changed = true;
@@ -635,7 +648,7 @@ pub(super) fn native_command(app: &mut App, command_line: &str) {
     open_native(app, Some(command_line), None);
 }
 
-pub(super) fn fork_claude(app: &mut App) {
+pub(super) fn fork_claude(app: &mut App, name: &str) {
     if app.busy {
         app.flash("Finish the active turn before forking");
         return;
@@ -644,7 +657,7 @@ pub(super) fn fork_claude(app: &mut App) {
         app.flash("Close the running terminal before forking. Open it with F11 and close it with Ctrl+Shift+W.");
         return;
     }
-    match ClaudeFork::prepare(app) {
+    match ClaudeFork::prepare(app, name) {
         Ok(fork) => open_native(app, None, Some(fork)),
         Err(error) => app.flash(format!("Claude fork could not open: {error}")),
     }
@@ -748,19 +761,23 @@ fn open_native(app: &mut App, initial_input: Option<&str>, fork: Option<ClaudeFo
             }
         }
         if app.provider == ProviderKind::Claude {
-            if let Some(session) = app
+            if let Some(fork) = &fork {
+                args.extend([
+                    "--resume".into(),
+                    fork.parent_path.clone().into_os_string(),
+                    "--fork-session".into(),
+                    "--session-id".into(),
+                    fork.child.session_id.clone().into(),
+                ]);
+                if let Some(name) = &fork.name {
+                    args.push(format!("--name={name}").into());
+                }
+            } else if let Some(session) = app
                 .native_session_id
                 .as_deref()
                 .filter(|session| !session.trim().is_empty())
             {
                 args.extend(["--resume".into(), session.to_owned().into()]);
-            }
-            if let Some(fork) = &fork {
-                args.extend([
-                    "--fork-session".into(),
-                    "--session-id".into(),
-                    fork.child.session_id.clone().into(),
-                ]);
             }
         }
         let mut command = CommandBuilder::new(program);
@@ -1090,22 +1107,30 @@ pub(super) fn draw(frame: &mut Frame, app: &App, hits: &mut Hits, area: Rect) {
     let hint = match app.local_terminal.notice.as_deref() {
         Some(notice) => notice.to_owned(),
         None => {
-            let exited = app
-                .local_terminal
-                .session
-                .as_ref()
-                .is_some_and(|session| matches!(session.phase, Phase::Exited(_)));
-            let items: &[&str] = if exited {
-                &["F11 chat", "Ctrl+Shift+W reset shell", "/terminal help"]
-            } else {
-                &[
+            let items: &[&str] = match &app.local_terminal.session {
+                Some(Session {
+                    phase: Phase::Exited(_),
+                    fork: Some(_),
+                    ..
+                }) => &["F11 chat"],
+                Some(Session {
+                    phase: Phase::Exited(_),
+                    ..
+                }) => &["F11 chat", "Ctrl+Shift+W reset shell", "/terminal help"],
+                Some(Session { fork: Some(_), .. }) => &[
+                    "F11 chat",
+                    "Ctrl+C interrupt",
+                    "Shift+PgUp/PgDn scroll",
+                    "Ctrl+Shift+W close fork",
+                ],
+                _ => &[
                     "F11 chat",
                     "Ctrl+C interrupt",
                     "Shift+PgUp/PgDn scroll",
                     "Ctrl+Shift+W stop shell",
                     "/terminal native provider",
                     "/terminal help",
-                ]
+                ],
             };
             let mut line = String::new();
             for item in items {

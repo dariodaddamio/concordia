@@ -14,7 +14,11 @@ pub(super) enum Key {
 }
 
 impl Key {
-    pub(super) fn native(provider: ProviderKind, home: &Path, session: &str) -> Result<Self, String> {
+    pub(super) fn native(
+        provider: ProviderKind,
+        home: &Path,
+        session: &str,
+    ) -> Result<Self, String> {
         if session.is_empty() || session.len() > 512 || session.chars().any(char::is_control) {
             return Err("chat has no valid exact native session identity".into());
         }

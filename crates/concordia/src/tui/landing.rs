@@ -409,6 +409,9 @@ impl Landing {
             return "↑↓ Select · Enter Apply · Esc Back".into();
         }
         if self.library.view == View::Search {
+            if self.library.busy() {
+                return "Esc Cancel search".into();
+            }
             if self.library.searched() && self.library.results.is_empty() {
                 return "Esc Back".into();
             }
@@ -1178,7 +1181,7 @@ fn open_with_mode(
         meters: Vec::new(),
         sessions_generation: None,
     };
-    landing.library.entries = crate::chat_library::entries(&app.state_root);
+    landing.library.refresh_entries(&app.state_root);
     landing.regroup(&app.cwd);
     landing.work_rx = program.and_then(|program| begin_work_load(program, &landing.groups));
     app.footer_left = landing.hint(welcome, !app.editor.text().is_empty());
@@ -1228,9 +1231,12 @@ pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
     if landing.library.view != View::Search {
         return false;
     }
+    let revision = landing.library.query.revision();
     landing.library.insert_query(text);
-    landing.chat_sel = 0;
-    landing.last_click = None;
+    if revision != landing.library.query.revision() {
+        landing.chat_sel = 0;
+        landing.last_click = None;
+    }
     true
 }
 
@@ -1248,6 +1254,13 @@ pub(super) fn visible(app: &App) -> bool {
                     .messages
                     .iter()
                     .any(|m| matches!(m.role, MsgRole::User | MsgRole::Assistant))))
+}
+
+pub(super) fn library_has_focus(app: &App) -> bool {
+    visible(app)
+        && app.landing.as_ref().is_some_and(|landing| {
+            landing.library.view == View::Search || landing.library.menu.is_some()
+        })
 }
 
 pub(super) fn editing_goal(_app: &App) -> bool {
@@ -1406,10 +1419,11 @@ pub(super) fn poll_library(app: &mut App) -> bool {
         return false;
     };
     let changed = landing.library.poll_search();
-    if landing
-        .library
-        .expires
-        .is_some_and(|until| until <= library::now_ms())
+    if landing.library.refresh_entries(&app.state_root)
+        || landing
+            .library
+            .expires
+            .is_some_and(|until| until <= library::now_ms())
     {
         refresh_groups(app);
         return true;
@@ -1484,12 +1498,17 @@ fn activate_chat(app: &mut App) {
         }
         Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
             let session = landing.selected_chat().expect("selected chat row").clone();
-            close(app);
-            app.request_resume_session_in_workspace(
+            if session.provider == crate::store::ProviderKind::Claude && session.cwd.is_none() {
+                landing.library.status = "Original workspace unavailable.".into();
+                return;
+            }
+            if app.request_resume_session_in_workspace(
                 &session.account,
                 &session.session_id,
                 session.cwd.as_deref().map(Path::new),
-            );
+            ) {
+                close(app);
+            }
         }
         None => {}
     }
@@ -1590,8 +1609,22 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     }
     if landing.library.view == View::Search {
         let rows = landing.library.results.len();
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if matches!(key.code, KeyCode::Char('v' | 'V')) && ctrl
+            || key.code == KeyCode::Insert && key.modifiers.contains(KeyModifiers::SHIFT)
+        {
+            match super::clipboard::get_text() {
+                Ok(text) => {
+                    handle_paste(app, &text);
+                }
+                Err(error) => app.flash(format!("Paste failed: {error}")),
+            }
+            return true;
+        }
         match key.code {
             KeyCode::Esc => select_view(app, View::Active),
+            KeyCode::Enter if landing.library.busy() => {}
             KeyCode::Enter if !landing.library.searched() => {
                 landing.library.launch_search(app.state_root.clone(), false);
             }
@@ -2218,6 +2251,8 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 }
                 hits.landing_list_top = chat_top;
                 let width = inner.width as usize;
+                let query = landing.library.query.text();
+                let query = query.trim().to_lowercase();
                 let lines: Vec<Line> = rows
                     .iter()
                     .enumerate()
@@ -2284,18 +2319,17 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                             ),
                             ChatRow::Found(s) => {
                                 let (chat, preview) = &landing.library.results[s];
-                                let title = format!(
-                                    "{}{}",
-                                    chat_marker(landing, chat, now),
-                                    crate::sessions::clean_preview(chat.preview.as_deref(), 80)
-                                );
+                                let marker = chat_marker(landing, chat, now);
+                                let name =
+                                    crate::sessions::clean_preview(chat.preview.as_deref(), 512);
+                                let title = format!("{marker}{name}");
                                 let when = preview
                                     .as_deref()
                                     .map(|_| "Message".to_owned())
                                     .unwrap_or_else(|| "Title".into());
+                                let room = width.saturating_sub(lead.len() + when.width() + 1);
                                 let text = if let Some(preview) = preview {
-                                    let room = width.saturating_sub(lead.len() + when.width() + 2);
-                                    let query_width = landing.library.query.text().trim().width();
+                                    let query_width = query.width();
                                     let title_room =
                                         (width / 2).min(room.saturating_sub(query_width + 4));
                                     if title_room >= 5 {
@@ -2303,13 +2337,22 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                                     } else {
                                         preview.clone()
                                     }
+                                } else if title.width() > room
+                                    && !clipped(title.clone(), room).to_lowercase().contains(&query)
+                                {
+                                    let hit = library::excerpt(&name, &query);
+                                    if marker.width() + query.width() < room {
+                                        format!("{marker}{hit}")
+                                    } else {
+                                        hit
+                                    }
                                 } else {
                                     title
                                 };
                                 (text, when, false)
                             }
                         };
-                        let room = width.saturating_sub(lead.len() + when.width() + 2);
+                        let room = width.saturating_sub(lead.len() + when.width() + 1);
                         let left = clipped(crate::text_safe::terminal_safe(&left), room);
                         let gap = width.saturating_sub(lead.len() + left.width() + when.width());
                         let base = if focused {
@@ -2610,12 +2653,13 @@ fn draw_library_bar(
             },
         ));
         let mut coverage = Vec::new();
-        if library.partial_history() {
+        if library.partial_history() && !(library.unavailable > 0 && library.inventory_limited) {
             coverage.push("Partial history".to_owned());
         }
         if library.unavailable > 0 {
             coverage.push(format!("{} unreadable", library.unavailable));
-        } else if library.inventory_limited {
+        }
+        if library.inventory_limited {
             coverage.push("Inventory limit".to_owned());
         }
         lines.push(Line::from(coverage.join(" · ")));

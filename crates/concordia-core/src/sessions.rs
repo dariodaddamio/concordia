@@ -1,5 +1,6 @@
 use crate::accounts::list_all_accounts;
 use crate::store::ProviderKind;
+pub use crate::store::SessionSummary;
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -125,17 +126,6 @@ pub(crate) fn identity_matches(
         }
     }
     Ok(found)
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SessionSummary {
-    pub account: String,
-    pub provider: ProviderKind,
-    pub session_id: String,
-    pub cwd: Option<String>,
-    pub preview: Option<String>,
-    pub modified_ms: u128,
-    pub user_messages: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -725,7 +715,7 @@ fn summarize_codex_with_child(
 
 fn summarize_claude(account: &str, path: &Path, modified_ms: u128) -> Option<SessionSummary> {
     let mut session_id = session_id_from_filename(path);
-    let mut cwd = decode_claude_project_cwd(path);
+    let mut cwd = None;
     let mut preview: Option<String> = None;
     let mut user_messages = 0;
     let file = File::open(path).ok()?;
@@ -761,14 +751,14 @@ fn summarize_claude(account: &str, path: &Path, modified_ms: u128) -> Option<Ses
         account: account.to_string(),
         provider: ProviderKind::Claude,
         session_id,
-        cwd,
+        cwd: cwd.or_else(|| resolve_claude_project_cwd(path)),
         preview: preview.map(|s| bounded_text(&s, 512)),
         modified_ms,
         user_messages,
     })
 }
 
-fn claude_user_text(v: &Value) -> Option<String> {
+pub(crate) fn claude_user_text(v: &Value) -> Option<String> {
     let content = v
         .get("message")
         .and_then(|m| m.get("content"))
@@ -801,25 +791,50 @@ fn claude_user_text(v: &Value) -> Option<String> {
     Some(text)
 }
 
-pub fn decode_claude_project_cwd(session_path: &Path) -> Option<String> {
-    let parts: Vec<_> = session_path
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let i = parts
-        .iter()
-        .rposition(|p| p.eq_ignore_ascii_case("projects"))?;
-    let encoded = parts.get(i + 1)?;
-    if encoded.is_empty() || encoded.contains('.') {
+fn resolve_claude_project_cwd(session_path: &Path) -> Option<String> {
+    let encoded = session_path.parent()?.file_name()?.to_str()?;
+    if !encoded
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
         return None;
     }
-    let bytes = encoded.as_bytes();
-    if bytes.len() >= 4 && bytes[1] == b'-' && bytes[2] == b'-' {
-        let drive = encoded.chars().next()?;
-        let rest = &encoded[3..];
-        return Some(format!("{drive}:\\{}", rest.replace('-', "\\")));
+    let (root, remaining) = if cfg!(windows) {
+        let drive = *encoded.as_bytes().first()?;
+        if !drive.is_ascii_alphabetic() || encoded.as_bytes().get(1..3)? != b"--" {
+            return None;
+        }
+        (
+            PathBuf::from(format!("{}:\\", char::from(drive))),
+            &encoded[3..],
+        )
+    } else {
+        (PathBuf::from("/"), encoded.strip_prefix('-')?)
+    };
+    let mut candidates = vec![(root, remaining)];
+    let mut resolved = None;
+    let mut probes_left = 4096usize;
+    while let Some((dir, remaining)) = candidates.pop() {
+        if remaining.is_empty() {
+            if resolved.replace(dir).is_some() {
+                return None;
+            }
+            continue;
+        }
+        let boundaries = remaining
+            .match_indices('-')
+            .map(|(offset, _)| offset)
+            .filter(|&offset| offset > 0 && offset + 1 < remaining.len())
+            .chain(std::iter::once(remaining.len()));
+        for end in boundaries {
+            probes_left = probes_left.checked_sub(1)?;
+            let candidate = dir.join(&remaining[..end]);
+            if candidate.is_dir() {
+                candidates.push((candidate, remaining.get(end + 1..).unwrap_or_default()));
+            }
+        }
     }
-    None
+    resolved.and_then(|dir| dir.into_os_string().into_string().ok())
 }
 
 fn read_file_capped(path: &Path, max_bytes: u64) -> std::io::Result<String> {
@@ -966,9 +981,10 @@ fn scan_native_records(
     candidates.sort_by_key(|(_, _, _, _, ms)| std::cmp::Reverse(*ms));
     let mut known = std::collections::HashSet::new();
     for (index, (account, provider, home, path, ms)) in candidates.into_iter().enumerate() {
-        if cancelled()
-            || limit.is_some_and(|limit| records.len() >= limit || index >= MAX_SUMMARIZED_RECORDS)
-        {
+        if limit.is_some_and(|limit| records.len() >= limit) {
+            break;
+        }
+        if cancelled() || (limit.is_some() && index >= MAX_SUMMARIZED_RECORDS) {
             truncated = true;
             break;
         }
@@ -1325,10 +1341,22 @@ mod tests {
 
     #[test]
     fn claude_cwd_decode() {
-        let p = PathBuf::from(r"C:\Users\x\.claude\projects\C--Users-alex-dev\abc.jsonl");
+        let temp = tempfile::Builder::new()
+            .prefix("concordia-test-")
+            .tempdir()
+            .unwrap();
+        let workspace = temp.path().join("older-workspace");
+        fs::create_dir(&workspace).unwrap();
+        let encoded: String = workspace
+            .to_str()
+            .unwrap()
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+            .collect();
+        let p = temp.path().join("projects").join(encoded).join("abc.jsonl");
         assert_eq!(
-            decode_claude_project_cwd(&p).as_deref(),
-            Some(r"C:\Users\alex\dev")
+            resolve_claude_project_cwd(&p).and_then(|path| fs::canonicalize(path).ok()),
+            fs::canonicalize(workspace).ok()
         );
     }
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat_library::{self, Change, Entry};
-use crate::native_memory::Binding;
 use crate::native_memory::retrieval::{ChatSearch, ChatSearchScope};
+use crate::native_memory::Binding;
 use crate::tui::editor::Editor;
 use std::collections::VecDeque;
 
@@ -49,6 +49,7 @@ impl View {
 pub(super) struct Library {
     pub(super) view: View,
     pub(super) entries: Vec<Entry>,
+    revision: Option<u64>,
     pub(super) query: Editor,
     pub(super) results: Vec<(SessionSummary, Option<String>)>,
     pub(super) status: String,
@@ -80,11 +81,9 @@ pub(super) fn same_chat(a: &SessionSummary, b: &SessionSummary) -> bool {
 struct SearchResult {
     matches: Vec<(SessionSummary, Option<String>)>,
     older: VecDeque<SearchCandidate>,
-    entries: Option<Vec<Entry>>,
-    total_chats: usize,
+    inventory: Option<(usize, bool)>,
     searched_chats: usize,
     unavailable: usize,
-    inventory_limited: bool,
     history_limited: bool,
 }
 
@@ -97,6 +96,16 @@ pub(super) struct Menu {
 }
 
 impl Library {
+    pub(super) fn refresh_entries(&mut self, root: &Path) -> bool {
+        let revision = chat_library::revision();
+        if self.revision == Some(revision) {
+            return false;
+        }
+        self.entries = chat_library::entries(root);
+        self.revision = Some(revision);
+        true
+    }
+
     pub(super) fn entry(&self, chat: &SessionSummary) -> Option<&Entry> {
         self.entries
             .iter()
@@ -227,9 +236,7 @@ impl Library {
                             ..Library::default()
                         };
                         let inventory = library.inventory(&saved);
-                        report.entries = Some(library.entries);
-                        report.total_chats = inventory.len();
-                        report.inventory_limited = scan.truncated;
+                        report.inventory = Some((inventory.len(), scan.truncated));
                         inventory.into_iter().map(|chat| (chat, None)).collect()
                     }
                 };
@@ -306,10 +313,9 @@ impl Library {
                     self.older_matches =
                         Some(self.older_matches.unwrap_or_default() + report.matches.len());
                 }
-                if let Some(entries) = report.entries {
-                    self.entries = entries;
-                    self.total_chats = report.total_chats;
-                    self.inventory_limited = report.inventory_limited;
+                if let Some((count, limited)) = report.inventory {
+                    self.total_chats = count;
+                    self.inventory_limited = limited;
                 }
                 self.results.extend(report.matches);
                 self.older = report.older;
@@ -335,7 +341,7 @@ impl Library {
     }
 }
 
-fn excerpt(text: &str, query: &str) -> String {
+pub(super) fn excerpt(text: &str, query: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = line.to_lowercase();
     let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -441,7 +447,7 @@ pub(super) fn choose(app: &mut App) {
     };
     match chat_library::change(&app.state_root, &menu.binding, &menu.chat, change) {
         Ok(()) => {
-            landing.library.entries = chat_library::entries(&app.state_root);
+            landing.library.refresh_entries(&app.state_root);
             landing.library.status = if menu.moving {
                 format!("Moved to {label}")
             } else {

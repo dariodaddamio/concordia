@@ -345,10 +345,7 @@ pub(super) fn handle_key(
     if landing::navigation_key(app, key) {
         return false;
     }
-    if app.picker.is_none()
-        && landing::visible(app)
-        && landing::handle_key(app, key)
-    {
+    if app.picker.is_none() && landing::visible(app) && landing::handle_key(app, key) {
         return false;
     }
     if tokens::handle_key(app, key) {

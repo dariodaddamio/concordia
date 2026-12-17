@@ -746,7 +746,7 @@ pub(super) async fn run(
             conn.emit(TurnProgress::Notice("Codex compaction requested".into())).await;
             return Ok::<(), anyhow::Error>(());
         }
-        if command == "/fork" && req.prompt.split_whitespace().count() == 1 {
+        if super::is_fork_command(req.prompt) {
             prompt_sent = true;
             let fork = tokio::time::timeout(Duration::from_secs(12), conn.rpc(4, "thread/fork", json!({"threadId": id, "cwd": plan.cwd, "sandbox": sandbox, "approvalPolicy": approval, "approvalsReviewer": "user", "excludeTurns": true}))).await??;
             let forked = fork["thread"]["id"].as_str().filter(|forked| !forked.is_empty() && forked.len() <= 4096).context("Codex fork returned no thread ID")?;

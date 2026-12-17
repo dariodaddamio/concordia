@@ -1,5 +1,12 @@
 # Changelog
 
+### Fixed (2026-12-17a, local source)
+
+- `concordia chat list --json` and `--limit` return the requested number of chats when more are saved.
+- Home Find keeps the visible caret in the query and accepts `Ctrl+V` and `Shift+Insert`. Search shows the inventory limit alongside unreadable chats.
+- An open Home tab picks up new fork links. Claude opens exact transcripts, supports `/fork <name>`, and shows `F11 Back to chat` after the fork terminal exits. Codex accepts uppercase and mixed-case `/fork`.
+- Home can open older Claude chats without a stored working directory when their native project folder identifies one existing workspace, including hyphenated paths.
+
 ### Fixed (2026-12-16d, local source)
 
 - Home shows recent search results first. Choose Search older history or press `Ctrl+O` to work through every page of saved chats found by native discovery. Home displays “Searched N of M chats” and flags partial coverage.

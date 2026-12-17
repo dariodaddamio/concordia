@@ -692,16 +692,18 @@ fn fake_claude_control(args: &[String]) {
 }
 
 fn fake_claude_fork(args: &[String]) {
-    let argument = |name| {
-        args.windows(2).find(|pair| pair[0] == name).unwrap()[1].as_str()
-    };
-    let parent = argument("--resume");
+    let argument = |name| args.windows(2).find(|pair| pair[0] == name).unwrap()[1].as_str();
+    let source = std::path::Path::new(argument("--resume"));
+    let parent = source.file_stem().unwrap().to_str().unwrap();
     let child = argument("--session-id");
     assert_ne!(parent, child);
     let home = std::env::var_os("CLAUDE_CONFIG_DIR").unwrap();
-    let folder = std::path::PathBuf::from(home).join("projects/fixture");
-    assert!(folder.join(format!("{parent}.jsonl")).is_file());
+    let folder = source.parent().unwrap();
+    assert!(source.is_file() && folder.starts_with(std::path::Path::new(&home).join("projects")));
     println!("Native fork ready · {child}");
+    if let Some(name) = args.iter().find_map(|arg| arg.strip_prefix("--name=")) {
+        println!("Fork name: {name}");
+    }
     std::io::stdout().flush().unwrap();
     let mut input = String::new();
     std::io::stdin().read_line(&mut input).unwrap();
@@ -712,6 +714,14 @@ fn fake_claude_fork(args: &[String]) {
     let path = folder.join(format!("{child}.jsonl"));
     if text != "mismatch" {
         let mut output = std::fs::File::create(&path).unwrap();
+        let copied = serde_json::json!({
+            "type": "user", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+            "forkedFrom": {"sessionId": parent},
+            "message": {"role": "user", "content": "An inherited parent message"}
+        });
+        writeln!(output, "{copied}").unwrap();
+        println!("Writing child transcript");
+        std::io::stdout().flush().unwrap();
         for tick in 0..5 {
             let row = serde_json::json!({
                 "type": "system", "sessionId": child, "cwd": std::env::current_dir().unwrap(),

@@ -1,16 +1,12 @@
+pub use crate::store::ChatLibraryEntry as Entry;
 use crate::{accounts, native_memory::Binding, sessions::SessionSummary, store};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Entry {
-    pub binding: Binding,
-    pub summary: SessionSummary,
-    pub pinned: bool,
-    pub archived: bool,
-    pub snoozed_until_ms: u128,
-    pub group: Option<PathBuf>,
-    pub forked_from: Option<String>,
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
 }
 
 #[derive(Clone)]
@@ -118,5 +114,7 @@ pub fn change(
         }
         Ok(())
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    REVISION.fetch_add(1, Ordering::Release);
+    Ok(())
 }
