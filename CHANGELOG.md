@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-17b, local source)
+
+- Grok Bot publishes its loopback callback address atomically, so readers cannot see an empty address during startup.
+
 ### Fixed (2026-12-17a, local source)
 
 - Startup opens Chat for a fresh profile with a connected account. The built-in Antigravity account now uses the configured profile root for chat discovery unless its own home is set.

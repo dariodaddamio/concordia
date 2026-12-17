@@ -178,15 +178,16 @@ pub fn start_listener(root: &Path) {
                 return;
             };
             let _ = listener.set_nonblocking(true);
-            let _ = std::fs::write(
-                root.join("grok-bot-callback-address"),
-                format!(
-                    "http://{}/mcp\n",
-                    listener
-                        .local_addr()
-                        .map(|a| a.to_string())
-                        .unwrap_or_default()
-                ),
+            let address = format!(
+                "http://{}/mcp\n",
+                listener
+                    .local_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_default()
+            );
+            let _ = crate::state_io::write_atomic(
+                &root.join("grok-bot-callback-address"),
+                address.as_bytes(),
             );
             loop {
                 if list(&root).is_empty() {
@@ -608,38 +609,37 @@ mod tests {
             .any(|b| String::from_utf8_lossy(&b).contains(key)));
     }
 
-    #[cfg(windows)]
     #[test]
     fn listener_is_loopback_only_and_absent_without_routines() {
         let root = tempfile::tempdir().unwrap();
         start_listener(root.path());
-        assert!(!root.path().join("grok-bot-callback-address").exists());
-        register(
-            root.path(),
-            Routine {
-                provider: "grok-bot".into(),
-                account: "acct".into(),
-                routine_id: "routine".into(),
-                name: "name".into(),
-                description: String::new(),
-                webhook_url: "https://example.test/hook".into(),
-            },
-            "key-not-on-disk",
+        let address_path = root.path().join("grok-bot-callback-address");
+        assert!(!address_path.exists());
+        let routine = Routine {
+            provider: "grok-bot".into(),
+            account: "acct".into(),
+            routine_id: "routine".into(),
+            name: "name".into(),
+            description: String::new(),
+            webhook_url: "https://example.test/hook".into(),
+        };
+        std::fs::write(
+            routines_path(root.path()),
+            serde_json::to_vec(&[routine]).unwrap(),
         )
         .unwrap();
-        for _ in 0..40 {
-            if root.path().join("grok-bot-callback-address").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let address =
-            std::fs::read_to_string(root.path().join("grok-bot-callback-address")).unwrap();
+        start_listener(root.path());
+        let mut address = String::new();
+        assert!(
+            crate::test_support::eventually(|| {
+                address = std::fs::read_to_string(&address_path).unwrap_or_default();
+                !address.trim().is_empty()
+            }),
+            "listener did not publish a callback address"
+        );
         assert!(address.contains("127.0.0.1:"));
         remove(root.path(), "grok-bot", "acct", "routine").unwrap();
-        assert!(!std::fs::read_to_string(routines_path(root.path()))
-            .unwrap()
-            .contains("key-not-on-disk"));
+        assert!(!address_path.exists());
     }
 }
 
