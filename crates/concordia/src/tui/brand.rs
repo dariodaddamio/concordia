@@ -37,16 +37,17 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rec
             .add_modifier(Modifier::BOLD),
     ))];
     lines.push(Line::from(Span::styled(
-        "What's new",
+        "What's new · /whats-new",
         Style::default()
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
     )));
-    lines.extend(
-        whats_new(3, text.width as usize)
-            .into_iter()
-            .map(|line| Line::styled(line, Style::default().fg(Color::Gray))),
-    );
+    lines.extend(home_highlights().iter().map(|bullet| {
+        Line::styled(
+            super::draw::ellipsis(bullet, usize::from(text.width)),
+            Style::default().fg(Color::Gray),
+        )
+    }));
     hits.areas.home_documentation = push_documentation(&mut lines, text);
     lines.push(Line::from("F1  Shortcuts"));
     f.render_widget(Paragraph::new(lines), text);
@@ -56,6 +57,18 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rec
         area.width,
         area.height.saturating_sub(8),
     )
+}
+
+fn home_highlights() -> &'static [String] {
+    static HIGHLIGHTS: OnceLock<Vec<String>> = OnceLock::new();
+    HIGHLIGHTS.get_or_init(|| {
+        crate::update::changelog_sections(include_str!("../../../../CHANGELOG.md"))
+            .into_iter()
+            .filter_map(|section| section.bullets.into_iter().next())
+            .take(3)
+            .map(|bullet| format!("· {bullet}"))
+            .collect()
+    })
 }
 
 pub(super) fn push_documentation(lines: &mut Vec<Line<'_>>, area: Rect) -> Option<Rect> {
@@ -69,16 +82,4 @@ pub(super) fn push_documentation(lines: &mut Vec<Line<'_>>, area: Rect) -> Optio
     )));
     (row < usize::from(area.height) && usize::from(area.width) >= LABEL.len())
         .then(|| Rect::new(area.x, area.y + row as u16, LABEL.len() as u16, 1))
-}
-
-pub(super) fn whats_new(count: usize, width: usize) -> Vec<String> {
-    [
-        "· Claude questions close when you send an answer.",
-        "· /worktree list shows worktrees directly.",
-        "· Harness supports standalone Grok CLI accounts.",
-    ]
-    .into_iter()
-    .map(|note| super::draw::ellipsis(note, width))
-    .take(count)
-    .collect()
 }

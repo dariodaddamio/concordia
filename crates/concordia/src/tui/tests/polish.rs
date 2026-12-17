@@ -305,8 +305,7 @@ fn whats_new_shows_whole_bullets_or_marks_clipping() {
     assert!(
         narrow_screen
             .lines()
-            .filter_map(|line| line.split_once("  · ").map(|(_, bullet)| bullet.trim_end()))
-            .all(|bullet| bullet.ends_with('.')),
+            .any(|line| line.contains("  · ") && line.ends_with('…')),
         "{narrow_screen}"
     );
 }

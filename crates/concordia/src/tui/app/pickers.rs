@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::sessions::list_recent_sessions;
 
 impl App {
     pub(in crate::tui) fn open_guided_command(&mut self, command: &str, choices: Vec<PickerRow>) {
@@ -2508,6 +2509,7 @@ impl App {
                 }
             }
             PickerKind::Update
+            | PickerKind::WhatsNew
             | PickerKind::Tokens
             | PickerKind::Related
             | PickerKind::Integrations

@@ -21,6 +21,7 @@ pub enum SlashCommand {
     Config,
     Mode(Option<String>),
     Update,
+    WhatsNew,
     Version,
     Copy,
     Doctor,
@@ -103,6 +104,7 @@ pub fn parse_slash(line: &str) -> Option<(SlashCommand, bool)> {
             false,
         )),
         "update" | "upgrade" | "rebuild" if rest.is_empty() => Some((SlashCommand::Update, false)),
+        "whats-new" if rest.is_empty() => Some((SlashCommand::WhatsNew, false)),
         "update" | "upgrade" | "rebuild" => Some((SlashCommand::Invalid("update".into()), false)),
         "version" | "ver" | "about" => Some((SlashCommand::Version, false)),
         "copy" | "cp" => Some((SlashCommand::Copy, false)),
@@ -412,6 +414,17 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         None
     ),
     command!(
+        "/whats-new",
+        [],
+        "",
+        "read changes in the installed build",
+        "Show changes since the previous Concordia build.",
+        true,
+        CommandCategory::Diagnostics,
+        None,
+        None
+    ),
+    command!(
         "/exit",
         ["/quit", "/q"],
         "",
@@ -520,6 +533,7 @@ pub enum CommandOutcome {
     Ok,
     Exit,
     Update,
+    WhatsNew,
     OpenResume,
     OpenUse,
     OpenAddProvider,
@@ -594,6 +608,7 @@ pub fn dispatch_slash(
         SlashCommand::Copy => (CommandOutcome::CopyLastReply, Vec::new()),
         SlashCommand::Doctor => (CommandOutcome::OpenDoctor, Vec::new()),
         SlashCommand::Update => (CommandOutcome::Update, Vec::new()),
+        SlashCommand::WhatsNew => (CommandOutcome::WhatsNew, Vec::new()),
         SlashCommand::Version => {
             let exe = std::env::current_exe()
                 .map(|p| p.display().to_string())

@@ -127,6 +127,7 @@ pub(in crate::tui) enum PickerKind {
     HandoffSettings,
     ResumeDeleteConfirm,
     Update,
+    WhatsNew,
 }
 
 #[derive(Default)]
@@ -1405,7 +1406,7 @@ impl App {
         crate::logging::info(&format!("job-start {kind:?}"));
         self.update_details = false;
         self.job = Some(match kind {
-            JobKind::Update => start_update(self.cwd.clone()),
+            JobKind::Update => start_update(self.cwd.clone(), self.state_root.clone()),
             JobKind::Check => start_check(self.cwd.clone()),
         });
     }
@@ -1438,6 +1439,11 @@ impl App {
         self.update_preview = None;
         self.show_picker(PickerKind::Update, "update".into(), Vec::new(), false);
         self.start_job(JobKind::Check);
+    }
+
+    pub(in crate::tui) fn open_whats_new(&mut self, lines: Vec<crate::update::PreviewLine>) {
+        self.show_picker(PickerKind::WhatsNew, "What's new".into(), Vec::new(), false);
+        self.update_preview = Some(update_ui::page(lines));
     }
 
     pub(in crate::tui) fn poll_job(&mut self) -> bool {
@@ -1497,7 +1503,12 @@ impl App {
                 self.background_update = false;
                 self.push_system(msg);
             }
-            JobResult::Update(Err(e)) if cancelled || e.to_string() == "cancelled" => {
+            JobResult::Update(Err(e))
+                if matches!(
+                    crate::update::notice::Problem::from_error(&e, cancelled),
+                    crate::update::notice::Problem::Cancelled
+                ) =>
+            {
                 self.background_update = false;
                 crate::logging::info("update-cancelled");
                 self.push_system("update cancelled");
@@ -1536,24 +1547,16 @@ impl App {
                         "\u{2191}\u{2193} scroll \u{b7} Esc close"
                     }
                     .into();
+                    self.update_preview = Some(preview);
                 }
-                self.update_preview = Some(preview);
             }
             JobResult::Check(Err(e)) => {
                 let message = format!("update check failed · {e:#}");
                 crate::logging::error(&format!("update-check-failed {e:#}"));
-                self.update_preview = Some(UpdatePreview {
-                    history: Vec::new(),
-                    history_expanded: false,
-                    lines: vec![crate::update::PreviewLine::Text(message)],
-                    install_available: false,
-                    release_url: None,
-                });
-                if self
-                    .picker
-                    .as_ref()
-                    .is_some_and(|p| p.kind == PickerKind::Update)
-                {
+                if showing_update {
+                    self.update_preview = Some(update_ui::page(vec![
+                        crate::update::PreviewLine::Text(message),
+                    ]));
                     self.footer_left = "Esc close".into();
                 }
             }
