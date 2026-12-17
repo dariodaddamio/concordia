@@ -64,7 +64,6 @@ impl Drop for Sandbox {
 
 fn eventually(mut cond: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
-    // A loaded machine (parallel builds) can take longer than a few seconds to start an update.
     while start.elapsed() < Duration::from_secs(30) {
         if cond() {
             return true;
