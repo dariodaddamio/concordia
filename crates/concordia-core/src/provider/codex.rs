@@ -3,7 +3,40 @@ use crate::provider::stream_cards::{
 };
 use crate::store::TrustMode;
 use anyhow::Result;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+const NETWORK_ACCESS_KEY: &str = "sandbox_workspace_write.network_access";
+
+fn network_disabled(path: &Path) -> bool {
+    crate::fs_safe::read_text_bounded(path, 1024 * 1024)
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|config| {
+            config
+                .get("sandbox_workspace_write")?
+                .get("network_access")?
+                .as_bool()
+        })
+        == Some(false)
+}
+
+pub(super) fn workspace_network_enabled(cwd: &Path, home: Option<&Path>) -> bool {
+    let default_home = || {
+        std::env::var_os("CODEX_HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+    };
+    let home = home.map(Path::to_path_buf).or_else(default_home);
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    !(home.is_some_and(|home| network_disabled(&home.join("config.toml")))
+        || cwd
+            .ancestors()
+            .any(|dir| network_disabled(&dir.join(".codex/config.toml"))))
+}
+
+pub(super) fn workspace_network_override(enabled: bool) -> String {
+    format!("{NETWORK_ACCESS_KEY}={enabled}")
+}
 
 #[derive(Debug, Clone)]
 pub struct TurnRequest<'a> {
@@ -118,6 +151,52 @@ pub fn apply_stream_parts(parts: Vec<StreamPart>, out: &mut StreamOutcome) {
             StreamPart::Card(card) => upsert_card(&mut out.cards, card),
             StreamPart::Thinking(_) | StreamPart::ThinkingDelta(_) | StreamPart::Usage(_) => {}
             StreamPart::Error(msg) => out.errors.push(msg),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::LocateEnv;
+
+    #[test]
+    fn workspace_write_enables_network_unless_explicitly_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("workspace");
+        let home = dir.path().join("account");
+        std::fs::create_dir_all(cwd.join(".codex")).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        let env = LocateEnv {
+            override_path: Some(std::env::current_exe().unwrap().display().to_string()),
+            ..Default::default()
+        };
+        let mut req = TurnRequest {
+            prompt: "test",
+            cwd: &cwd,
+            codex_home: Some(&home),
+            options: Default::default(),
+            native_session_id: None,
+            trust: TrustMode::Edit,
+            standing_context: None,
+        };
+        assert!(workspace_network_enabled(&cwd, Some(&home)));
+
+        for config in [home.join("config.toml"), cwd.join(".codex/config.toml")] {
+            std::fs::write(
+                &config,
+                "[sandbox_workspace_write]\nnetwork_access = false\n",
+            )
+            .unwrap();
+            assert!(!workspace_network_enabled(&cwd, Some(&home)));
+            std::fs::remove_file(config).unwrap();
+        }
+
+        for trust in [TrustMode::Plan, TrustMode::Ask] {
+            req.trust = trust;
+            let plan = plan_turn_argv_with(&req, &env).unwrap();
+            assert!(plan.argv.windows(2).any(|pair| pair == ["-s", "read-only"]));
+            assert!(!plan.argv.iter().any(|arg| arg == "-c"));
         }
     }
 }

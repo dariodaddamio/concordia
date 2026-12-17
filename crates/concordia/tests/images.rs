@@ -570,6 +570,7 @@ async fn all_three_image_transports_preserve_pixels_and_cursor_negotiates_and_an
             .unwrap();
         assert_eq!(turn["params"]["threadId"], "exact-native-thread");
         assert_eq!(turn["params"]["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!(turn["params"]["sandboxPolicy"]["networkAccess"], true);
         assert_eq!(
             turn["params"]["input"][1]["url"],
             format!("data:image/png;base64,{}", image.data().unwrap())

@@ -391,6 +391,66 @@ fn toml_str(s: &str) -> String {
     out
 }
 
+pub(crate) fn default_codex_workspace_network(home: &Path) -> anyhow::Result<()> {
+    let file = home.join("config.toml");
+    let old = match read_configuration(&file) {
+        Ok(bytes) => Some(
+            String::from_utf8(bytes)
+                .map_err(|_| anyhow::anyhow!("Codex config.toml is not UTF-8"))?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let text = old.as_deref().unwrap_or_default();
+    let config = toml::de::DeTable::parse(text)
+        .map_err(|error| anyhow::anyhow!("Codex config.toml is malformed ({})", error.message()))?;
+    let setting = "network_access = true";
+    let section = "sandbox_workspace_write";
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut updated = text.to_owned();
+    if let Some(value) = config.get_ref().get(section) {
+        let table = value
+            .get_ref()
+            .as_table()
+            .ok_or_else(|| anyhow::anyhow!("Codex sandbox_workspace_write is not a table"))?;
+        if table.contains_key("network_access") {
+            return Ok(());
+        }
+        let span = value.span();
+        let source = &text[span.clone()];
+        if source.starts_with('[') {
+            let tail = &text[span.end..];
+            let line = tail
+                .split('\n')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('\r');
+            updated.insert_str(span.end + line.len(), &format!("{newline}{setting}"));
+        } else if source.starts_with('{') {
+            let separator = if table.is_empty() { " " } else { ", " };
+            updated.insert_str(span.start + 1, &format!(" {setting}{separator}"));
+        } else {
+            updated.insert_str(0, &format!("{section}.{setting}{newline}"));
+        }
+    } else {
+        if !text.is_empty() {
+            if !text.ends_with('\n') {
+                updated.push_str(newline);
+            }
+            updated.push_str(newline);
+        }
+        updated.push_str(&format!("[{section}]{newline}{setting}{newline}"));
+    }
+    toml::de::DeTable::parse(&updated).map_err(|error| {
+        anyhow::anyhow!(
+            "Codex config.toml would become malformed ({})",
+            error.message()
+        )
+    })?;
+    atomic_write(&file, updated.as_bytes(), old.as_deref().map(str::as_bytes))?;
+    Ok(())
+}
+
 fn sync_codex_toml(
     home: &Path,
     want: bool,
