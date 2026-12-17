@@ -362,6 +362,7 @@ pub(crate) struct App {
     pub(in crate::tui) settings_view: Option<SettingsView>,
     pub(in crate::tui) inbox_view: Option<inbox_ui::InboxView>,
     pub(in crate::tui) inbox_chat_jump: Option<String>,
+    pub(in crate::tui) inbox_live_reply: Option<inbox_ui::LiveReply>,
     pub(in crate::tui) inbox_chat_owned: bool,
     pub(in crate::tui) inbox_live_tabs: Vec<crate::needs_you::Item>,
     pub(in crate::tui) inbox_paused_items: Vec<String>,
@@ -1034,16 +1035,27 @@ impl App {
         use sha2::{Digest, Sha256};
         self.questions.refresh_native();
         self.deleg.d.refresh_native_inputs();
-        let previous: Vec<_> = self
+        let previous: std::collections::HashMap<_, _> = self
             .needs_you
             .items()
-            .filter(|item| item.source == "conversation")
-            .map(|item| item.id.clone())
+            .map(|item| {
+                (
+                    item.id.clone(),
+                    (item.created, item.source == "conversation"),
+                )
+            })
             .collect();
-        for id in previous {
-            self.needs_you.remove(&id);
-            crate::needs_you::withdraw(&id);
+        for (id, (_, conversation)) in &previous {
+            if *conversation {
+                self.needs_you.remove(id);
+                crate::needs_you::withdraw(id);
+            }
         }
+        let created = |id: &str| {
+            previous
+                .get(id)
+                .map_or_else(std::time::Instant::now, |(at, _)| *at)
+        };
         let session = self.needs_you_session();
         let project = self.cwd.file_name().map_or_else(
             || "project".into(),
@@ -1068,6 +1080,11 @@ impl App {
             .map(|prompt| format!("turn:{:x}", Sha256::digest(prompt.as_bytes())))
             .unwrap_or_else(|| format!("turn:{}", self.continuation.run_id()));
         let approval = self.questions.native_approval_waiting();
+        let decision_id = |key: &str, suffix: &str| {
+            let conversation = self.deleg.d.conversation_id();
+            let binding = Sha256::digest(format!("{conversation}\0{key}").as_bytes());
+            format!("{session}:request:{binding:x}:{suffix}:{turn_identity}:{suffix}")
+        };
         let current = [
             (
                 "question",
@@ -1138,9 +1155,22 @@ impl App {
                     .unwrap_or_else(|| suffix.into()),
                 _ => suffix.into(),
             };
-            let id = format!("{session}:{suffix}:{identity}");
-            crate::needs_you::withdraw(&id);
             if present {
+                let attention = matches!(kind, ItemKind::Question | ItemKind::Approval)
+                    .then(|| {
+                        self.questions.attention(
+                            self.messages
+                                .iter()
+                                .rev()
+                                .take_while(|message| message.role != MsgRole::User)
+                                .filter_map(|message| message.card.as_ref()),
+                        )
+                    })
+                    .flatten();
+                let id = match &attention {
+                    Some((request_id, _, _)) => decision_id(request_id, suffix),
+                    None => format!("{session}:{suffix}:{identity}"),
+                };
                 let item = Item {
                     id: id.clone(),
                     session_id: session.clone(),
@@ -1149,20 +1179,45 @@ impl App {
                     project: project.clone(),
                     chat: chat.clone(),
                     agent: self.provider.as_str().into(),
-                    request: suffix.into(),
+                    request: attention
+                        .as_ref()
+                        .map_or_else(|| suffix.into(), |(_, prompt, _)| prompt.clone()),
                     context: if matches!(suffix, "question" | "approval") {
                         self.questions
                             .origin_session_id()
                             .map_or_else(String::new, |id| format!("Full session ID: {id}"))
                     } else {
-                        "Waiting for a response".into()
+                        String::new()
                     },
+                    decision: attention.map(|(_, _, decision)| decision),
                     source: "conversation".into(),
-                    created: std::time::Instant::now(),
+                    created: created(&id),
                 };
                 crate::needs_you::publish(item.clone());
                 self.needs_you.add(item);
             }
+        }
+        for (key, kind, request, decision) in self.questions.queued_attention() {
+            let (suffix, title) = if kind == ItemKind::Approval {
+                ("approval", "queued provider approval")
+            } else {
+                ("question", "queued provider question")
+            };
+            let id = decision_id(&key, suffix);
+            self.needs_you.add(Item {
+                created: created(&id),
+                id,
+                session_id: session.clone(),
+                title: title.into(),
+                kind,
+                project: project.clone(),
+                chat: chat.clone(),
+                agent: self.provider.as_str().into(),
+                request,
+                context: String::new(),
+                decision: Some(decision),
+                source: "conversation".into(),
+            });
         }
         self.needs_you.remove_kind(ItemKind::WorkerResult);
         for id in self.needs_you.remove_prefix("worker-native:") {
@@ -1172,6 +1227,7 @@ impl App {
             let id = format!("worker:{}", job.id);
             if job.state == crate::delegate::WorkerState::Done && !job.collected {
                 self.needs_you.add(Item {
+                    created: created(&id),
                     id,
                     session_id: job.session_id.clone().unwrap_or_else(|| job.id.to_string()),
                     title: format!("worker {} finished", job.id),
@@ -1181,14 +1237,15 @@ impl App {
                     agent: format!("worker #{}", job.id),
                     request: "result".into(),
                     context: job.snippet.clone(),
+                    decision: None,
                     source: "worker conversation".into(),
-                    created: std::time::Instant::now(),
                 });
             } else {
                 self.needs_you.remove(&id);
             }
             for request in job.native_inputs() {
-                let id = format!("worker-native:{}:{}", job.id, request.envelope().request_id);
+                let id =
+                    worker_input::attention_id(self.deleg.d.conversation_id(), job.id, &request);
                 let approval = matches!(
                     request.kind(),
                     crate::provider::interaction::NativeInteraction::Permission { .. }
@@ -1212,10 +1269,19 @@ impl App {
                     project: project.clone(),
                     chat: chat.clone(),
                     agent: format!("worker #{}", job.id),
-                    request: request.envelope().request_id.to_string(),
-                    context: request.params.to_string().chars().take(512).collect(),
+                    request: questions::native_questions(&request)
+                        .iter()
+                        .map(|(prompt, options)| questions::describe_question(prompt, options))
+                        .collect::<Vec<_>>()
+                        .join("\n\n"),
+                    context: format!("Full session ID: {}", request.envelope().native_session_id),
+                    decision: Some(questions::native_decision(
+                        &request,
+                        approval,
+                        job.cards.iter().rev(),
+                    )),
                     source: "worker conversation".into(),
-                    created: std::time::Instant::now(),
+                    created: created(&id),
                 };
                 crate::needs_you::publish(item.clone());
                 self.needs_you.add(item);
@@ -1233,17 +1299,20 @@ impl App {
         else {
             return;
         };
+        if item
+            .decision
+            .as_ref()
+            .is_some_and(|decision| decision.queued)
+        {
+            self.flash("Answer the earlier request in this chat first.");
+            return;
+        }
         landing::close(self);
         self.activity.detail = None;
         match item.kind {
             crate::needs_you::ItemKind::Question | crate::needs_you::ItemKind::Approval => {
-                if let Some(job) = item
-                    .id
-                    .strip_prefix("worker-native:")
-                    .and_then(|value| value.split(':').next())
-                    .and_then(|value| value.parse().ok())
-                {
-                    self.inspect_worker(job);
+                if let Some((job, request)) = worker_input::for_attention(self, &item.id) {
+                    worker_input::open_request(self, job, request);
                 } else {
                     self.queue.focused = false;
                     self.questions.focused = true;
@@ -2003,6 +2072,7 @@ impl App {
             settings_view: None,
             inbox_view: None,
             inbox_chat_jump: None,
+            inbox_live_reply: None,
             inbox_chat_owned: false,
             inbox_live_tabs: Vec::new(),
             inbox_paused_items: Vec::new(),

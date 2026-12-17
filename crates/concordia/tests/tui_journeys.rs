@@ -149,7 +149,11 @@ fn setup(root: &Path, provider: ProviderKind) {
         "[threads]\nlogging = 'on'\n[ui]\ntips = false\n",
     )
     .unwrap();
-    let account = if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() };
+    let account = if provider == ProviderKind::GrokBuild {
+        "cursor"
+    } else {
+        provider.as_str()
+    };
     let store = OrchestratorStore {
         selection: Some(UseSelection {
             provider,
@@ -671,6 +675,7 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
         dir.path().join("workspace/appserver-fixture.json"),
         serde_json::json!({
             "question": true,
+            "freeform": true,
             "question_then_approval": true,
             "native_history": true,
             "finish_wait_for": "../gate"
@@ -700,7 +705,7 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
 
     s.request(serde_json::json!({"op":"notification_click"}));
     s.until("notification click opens the waiting item", |s| {
-        s.screen().contains("Choose the route") && s.screen().contains("Direct")
+        s.screen().contains("Choose the route")
     });
     s.save_check(3);
 
@@ -732,22 +737,50 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
         let screen = s.screen();
         screen.contains("Inspect the synthetic app-server request")
             && screen.contains("codex")
-            && screen.contains("Enter to go there")
+            && screen.contains("Choose the route")
+            && screen.contains("why it needs you")
+            && screen.contains("Press r or click here to write")
     });
     s.save_check(5);
-    s.enter();
-    s.request(serde_json::json!({"op":"key","code":"1"}));
-    s.request(serde_json::json!({"op":"key","code":"Enter"}));
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Route through the review branch"}));
+    s.until("free text stays beside the question", |s| {
+        let screen = s.screen();
+        screen.contains("Choose the route") && screen.contains("Route through the review branch")
+    });
+    s.save_ui_batch("lane-a-native-reply");
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
     s.request(serde_json::json!({"op":"deactivate"}));
     s.until("second item produces its notification", |s| {
         s.notification_count() == 2
     });
     assert!(s.notification_texts()[1].contains("is waiting for approval"));
-    std::thread::sleep(Duration::from_millis(120));
-    s.request(serde_json::json!({"op":"key","code":"Esc"}));
-    std::thread::sleep(Duration::from_millis(120));
-    s.request(serde_json::json!({"op":"key","code":"F8"}));
-    std::thread::sleep(Duration::from_millis(120));
+    s.until("approval replaces the question in the same queue", |s| {
+        let screen = s.screen();
+        screen.contains("Inbox · 1 open") && screen.contains("approval")
+    });
+    s.enter();
+    s.until(
+        "approval shows the exact command before opening native controls",
+        |s| {
+            let screen = s.screen();
+            screen.contains("synthetic command")
+                && screen.contains("why it needs you")
+                && screen.contains("provider's approval controls")
+                && !screen.contains("Press r or click here to write")
+        },
+    );
+    s.save_ui_batch("lane-a-native-approval");
+    s.enter();
+    s.until(
+        "native approval controls open for the reviewed command",
+        |s| {
+            let screen = s.screen();
+            !screen.contains("Inbox ·")
+                && screen.contains("Review command execution")
+                && screen.contains("Allow this action")
+        },
+    );
     s.request(serde_json::json!({"op":"key","code":"1"}));
     s.request(serde_json::json!({"op":"key","code":"Enter"}));
     s.release();
@@ -755,6 +788,20 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
         s.screen().contains("Native approval handled")
     });
     s.until("app-server turn is idle", |s| s.status_dot() == "idle");
+    let calls =
+        std::fs::read_to_string(dir.path().join("workspace/appserver-calls.jsonl")).unwrap();
+    let results: Vec<Value> = calls
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|call| call.get("result").is_some())
+        .collect();
+    assert_eq!(results.iter().filter(|call| call["id"] == 100).count(), 1);
+    assert!(results.iter().any(|call| call["id"] == 100
+        && call["result"]["answers"]["route"]["answers"][0]
+            == "user_note: Route through the review branch"));
+    assert!(results
+        .iter()
+        .any(|call| call["id"] == 101 && call["result"]["decision"] == "accept"));
     s.save_check(4);
     s.save_check(6);
     std::thread::sleep(Duration::from_millis(1200));
@@ -763,6 +810,201 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
     s.until("resolved attention stays idle after restart", |s| {
         s.status_dot() == "idle"
     });
+    s.exit();
+}
+
+#[test]
+fn lane_a_inbox_keeps_cited_evidence_beside_the_durable_reply() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let workspace = dir.path().join("workspace");
+    let mut s = Session::launch(dir.path());
+    s.resize_to((80, 24));
+    s.send("\x0e");
+    s.until("the inbox explains an empty queue", |s| {
+        s.screen().contains("Nothing needs you")
+    });
+    s.save_ui_batch("lane-a-empty");
+
+    let caller = concordia::inbox::Caller {
+        workspace: workspace.clone(),
+        conversation: "fixture-chat".into(),
+        run: "fixture-run".into(),
+        attempt: None,
+    };
+    let title = "Grzegorz Brzęczyszczykiewicz-Szczebrzeszyńska [preview] *literal*";
+    std::fs::write(workspace.join("removed.txt"), "Fixture evidence").unwrap();
+    let item = concordia::inbox::create(
+        dir.path(),
+        &caller,
+        &serde_json::json!({
+            "kind":"question",
+            "title":format!("{title} {}", "long title ".repeat(8)),
+            "severity":"blocking",
+            "blocker":"The worker needs a route before it can finish the export.",
+            "body":"Review the agreed plan and the proposed line change.",
+            "previews":[
+                {"kind":"markdown","label":"Plan excerpt","text":"## Keep the existing route"},
+                {"kind":"diff","label":"Route diff","text":"-route: legacy\n+route: reviewed"},
+                {"kind":"text","label":"Removed attachment","path":"removed.txt"}
+            ]
+        }),
+    )
+    .unwrap();
+    std::fs::remove_file(workspace.join("removed.txt")).unwrap();
+    s.until("one question appears", |s| {
+        s.screen().contains("Inbox · 1 open") && s.screen().contains("Grzegorz")
+    });
+    for title in ["Second source", "Third source"] {
+        concordia::inbox::create(
+            dir.path(),
+            &caller,
+            &serde_json::json!({
+                "kind":"question","title":title,"severity":"soon"
+            }),
+        )
+        .unwrap();
+    }
+    s.until("multiple sources are visible together", |s| {
+        let screen = s.screen();
+        screen.contains("Inbox · 3 open")
+            && screen.contains("Second source")
+            && screen.contains("Third source")
+    });
+    s.enter();
+    s.until("unusual title and blocker survive narrow layout", |s| {
+        let screen = s.screen();
+        screen.contains("[preview] *literal*") && screen.contains("before it can finish")
+    });
+    s.send("e");
+    s.until("first citation opens in place", |s| {
+        s.screen().contains("Keep the existing route")
+    });
+    s.send("e");
+    s.until("diff opens in place", |s| {
+        s.screen().contains("+route: reviewed")
+    });
+    s.send("e");
+    s.until("missing file is labelled in context", |s| {
+        let screen = s.screen();
+        screen.contains("Removed attachment") && screen.contains("file is unavailable")
+    });
+    s.save_ui_batch("lane-a-missing-file");
+    s.resize_to((160, 45));
+    s.send("e");
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Keep the reviewed route."}));
+    s.until("reply and evidence are visible on the wide screen", |s| {
+        let screen = s.screen();
+        screen.contains("Keep the reviewed route.") && screen.contains("Keep the existing route")
+    });
+    s.save_ui_batch("lane-a-durable-reply");
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until("answer saves and returns to the queue", |s| {
+        s.screen().contains("Inbox · 2 open")
+    });
+    let saved = concordia::inbox::read(dir.path(), &item.id).unwrap();
+    assert_eq!(
+        saved.answer.as_ref().unwrap().text,
+        "Keep the reviewed route."
+    );
+    let old_receipt = saved.delivery_receipt();
+    let plan = workspace.join("export-plan.md");
+    let previews = |context, diff| {
+        serde_json::json!([
+            {"kind":"markdown","label":"Context","text":context},
+            {"kind":"diff","label":"Route diff","text":diff}
+        ])
+    };
+    concordia::inbox::update(
+        dir.path(),
+        &caller,
+        &item.id,
+        &serde_json::json!({
+            "body":"Reworded context.",
+            "previews":previews("Background changed.", "-route: legacy\n+route: reviewed")
+        }),
+    )
+    .unwrap();
+    s.enter();
+    s.until("context changes keep the answer in place", |s| {
+        let screen = s.screen();
+        screen.contains("Reworded context.")
+            && screen.contains("Keep the reviewed route.")
+            && !screen.contains("Review it and answer again.")
+    });
+    s.send("\x1b");
+    concordia::inbox::mark_delivered(dir.path(), &old_receipt).unwrap();
+    std::fs::write(&plan, "## Verify the revised export").unwrap();
+    let mut revised = previews("Background changed.", "-route: reviewed\n+route: revised");
+    revised.as_array_mut().unwrap().push(serde_json::json!({
+        "kind":"markdown","label":"Export plan","path":"export-plan.md","action":true
+    }));
+    concordia::inbox::update(
+        dir.path(),
+        &caller,
+        &item.id,
+        &serde_json::json!({"previews":revised}),
+    )
+    .unwrap();
+    s.until("a revised action goes back to Needs You", |s| {
+        let screen = s.screen();
+        screen.contains("Inbox · 3 open") && screen.contains("Grzegorz")
+    });
+    s.enter();
+    s.until("the new action and previous answer are visible", |s| {
+        let screen = s.screen();
+        screen.contains("Review it and answer again.")
+            && screen.contains("+route: revised")
+            && screen.contains("Keep the reviewed route.")
+    });
+    s.save_ui_batch("lane-a-action-reopened");
+    assert!(concordia::inbox::read_receipt(dir.path(), &old_receipt)
+        .unwrap()
+        .is_none());
+
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Verify the revised export."}));
+    std::fs::write(&plan, "## Verify the export checksum").unwrap();
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until(
+        "changed evidence refuses an answer from a stale detail",
+        |s| s.screen().contains("Action evidence changed"),
+    );
+    s.send("\x1b");
+    s.send("\x1b");
+    s.enter();
+    s.until("reopening shows the current plan", |s| {
+        s.screen().contains("Verify the export checksum")
+    });
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Verify the checksum first."}));
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until("a new answer closes the revised question", |s| {
+        s.screen().contains("Inbox · 2 open")
+    });
+    let saved = concordia::inbox::read(dir.path(), &item.id).unwrap();
+    assert_ne!(saved.delivery_receipt(), old_receipt);
+    assert_eq!(saved.answer.unwrap().text, "Verify the checksum first.");
+
+    std::fs::remove_file(plan).unwrap();
+    s.until(
+        "a missing action file returns the question to Needs You",
+        |s| s.screen().contains("Inbox · 3 open"),
+    );
+    s.resize_to((80, 24));
+    s.enter();
+    s.until(
+        "the narrow detail explains why the question returned",
+        |s| s.screen().contains("Review it and answer again."),
+    );
+    s.request(serde_json::json!({"op":"key","code":"End"}));
+    s.until("the narrow detail retains both earlier answers", |s| {
+        let screen = s.screen();
+        screen.contains("Verify the checksum first.") && screen.contains("Keep the reviewed route.")
+    });
+    s.save_ui_batch("lane-a-action-history-narrow");
     s.exit();
 }
 
@@ -929,10 +1171,7 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
 #[ignore = "ACP compaction wire journey; synthetic providers only"]
 fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for provider in [
-        ProviderKind::GrokBuild,
-        ProviderKind::Opencode,
-    ] {
+    for provider in [ProviderKind::GrokBuild, ProviderKind::Opencode] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
         if provider == ProviderKind::GrokBuild {
@@ -4425,11 +4664,15 @@ fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
     let journal = dir.path().join("file-launch.json");
     let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
     s.open_home();
-    s.until("documentation link on Home", |s| s.find("Documentation").is_some());
+    s.until("documentation link on Home", |s| {
+        s.find("Documentation").is_some()
+    });
     for size in [(160, 45), (120, 36)] {
         let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
-        s.until("documentation link after resize", |s| s.find("Documentation").is_some());
+        s.until("documentation link after resize", |s| {
+            s.find("Documentation").is_some()
+        });
         let link = s.locate("Documentation");
         s.mouse_at("move", (link.0 + 3, link.1));
         s.until("hand over Documentation", |s| s.pointer() == "pointer");

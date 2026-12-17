@@ -346,6 +346,87 @@ impl State {
         self.origin.as_ref()?.session.as_deref()
     }
 
+    pub(super) fn attention<'a>(
+        &self,
+        cards: impl Iterator<Item = &'a StreamCard>,
+    ) -> Option<(String, String, crate::needs_you::Decision)> {
+        let question = self.questions.get(self.current)?;
+        let request = describe_question(&question.prompt, &question.options);
+        let id = format!("{}:{}:{request}", self.id, self.current);
+        let mut decision = self.native.as_ref().map_or_else(
+            || crate::needs_you::Decision {
+                blocker: "The agent is waiting for clarification before continuing.".into(),
+                previews: Vec::new(),
+                can_reply: true,
+                queued: false,
+            },
+            |native| native_decision(native, self.native_approval_waiting(), cards),
+        );
+        decision.can_reply = self.note_allowed();
+        Some((id, request, decision))
+    }
+
+    pub(super) fn queued_attention(
+        &self,
+    ) -> Vec<(
+        String,
+        crate::needs_you::ItemKind,
+        String,
+        crate::needs_you::Decision,
+    )> {
+        use crate::needs_you::{Decision, ItemKind};
+        use crate::provider::interaction::NativeInteraction;
+        let deferred = "An earlier request in this chat must be answered first.";
+        let native = self
+            .pending_native
+            .iter()
+            .filter(|request| request.is_active())
+            .filter_map(|request| {
+                let (prompt, options) = native_questions(request).into_iter().next()?;
+                let description = describe_question(&prompt, &options);
+                let envelope = request.envelope();
+                let key = format!(
+                    "native:{}:{}:0:{description}",
+                    envelope.connection_id, envelope.request_id
+                );
+                let approval = !matches!(
+                    request.kind(),
+                    NativeInteraction::Questions(_) | NativeInteraction::CodexQuestions(_)
+                );
+                let mut decision = native_decision(request, approval, std::iter::empty());
+                decision.blocker = format!("{deferred} {}", decision.blocker);
+                decision.can_reply = false;
+                decision.queued = true;
+                Some((
+                    key,
+                    if approval {
+                        ItemKind::Approval
+                    } else {
+                        ItemKind::Question
+                    },
+                    description,
+                    decision,
+                ))
+            });
+        let saved = self.pending.iter().filter_map(|snapshot| {
+            let question = snapshot.questions.get(snapshot.current)?;
+            let description = describe_question(&question.prompt, &question.options);
+            let key = format!("{}:{}:{description}", snapshot.id, snapshot.current);
+            Some((
+                key,
+                ItemKind::Question,
+                description,
+                Decision {
+                    blocker: deferred.into(),
+                    previews: Vec::new(),
+                    can_reply: false,
+                    queued: true,
+                },
+            ))
+        });
+        native.chain(saved).collect()
+    }
+
     pub fn refresh_native(&mut self) -> bool {
         if self
             .native
@@ -545,6 +626,108 @@ impl State {
         }
         accepted
     }
+}
+
+pub(super) fn describe_question(prompt: &str, options: &[String]) -> String {
+    std::iter::once(prompt.to_owned())
+        .chain(
+            options
+                .iter()
+                .enumerate()
+                .map(|(i, label)| format!("{}. {label}", i + 1)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(super) fn native_decision<'a>(
+    request: &crate::provider::turn::NativeRequest,
+    approval: bool,
+    mut cards: impl Iterator<Item = &'a StreamCard>,
+) -> crate::needs_you::Decision {
+    use crate::inbox::{Preview, PreviewKind};
+    let fields = [
+        ("/plan", "Proposed plan", PreviewKind::Markdown),
+        ("/diff", "Proposed diff", PreviewKind::Diff),
+        ("/fileChanges", "File changes", PreviewKind::Text),
+        ("/command", "Command", PreviewKind::Text),
+        ("/cwd", "Working directory", PreviewKind::Text),
+        ("/permissions", "Requested permissions", PreviewKind::Text),
+        ("/toolCall/rawInput", "Tool input", PreviewKind::Text),
+        ("/toolCall/locations", "Affected files", PreviewKind::Text),
+        ("/toolCall/content", "Tool evidence", PreviewKind::Text),
+    ];
+    let preview = |kind, label: &str, text: &str| {
+        let mut chars = text.chars();
+        let mut excerpt: String = chars.by_ref().take(8192).collect();
+        if chars.next().is_some() {
+            excerpt.push_str("\n[Excerpt ends here]");
+        }
+        Preview {
+            kind,
+            label: label.into(),
+            text: Some(crate::redact::redact(&excerpt).into_owned()),
+            path: None,
+            action: None,
+        }
+    };
+    let mut previews: Vec<_> = fields
+        .into_iter()
+        .filter_map(|(pointer, label, kind)| {
+            let value = request
+                .params
+                .pointer(pointer)
+                .filter(|value| !value.is_null())?;
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            Some(preview(kind, label, &text))
+        })
+        .collect();
+    if request.method == "item/fileChange/requestApproval" {
+        if let Some(card) = request.params["itemId"]
+            .as_str()
+            .and_then(|id| cards.find(|card| card.id == id))
+        {
+            if let Some(detail) = &card.detail {
+                previews.push(preview(PreviewKind::Diff, "Proposed file changes", detail));
+            }
+        }
+    }
+    let fallback = if approval {
+        "The provider is holding the requested action until you decide."
+    } else {
+        "The provider is waiting for an answer to continue this turn."
+    };
+    let blocker = request.params["reason"]
+        .as_str()
+        .filter(|reason| !reason.trim().is_empty())
+        .map_or_else(
+            || fallback.to_owned(),
+            |reason| reason.chars().take(1000).collect(),
+        );
+    crate::needs_you::Decision {
+        blocker: crate::redact::redact(&blocker).into_owned(),
+        previews,
+        can_reply: !approval && native_questions(request).len() == 1 && request.allows_text(0),
+        queued: false,
+    }
+}
+
+pub(super) fn reply_from_inbox(app: &mut App, text: &str) -> bool {
+    let state = &mut app.questions;
+    if !state.note_allowed() || text.trim().is_empty() {
+        return false;
+    }
+    let Some(option) = state.questions.get(state.current).map(|q| q.options.len()) else {
+        return false;
+    };
+    let mut note = String::new();
+    if !crate::provider::interaction::append_reply(&mut note, text) {
+        return false;
+    }
+    state.note = note;
+    choose(app, option)
 }
 
 pub(super) fn native_questions(
@@ -867,7 +1050,7 @@ fn parse_bundle(text: &str) -> Option<Vec<Question>> {
     }
     Some(questions)
 }
-fn choose(app: &mut App, index: usize) {
+fn choose(app: &mut App, index: usize) -> bool {
     let previous = app.questions.saved(app.deleg.d.conversation_id());
     if app.questions.native.as_ref().is_some_and(|request| {
         !app.native_owner
@@ -876,11 +1059,11 @@ fn choose(app: &mut App, index: usize) {
     }) {
         app.questions.cancel_native();
         app.flash("native request is no longer active");
-        return;
+        return false;
     }
     let s = &mut app.questions;
     let Some(q) = s.questions.get(s.current) else {
-        return;
+        return false;
     };
     let note = s.note.clone();
     let multiple = s.allows_multiple();
@@ -897,7 +1080,7 @@ fn choose(app: &mut App, index: usize) {
     };
     if s.note_allowed() && index == q.options.len() {
         if note.trim().is_empty() {
-            return;
+            return false;
         }
         s.answers.push(note);
         if s.native.is_some() {
@@ -906,7 +1089,7 @@ fn choose(app: &mut App, index: usize) {
         }
     } else {
         let Some(_) = q.options.get(index) else {
-            return;
+            return false;
         };
         let answer = selected
             .iter()
@@ -932,7 +1115,7 @@ fn choose(app: &mut App, index: usize) {
         s.scroll = 0;
         s.native_selected.clear();
         app.persist_draft_now();
-        return;
+        return true;
     }
     if let Some(native) = s.native.take() {
         let outcome = if let (Some(owner), Ok(result)) = (
@@ -949,6 +1132,7 @@ fn choose(app: &mut App, index: usize) {
             native.invalidate();
             Err("Native request is no longer active".into())
         };
+        let sent = outcome.is_ok();
         s.advance_native();
         match outcome {
             Ok(label) if native.method == "cursor/create_plan" => {
@@ -972,7 +1156,7 @@ fn choose(app: &mut App, index: usize) {
             _ => {}
         }
         app.persist_draft_now();
-        return;
+        return sent;
     }
     let answer = if let Some(origin) = &s.origin {
         format!(
@@ -1005,7 +1189,7 @@ fn choose(app: &mut App, index: usize) {
         app.push_system(format!(
             "Reply not queued: {error}. Your question and input are retained."
         ));
-        return;
+        return false;
     }
     if !app.busy && !app.queue.paused {
         app.queue.dispatch.set_automatic();
@@ -1017,6 +1201,7 @@ fn choose(app: &mut App, index: usize) {
     } else {
         "Reply queued as a normal follow-up."
     });
+    true
 }
 #[cfg(test)]
 pub(super) fn handle_key(app: &mut App, key: &KeyEvent) -> bool {
@@ -1100,13 +1285,15 @@ pub(super) fn handle_key_with_hits(app: &mut App, hits: &Hits, key: &KeyEvent) -
                 app.questions.native_selected.push(app.questions.selected);
             }
         }
-        KeyCode::Enter => choose(app, app.questions.selected),
+        KeyCode::Enter => {
+            choose(app, app.questions.selected);
+        }
         KeyCode::Char(c @ '1'..='9')
             if native
                 && app.questions.selected < choices
                 && (c as usize - '1' as usize) < choices =>
         {
-            choose(app, c as usize - '1' as usize)
+            choose(app, c as usize - '1' as usize);
         }
         KeyCode::Char('1'..='9') if !native && app.questions.auto_focused => {
             app.questions.focused = false;

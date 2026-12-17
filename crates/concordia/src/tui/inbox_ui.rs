@@ -5,8 +5,11 @@ use std::path::PathBuf;
 pub(super) const LIST_FOOTER: &str =
     "↑↓ move · Enter open · f kind · p project · / search · c closed · Esc close";
 pub(super) const ITEM_FOOTER: &str =
-    "1-9 select · Ctrl+Enter send · r reply · q quote · [ ] image · v video · Esc back";
-const LIVE_FOOTER: &str = "Enter go to the chat that is waiting · Esc back to list";
+    "r reply · Ctrl+Enter send · e evidence · 1-9 select · q quote · Esc back";
+const LIVE_FOOTER: &str = "Enter open source · e evidence · Esc back";
+const QUEUED_FOOTER: &str = "e evidence · Esc back";
+const LIVE_REPLY_FOOTER: &str =
+    "r reply · Ctrl+Enter send · e evidence · Enter open source · Esc back";
 const TYPING_FOOTER: &str = "Ctrl+Enter or Ctrl+S send · Enter new line · Esc stop typing";
 
 const IMAGE_ROWS: usize = 12;
@@ -16,6 +19,7 @@ const DELIVERY_WAITING: &str = "Answer saved. Waiting for the original session."
 const DELIVERY_PAUSED: &str = "Answer is in a paused prompt queue. Resume it in the asking chat.";
 const DELIVERY_ACCEPTED: &str = "Answer accepted by the asking chat or worker.";
 const DELIVERY_RETURNED: &str = "Answer returned from the queue. Press r to retry.";
+const ACTION_CHANGED: &str = "The action changed. Reopen this item to review it.";
 const ADDED_BG: Color = Color::Rgb(25, 48, 38);
 const REMOVED_BG: Color = Color::Rgb(54, 31, 36);
 
@@ -41,6 +45,37 @@ struct Detail {
     dragging: bool,
     playing: bool,
     frame_since: Option<Instant>,
+    live_reply: bool,
+    queued: bool,
+    expired: bool,
+    evidence_cursor: Option<usize>,
+}
+
+impl Detail {
+    fn can_reply(&self) -> bool {
+        self.item.status == Status::Open && (!inbox::is_live(&self.item) || self.live_reply)
+    }
+
+    fn footer(&self) -> &'static str {
+        if self.expired && !inbox::is_live(&self.item) {
+            ACTION_CHANGED
+        } else if self.typing {
+            TYPING_FOOTER
+        } else if self.queued {
+            QUEUED_FOOTER
+        } else if self.live_reply {
+            LIVE_REPLY_FOOTER
+        } else if inbox::is_live(&self.item) {
+            LIVE_FOOTER
+        } else {
+            ITEM_FOOTER
+        }
+    }
+}
+
+pub(super) struct LiveReply {
+    pub id: String,
+    pub text: String,
 }
 
 type Cell = (usize, usize);
@@ -68,6 +103,8 @@ pub(super) struct DetailGeometry {
     pub options: Vec<(Rect, usize)>,
     pub videos: Vec<(Rect, usize)>,
     pub lines: Vec<String>,
+    evidence: Vec<(usize, Option<usize>)>,
+    pub reply: Option<Rect>,
 }
 
 fn pill(severity: Severity) -> Span<'static> {
@@ -260,9 +297,18 @@ pub(super) fn sync(app: &mut App) -> bool {
     let Some(detail) = view.detail.as_mut() else {
         return reloaded;
     };
+    if inbox::is_live(&detail.item) {
+        detail.expired = !view.items.iter().any(|item| item.id == detail.item.id);
+    }
     if reloaded && !inbox::is_live(&detail.item) {
         if let Ok(item) = inbox::read(&root, &detail.item.id) {
-            if matches!(detail.item.status, Status::Answered | Status::Delivered) {
+            let expired = item.delivery_receipt() != detail.item.delivery_receipt();
+            if expired != detail.expired {
+                detail.expired = expired;
+                app.footer_left = detail.footer().into();
+            }
+            if matches!(detail.item.status, Status::Answered | Status::Delivered) && !detail.expired
+            {
                 detail.item.status = item.status;
                 detail.item.answer_returned = item.answer_returned;
                 detail.item.delivery_note.clone_from(&item.delivery_note);
@@ -403,15 +449,22 @@ fn route_matches(app: &App, route: &inbox::ChatRoute) -> bool {
 }
 
 pub(super) fn queued_route(app: &App, prompt: &str) -> Option<Result<inbox::ChatRoute, String>> {
-    let id = inbox::prompt_receipt(prompt)?;
-    Some(inbox::read(&app.state_root, id).and_then(|item| {
-        if item.answer_returned {
-            return Err("Inbox answer was returned. Retry it from the inbox.".into());
-        }
-        inbox::chat_route(&app.state_root, &item)
-            .filter(|route| route.conversation == item.conversation && route_matches(app, route))
-            .ok_or_else(|| "Inbox answer is waiting for its original session.".into())
-    }))
+    let receipt = inbox::prompt_receipt(prompt)?;
+    Some(
+        inbox::read_receipt(&app.state_root, receipt).and_then(|item| {
+            let item =
+                item.ok_or("Action evidence changed. Remove the superseded reply from the queue.")?;
+            if item.answer_returned || !matches!(item.status, Status::Answered | Status::Delivered)
+            {
+                return Err("Inbox answer was returned. Retry it from the inbox.".into());
+            }
+            inbox::chat_route(&app.state_root, &item)
+                .filter(|route| {
+                    route.conversation == item.conversation && route_matches(app, route)
+                })
+                .ok_or_else(|| "Inbox answer is waiting for its original session.".into())
+        }),
+    )
 }
 
 pub(super) fn can_dispatch(app: &App, prompt: &str) -> bool {
@@ -451,29 +504,36 @@ pub(super) fn deliver(app: &mut App) -> bool {
         app.flash(error);
         changed = true;
     }
-    app.queue
-        .inbox_receipts
-        .retain(|id| inbox::read(&root, id).map_or(true, |item| item.status == Status::Answered));
+    app.queue.inbox_receipts.retain(|receipt| {
+        inbox::read_receipt(&root, receipt).map_or(true, |item| {
+            item.is_some_and(|item| item.status == Status::Answered)
+        })
+    });
     for cached in snapshot.answers(&conversation) {
         if cached.answer_returned {
             continue;
         }
-        let local = app.queue.inbox_receipts.contains(&cached.id);
+        let local = app
+            .queue
+            .inbox_receipts
+            .contains(&cached.delivery_receipt());
         if !local
             && !inbox::chat_route(&root, cached).is_some_and(|route| route_matches(app, &route))
         {
             continue;
         }
-        let Ok(item) = inbox::read(&root, &cached.id) else {
+        let Ok(item) = inbox::read_current(&root, &cached.id) else {
             continue;
         };
         if item.status != Status::Answered || item.answer_returned {
             continue;
         }
+        let receipt = item.delivery_receipt();
+        let local = app.queue.inbox_receipts.contains(&receipt);
         let Some(text) = inbox::delivery_text(&item) else {
             continue;
         };
-        let saved = match super::recovery::read_inbox_receipt(&root, &app.cwd, &item.id) {
+        let saved = match super::recovery::read_inbox_receipt(&root, &app.cwd, &receipt) {
             Ok(saved) => saved,
             Err(error) => {
                 app.flash(format!("Inbox queue receipt unavailable: {error}"));
@@ -483,19 +543,19 @@ pub(super) fn deliver(app: &mut App) -> bool {
         };
         if !local && !saved {
             app.ensure_recovery_lease();
-            let receipt = app
+            let saved_receipt = app
                 .keep
                 .lease
                 .as_deref()
                 .ok_or_else(|| std::io::Error::other("recovery lease unavailable"))
-                .and_then(|lease| super::recovery::write_inbox_receipt(&root, &item.id, lease));
-            if let Err(error) = receipt {
+                .and_then(|lease| super::recovery::write_inbox_receipt(&root, &receipt, lease));
+            if let Err(error) = saved_receipt {
                 app.flash(format!("Inbox answer is still waiting: {error}"));
                 changed = true;
                 continue;
             }
             app.queue.items.push(text);
-            app.queue.inbox_receipts.push(item.id.clone());
+            app.queue.inbox_receipts.push(receipt.clone());
             if let Err(error) = app.persist_draft_checked() {
                 app.queue.items.pop();
                 app.queue.inbox_receipts.pop();
@@ -511,7 +571,7 @@ pub(super) fn deliver(app: &mut App) -> bool {
             }
         }
         changed = true;
-        match inbox::mark_delivered(&root, &item.id) {
+        match inbox::mark_delivered(&root, &receipt) {
             Ok(()) => {
                 app.inbox_index.refresh();
                 let status = if app.queue.paused {
@@ -535,19 +595,18 @@ fn open_item(app: &mut App) {
         return;
     };
     let live = inbox::is_live(&item);
-    if live
-        && !app
-            .needs_you
-            .items()
-            .any(|entry| Some(entry.id.as_str()) == item.id.strip_prefix("live:"))
-    {
-        go_to_chat(app, &item.id);
-        return;
-    }
+    let decision = app
+        .needs_you
+        .items()
+        .chain(&app.inbox_live_tabs)
+        .find(|entry| Some(entry.id.as_str()) == item.id.strip_prefix("live:"))
+        .and_then(|entry| entry.decision.as_ref());
+    let live_reply = decision.is_some_and(|decision| decision.can_reply);
+    let queued = decision.is_some_and(|decision| decision.queued);
     let item = if live {
         item
     } else {
-        match inbox::read(&app.state_root, &item.id) {
+        match inbox::read_current(&app.state_root, &item.id) {
             Ok(item) => item,
             Err(error) => {
                 app.flash(error);
@@ -596,12 +655,12 @@ fn open_item(app: &mut App) {
         dragging: false,
         playing: true,
         frame_since: None,
+        live_reply,
+        queued,
+        expired: false,
+        evidence_cursor: None,
     });
-    app.footer_left = if live {
-        LIVE_FOOTER.into()
-    } else {
-        ITEM_FOOTER.into()
-    };
+    app.footer_left = view.detail.as_ref().unwrap().footer().into();
     sync(app);
 }
 
@@ -712,7 +771,7 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     let Some(detail) = view.detail.as_mut() else {
         return;
     };
-    let open = detail.item.status == Status::Open && !inbox::is_live(&detail.item);
+    let open = detail.can_reply();
     let ctrl = key.modifiers == KeyModifiers::CONTROL;
     if ctrl
         && open
@@ -744,7 +803,11 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     {
         return;
     }
-    if key.code == KeyCode::Enter && inbox::is_live(&detail.item) {
+    if key.code == KeyCode::Enter
+        && !detail.typing
+        && !detail.queued
+        && inbox::is_live(&detail.item)
+    {
         let id = detail.item.id.clone();
         go_to_chat(app, &id);
         return;
@@ -755,23 +818,32 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => {
                 detail.typing = false;
-                app.footer_left = ITEM_FOOTER.into();
+                app.footer_left = detail.footer().into();
             }
-            KeyCode::Enter => detail.reply.push('\n'),
+            KeyCode::Enter => {
+                if !append_reply(detail, "\n") {
+                    app.flash("Reply is too long. Your draft is still here.");
+                }
+            }
             KeyCode::Backspace => {
                 detail.reply.pop();
             }
-            KeyCode::Char(c) => detail.reply.push(c),
+            KeyCode::Char(c) => {
+                if !append_reply(detail, &c.to_string()) {
+                    app.flash("Reply is too long or contains unsupported characters.");
+                }
+            }
+            KeyCode::Up => detail.scroll = detail.scroll.saturating_sub(1),
+            KeyCode::Down => detail.scroll = (detail.scroll + 1).min(geometry.max_scroll),
+            KeyCode::PageUp => detail.scroll = detail.scroll.saturating_sub(page),
+            KeyCode::PageDown => detail.scroll = (detail.scroll + page).min(geometry.max_scroll),
             _ => {}
-        }
-        if let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) {
-            detail.scroll = usize::MAX;
         }
         return;
     }
     match key.code {
         KeyCode::Char('r') if detail.item.answer_returned => {
-            match inbox::retry_answer(&app.state_root, &detail.item.id) {
+            match inbox::retry_answer(&app.state_root, &detail.item.delivery_receipt()) {
                 Ok(()) => {
                     detail.item.answer_returned = false;
                     app.inbox_index.refresh();
@@ -783,10 +855,20 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
         KeyCode::Char(c @ '1'..='9') if open => choose_option(app, (c as u8 - b'0') as usize),
         KeyCode::Char('r') if open => {
             detail.typing = true;
-            detail.scroll = usize::MAX;
-            app.footer_left = TYPING_FOOTER.into();
+            app.footer_left = detail.footer().into();
         }
-        KeyCode::Char('q') => quote_selection(app, hits),
+        KeyCode::Char('e') if !geometry.evidence.is_empty() => {
+            let index = detail
+                .evidence_cursor
+                .map_or(0, |i| (i + 1) % geometry.evidence.len());
+            detail.evidence_cursor = Some(index);
+            let (line, image) = geometry.evidence[index];
+            detail.scroll = line;
+            if let Some(image) = image {
+                detail.image = image;
+            }
+        }
+        KeyCode::Char('q') if open && !inbox::is_live(&detail.item) => quote_selection(app, hits),
         KeyCode::Esc => back_to_list(app),
         KeyCode::Up => detail.scroll = detail.scroll.saturating_sub(1),
         KeyCode::Down => detail.scroll = (detail.scroll + 1).min(geometry.max_scroll),
@@ -829,19 +911,24 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
     sync(app);
 }
 
+fn append_reply(detail: &mut Detail, value: &str) -> bool {
+    if detail.live_reply {
+        crate::provider::interaction::append_reply(&mut detail.reply, value)
+    } else {
+        let remaining = 20_000usize.saturating_sub(detail.reply.chars().count());
+        detail.reply.extend(value.chars().take(remaining));
+        value.chars().count() <= remaining
+    }
+}
+
 pub(super) fn paste(app: &mut App, text: &str) -> bool {
     let Some(view) = app.inbox_view.as_mut() else {
         return false;
     };
     if let Some(detail) = view.detail.as_mut().filter(|detail| detail.typing) {
-        let remaining = 20_000usize.saturating_sub(detail.reply.chars().count());
-        detail.reply.extend(
-            text.replace("\r\n", "\n")
-                .replace('\r', "\n")
-                .chars()
-                .take(remaining),
-        );
-        detail.scroll = usize::MAX;
+        if !append_reply(detail, &text::normalize_newlines(text)) {
+            app.flash("Reply paste is too long or contains unsupported characters.");
+        }
     } else if view.detail.is_none() && view.searching {
         view.filter
             .query
@@ -885,10 +972,33 @@ fn send_reply(app: &mut App) {
     let Some(detail) = app.inbox_view.as_mut().and_then(|v| v.detail.as_mut()) else {
         return;
     };
-    let result = inbox::answer_reviewed(
+    if let Some(id) = detail.item.id.strip_prefix("live:") {
+        if detail.expired || detail.reply.trim().is_empty() {
+            let message = if detail.expired {
+                "This request is no longer waiting."
+            } else {
+                "Write a reply first."
+            };
+            app.flash(message);
+            return;
+        }
+        app.inbox_live_reply = Some(LiveReply {
+            id: id.into(),
+            text: detail.reply.trim_end().into(),
+        });
+        return;
+    }
+    let evidence = detail
+        .item
+        .review_evidence(|index| match detail.bodies.get(index) {
+            Some(Body::Text(text)) => Some(std::borrow::Cow::Borrowed(text.as_str())),
+            _ => None,
+        });
+    let result = inbox::answer_with_evidence(
         &root,
         &detail.item.id,
         detail.item.revision,
+        evidence,
         detail.reply.trim_end(),
         detail.chosen,
         detail.quotes.clone(),
@@ -907,6 +1017,16 @@ fn send_reply(app: &mut App) {
             app.flash(format!("Answer saved for {}", item.title));
         }
         Err(error) => app.flash(format!("Not sent: {error}")),
+    }
+}
+
+pub(super) fn finish_live_reply(app: &mut App, result: Result<(), String>) {
+    match result {
+        Ok(()) => {
+            back_to_list(app);
+            app.flash("Reply accepted by the asking chat or worker.");
+        }
+        Err(error) => app.flash(error),
     }
 }
 
@@ -1134,6 +1254,16 @@ pub(super) fn mouse(app: &mut App, hits: &Hits, event: MouseEvent) {
         }
         MouseEventKind::Down(MouseButton::Left) if view.detail.is_some() => {
             let at = Position::new(event.column, event.row);
+            if hits
+                .inbox_detail
+                .reply
+                .is_some_and(|area| area.contains(at))
+            {
+                let detail = view.detail.as_mut().unwrap();
+                detail.typing = true;
+                app.footer_left = detail.footer().into();
+                return;
+            }
             if let Some(&(_, index)) = hits
                 .inbox_detail
                 .videos
@@ -1292,6 +1422,7 @@ struct Column {
     option_lines: Vec<(usize, usize)>,
     video_lines: Vec<(usize, usize)>,
     image_slot: Option<(usize, usize)>,
+    evidence: Vec<(usize, Option<usize>)>,
 }
 
 fn rule(label: &str, width: usize) -> Line<'static> {
@@ -1329,8 +1460,26 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         0,
     ));
     lines.push(Line::default());
+    if item.status == Status::Open && !item.answer_history.is_empty() {
+        lines.extend(wrap_plain(
+            "The action changed. Review it and answer again.",
+            width,
+            Style::default(),
+            0,
+        ));
+        lines.push(Line::default());
+    }
+    if let Some(blocker) = &item.blocker {
+        lines.push(rule("why it needs you", width));
+        lines.extend(wrap_plain(blocker, width, Style::default(), 0));
+        lines.push(Line::default());
+    }
     if !item.body.trim().is_empty() {
-        lines.extend(markdown_lines(&item.body, width));
+        if inbox::is_live(item) {
+            lines.extend(wrap_plain(&item.body, width, Style::default(), 0));
+        } else {
+            lines.extend(markdown_lines(&item.body, width));
+        }
         lines.push(Line::default());
     }
     let mut image_slot = None;
@@ -1341,7 +1490,29 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         .filter(|body| matches!(body, Body::Image(_)))
         .count();
     let mut video_lines = Vec::new();
+    let mut evidence = Vec::new();
+    if !item.previews.is_empty()
+        || matches!(
+            item.kind,
+            inbox::Kind::Question | inbox::Kind::Decision | inbox::Kind::Approval
+        )
+    {
+        lines.push(rule("evidence", width));
+        if item.previews.is_empty() {
+            let message = if item.links.is_empty() {
+                "No separate evidence was attached."
+            } else {
+                "See the cited links below."
+            };
+            lines.extend(wrap_plain(message, width, muted, 0));
+            lines.push(Line::default());
+        }
+    }
     for (index, (preview, body)) in item.previews.iter().zip(&detail.bodies).enumerate() {
+        evidence.push((
+            lines.len(),
+            matches!(body, Body::Image(_)).then_some(image_number),
+        ));
         let name = if preview.label.is_empty() {
             format!("{:?}", preview.kind).to_lowercase()
         } else {
@@ -1406,6 +1577,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         lines.extend(wrap_plain(note, width, muted, 2));
     }
     if !item.links.is_empty() {
+        evidence.push((lines.len(), None));
         lines.push(rule("links", width));
         for link in &item.links {
             lines.extend(wrap_plain(
@@ -1444,6 +1616,36 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         }
         lines.push(Line::default());
     }
+    if !item.answer_history.is_empty() {
+        lines.push(rule("previous answers", width));
+        for previous in item.answer_history.iter().rev() {
+            if let (Some(number), Some(label)) = (previous.answer.option, &previous.option_label) {
+                lines.extend(wrap_plain(
+                    &format!("Option {number} · {label}"),
+                    width,
+                    muted,
+                    2,
+                ));
+            }
+            if !previous.answer.text.is_empty() {
+                lines.extend(wrap_plain(
+                    &previous.answer.text,
+                    width,
+                    Style::default(),
+                    2,
+                ));
+            }
+            for quote in &previous.answer.quotes {
+                lines.extend(wrap_plain(
+                    &format!("[{}] {}", quote.source, quote.text),
+                    width,
+                    muted,
+                    2,
+                ));
+            }
+            lines.push(Line::default());
+        }
+    }
     if let Some(answer) = &item.answer {
         lines.push(rule("answer", width));
         if let Some(n) = answer.option {
@@ -1463,6 +1665,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
                 DELIVERY_WAITING,
                 DELIVERY_PAUSED,
                 DELIVERY_ACCEPTED,
+                ACTION_CHANGED,
             ]
             .into_iter()
             .map(|message| wrap_plain(message, width, muted, 2).len())
@@ -1474,32 +1677,25 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         }
     }
     if item.status == Status::Open && inbox::is_live(item) {
-        lines.push(rule("answer", width));
-        lines.push(Line::from(Span::styled(
-            "  Answer this in its chat: press Enter to go there.",
-            muted,
-        )));
+        let message = if detail.expired {
+            "This request is no longer waiting."
+        } else if detail.queued {
+            "Reopen this item after answering the earlier request."
+        } else if item.kind == inbox::Kind::Approval {
+            "Enter opens the provider's approval controls."
+        } else {
+            "Enter opens this request at its source."
+        };
+        lines.extend(wrap_plain(message, width, muted, 0));
     } else if item.status == Status::Open {
-        lines.push(rule("reply", width));
+        if !detail.quotes.is_empty() {
+            lines.push(rule("quoted in reply", width));
+        }
         for quote in &detail.quotes {
             lines.extend(wrap_plain(
                 &format!("[{}] {}", quote.source, quote.text.replace('\n', " ")),
                 width,
                 Style::default().fg(Color::Cyan),
-                2,
-            ));
-        }
-        if detail.reply.is_empty() && !detail.typing {
-            lines.push(Line::from(Span::styled(
-                "  r writes a reply · 1-9 selects an option",
-                muted,
-            )));
-        } else {
-            let cursor = if detail.typing { "▏" } else { "" };
-            lines.extend(wrap_plain(
-                &format!("{}{cursor}", detail.reply),
-                width,
-                Style::default(),
                 2,
             ));
         }
@@ -1509,6 +1705,7 @@ fn column(item: &Item, detail: &Detail, width: usize, now: u64, delivery: Option
         option_lines,
         video_lines,
         image_slot,
+        evidence,
     }
 }
 
@@ -1613,8 +1810,9 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
                 let kind = format!(" {:<9}", item.kind.label());
                 let used = pill.width() + kind.chars().count() + age.chars().count() + 3;
                 let title = truncate(&item.title, (rect.width as usize).saturating_sub(used + 2));
+                let title_width = title.chars().map(text::char_width).sum::<usize>();
                 let pad = (rect.width as usize)
-                    .saturating_sub(used + title.chars().count() + 2)
+                    .saturating_sub(used + title_width + 2)
                     .max(1);
                 let selected = position == view.selected;
                 let base = if selected {
@@ -1644,10 +1842,12 @@ fn draw_list(f: &mut Frame, inner: Rect, view: &InboxView, hits: &mut Hits) {
     }
 }
 
-fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mut Hits) {
+fn draw_detail(f: &mut Frame, mut inner: Rect, app: &App, detail: &Detail, hits: &mut Hits) {
     let item = &detail.item;
-    let width = inner.width as usize;
-    let delivery =
+    let receipt = item.delivery_receipt();
+    let delivery = if detail.expired && !inbox::is_live(item) {
+        Some(ACTION_CHANGED)
+    } else {
         match item.status {
             Status::Answered if item.answer_returned => Some(DELIVERY_RETURNED),
             Status::Answered if item.delivery_note.is_some() => item.delivery_note.as_deref(),
@@ -1659,17 +1859,31 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mu
             }
             Status::Answered => Some(DELIVERY_WAITING),
             Status::Delivered
-                if app.inbox_paused_items.contains(&item.id)
+                if app.inbox_paused_items.contains(&receipt)
                     || app.queue.paused
                         && app.queue.items.iter().any(|prompt| {
-                            inbox::prompt_receipt(prompt) == Some(item.id.as_str())
+                            inbox::prompt_receipt(prompt) == Some(receipt.as_str())
                         }) =>
             {
                 Some(DELIVERY_PAUSED)
             }
             Status::Delivered => Some(DELIVERY_ACCEPTED),
             _ => None,
-        };
+        }
+    };
+    let reply = if detail.can_reply() && inner.width >= 100 {
+        let width = (inner.width / 3).clamp(30, 52);
+        let area = Rect::new(inner.right() - width, inner.y, width, inner.height.min(6));
+        inner.width -= width + 3;
+        Some(area)
+    } else if detail.can_reply() {
+        let height = 3.min(inner.height - 1);
+        inner.height -= height;
+        Some(Rect::new(inner.x, inner.bottom(), inner.width, height))
+    } else {
+        None
+    };
+    let width = inner.width as usize;
     let column = column(item, detail, width, inbox::unix_now(), delivery);
     let height = inner.height as usize;
     let max_scroll = column.lines.len().saturating_sub(height);
@@ -1708,6 +1922,8 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mu
             .iter()
             .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect(),
+        evidence: column.evidence.clone(),
+        reply,
     };
     let visible: Vec<Line<'static>> = column
         .lines
@@ -1759,5 +1975,36 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &Detail, hits: &mu
                 cell.modifier.insert(Modifier::REVERSED);
             }
         }
+    }
+    if let Some(area) = reply {
+        let width = area.width as usize;
+        let label = if detail.typing {
+            "reply · editing"
+        } else {
+            "reply"
+        };
+        let mut lines = vec![rule(label, width)];
+        let input = if detail.reply.is_empty() && !detail.typing {
+            wrap_plain(
+                "Press r or click here to write",
+                width,
+                Style::default().fg(theme::muted()),
+                0,
+            )
+        } else {
+            let cursor = if detail.typing { "▏" } else { "" };
+            wrap_plain(
+                &format!("{}{cursor}", detail.reply),
+                width,
+                Style::default(),
+                0,
+            )
+        };
+        let start = input
+            .len()
+            .saturating_sub(area.height.saturating_sub(1) as usize);
+        lines.extend(input.into_iter().skip(start));
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines), area);
     }
 }

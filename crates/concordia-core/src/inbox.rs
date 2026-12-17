@@ -4,15 +4,20 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+#[path = "inbox_evidence.rs"]
+mod evidence;
 #[path = "inbox_index.rs"]
 mod index;
 #[path = "inbox_media.rs"]
 pub mod media;
+use evidence::refresh_evidence;
+pub use evidence::PriorAnswer;
 pub use index::{Index, Snapshot};
 
 const MAX_ITEM_BYTES: u64 = 512 * 1024;
 const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 100_000;
+const MAX_BLOCKER: usize = 1_000;
 const MAX_PREVIEWS: usize = 8;
 const MAX_LINKS: usize = 8;
 const MAX_OPTIONS: usize = 9;
@@ -97,6 +102,8 @@ pub struct Preview {
     pub text: Option<String>,
     #[serde(default)]
     pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +143,8 @@ pub struct Item {
     pub severity: Severity,
     pub title: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
     pub previews: Vec<Preview>,
     pub links: Vec<Link>,
     pub options: Vec<ItemOption>,
@@ -145,6 +154,12 @@ pub struct Item {
     #[serde(default)]
     pub attempt: Option<String>,
     pub answer: Option<Answer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_history: Vec<PriorAnswer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    answer_evidence: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    answer_generation: u64,
     pub created: u64,
     pub updated: u64,
     #[serde(default)]
@@ -165,6 +180,10 @@ pub struct Item {
     pub answer_returned: bool,
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub conversation: String,
@@ -176,6 +195,14 @@ pub struct Caller {
 impl Item {
     pub fn matches_review(&self, revision: u64) -> bool {
         self.revision == revision || self.review_revision == Some(revision)
+    }
+
+    pub fn delivery_receipt(&self) -> String {
+        if self.answer_generation == 0 {
+            self.id.clone()
+        } else {
+            format!("{}~{}", self.id, self.answer_generation)
+        }
     }
 }
 
@@ -227,6 +254,10 @@ pub fn read(root: &Path, id: &str) -> Result<Item, String> {
         return Err(format!("inbox item identity mismatch: {id}"));
     }
     if item.title.chars().count() > MAX_TITLE
+        || item
+            .blocker
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > MAX_BLOCKER)
         || item.media_notes.len() > MAX_PREVIEWS
         || item.media_notes.iter().any(|note| note.len() > 160)
     {
@@ -379,6 +410,7 @@ fn check_previews(previews: &mut [Preview], workspace: &Path) -> Result<(), Stri
         .canonicalize()
         .map_err(|_| "inbox workspace is unavailable")?;
     for preview in previews.iter_mut() {
+        evidence::check_preview(preview)?;
         match (preview.kind, &preview.text, &preview.path) {
             (PreviewKind::Image, _, None) => return Err("an image preview needs a path".into()),
             (PreviewKind::Video, _, None) => return Err("a video preview needs a path".into()),
@@ -428,6 +460,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
     let severity: Severity = enum_arg(args, "severity")?.ok_or("inbox needs severity")?;
     let kind: Kind = enum_arg(args, "kind")?.unwrap_or(Kind::Notice);
     let body = text_arg(args, "body", MAX_BODY)?.unwrap_or_default();
+    let blocker = text_arg(args, "blocker", MAX_BLOCKER)?.filter(|s| !s.trim().is_empty());
     let mut previews = list_arg::<Preview>(args, "previews", MAX_PREVIEWS)?.unwrap_or_default();
     let links = list_arg::<Link>(args, "links", MAX_LINKS)?.unwrap_or_default();
     let options = list_arg::<ItemOption>(args, "options", MAX_OPTIONS)?.unwrap_or_default();
@@ -446,6 +479,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         severity,
         title,
         body,
+        blocker,
         previews,
         links,
         options,
@@ -454,6 +488,9 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         run: caller.run.clone(),
         attempt: caller.attempt.clone(),
         answer: None,
+        answer_history: Vec::new(),
+        answer_evidence: None,
+        answer_generation: 0,
         created: stamp,
         updated: stamp,
         revision: 0,
@@ -481,12 +518,13 @@ fn owned(item: &Item, caller: &Caller) -> Result<(), String> {
 pub fn read_own(root: &Path, caller: &Caller, id: &str) -> Result<Item, String> {
     let item = read(root, id)?;
     owned(&item, caller)?;
-    Ok(item)
+    refresh_evidence(root, item)
 }
 
 pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<Item, String> {
     let title = text_arg(args, "title", MAX_TITLE)?;
     let body = text_arg(args, "body", MAX_BODY)?;
+    let blocker = text_arg(args, "blocker", MAX_BLOCKER)?;
     let severity: Option<Severity> = enum_arg(args, "severity")?;
     let mut previews = list_arg::<Preview>(args, "previews", MAX_PREVIEWS)?;
     let links = list_arg::<Link>(args, "links", MAX_LINKS)?;
@@ -500,22 +538,37 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
     if let Some(links) = &links {
         check_links(links)?;
     }
-    let previews_changed = previews.is_some();
+    let mut previews_changed = false;
     let result = modify(root, id, |item| {
         owned(item, caller)?;
-        if item.status != Status::Open {
-            return Err("only an open inbox item can be updated".into());
+        if matches!(item.status, Status::Dismissed | Status::Withdrawn) {
+            return Err("a dismissed or withdrawn inbox item cannot be updated".into());
         }
+        let previous_evidence = item.answer.as_ref().map(|_| {
+            item.answer_evidence
+                .clone()
+                .or_else(|| item.current_evidence())
+        });
+        let previous_option = item
+            .answer
+            .as_ref()
+            .and_then(|answer| answer.option)
+            .and_then(|number| item.options.get(number - 1))
+            .map(|option| option.label.clone());
         if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
             item.title = title;
         }
         if let Some(body) = body {
             item.body = body;
         }
+        if let Some(blocker) = blocker {
+            item.blocker = Some(blocker).filter(|s| !s.trim().is_empty());
+        }
         if let Some(severity) = severity {
             item.severity = severity;
         }
-        if let Some(previews) = previews {
+        if let Some(previews) = previews.filter(|previews| *previews != item.previews) {
+            previews_changed = true;
             item.previews = previews;
             item.workspace = Some(caller.workspace.canonicalize().map_err(|e| e.to_string())?);
             media::mark_pending(item);
@@ -525,6 +578,18 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
         }
         if let Some(options) = options {
             item.options = options;
+        }
+        if let Some(previous_evidence) = previous_evidence {
+            let option_changed = item
+                .answer
+                .as_ref()
+                .and_then(|answer| answer.option)
+                .and_then(|number| item.options.get(number - 1))
+                .map(|option| &option.label)
+                != previous_option.as_ref();
+            if item.current_evidence() != previous_evidence || option_changed {
+                item.reopen(previous_option);
+            }
         }
         Ok(item.clone())
     })?;
@@ -567,6 +632,27 @@ pub fn answer_reviewed(
     option: Option<usize>,
     quotes: Vec<Quote>,
 ) -> Result<Item, String> {
+    let current = read(root, id)?;
+    answer_with_evidence(
+        root,
+        id,
+        revision,
+        current.current_evidence(),
+        text,
+        option,
+        quotes,
+    )
+}
+
+pub fn answer_with_evidence(
+    root: &Path,
+    id: &str,
+    revision: u64,
+    evidence: Option<Vec<String>>,
+    text: &str,
+    option: Option<usize>,
+    quotes: Vec<Quote>,
+) -> Result<Item, String> {
     if text.chars().count() > MAX_ANSWER {
         return Err(format!("an answer is longer than {MAX_ANSWER} characters"));
     }
@@ -580,6 +666,11 @@ pub fn answer_reviewed(
         if item.status != Status::Open {
             return Err("this inbox item is not open".into());
         }
+        let evidence =
+            evidence.ok_or("Open the item again when its action evidence is available.")?;
+        if item.current_evidence().as_ref() != Some(&evidence) {
+            return Err("Action evidence changed. Open the item again to review it.".into());
+        }
         if option.is_some_and(|n| n == 0 || n > item.options.len()) {
             return Err("that option does not exist".into());
         }
@@ -592,9 +683,14 @@ pub fn answer_reviewed(
             quotes,
             at: now(),
         });
+        item.answer_evidence = Some(evidence);
         item.status = Status::Answered;
         Ok(item.clone())
     })
+}
+
+pub fn read_current(root: &Path, id: &str) -> Result<Item, String> {
+    refresh_evidence(root, read(root, id)?)
 }
 
 pub fn dismiss(root: &Path, id: &str) -> Result<Item, String> {
@@ -606,8 +702,8 @@ pub fn dismiss(root: &Path, id: &str) -> Result<Item, String> {
     })
 }
 
-pub fn mark_delivered(root: &Path, id: &str) -> Result<(), String> {
-    modify(root, id, |item| {
+pub fn mark_delivered(root: &Path, receipt: &str) -> Result<(), String> {
+    modify_receipt(root, receipt, |item| {
         if item.status == Status::Answered {
             item.status = Status::Delivered;
             item.delivery_note = None;
@@ -617,8 +713,8 @@ pub fn mark_delivered(root: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-pub fn return_answer(root: &Path, id: &str) -> Result<(), String> {
-    modify(root, id, |item| {
+pub fn return_answer(root: &Path, receipt: &str) -> Result<(), String> {
+    modify_receipt(root, receipt, |item| {
         if !matches!(item.status, Status::Answered | Status::Delivered) || item.answer.is_none() {
             return Err("Inbox reply is unavailable.".into());
         }
@@ -628,14 +724,46 @@ pub fn return_answer(root: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-pub fn retry_answer(root: &Path, id: &str) -> Result<(), String> {
-    modify(root, id, |item| {
+pub fn retry_answer(root: &Path, receipt: &str) -> Result<(), String> {
+    modify_receipt(root, receipt, |item| {
         if item.status != Status::Answered || !item.answer_returned {
             return Err("Inbox reply is unavailable for retry.".into());
         }
         item.answer_returned = false;
         Ok(())
     })
+}
+
+fn modify_receipt(
+    root: &Path,
+    receipt: &str,
+    change: impl FnOnce(&mut Item) -> Result<(), String>,
+) -> Result<(), String> {
+    let id = receipt_item_id(receipt).ok_or("Invalid inbox reply receipt.")?;
+    if read_current(root, id)?.delivery_receipt() != receipt {
+        return Ok(());
+    }
+    modify(root, id, |item| {
+        if item.delivery_receipt() == receipt {
+            change(item)?;
+        }
+        Ok(())
+    })
+}
+
+fn receipt_item_id(receipt: &str) -> Option<&str> {
+    let id = match receipt.split_once('~') {
+        Some((id, generation)) if generation.parse::<u64>().is_ok_and(|n| n > 0) => id,
+        Some(_) => return None,
+        None => receipt,
+    };
+    valid_id(id).then_some(id)
+}
+
+pub fn read_receipt(root: &Path, receipt: &str) -> Result<Option<Item>, String> {
+    let id = receipt_item_id(receipt).ok_or("Invalid inbox reply receipt.")?;
+    let item = read_current(root, id)?;
+    Ok((item.delivery_receipt() == receipt).then_some(item))
 }
 
 pub(crate) fn note_delivery(root: &Path, item: &Item, reason: &str) -> Result<(), String> {
@@ -673,7 +801,7 @@ pub fn answers_for_run(root: &Path, conversation: &str, run: &str) -> Vec<Item> 
 pub fn delivery_text(item: &Item) -> Option<String> {
     let answer = item.answer.as_ref()?;
     let title = item.title.replace(['\r', '\n'], " ");
-    let mut out = format!("Re: inbox item \"{title}\" ({})\n", item.id);
+    let mut out = format!("Re: inbox item \"{title}\" ({})\n", item.delivery_receipt());
     for quote in &answer.quotes {
         out.push_str(&format!("> [{}]\n", quote.source));
         for line in quote.text.lines() {
@@ -696,8 +824,10 @@ pub fn delivery_text(item: &Item) -> Option<String> {
 
 pub fn prompt_receipt(prompt: &str) -> Option<&str> {
     let title = prompt.lines().next()?.strip_prefix("Re: inbox item \"")?;
-    let (_, id) = title.rsplit_once("\" (")?;
-    id.strip_suffix(')').filter(|id| valid_id(id))
+    let (_, receipt) = title.rsplit_once("\" (")?;
+    receipt
+        .strip_suffix(')')
+        .filter(|receipt| receipt_item_id(receipt).is_some())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -756,7 +886,19 @@ pub fn remember_chat_route(root: &Path, route: &ChatRoute) -> Result<(), String>
 }
 
 pub fn tool_schema() -> Value {
-    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The answer goes to the asking run and resumes its native session after the turn ends. Call status to read a saved answer sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page. For status, concatenate content fragments and parse the item JSON."},"revision":{"type":"integer","minimum":0,"description":"Pass the first status page revision on later pages."},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
+    let preview = json!({
+        "type":"object",
+        "additionalProperties":false,
+        "properties":{
+            "kind":{"enum":["text","markdown","diff","image","video"]},
+            "label":{"type":"string"},
+            "text":{"type":"string"},
+            "path":{"type":"string","description":"File inside the project. Images play in place. Videos open in the owner's player."},
+            "action":{"type":"boolean","description":"True for text or Markdown that defines the action, such as the plan being approved. Defaults to true for diffs and false for other previews. Changes to action evidence request a fresh answer."}
+        },
+        "required":["kind"]
+    });
+    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Explain what is blocked in blocker and cite the exact evidence in previews. Include any earlier decisions the answer depends on in body. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The answer goes to the asking run and resumes its native session after the turn ends. Call status to read a saved answer sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page. For status, concatenate content fragments and parse the item JSON."},"revision":{"type":"integer","minimum":0,"description":"Pass the first status page revision on later pages."},"title":{"type":"string"},"body":{"type":"string","description":"Markdown. Include relevant history, dependencies and options."},"blocker":{"type":"string","maxLength":1000,"description":"What cannot proceed without the owner and why. For nonblocking questions, explain what the answer changes."},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":preview},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
 }
 
 pub fn caller_from_env() -> Result<Caller, String> {
@@ -956,7 +1098,7 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
     };
     let created = at.saturating_sub(live.created.elapsed().as_secs());
     let mut body = format!(
-        "{} in chat **{}** ({}).",
+        "{} in chat {} ({}).",
         live.kind.label(),
         live.chat,
         live.agent
@@ -974,7 +1116,14 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         severity,
         title: live.title.clone(),
         body,
-        previews: Vec::new(),
+        blocker: live
+            .decision
+            .as_ref()
+            .map(|decision| decision.blocker.clone()),
+        previews: live
+            .decision
+            .as_ref()
+            .map_or_else(Vec::new, |decision| decision.previews.clone()),
         links: Vec::new(),
         options: Vec::new(),
         status: Status::Open,
@@ -982,6 +1131,9 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         run: String::new(),
         attempt: None,
         answer: None,
+        answer_history: Vec::new(),
+        answer_evidence: None,
+        answer_generation: 0,
         created,
         updated: created,
         revision: 0,

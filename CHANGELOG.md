@@ -1,5 +1,14 @@
 # Changelog
 
+### Changed (2026-12-16c, local source)
+
+- A filed question returns to Needs You when its actionable diff or plan changes. Earlier answers stay in the item's history. Context edits keep the current answer.
+- When action evidence changes while a filed reply is open, the status updates in place and the evidence and answer stay anchored.
+
+### Added (2026-12-16a, local source)
+
+- Needs You opens questions and approvals with their blocker and cited evidence. Use `e` to jump through evidence and write beside it. Supported text replies go to the asking chat or worker. Provider approval controls open from the request.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

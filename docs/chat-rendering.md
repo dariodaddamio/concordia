@@ -43,14 +43,17 @@ multiple older orphaned records remain retained and are restored into their own 
 Open modal controls own their keys. Esc dismisses saved-draft offers for the saved revision
 without deleting work. Attention and
 Ctrl+N open pending questions, approvals, queued work, worker results or account controls.
-Ctrl+N and the Attention badge open the review inbox, the one place for both: what chats wait on
-(questions, approvals, paused queues, worker results; Enter on one goes to that chat) and items agents
-add with the `inbox` tool. It is a list sorted by severity and grouped by
-project (`f` kind, `p` project, `/` search, `c` closed items), and an item view with the body, text,
-Markdown, diff and image previews, links and options (`[` `]` step images, `d` dismisses, Esc goes
-back). On an open item, `1`-`9` answers with an option, `r` writes a reply (Ctrl+Enter or Ctrl+S
-sends), and dragging over text or the image then `q` adds it to the reply as a quote. The answer goes
-to the chat that asked as a queued message, so an idle chat starts a turn with it. Design:
+Ctrl+N and the Attention badge open the review inbox. It includes waiting chats and workers and items
+filed with the `inbox` tool. The list groups by project and sorts by severity and age. Use `f` to
+filter by kind, `p` by project, `/` to search, and `c` to include closed items.
+
+Enter opens the selected request with its reason and available evidence. Use `e` to jump between
+citations in the item. Press `r` or click the reply field to write beside the evidence.
+Ctrl+Enter or Ctrl+S submits the reply. Filed items also support options (`1`–`9`) and quotes
+from a text or image selection (`q`). Those answers are saved and queued for the original asking
+chat or worker. A live text reply uses the request's existing answer path. For live approvals
+and prompts that require provider choices, Enter in the detail opens the source controls.
+
 Media stays in the item: several images step with `[` `]`, a GIF plays in place (space pauses, `,` and `.`
 step frames; at most 120 frames and 4 MiB), and a video shows a card because the character grid
 cannot play video; `v` opens it in the system player. See [inbox](plans/inbox.md).
