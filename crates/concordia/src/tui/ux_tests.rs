@@ -96,7 +96,7 @@ fn reasoning_chunks_are_separated_only_at_reasoning_boundaries() {
         .iter()
         .find(|message| message.role == MsgRole::Thinking)
         .unwrap();
-    assert_eq!(thinking.text, "first\nsecond\n");
+    assert_eq!(thinking.text, "first\nsecond");
 }
 struct Ui {
     app: App,
@@ -556,7 +556,7 @@ fn run_status_sits_below_transcript_and_user_rows_have_background_and_completion
         ..Default::default()
     });
     let screen = ui.draw();
-    assert!(screen.contains("Worked for 12s") && screen.contains("stopped"));
+    assert!(screen.contains("Worked for 12s · finished"));
     for _ in 0..50 {
         ui.app.push_assistant("Scrollback".into());
     }

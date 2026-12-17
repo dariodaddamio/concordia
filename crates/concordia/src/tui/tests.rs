@@ -74,6 +74,7 @@ impl crate::doctor::FixApplier for DoctorFake {
 
 fn doctor_fixture(fixable: bool) -> (Vec<crate::doctor::Check>, Vec<crate::doctor::Fix>) {
     let check = crate::doctor::Check {
+        chat_task: None,
         level: if fixable {
             crate::doctor::Level::Warn
         } else {

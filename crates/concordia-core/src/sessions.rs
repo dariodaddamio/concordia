@@ -148,6 +148,7 @@ pub struct PickerRow {
 impl PickerRow {
     pub fn disabled(&self) -> bool {
         self.id.starts_with("continue-disabled:")
+            || self.id.starts_with("add-unavailable:")
             || self.id == "resume:loading"
             || self.id == "doctor:loading"
             || self.id == "files:hint"
@@ -214,9 +215,18 @@ pub fn diagnose_task(root: &Path, task: &crate::store::TaskRecord) -> ChatDiagno
 }
 
 pub fn diagnose_tasks(root: &Path, tasks: &[crate::store::TaskRecord]) -> Vec<ChatDiagnostic> {
+    diagnose_tasks_except(root, tasks, None)
+}
+
+pub fn diagnose_tasks_except(
+    root: &Path,
+    tasks: &[crate::store::TaskRecord],
+    current_task: Option<&str>,
+) -> Vec<ChatDiagnostic> {
     let mut cache = DiscoveryCache::default();
     tasks
         .iter()
+        .filter(|task| Some(task.id.as_str()) != current_task)
         .map(|task| diagnose_task_cached(root, task, &mut cache))
         .collect()
 }

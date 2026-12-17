@@ -27,6 +27,7 @@ pub struct Check {
     pub level: Level,
     pub name: &'static str,
     pub detail: String,
+    pub chat_task: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +326,7 @@ pub fn next_action(row: &Check) -> Option<String> {
             "/use to sign in again (or choose + add account)".into()
         }
         "accounts" => "/use to add an account".into(),
+        "chat" if row.chat_task.is_some() => "concordia chat repair --dry-run".into(),
         "path" => "concordia install".into(),
         "clipboard" => "install or restore powershell.exe on PATH".into(),
         "install" => "re-run scripts\\install-dev.ps1".into(),
@@ -374,6 +376,7 @@ fn check(level: Level, name: &'static str, detail: impl Into<String>) -> Check {
         level,
         name,
         detail: detail.into(),
+        chat_task: None,
     }
 }
 
@@ -400,6 +403,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 pub fn run(env: &Env<'_>) -> Vec<Check> {
+    run_excluding_chat(env, None)
+}
+
+fn run_excluding_chat(env: &Env<'_>, current_task: Option<&str>) -> Vec<Check> {
     let mut out = vec![check(Level::Ok, "build", version_line())];
     out.push(check_binary(env));
     out.push(check_pointer(env));
@@ -412,7 +419,7 @@ pub fn run(env: &Env<'_>) -> Vec<Check> {
     }
     out.push(check_state_dir(&env.state_root));
     out.push(check_store(&env.state_root));
-    out.extend(check_unopenable_chats(&env.state_root));
+    out.extend(check_unopenable_chats(&env.state_root, current_task));
     out.push(check_log(&env.state_root));
     out.push(check_config(&env.state_root));
     out.extend(check_mcp(&env.state_root));
@@ -490,21 +497,21 @@ fn check_mcp(root: &Path) -> Vec<Check> {
     }
 }
 
-fn check_unopenable_chats(root: &Path) -> Vec<Check> {
-    crate::sessions::unopenable_tasks(root)
+fn check_unopenable_chats(root: &Path, current_task: Option<&str>) -> Vec<Check> {
+    let tasks = crate::store::list_tasks(root);
+    crate::sessions::diagnose_tasks_except(root, &tasks, current_task)
         .into_iter()
-        .map(|chat| {
-            check(
-                Level::Fail,
-                "chat",
-                format!(
-                    "{} ({}/{}) is unopenable: {}; repair: concordia chat repair --dry-run (draft kept)",
-                    chat.title,
-                    chat.provider.as_str(),
-                    display_account_name(chat.provider, &chat.account),
-                    chat.failure_detail()
-                ),
-            )
+        .filter(|chat| chat.cause().is_some())
+        .map(|chat| Check {
+            level: Level::Fail,
+            name: "chat",
+            detail: format!(
+                "{} ({}) cannot reopen: {}. Your draft is kept.",
+                chat.title,
+                display_account_name(chat.provider, &chat.account),
+                chat.failure_detail()
+            ),
+            chat_task: Some(chat.task_id),
         })
         .collect()
 }
@@ -766,7 +773,7 @@ fn check_store(root: &Path) -> Check {
             Level::Ok,
             "store",
             format!(
-                "{} of {} signed in, trust {}{}",
+                "{} of {} signed in · permissions: {}{}",
                 crate::accounts::accounts_with_auth(root).len(),
                 count(
                     crate::accounts::list_all_accounts(root).len(),
@@ -973,17 +980,6 @@ pub fn format_report_with_fixes(state_root: &Path, checks: &[Check]) -> String {
     out
 }
 
-pub fn fast_provider_status() -> Vec<(ProviderKind, bool)> {
-    [
-        ProviderKind::Codex,
-        ProviderKind::Claude,
-        ProviderKind::GrokBuild,
-    ]
-    .into_iter()
-    .map(|kind| (kind, resolve_provider_bin(kind).is_ok()))
-    .collect()
-}
-
 pub fn summary(checks: &[Check]) -> (usize, usize) {
     let w = checks.iter().filter(|c| c.level == Level::Warn).count();
     let f = checks.iter().filter(|c| c.level == Level::Fail).count();
@@ -1163,11 +1159,15 @@ pub fn run_fast_checks() -> Vec<Check> {
 }
 
 pub fn run_fast_checks_at(state_root: &Path) -> Vec<Check> {
+    run_fast_checks_for_chat(state_root, None)
+}
+
+pub fn run_fast_checks_for_chat(state_root: &Path, current_task: Option<&str>) -> Vec<Check> {
     let provider_bin = resolve_provider_bin;
     let which = |n: &str| which::which(n).ok();
     let mut env = real_env(&provider_bin, &which, None);
     env.state_root = state_root.to_path_buf();
-    run(&env)
+    run_excluding_chat(&env, current_task)
 }
 
 #[cfg(test)]
@@ -1413,7 +1413,9 @@ mod tests {
         let d = &find(&c, "codex")[0].detail;
         assert!(d.contains("codex-cli 9.9.9"), "{d}");
         assert!(d.contains(".cmd shim"), "{d}");
-        assert!(find(&c, "grok-build")[0].detail.starts_with("grok-build not found"));
+        assert!(find(&c, "grok-build")[0]
+            .detail
+            .starts_with("grok-build not found"));
 
         let failing = |_: &Path| Err("timed out".to_string());
         e.version_of = Some(&failing);
