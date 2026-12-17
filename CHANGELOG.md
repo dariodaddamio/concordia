@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-16a, local source)
+
+- The documentation site uses the correct GitHub Pages address and the same Starlight theme setup as Lock.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.
