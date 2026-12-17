@@ -1,0 +1,199 @@
+﻿---
+import { Icon } from '@astrojs/starlight/components';
+
+const label = Astro.locals.t('search.label');
+---
+
+<docs-search data-base={import.meta.env.BASE_URL}>
+  <button type="button" data-open aria-keyshortcuts="Control+K Meta+K" aria-label={label}>
+    <Icon name="magnifier" />
+    <span>{label}</span>
+  </button>
+  <dialog aria-label={label}>
+    <form role="search">
+      <input type="search" aria-label={label} placeholder={label} autocomplete="off" autofocus />
+      <button type="button" data-close>Close</button>
+    </form>
+    <p role="status">Type to search the documentation.</p>
+    <ul aria-label="Search results"></ul>
+  </dialog>
+</docs-search>
+
+<script>
+  type SearchSection = { url: string; title: string; excerpt: string };
+  type SearchPage = Omit<SearchSection, 'title'> & {
+    meta: { title: string };
+    sub_results?: SearchSection[];
+  };
+
+  class DocsSearch extends HTMLElement {
+    connectedCallback() {
+      const dialog = this.querySelector('dialog')!;
+      const open = this.querySelector<HTMLButtonElement>('[data-open]')!;
+      const input = this.querySelector<HTMLInputElement>('input')!;
+      const status = this.querySelector<HTMLElement>('[role="status"]')!;
+      const results = this.querySelector('ul')!;
+      const base = this.dataset.base!.replace(/\/$/, '');
+      let revision = 0;
+      let timer: ReturnType<typeof setTimeout>;
+
+      const renderResult = ({ url, title, excerpt }: SearchSection) => {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = url.startsWith(`${base}/`) ? url : `${base}/${url.replace(/^\//, '')}`;
+        link.textContent = title;
+        const description = document.createElement('p');
+        description.textContent = new DOMParser().parseFromString(excerpt, 'text/html').body.textContent;
+        item.append(link, description);
+        return item;
+      };
+
+      const show = () => {
+        dialog.showModal();
+        input.focus();
+      };
+
+      open.addEventListener('click', show);
+      this.querySelector('[data-close]')!.addEventListener('click', () => dialog.close());
+      dialog.addEventListener('close', () => open.focus());
+      this.querySelector('form')!.addEventListener('submit', (event) => event.preventDefault());
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && dialog.open) {
+          event.preventDefault();
+          dialog.close();
+          return;
+        }
+        if (event.key !== 'k' || !(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        if (dialog.open) dialog.close();
+        else show();
+      });
+
+      input.addEventListener('input', () => {
+        const current = ++revision;
+        const query = input.value.trim();
+        clearTimeout(timer);
+        results.replaceChildren();
+        status.textContent = query ? 'Searching…' : 'Type to search the documentation.';
+        if (!query) return;
+
+        timer = setTimeout(async () => {
+          try {
+            const { search } = await import(/* @vite-ignore */ `${base}/pagefind/pagefind.js`);
+            const { results: matches } = await search(query);
+            const pages: SearchPage[] = await Promise.all(matches.map(
+              (match: { data: () => Promise<SearchPage> }) => match.data(),
+            ));
+            if (current !== revision) return;
+
+            for (const page of pages) {
+              const item = renderResult({ ...page, title: page.meta.title });
+              const sections = page.sub_results?.filter((section) => {
+                return section.url !== page.url && section.url !== `${page.url}#_top`;
+              }) ?? [];
+              if (sections.length) {
+                const list = document.createElement('ul');
+                list.append(...sections.map(renderResult));
+                item.append(list);
+              }
+              results.append(item);
+            }
+            status.textContent = pages.length === 0 ? 'No results found.' : `${pages.length} ${pages.length === 1 ? 'result' : 'results'}`;
+          } catch {
+            if (current === revision) {
+              status.textContent = 'Search is unavailable. Reload the page to try again.';
+            }
+          }
+        }, 180);
+      });
+    }
+  }
+  customElements.define('docs-search', DocsSearch);
+</script>
+
+<style>
+  button, input {
+    min-height: 2.75rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.5rem;
+    color: inherit;
+    background: var(--sl-color-black);
+    padding-inline: 0.7rem;
+    font: inherit;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+
+  input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  input::placeholder {
+    color: var(--sl-color-gray-3);
+  }
+
+  dialog {
+    position: fixed;
+    inset: min(15vh, 6rem) 0 auto;
+    margin-inline: auto;
+    width: min(35rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 8rem);
+    padding: 1rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.75rem;
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+  }
+
+  dialog::backdrop {
+    background: var(--sl-color-backdrop-overlay);
+  }
+
+  form {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  p {
+    margin-block: 0.75rem 0;
+  }
+
+  ul {
+    padding: 0;
+    margin-block: 0.5rem 0;
+    list-style: none;
+  }
+
+  ul:empty {
+    display: none;
+  }
+
+  docs-search :global(li a) {
+    display: block;
+    padding: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  docs-search :global(li p) {
+    margin: 0 0.5rem 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  docs-search :global(li ul) {
+    list-style: none;
+    padding-inline-start: 1rem;
+    margin-block-end: 0.75rem;
+  }
+
+  @media (width < 50rem) {
+    [data-open] span {
+      display: none;
+    }
+  }
+</style>

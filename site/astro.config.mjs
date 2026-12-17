@@ -2,16 +2,24 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import starlightThemeBlack from 'starlight-theme-black';
 
+const docsNavigation = {
+  name: 'concordia-docs-navigation',
+  hooks: {
+    'astro:config:setup': ({ injectScript }) => {
+      injectScript('page', "import '/src/navigation.js';");
+    },
+  },
+};
+
 export default defineConfig({
   site: 'https://dariodaddamio.github.io',
   base: '/concordia',
-  integrations: [starlight({
+  integrations: [docsNavigation, starlight({
     title: 'Concordia',
     description: 'Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.',
-    plugins: [starlightThemeBlack({ docs: { showMarkdownActions: false }, navLinks: [
-      { label: 'Docs', link: '/' },
-      { label: 'Releases', link: 'https://github.com/dariodaddamio/concordia/releases' },
-    ] })],
+    plugins: [starlightThemeBlack({ docs: { showMarkdownActions: false } })],
+    components: { Search: './src/components/Search.astro' },
+    customCss: ['./src/styles/docs.css'],
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/dariodaddamio/concordia' }],
     editLink: { baseUrl: 'https://github.com/dariodaddamio/concordia/edit/main/site/' },
     sidebar: [

@@ -7,9 +7,12 @@ Concordia owns commands that span providers, accounts or sessions. Provider-nati
 
 | Command names | Owner | Behavior |
 | --- | --- | --- |
-| `/model`, `/effort`, `/fast`, `/usage`, `/resume`, `/config`, `/doctor`, `/help`, `/version` | Concordia | Cross-provider state or inspection. |
+| `/model`, `/effort`, `/fast` | Concordia | Choose a provider model, set its reasoning effort, or toggle fast mode when supported. |
+| `/use`, `/new`, `/resume`, `/rename`, `/mode` | Concordia | Manage accounts, chats and trust mode. |
+| `/usage`, `/config`, `/doctor`, `/help`, `/version` | Concordia | Check usage, configure Concordia or inspect the installation. |
 | `/skills`, `/hooks`, `/harness`, `/mcp` | Concordia | Local extension and policy surfaces. |
-| `/terminal`, `/use`, `/new`, `/rename`, `/mode`, `/worktree`, `/open`, `/copy`, `/update`, `/exit` | Concordia | Immediate local actions. |
+| `/worktree` | Concordia | Create worktrees and review delegated changes before integrating them. |
+| `/terminal`, `/open`, `/copy`, `/update`, `/exit` | Concordia | Terminal, file, clipboard and application actions. |
 | `/compact`, `/review` in Codex | Codex | Sent to the Codex app-server thread. |
 | Claude native commands | Claude Code | Sent through Claude's stream-json session. |
 | Grok Build and opencode commands | ACP provider | Enabled only when the session advertises them. |

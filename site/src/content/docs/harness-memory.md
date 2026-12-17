@@ -5,7 +5,7 @@ description: Understand the local extension points and bounded source retrieval.
 
 ## Harness
 
-The harness extension point connects project policy and checks to a provider turn. A project can lower a write-capable request to Read-only when its locked-code policy lacks a current verification receipt. Concordia checks the final provider arguments before launch.
+The harness extension point connects project policy and checks to a provider turn. When a locked-code policy requires a current verification receipt and the receipt is missing or stale, Concordia can restrict the turn to Plan mode. If the provider cannot enforce read-only access, Concordia blocks the turn. Concordia checks the final provider arguments before launch.
 
 Harness checks are local. Concordia does not add a hosted control plane or a resident inference model.
 

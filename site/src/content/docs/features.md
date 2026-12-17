@@ -3,8 +3,7 @@ title: Features
 description: Shipped Concordia features and the boundary of the current build.
 ---
 
-This page lists behavior shipped in the current build. It separates that behavior from the
-intended direction so the site does not promise unfinished work.
+Concordia runs chats from supported providers in one Windows app and keeps each chat tied to its provider account and session.
 
 ## Provider coordination
 
@@ -42,7 +41,7 @@ intended direction so the site does not promise unfinished work.
   ID below in secondary text. While a question is open, the turn status says it is waiting for your answer.
 - Offer steering or queueing text during a Codex app-server
   turn. Confirm against the exact thread/turn before clearing the draft; never retry uncertain input.
-- Read Cursor 2026.11.17 usage through its local screen using CSI-u Return, without a model prompt.
+- Read usage from the `cursor-agent` account's local usage screen without sending a model prompt.
 - Default Claude to its question-capable stdio adapter,
   preserving explicit off. Declare owned host/question capability for Habena context.
 - Expose `ask_user` in default Cursor sessions through a
@@ -73,7 +72,7 @@ intended direction so the site does not promise unfinished work.
   provider-native approval behavior remains authoritative.
 - Keep memory reads local, bounded and explicit. Do not use a hosted memory backend or resident
   inference model.
-- Publish SHA-256 checksums and GitHub Actions build-provenance attestations for release assets.
+- The release workflow generates SHA-256 checksums and GitHub Actions build-provenance attestations.
 - Support optional Grok Bot routines through a Credential Manager-backed webhook and a localhost
   callback that accepts only bounded results for runs Concordia started.
 

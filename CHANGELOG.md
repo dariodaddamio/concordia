@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-17a, local source)
+
+- Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
+
 ### Fixed (2026-12-16b, local source)
 
 - Correct documentation commands and trust modes, restore the site icon, and remove unsolicited page actions.

@@ -3,11 +3,11 @@ title: Install
 description: Install and update Concordia on Windows.
 ---
 
-Concordia targets Windows. The current repository has source-install support. Published release assets will provide the release installer and checksum after publication.
+Concordia targets Windows. Build it from source or use a published release when available.
 
 ## Source install
 
-Install Rust with the official Rust installer, then build from this repository:
+Install Rust with the official Rust installer. Clone the Concordia repository and run this command from its root:
 
 ```powershell
 cargo build -p concordia --release
@@ -18,8 +18,8 @@ Run the resulting executable from `target/release` and configure provider CLIs t
 ## Release install
 
 When a release exists, download the official zip and its `.sha256` file from the GitHub release.
-Verify the archive before running it. The release also publishes `SHA256SUMS` for the executable
-and zip. The release installer does not require administrator rights.
+Verify the archive before extracting it. The release also provides `SHA256SUMS` for the executable
+and zip.
 
 ## Windows security warnings
 
