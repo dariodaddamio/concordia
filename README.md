@@ -126,7 +126,7 @@ bounded map of recent work, file paths and native history pointers, and pending 
 The history files stay local. A later tool call can bring excerpts into a provider turn. The handoff
 card records context preparation without pausing automatic submission.
 
-Choose **Choose when the limit is reached** and leave same-provider automatic handoff off. Continue
+Set the limit behaviour to **Choose when the limit is reached** and leave same-provider automatic handoff off. Continue
 only on an independently authorized destination that may receive your code, prompts and prior output.
 Wait for the provider's reset or use its billing options when its allowance is exhausted. Check the
 [release blockers and deployment limits](docs/provider-terms.md#release-blockers) before enabling
