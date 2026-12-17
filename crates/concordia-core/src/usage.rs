@@ -1242,6 +1242,12 @@ fn load_cache(state_root: &Path, identity: &UsageIdentity) -> Option<CachedUsage
     if identity.provider == crate::store::ProviderKind::GrokBuild {
         classify_cursor_billing(&mut cached.windows, &cached.note);
     }
+    for window in &mut cached.windows {
+        if window.label == "weekly" && !window.usage_based {
+            window.label = "Weekly limit".into();
+            window.bucket = None;
+        }
+    }
     (cached.identity == *identity
         && cached.fetched_at <= unix_now()
         && cached.windows.len() <= 16
@@ -1336,6 +1342,7 @@ pub struct UsageFetcher {
     runner: UsageRunner,
     cursor_runner: UsageRunner,
     codex_runner: UsageRunner,
+    antigravity_runner: UsageRunner,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
     entries: HashMap<UsageIdentity, Entry>,
@@ -1353,6 +1360,14 @@ impl UsageFetcher {
             runner,
             cursor_runner: default_cursor_runner(),
             codex_runner: Arc::new(crate::usage_codex::fetch),
+            antigravity_runner: Arc::new(|home| {
+                crate::provider::antigravity::command_output(
+                    home,
+                    "usage",
+                    &["--json"],
+                    FETCH_TIMEOUT,
+                )
+            }),
             tx,
             rx,
             entries: HashMap::new(),
@@ -1365,6 +1380,11 @@ impl UsageFetcher {
     }
     pub fn with_codex_runner(mut self, runner: UsageRunner) -> Self {
         self.codex_runner = runner;
+        self
+    }
+
+    pub fn with_antigravity_runner(mut self, runner: UsageRunner) -> Self {
+        self.antigravity_runner = runner;
         self
     }
 
@@ -1468,6 +1488,8 @@ impl UsageFetcher {
                     Vec::new(),
                     &if codex {
                         format!("Codex live limits · {age_note}")
+                    } else if provider == crate::store::ProviderKind::Antigravity {
+                        format!("Antigravity quota · {age_note}")
                     } else {
                         cursor_source(&c.note, &age_note)
                     },
@@ -1529,6 +1551,9 @@ impl UsageFetcher {
             }
             Err(None) => waiting(provider),
             Err(Some(err)) if cursor => cursor_usage(&err),
+            Err(Some(err)) if provider == crate::store::ProviderKind::Antigravity => {
+                UsageSnapshot::no_data("not available", err)
+            }
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
                 format!("Couldn't read Claude limits: {err}. /usage tries again. See claude.ai/settings/usage."),
@@ -1549,10 +1574,13 @@ impl UsageFetcher {
     fn spawn(&self, provider: crate::store::ProviderKind, identity: UsageIdentity, home: PathBuf) {
         let cursor = provider == crate::store::ProviderKind::GrokBuild;
         let codex = provider == crate::store::ProviderKind::Codex;
+        let antigravity = provider == crate::store::ProviderKind::Antigravity;
         let runner = Arc::clone(if cursor {
             &self.cursor_runner
         } else if codex {
             &self.codex_runner
+        } else if antigravity {
+            &self.antigravity_runner
         } else {
             &self.runner
         });
@@ -1569,11 +1597,15 @@ impl UsageFetcher {
                     })
                 } else if cursor {
                     parse_cursor_windows(&text)
+                } else if antigravity {
+                    parse_antigravity_windows(&text).map(|windows| (windows, String::new()))
                 } else {
                     parse_claude_usage(&text).map(|s| (s.windows, String::new()))
                 }
                 .ok_or_else(|| {
-                    if !codex && !cursor && text.contains("What's contributing") {
+                    if antigravity {
+                        "Antigravity reported no quota buckets with remaining percentages".to_string()
+                    } else if !codex && !cursor && text.contains("What's contributing") {
                         "Claude reported no plan limits for this login; sign in to this account again".to_string()
                     } else {
                         "its usage report had no limits Concordia recognises".to_string()
@@ -1616,6 +1648,46 @@ impl UsageFetcher {
         }
         changed
     }
+}
+
+fn parse_antigravity_windows(text: &str) -> Option<Vec<UsageWindow>> {
+    let report: serde_json::Value = serde_json::from_str(text).ok()?;
+    let groups = report.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = Vec::new();
+    for group in groups {
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        for bucket in buckets {
+            let (Some(name), Some(left)) = (
+                bucket["name"].as_str(),
+                bucket["remaining_fraction"].as_f64(),
+            ) else {
+                continue;
+            };
+            if bucket["disabled"] == true || !(0.0..=1.0).contains(&left) {
+                continue;
+            }
+            let label = match bucket["window"].as_str() {
+                Some("weekly") if groups.len() == 1 => "Weekly limit".into(),
+                Some("weekly") => match group["name"].as_str().filter(|name| !name.is_empty()) {
+                    Some(group) => format!("{group} weekly limit"),
+                    None => "Weekly limit".into(),
+                },
+                _ => name.into(),
+            };
+            windows.push(UsageWindow {
+                label: crate::text_safe::terminal_safe(&label),
+                used_pct: (1.0 - left) * 100.0,
+                resets: bucket["reset_time"]
+                    .as_str()
+                    .map(crate::text_safe::terminal_safe),
+                bucket: None,
+                usage_based: false,
+            });
+        }
+    }
+    (!windows.is_empty()).then_some(windows)
 }
 
 fn read_tmp_rate_limits(codex_home: &Path) -> Option<(UsageSnapshot, SystemTime)> {

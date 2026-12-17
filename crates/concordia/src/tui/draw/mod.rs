@@ -1248,6 +1248,7 @@ pub(super) fn provider_color(p: ProviderKind) -> Color {
         ProviderKind::Claude => Color::Indexed(215),
         ProviderKind::GrokBuild => Color::Indexed(111),
         ProviderKind::Opencode => Color::Indexed(141),
+        ProviderKind::Antigravity => Color::Indexed(75),
     }
 }
 

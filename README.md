@@ -112,6 +112,7 @@ daily cap before dispatch.
 | Codex | `codex` |
 | Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
 | opencode | `opencode` |
+| Antigravity | `agy` |
 | Grok Bot | Optional routine webhook |
 
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.

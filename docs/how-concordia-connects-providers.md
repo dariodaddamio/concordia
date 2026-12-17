@@ -20,6 +20,15 @@ selected `GROK_HOME` and uses `grok login`. Source:
 [`accounts.rs` (`builtin_accounts`, `list_all_accounts`)](../crates/concordia-core/src/accounts.rs) and
 [`connect.rs` (`pick_slot`, `plan_login`, `add_account_with`)](../crates/concordia-core/src/connect.rs).
 
+The built-in Antigravity account uses the shared profile root and its `.gemini/antigravity-cli`
+directory. `CONCORDIA_CODEX_HOME_BASE` overrides the shared root for built-in accounts.
+agy 1.5.30 advertises no separate account-home option. For added accounts, Concordia sets
+`USERPROFILE` on Windows or `HOME` on Unix for agy and enables file-based credential storage.
+Tools that agy starts inherit that environment. Cargo and rustup can look for `.cargo` and
+`.rustup` in the isolated profile, and npm can miss the real profile's `.npmrc`. The login window
+and the user's shell keep their profile. Setting `AO_ANTIGRAVITY_HOME` to a different profile also
+applies the isolation to the built-in account.
+
 Only a plain direct child of Concordia's physical `homes` directory, registered as Concordia-owned
 and not shared by another account, is eligible for deletion. Duplicate login identity preserves both
 homes and registrations. Explicit deletion removes the directory successfully before unregistering it. A personal/built-in home can be hidden or unregistered, never recursively removed by the
@@ -41,6 +50,11 @@ Source: [`provider/launch.rs` (`BATCH_ARGV_MAX`, `EXE_ARGV_MAX`, `prompt_needs_s
 | Codex | `codex exec --json ... PROMPT` | `resume SESSION` inside `exec` | Codex JSONL |
 | Claude | `claude -p --output-format stream-json --verbose ... PROMPT` | `--session-id UUID` on first turn; `--resume SESSION` later | stream-json |
 | Grok Build | `cursor-agent --print --output-format stream-json --stream-partial-output ... PROMPT` | `cursor-agent create-chat`, then `--resume CHAT` with the exact ID | stream-json |
+| Antigravity | `agy --output-format stream-json -p PROMPT` or `--print=PROMPT` for a leading dash | `--resume ID` from the native conversation | NDJSON events on stdout |
+
+Antigravity print mode takes prompts up to 24,000 UTF-8 bytes, including any context Concordia
+adds. Use `/terminal native` for longer prompts or interactive approvals. Concordia reads up to
+8 MiB of Antigravity chat metadata. The chat picker reports when the scan reaches its limit.
 
 Exact construction is in
 [`provider/codex.rs` (`plan_turn_argv_with`)](../crates/concordia-core/src/provider/codex.rs),
@@ -89,12 +103,16 @@ These are not silent fallbacks to a different model path:
 
 Trust modes have an ordered local meaning, but providers do not expose the same controls.
 
-| Concordia mode | Codex standard | Claude | Grok Build via `cursor-agent` |
-| --- | --- | --- | --- |
-| Plan | `--skip-git-repo-check -s read-only` | `--permission-mode plan` | `--mode plan`; ACP sets session mode `plan` |
-| Ask | same read-only Codex sandbox (Codex exec has no separate plan/ask flag) | `--permission-mode manual` | no extra print flag; ACP uses agent mode and native permission requests |
-| Edit | `--skip-git-repo-check --approve-for-me` | `--permission-mode acceptEdits` | default workspace sandbox; never `--sandbox disabled` |
-| Full | `--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` | `--force` |
+| Concordia mode | Codex standard | Claude | Grok Build via `cursor-agent` | Antigravity |
+| --- | --- | --- | --- | --- |
+| Plan | `--skip-git-repo-check -s read-only` | `--permission-mode plan` | `--mode plan`; ACP sets session mode `plan` | `--mode plan` |
+| Ask | same read-only Codex sandbox (Codex exec has no separate plan/ask flag) | `--permission-mode manual` | no extra print flag; ACP uses agent mode and native permission requests | Selected profile's native mode |
+| Edit | `--skip-git-repo-check --approve-for-me` | `--permission-mode acceptEdits` | default workspace sandbox; never `--sandbox disabled` | `--mode accept-edits` |
+| Full | `--skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `--dangerously-skip-permissions` | `--force` | Same permissions as Edit (`--mode accept-edits`) |
+
+The agy 1.5.30 request-review capture allowed a workspace write without an approval event.
+Ask print turns use the configured idle notice and keep running until completion or cancellation.
+Use `/terminal native` to answer interactive approvals.
 
 Native trust translation reads planner-owned options before stdin/image transport rewriting. It
 excludes the final prompt and consumes model/config/session values as data, including `--flag=value`

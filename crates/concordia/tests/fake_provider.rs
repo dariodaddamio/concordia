@@ -20,6 +20,601 @@ use process_alive::process_alive;
 static LOCK: Mutex<()> = Mutex::new(());
 
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
+const AGY_ID: &str = "11111111-aaaa-bbbb-cccc-222222222222";
+
+fn agy_capture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/streams/agy/1.5.30")
+        .join(name)
+}
+
+fn agy_kind() -> ProviderKind {
+    concordia::commands::parse_provider("antigravity").expect("Antigravity is a supported provider")
+}
+
+#[test]
+fn agy_discovery_uses_the_standard_install_without_path() {
+    use concordia::provider::{locate, LocateEnv, LocateSource};
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy/bin/agy.exe");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, []).unwrap();
+    let env = LocateEnv {
+        path: Some(String::new()),
+        localappdata: Some(dir.path().to_owned()),
+        ..Default::default()
+    };
+    let found = locate(agy_kind(), &env).unwrap();
+    assert_eq!(found.path, bin);
+    assert_eq!(found.source, LocateSource::Fallback);
+}
+
+#[test]
+fn agy_help_advertises_streaming_plan_and_effort() {
+    let help = include_str!("fixtures/agy-help.txt");
+    assert!(!help.contains("System.Management.Automation.RemoteException"));
+    let caps = concordia::provider::compat::parse_help(agy_kind(), help).unwrap();
+    assert!(caps.stream_json && caps.plan_mode && caps.effort);
+}
+
+fn agy_fixture() -> (Env, PathBuf, PathBuf, PathBuf) {
+    let mut env = Env::new();
+    let cwd = env.path("work");
+    let home = env.path("account");
+    let received = env.path("received");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    env.set("CONCORDIA_AGY_BIN", FAKE);
+    env.set("FAKE_PROVIDER_AGY", "1");
+    env.set("FAKE_PROVIDER_OUT", &received);
+    env.set("FAKE_PROVIDER_STREAM", agy_capture("a-ok.jsonl"));
+    env.set("GEMINI_API_KEY", "fixture-key");
+    (env, cwd, home, received)
+}
+
+#[tokio::test]
+async fn agy_launch_passes_native_options_and_the_exact_conversation() {
+    let (mut env, cwd, home, received) = agy_fixture();
+    env.set("FAKE_PROVIDER_STREAM", agy_capture("c-resume.jsonl"));
+    let mut request = req(NASTY, &cwd, Some(&home));
+    request.provider = agy_kind();
+    request.model = Some("gemini-4-hydrogen-low");
+    request.effort = Some("low");
+    request.trust = TrustMode::Plan;
+    request.native_session_id = Some(AGY_ID);
+    run_provider_turn(&request, None).await.unwrap();
+    let actual = read_received(&received);
+    for (flag, value) in [
+        ("--model", "gemini-4-hydrogen-low"),
+        ("--effort", "low"),
+        ("--mode", "plan"),
+        ("--resume", AGY_ID),
+        ("-p", NASTY),
+        ("--output-format", "stream-json"),
+    ] {
+        assert!(
+            actual.args.windows(2).any(|pair| pair == [flag, value]),
+            "{flag}: {:?}",
+            actual.args
+        );
+    }
+    assert!(!actual
+        .args
+        .iter()
+        .any(|arg| arg.contains("skip-permissions") || arg == "--continue"));
+    let profile = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    assert!(actual
+        .env
+        .contains(&(profile.into(), home.to_string_lossy().into_owned())));
+    if cfg!(windows) {
+        assert!(!actual
+            .env
+            .contains(&("HOME".into(), home.to_string_lossy().into_owned())));
+    }
+    assert!(!actual.env.iter().any(|(key, _)| key == "GEMINI_API_KEY"));
+    assert!(actual
+        .env
+        .contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into())));
+    assert!(actual
+        .env
+        .contains(&("AGY_ENABLE_SHARED_SERVER".into(), "false".into())));
+
+    for trust in [TrustMode::Edit, TrustMode::Full] {
+        request.trust = trust;
+        run_provider_turn(&request, None).await.unwrap();
+        let actual = read_received(&received);
+        assert!(actual
+            .args
+            .windows(2)
+            .any(|pair| pair == ["--mode", "accept-edits"]));
+        assert!(!actual
+            .args
+            .iter()
+            .any(|arg| arg == "--dangerously-skip-permissions"));
+    }
+
+    request.trust = TrustMode::Ask;
+    request.prompt = "--mode auto";
+    request.home_path = None;
+    run_provider_turn(&request, None).await.unwrap();
+    let actual = read_received(&received);
+    assert_eq!(actual.args.last().unwrap(), "--print=--mode auto");
+    assert!(!actual.args.iter().any(|arg| arg == "--print-timeout"));
+    assert!(!actual.args.iter().any(|arg| arg == "--mode" || arg == "--"));
+    assert!(actual.stdin.is_none());
+    assert!(!actual
+        .env
+        .iter()
+        .any(|(key, _)| key == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"));
+
+    std::fs::remove_file(&received).unwrap();
+    let oversized = "x".repeat(24_001);
+    request.prompt = &oversized;
+    let error = run_provider_turn(&request, None).await.unwrap_err();
+    assert!(error.to_string().contains("24000 UTF-8 bytes"), "{error}");
+    assert!(
+        !received.exists(),
+        "provider started for an oversized prompt"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn agy_manual_login_hint_only_changes_the_child_environment() {
+    use base64::Engine;
+    let (env, _, _, received) = agy_fixture();
+    let home = env.path("account 'two'");
+    std::fs::create_dir_all(&home).unwrap();
+    let plan = concordia::connect::plan_login(agy_kind(), Some(&home), &|_| true).unwrap();
+    let hint = concordia::connect::manual_login_hint(&plan);
+    assert!(!hint.contains("fixture-key"));
+    let script = format!(
+        "{hint}; if ($env:USERPROFILE -ne 'operator-profile' -or $env:HOME -ne 'operator-home' \
+         -or $env:GEMINI_API_KEY -ne 'fixture-key') {{ exit 3 }}"
+    );
+    let encoded = base64::engine::general_purpose::STANDARD.encode(
+        script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let result = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+        .env("USERPROFILE", "operator-profile")
+        .env("HOME", "operator-home")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "manual hint changed its caller");
+    let actual = read_received(&received);
+    assert_eq!(actual.args, ["login"]);
+    assert!(actual
+        .env
+        .contains(&("USERPROFILE".into(), home.to_string_lossy().into_owned())));
+    assert!(actual
+        .env
+        .contains(&("HOME".into(), "operator-home".into())));
+    assert!(!actual.env.iter().any(|(key, _)| key == "GEMINI_API_KEY"));
+}
+
+#[tokio::test]
+async fn agy_output_preserves_the_response_and_conversation_id() {
+    let (mut env, cwd, home, _) = agy_fixture();
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+    let result = run_provider_turn(&request, None).await.unwrap();
+    assert_eq!(result.text, "ok\n");
+    assert_eq!(result.session_id.as_deref(), Some(AGY_ID));
+    assert_eq!(
+        result.terminal_outcome,
+        concordia::provider::turn::TurnTerminalOutcome::Success,
+    );
+
+    request.native_session_id = Some("33333333-aaaa-bbbb-cccc-444444444444");
+    let result = run_provider_turn(&request, None).await.unwrap();
+    assert!(result.failed);
+    assert!(result.session_id.is_none());
+
+    env.set("FAKE_PROVIDER_STREAM", agy_capture("b-hello.jsonl"));
+    request.native_session_id = None;
+    let (tx, mut rx) = mpsc::channel(64);
+    let result = run_provider_turn_with_progress(&request, None, Some(tx))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.text,
+        "Created [hello.txt](file:///C:/fixture/work/hello.txt) containing `hi`.\n"
+    );
+    assert_eq!(result.cards.len(), 1);
+    assert_eq!(
+        result.cards[0].status,
+        concordia::provider::stream_cards::CardStatus::Done
+    );
+    assert!(result.cards[0].title.to_lowercase().contains("write"));
+    let mut saw_tool_start = false;
+    let mut usage = None;
+    while let Some(event) = rx.recv().await {
+        match event {
+            TurnProgress::Card(card)
+                if card.id == result.cards[0].id
+                    && card.status == concordia::provider::stream_cards::CardStatus::Running =>
+            {
+                saw_tool_start = true;
+            }
+            TurnProgress::Usage(update) => usage = Some(update),
+            _ => {}
+        }
+    }
+    assert!(saw_tool_start);
+    let usage = usage.unwrap();
+    assert_eq!((usage.input, usage.output), (Some(22152), Some(238)));
+}
+
+#[tokio::test]
+async fn agy_turn_errors_show_native_detail_or_the_raw_event() {
+    let (mut env, cwd, home, _) = agy_fixture();
+    let capture = std::fs::read_to_string(agy_capture("a-ok.jsonl")).unwrap();
+    let (events, terminal) = capture.trim_end().rsplit_once('\n').unwrap();
+    let terminal: serde_json::Value = serde_json::from_str(terminal).unwrap();
+    let stream = env.path("failed.jsonl");
+    env.set("FAKE_PROVIDER_STREAM", &stream);
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+
+    for detail in [
+        serde_json::json!("Fixture failure"),
+        serde_json::json!({"reason": "Fixture failure"}),
+    ] {
+        let mut event = terminal.clone();
+        let result = event["result"].as_object_mut().unwrap();
+        result.remove("response");
+        result.insert("status".into(), "ERROR".into());
+        result.insert("fixture_diagnostic".into(), detail.clone());
+        let line = event.to_string();
+        std::fs::write(&stream, format!("{events}\n{line}\n")).unwrap();
+        let (tx, mut rx) = mpsc::channel(64);
+        let outcome = run_provider_turn_with_progress(&request, None, Some(tx))
+            .await
+            .unwrap();
+        assert!(outcome.failed);
+        let expected = detail.as_str().unwrap_or(&line);
+        let mut seen = false;
+        while let Some(event) = rx.recv().await {
+            seen |= matches!(event, TurnProgress::Error(ref message) if message == expected);
+        }
+        assert!(seen, "missing diagnostic {expected}");
+    }
+}
+
+#[tokio::test]
+async fn agy_resume_streams_before_result_and_tracks_turn_usage() {
+    let (mut env, cwd, home, _) = agy_fixture();
+    let gate = env.path("gate");
+    env.set("FAKE_PROVIDER_MODE", "gated-stream");
+    env.set("FAKE_PROVIDER_GATE", &gate);
+    env.set("FAKE_PROVIDER_STREAM", agy_capture("c-resume.jsonl"));
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+    request.native_session_id = Some(AGY_ID);
+    let (tx, mut rx) = mpsc::channel(64);
+    let turn = run_provider_turn_with_progress(&request, None, Some(tx));
+    let observe = async {
+        let delta = tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(event) = rx.recv().await {
+                if matches!(event, TurnProgress::TextDelta(ref text) if text == "ok") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        std::fs::write(&gate, []).unwrap();
+        let mut usage = None;
+        while let Some(event) = rx.recv().await {
+            if let TurnProgress::Usage(update) = event {
+                usage = Some(update);
+            }
+        }
+        (delta, usage)
+    };
+    let (turn, (delta, usage)) = tokio::join!(turn, observe);
+    assert!(
+        delta.unwrap(),
+        "expected the text delta before agy sent its result"
+    );
+    assert_eq!(turn.unwrap().text, "ok\n");
+    let usage = usage.unwrap();
+    assert_eq!(
+        (usage.input, usage.output, usage.cached),
+        (Some(2439), Some(33), Some(8779))
+    );
+}
+
+#[tokio::test]
+async fn agy_unhandled_native_event_is_logged_and_the_reply_continues() {
+    let (mut env, cwd, home, _) = agy_fixture();
+    let log_root = env.path("logs");
+    concordia::logging::init(&log_root);
+    let capture = std::fs::read_to_string(agy_capture("a-ok.jsonl")).unwrap();
+    let (init, rest) = capture.split_once('\n').unwrap();
+    let command = std::fs::read_to_string(agy_capture("usage-stream.stdout.txt")).unwrap();
+    let unknown = command
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .next()
+        .unwrap();
+    let stream = env.path("stream.jsonl");
+    std::fs::write(&stream, format!("{init}\n{unknown}\n{rest}")).unwrap();
+    env.set("FAKE_PROVIDER_STREAM", &stream);
+    let mut request = req("fixture prompt", &cwd, Some(&home));
+    request.provider = agy_kind();
+    let result = run_provider_turn(&request, None).await.unwrap();
+    assert!(!result.failed);
+    assert_eq!(result.text, "ok\n");
+    let log = std::fs::read_to_string(concordia::logging::log_path(&log_root)).unwrap();
+    assert!(log
+        .lines()
+        .any(|line| line.contains("DEBUG") && line.contains("command_result")));
+    assert!(!log.contains("remaining_fraction"));
+}
+
+#[tokio::test]
+async fn agy_sign_in_updates_without_blocking_account_checks() {
+    let (_env, _, home, _) = agy_fixture();
+    let start = Instant::now();
+    assert!(!concordia::accounts::is_logged_in(agy_kind(), &home));
+    assert!(start.elapsed() < Duration::from_millis(400));
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !concordia::accounts::is_logged_in(agy_kind(), &home) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn agy_add_account_skips_unknown_status_and_reuses_a_signed_out_slot() {
+    let (mut env, _, _, _) = agy_fixture();
+    env.set("FAKE_AGY_SIGNED_OUT", "1");
+    let state = env.path("state");
+    let fx = concordia::connect::Effects {
+        has_bin: &|_| true,
+        launch: &|_| Err("fixture login could not start".into()),
+    };
+    let add = || concordia::connect::add_account_with(&state, agy_kind(), &fx);
+    let first = add().unwrap();
+    let second = add().unwrap();
+    assert_ne!(first.account, second.account);
+    assert_ne!(first.home, second.home);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let slot = concordia::connect::pick_slot(&state, agy_kind()).unwrap();
+            if slot.reused {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let retry = add().unwrap();
+    assert!([first, second]
+        .iter()
+        .any(|slot| slot.account == retry.account && slot.home == retry.home));
+    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn agy_add_account_reuses_a_signed_out_slot_during_status_refresh() {
+    let (mut env, _, _, _) = agy_fixture();
+    env.set("FAKE_AGY_SIGNED_OUT", "1");
+    let state = env.path("state");
+    let fx = concordia::connect::Effects {
+        has_bin: &|_| true,
+        launch: &|_| Err("fixture login could not start".into()),
+    };
+    let add = || concordia::connect::add_account_with(&state, agy_kind(), &fx);
+    let first = add().unwrap();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !concordia::connect::pick_slot(&state, agy_kind())
+            .unwrap()
+            .reused
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let retry = add().unwrap();
+    assert_eq!(retry.account, first.account);
+    assert_eq!(retry.home, first.home);
+    assert_eq!(std::fs::read_dir(state.join("homes")).unwrap().count(), 1);
+}
+
+#[test]
+fn agy_models_reads_the_four_tsv_rows() {
+    let (env, _, home, _) = agy_fixture();
+    let state = env.path("state");
+    let account = "antigravity-fixture";
+    concordia::store::upsert_stored_account(
+        &state,
+        concordia::store::StoredAccount {
+            id: account.into(),
+            provider: agy_kind(),
+            home_path: Some(home.to_string_lossy().into_owned()),
+            label: "Fixture".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
+    let models = concordia::models::refresh_at(&state, agy_kind(), account).unwrap();
+    assert_eq!(models.models.len(), 4);
+    assert!(models
+        .models
+        .iter()
+        .any(|model| model.id == "gemini-4-hydrogen-low"
+            && model.display_name == "Gemini 4 Hydrogen (Low)"));
+}
+
+#[tokio::test]
+async fn agy_weekly_usage_applies_with_or_without_a_model() {
+    let (env, _, home, _) = agy_fixture();
+    let state = env.path("state");
+    let account = "antigravity-fixture";
+    let mut usage = concordia::usage::UsageFetcher::new(state.clone());
+    usage.snapshot(agy_kind(), account, &home);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !usage.poll() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let snapshot = usage.snapshot(agy_kind(), account, &home);
+    assert_eq!(snapshot.windows[0].label, "Weekly limit");
+    assert_eq!(
+        snapshot.windows[0].resets.as_deref(),
+        Some("2026-12-21T18:51:32Z")
+    );
+    assert_eq!(snapshot.windows[0].left_pct().round(), 98.0);
+    let future_report = include_str!("fixtures/streams/agy/1.5.30/usage-json.stdout.txt")
+        .trim_start_matches('\u{feff}')
+        .replace("2026-12-21T18:51:32Z", "2099-12-21T18:51:32Z");
+    let state = env.path("future-usage");
+    let mut usage = concordia::usage::UsageFetcher::new(state.clone())
+        .with_antigravity_runner(Arc::new(move |_| Ok(future_report.clone())));
+    usage.snapshot(agy_kind(), account, &home);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !usage.poll() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for model in [None, Some("gemini-4-hydrogen-low")] {
+        let observed = concordia::usage::peek_cached_usage_for_model(
+            &state,
+            agy_kind(),
+            account,
+            &home,
+            model,
+        )
+        .unwrap();
+        assert_eq!(observed.remaining_pct.unwrap().round(), 98.0);
+    }
+    let cache = std::fs::read_dir(state.join("usage-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    legacy["windows"][0]["label"] = "weekly".into();
+    legacy["windows"][0]["bucket"] = "Gemini 4".into();
+    std::fs::write(cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let snapshot = concordia::usage::UsageFetcher::new(state).snapshot(agy_kind(), account, &home);
+    assert_eq!(snapshot.windows[0].label, "Weekly limit");
+    assert!(snapshot.windows[0].bucket.is_none());
+}
+
+#[test]
+fn agy_model_failure_names_the_native_command_and_fixed_login_hint() {
+    let (mut env, _, home, _) = agy_fixture();
+    env.set("FAKE_AGY_MODELS_FAIL", "1");
+    let state = env.path("state");
+    concordia::store::upsert_stored_account(
+        &state,
+        concordia::store::StoredAccount {
+            id: "agy-error".into(),
+            provider: agy_kind(),
+            home_path: Some(home.to_string_lossy().into_owned()),
+            label: "Fixture".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
+    let error = concordia::models::refresh_at(&state, agy_kind(), "agy-error")
+        .err()
+        .unwrap();
+    assert!(error.contains("agy models failed"), "{error}");
+    assert!(error.contains("/use add antigravity"));
+    assert!(!error.contains("private provider diagnostic"));
+}
+
+#[test]
+fn agy_recent_sessions_use_native_metadata_titles() {
+    let (env, _, home, _) = agy_fixture();
+    let native = home.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(native.join("conversations")).unwrap();
+    std::fs::create_dir_all(native.join("cache")).unwrap();
+    std::fs::write(
+        native.join("conversations").join(format!("{AGY_ID}.db")),
+        [],
+    )
+    .unwrap();
+    std::fs::write(
+        native.join("conversations/33333333-aaaa-bbbb-cccc-444444444444.db"),
+        [],
+    )
+    .unwrap();
+    let path = native.join("cache/conversation_metadata.json");
+    let mut metadata =
+        include_bytes!("fixtures/streams/agy/1.5.30/conversation_metadata.json").to_vec();
+    metadata.resize(1024 * 1024 + 1, b' ');
+    std::fs::write(&path, &metadata).unwrap();
+    let state = env.path("state");
+    concordia::store::upsert_stored_account(
+        &state,
+        concordia::store::StoredAccount {
+            id: "agy-recent".into(),
+            provider: agy_kind(),
+            home_path: Some(home.to_string_lossy().into_owned()),
+            label: "Fixture".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
+    let rows = concordia::sessions::list_recent_sessions(&state, 20);
+    let rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.account == "agy-recent")
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].preview.as_deref(), Some("Captured turn"));
+
+    metadata.resize(8 * 1024 * 1024 + 1, b' ');
+    std::fs::write(path, metadata).unwrap();
+    let scan = concordia::sessions::list_native_records_bounded(
+        &state,
+        20,
+        Some("agy-recent"),
+        Some(agy_kind()),
+    );
+    assert!(scan.truncated);
+    assert!(scan.antigravity_metadata_truncated);
+    assert!(scan.records.is_empty());
+
+    let fallback_cache = home.join(".gemini/cache");
+    std::fs::create_dir_all(&fallback_cache).unwrap();
+    std::fs::write(
+        fallback_cache.join("conversation_metadata.json"),
+        include_bytes!("fixtures/streams/agy/1.5.30/conversation_metadata.json"),
+    )
+    .unwrap();
+    let scan = concordia::sessions::list_native_records_bounded(
+        &state,
+        20,
+        Some("agy-recent"),
+        Some(agy_kind()),
+    );
+    assert!(!scan.truncated);
+    assert!(!scan.antigravity_metadata_truncated);
+    assert_eq!(scan.records.len(), 1);
+    assert_eq!(scan.records[0].0.preview.as_deref(), Some("Captured turn"));
+}
 
 struct Env {
     _guard: MutexGuard<'static, ()>,

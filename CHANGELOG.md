@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-17a, local source)
+
+- Startup opens Chat for a fresh profile with a connected account. The built-in Antigravity account now uses the configured profile root for chat discovery unless its own home is set.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

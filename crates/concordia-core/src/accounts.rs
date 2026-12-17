@@ -37,6 +37,7 @@ pub fn display_provider_name(provider: ProviderKind) -> &'static str {
         ProviderKind::Claude => "Claude",
         ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
+        ProviderKind::Antigravity => "Antigravity",
     }
 }
 
@@ -105,12 +106,16 @@ pub fn set_nickname(root: &Path, account: &str, name: &str) -> anyhow::Result<()
 }
 
 pub fn is_logged_in(provider: ProviderKind, home: &Path) -> bool {
-    crate::test_guard::check_not_real_state(home);
-    dir_logged_in(provider, home)
+    login_status(provider, home) == Some(true)
 }
 
-fn dir_logged_in(provider: ProviderKind, home: &Path) -> bool {
-    match provider {
+pub(crate) fn login_status(provider: ProviderKind, home: &Path) -> Option<bool> {
+    crate::test_guard::check_not_real_state(home);
+    dir_login_status(provider, home)
+}
+
+fn dir_login_status(provider: ProviderKind, home: &Path) -> Option<bool> {
+    Some(match provider {
         ProviderKind::Codex => home.join("auth.json").is_file(),
         ProviderKind::Claude => {
             let cred = if home.join(".credentials.json").is_file() {
@@ -127,7 +132,8 @@ fn dir_logged_in(provider: ProviderKind, home: &Path) -> bool {
         }
         ProviderKind::GrokBuild => cursor_home_ready(home),
         ProviderKind::Opencode => crate::provider::opencode::home_ready(home),
-    }
+        ProviderKind::Antigravity => return crate::provider::antigravity::home_status(home),
+    })
 }
 
 fn cursor_home_ready(home: &Path) -> bool {
@@ -159,6 +165,17 @@ fn cursor_home_ready(home: &Path) -> bool {
 pub fn builtin_accounts() -> Vec<AccountDef> {
     let home = profile_home();
     vec![
+        AccountDef {
+            provider: ProviderKind::Antigravity,
+            account: "antigravity".into(),
+            home_path: Some(
+                std::env::var_os("AO_ANTIGRAVITY_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| home.clone()),
+            ),
+            label: "Antigravity".into(),
+            custom: false,
+        },
         AccountDef {
             provider: ProviderKind::Codex,
             account: "codex".into(),
@@ -358,8 +375,8 @@ pub fn accounts_with_auth(state_root: &Path) -> Vec<AccountDef> {
         .filter(|a| {
             a.home_path
                 .as_ref()
-                .map(|h| dir_logged_in(a.provider, h))
-                .unwrap_or(false)
+                .and_then(|h| dir_login_status(a.provider, h))
+                == Some(true)
         })
         .collect()
 }
