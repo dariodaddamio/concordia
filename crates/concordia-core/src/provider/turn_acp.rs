@@ -516,6 +516,9 @@ fn acp_argv(print_argv: &[String]) -> Vec<String> {
     if planned_options(print_argv).any(|(flag, _)| flag == "--force") {
         argv.push("--force".into());
     }
+    if planned_options(print_argv).any(|(flag, _)| flag == "--trust") {
+        argv.push("--trust".into());
+    }
     if let Some((flag, Some(value))) =
         planned_options(print_argv).find(|(flag, _)| *flag == "--sandbox")
     {
@@ -863,6 +866,10 @@ mod tests {
     #[test]
     fn trust_flags_precede_the_acp_subcommand() {
         let print = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            acp_argv(&print(&["--print", "--trust", "hi"])),
+            ["--trust", "acp"]
+        );
         assert_eq!(
             acp_argv(&print(&["--print", "--force", "hi"])),
             ["--force", "acp"]

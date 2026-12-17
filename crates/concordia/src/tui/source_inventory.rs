@@ -1,4 +1,4 @@
-use super::{App, PickerKind, PickerRow, ProviderKind};
+use super::{App, PickerKind, PickerLoadPayload, PickerRow, ProviderKind};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -273,10 +273,43 @@ fn native_rows(native: &Native, rows: &mut Vec<PickerRow>) {
 
 pub(super) fn open(app: &mut App, hooks: bool) {
     let provider = app.provider;
+    let title = format!(
+        "{} · {} · evidence",
+        if hooks { "Hooks" } else { "Skills" },
+        provider.as_str()
+    );
+    if hooks && provider == ProviderKind::Codex {
+        app.show_picker(
+            PickerKind::Customization,
+            title,
+            vec![row(
+                "notice",
+                "Checking hooks…",
+                "Reading project and account hook sources.",
+            )],
+            true,
+        );
+        let cwd = app.cwd.clone();
+        let home = app.home_path.clone();
+        app.start_picker_load(PickerKind::Customization, "concordia-hooks", move || {
+            PickerLoadPayload::Customization(inventory_rows(provider, &cwd, home.as_deref(), true))
+        });
+    } else {
+        let rows = inventory_rows(provider, &app.cwd, app.home_path.as_deref(), hooks);
+        app.show_picker(PickerKind::Customization, title, rows, true);
+    }
+}
+
+fn inventory_rows(
+    provider: ProviderKind,
+    cwd: &Path,
+    home: Option<&Path>,
+    hooks: bool,
+) -> Vec<PickerRow> {
     let subdir = match provider {
         ProviderKind::Codex => ".agents",
         ProviderKind::Claude => ".claude",
-        ProviderKind::GrokBuild if app.home_path.as_deref().is_some_and(crate::provider::grok::uses_grok_home) => ".grok",
+        ProviderKind::GrokBuild if home.is_some_and(crate::provider::grok::uses_grok_home) => ".grok",
         ProviderKind::GrokBuild => ".cursor",
         ProviderKind::Opencode => ".opencode",
         ProviderKind::Antigravity => ".gemini/antigravity-cli",
@@ -290,14 +323,14 @@ pub(super) fn open(app: &mut App, hooks: bool) {
         row(
             "notice",
             format!("Provider: {}", provider.as_str()),
-            format!("project: {}", app.cwd.display()),
+            format!("project: {}", cwd.display()),
         ),
     ];
-    let mut roots = vec![app.cwd.clone()];
-    for parent in app.cwd.ancestors().take(32) {
+    let initial_rows = rows.len();
+    let mut roots = vec![cwd.to_path_buf()];
+    for parent in cwd.ancestors().take(32) {
         if parent.join(".git").exists() {
-            roots = app
-                .cwd
+            roots = cwd
                 .ancestors()
                 .take_while(|p| *p != parent)
                 .map(Path::to_path_buf)
@@ -308,7 +341,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
     }
     let mut visited = 0;
     let native = (hooks && provider == ProviderKind::Codex)
-        .then(|| codex_hooks(app.home_path.as_deref(), &app.cwd));
+        .then(|| codex_hooks(home, cwd));
     for root in roots {
         if hooks {
             match provider {
@@ -349,7 +382,7 @@ pub(super) fn open(app: &mut App, hooks: bool) {
             );
         }
     }
-    if let Some(home) = app.home_path.as_deref() {
+    if let Some(home) = home {
         if hooks {
             match provider {
                 ProviderKind::Claude => hook_row(
@@ -360,12 +393,6 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                 ),
                 ProviderKind::GrokBuild => {
                     hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows)
-                }
-                ProviderKind::Codex => {
-                    hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows);
-                    if let Some(native) = &native {
-                        native_rows(native, &mut rows);
-                    }
                 }
                 ProviderKind::Antigravity => {}
                 _ => hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows),
@@ -386,20 +413,23 @@ pub(super) fn open(app: &mut App, hooks: bool) {
                 );
             }
         }
-    } else {
+    }
+    let has_native_hooks = matches!(&native, Some(Ok(list)) if !list.is_empty());
+    if hooks && rows.len() == initial_rows && !has_native_hooks {
+        rows.push(row(
+            "notice",
+            "No hooks found",
+            "No hook sources were found in this project or the selected account.",
+        ));
+    }
+    if home.is_none() {
         rows.push(row("notice", "Selected account unavailable", "configured/discovered may be visible at project scope; enabled/exposed/freshly proven unavailable without the provider home"));
+    }
+    if let Some(native) = &native {
+        native_rows(native, &mut rows);
     }
     if !hooks {
         rows.push(row("notice", "Provider exposure", "Skills are local source evidence only; the provider's plugin/managed catalog is not enumerated here, so exposed and freshly proven remain unavailable."));
     }
-    app.show_picker(
-        PickerKind::Customization,
-        format!(
-            "{} · {} · evidence",
-            if hooks { "Hooks" } else { "Skills" },
-            provider.as_str()
-        ),
-        rows,
-        true,
-    );
+    rows
 }

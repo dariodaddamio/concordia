@@ -174,7 +174,12 @@ pub fn available_at(root: &Path, provider: ProviderKind, account: &str) -> Vec<M
         return Vec::new();
     };
     if provider != ProviderKind::Opencode {
-        if let Some(cache) = read_refresh_cache(root, &identity) {
+        if let Some(mut cache) = read_refresh_cache(root, &identity) {
+            if provider == ProviderKind::GrokBuild
+                && !crate::provider::grok::uses_grok_home(&identity.home)
+            {
+                add_cursor_efforts(&mut cache.models);
+            }
             return cache.models;
         }
     }
@@ -303,11 +308,32 @@ pub fn ids_at(root: &Path, provider: ProviderKind, account: &str, home: &Path) -
 }
 
 fn native_entries(provider: ProviderKind, models: Vec<catalog::NativeModel>) -> Vec<ModelEntry> {
-    let entries = models.into_iter().map(native_entry).collect::<Vec<_>>();
-    if provider != ProviderKind::Codex {
-        return entries;
+    let mut entries = models.into_iter().map(native_entry).collect::<Vec<_>>();
+    match provider {
+        ProviderKind::Codex => group_effort_variants(entries),
+        ProviderKind::GrokBuild => {
+            add_cursor_efforts(&mut entries);
+            entries
+        }
+        _ => entries,
     }
-    group_effort_variants(entries)
+}
+
+fn add_cursor_efforts(models: &mut [ModelEntry]) {
+    for model in models.iter_mut().filter(|model| model.efforts.is_empty()) {
+        let speed = match model.id.as_str() {
+            "grok-4.7" => "",
+            "grok-4.7-fast" => "-fast",
+            _ => continue,
+        };
+        model.efforts = ["low", "medium", "high", "xhigh"]
+            .into_iter()
+            .map(|name| ModelEffort {
+                name: name.to_owned(),
+                model_id: Some(format!("grok-4.7-{name}{speed}")),
+            })
+            .collect();
+    }
 }
 
 pub fn needs_refresh(provider: ProviderKind, account: &str) -> bool {
@@ -538,7 +564,9 @@ fn parse_claude_models(bytes: &[u8], request: &str) -> Result<Vec<ModelEntry>, S
 }
 
 fn parse_list_output(raw: &str) -> Vec<ModelEntry> {
-    group_effort_variants(parse_list_lines(raw))
+    let mut models = group_effort_variants(parse_list_lines(raw));
+    add_cursor_efforts(&mut models);
+    models
 }
 
 fn parse_list_lines(raw: &str) -> Vec<ModelEntry> {
@@ -909,6 +937,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["other-account-only"]
         );
+    }
+
+    #[test]
+    fn daily_cursor_effort_is_available_for_the_configured_grok_model() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join("cli-config.json"),
+            r#"{"model":{"modelId":"grok-4.7"}}"#,
+        )
+        .unwrap();
+        let models = native_entries(
+            ProviderKind::GrokBuild,
+            catalog::list_model_details(ProviderKind::GrokBuild, home.path()),
+        );
+        assert_eq!(models[0].effort_names(), ["low", "medium", "high", "xhigh"]);
+        assert_eq!(models[0].id_for_effort(Some("low")), "grok-4.7-low");
     }
 
     #[test]

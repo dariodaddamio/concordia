@@ -844,7 +844,7 @@ async fn nasty_prompt_survives_a_direct_exe_byte_for_byte() {
     assert_eq!(prompt_arg(&read_received(&out_file)), NASTY);
 }
 
-async fn received_via_shim(prompt: &str) -> Received {
+async fn received_via_shim(prompt: &str, with_managed_home: bool) -> Received {
     let mut env = Env::new();
     env.use_codex(true);
     let out_file = env.path("received.txt");
@@ -853,15 +853,32 @@ async fn received_via_shim(prompt: &str) -> Received {
     env.set("FAKE_PROVIDER_MODE", "stream");
     let cwd = env.path("work");
     std::fs::create_dir_all(&cwd).unwrap();
-    run_provider_turn(&req(prompt, &cwd, None), None)
+    let home = with_managed_home.then(|| {
+        let home = env.path("state").join("homes").join("codex-3");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[sandbox_workspace_write] # workspace policy\r\nexclude_slash_tmp = true\r\n",
+        )
+        .unwrap();
+        home
+    });
+    run_provider_turn(&req(prompt, &cwd, home.as_deref()), None)
         .await
         .expect("turn must start behind a .cmd shim");
+    if let Some(home) = home {
+        let config = std::fs::read_to_string(home.join("config.toml")).unwrap();
+        assert_eq!(
+            config,
+            "[sandbox_workspace_write] # workspace policy\r\nnetwork_access = true\r\nexclude_slash_tmp = true\r\n"
+        );
+    }
     read_received(&out_file)
 }
 
 #[tokio::test]
 async fn a_multi_line_special_character_prompt_behind_a_cmd_shim_arrives_intact_over_stdin() {
-    let got = received_via_shim(NASTY).await;
+    let got = received_via_shim(NASTY, false).await;
     assert_eq!(
         got.stdin.as_deref(),
         Some(NASTY),
@@ -878,20 +895,21 @@ async fn a_multi_line_special_character_prompt_behind_a_cmd_shim_arrives_intact_
 #[tokio::test]
 async fn a_very_long_prompt_behind_a_cmd_shim_arrives_intact_over_stdin() {
     let long = "word ".repeat(4000);
-    let got = received_via_shim(&long).await;
+    let got = received_via_shim(&long, false).await;
     assert_eq!(got.stdin.as_deref(), Some(long.as_str()));
     assert_eq!(prompt_arg(&got), "-");
 }
 
 #[tokio::test]
 async fn a_simple_prompt_behind_a_cmd_shim_keeps_the_proven_argv_path() {
-    let got = received_via_shim("fix the bug in src/main.rs, please?").await;
+    let got = received_via_shim("fix the bug in src/main.rs, please?", true).await;
     assert_eq!(
         got.stdin.as_deref(),
         Some(""),
         "nothing is piped for a plain prompt"
     );
     assert_eq!(prompt_arg(&got), "fix the bug in src/main.rs, please?");
+    assert!(!got.args.iter().any(|arg| arg.contains("network_access")));
 }
 
 #[tokio::test]

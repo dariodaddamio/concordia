@@ -216,6 +216,7 @@ pub(in crate::tui) struct ModelRefresh {
 }
 
 pub(in crate::tui) enum PickerLoadPayload {
+    Customization(Vec<PickerRow>),
     Resume {
         title: String,
         rows: Vec<PickerRow>,
@@ -1341,8 +1342,7 @@ impl App {
                 self.push_system(format!(
                     "Model refresh unavailable: {error}. No provider model choices are available."
                 ));
-                self.footer_left =
-                    "model refresh failed; r retries; provider model list required".into();
+                self.footer_left = "Model refresh failed · R retry · Esc close".into();
                 return true;
             }
         };

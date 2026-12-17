@@ -759,7 +759,10 @@ fn main() {
         println!("codex-cli 0.166.0");
         return;
     }
-    if args.first().is_some_and(|a| a == "acp")
+    let cursor_subcommand = args
+        .iter()
+        .find(|arg| !matches!(arg.as_str(), "--force" | "--trust"));
+    if cursor_subcommand.is_some_and(|arg| arg == "acp")
         || args.windows(2).any(|pair| pair == ["agent", "stdio"])
     {
         fake_acp();

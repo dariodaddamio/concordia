@@ -66,7 +66,7 @@ impl App {
         });
     }
 
-    fn start_picker_load(
+    pub(in crate::tui) fn start_picker_load(
         &mut self,
         kind: PickerKind,
         thread_name: &str,
@@ -113,6 +113,14 @@ impl App {
             return false;
         }
         match result {
+            PickerLoadPayload::Customization(rows) => {
+                let Some(picker) = self.picker.as_mut() else {
+                    return false;
+                };
+                picker.rows = rows;
+                picker.select_clamp();
+                true
+            }
             PickerLoadPayload::Resume { title, rows } => {
                 let Some(picker) = self.picker.as_mut() else {
                     return false;
@@ -899,6 +907,7 @@ impl App {
             (ProviderKind::Claude, "Claude", "claude"),
             (ProviderKind::GrokBuild, "Grok Build", "cursor-agent or grok"),
             (ProviderKind::Antigravity, "Antigravity", "agy"),
+            (ProviderKind::Opencode, "opencode", "opencode"),
         ]
         .into_iter()
         .map(|(p, title, bin)| PickerRow {

@@ -1021,6 +1021,30 @@ async fn run_provider_turn_inner(
         }
     }
     let mut launch = prepare(&plan)?;
+    if plan.provider == ProviderKind::Codex
+        && planned_options(&plan.argv).any(|(flag, _)| flag == "--approve-for-me")
+    {
+        let network = codex::workspace_network_enabled(req.cwd, req.home_path);
+        if super::launch::is_batch_shim(&launch.program) {
+            let state = crate::store::default_store_root();
+            if let Some(home) = req
+                .home_path
+                .filter(|home| network && crate::connect::is_owned_home(&state, home))
+            {
+                if let Err(error) = crate::integration::default_codex_workspace_network(home) {
+                    crate::logging::warn(&format!(
+                        "Could not set Codex workspace network default: {error}"
+                    ));
+                }
+            }
+        } else {
+            let prompt = launch.args.len() - 1;
+            launch.args.splice(
+                prompt..prompt,
+                ["-c".into(), codex::workspace_network_override(network)],
+            );
+        }
+    }
     if let Some(message) = documents {
         anyhow::ensure!(
             !super::launch::is_batch_shim(&launch.program),

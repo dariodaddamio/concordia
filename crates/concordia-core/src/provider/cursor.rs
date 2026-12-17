@@ -57,6 +57,7 @@ pub(super) fn plan_cursor_turn_at(
         "--output-format".into(),
         "stream-json".into(),
         "--stream-partial-output".into(),
+        "--trust".into(),
     ];
     argv.extend(super::turn_options::cli_args(
         super::ProviderKind::GrokBuild,
@@ -222,6 +223,26 @@ pub fn assert_safe_cursor_argv(argv: &[String], allow_force: bool) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::extract_uuid;
+
+    #[test]
+    fn daily_cursor_turn_trusts_the_selected_workspace_without_full_access() {
+        let workspace = tempfile::tempdir().unwrap();
+        let plan = super::plan_cursor_turn_at(
+            &super::CursorTurnRequest {
+                cwd: workspace.path(),
+                prompt: "Hello",
+                trust: super::TrustMode::Plan,
+                native_session_id: None,
+                home_path: None,
+                options: Default::default(),
+            },
+            "cursor-agent".into(),
+        )
+        .unwrap();
+        assert!(plan.argv.iter().any(|arg| arg == "--trust"));
+        assert!(!plan.argv.iter().any(|arg| arg == "--force"));
+        assert!(plan.argv.windows(2).any(|args| args == ["--mode", "plan"]));
+    }
 
     #[test]
     fn custom_cursor_home_requires_its_own_native_authentication() {
