@@ -50,8 +50,17 @@ pub struct Item {
     pub agent: String,
     pub request: String,
     pub context: String,
+    pub decision: Option<Decision>,
     pub source: String,
     pub created: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub blocker: String,
+    pub previews: Vec<crate::inbox::Preview>,
+    pub can_reply: bool,
+    pub queued: bool,
 }
 
 impl Item {
@@ -151,6 +160,7 @@ mod tests {
             agent: "agent".into(),
             request: id.into(),
             context: String::new(),
+            decision: None,
             source: "conversation".into(),
             created: Instant::now(),
         }

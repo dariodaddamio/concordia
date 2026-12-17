@@ -53,6 +53,25 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
     if app.local_terminal.visible() {
         return "text";
     }
+    if app.inbox_view.is_some() {
+        let at = ratatui::layout::Position::new(x, y);
+        return if hits
+            .inbox_detail
+            .reply
+            .is_some_and(|area| area.contains(at))
+            || hits.inbox_detail.area.contains(at)
+        {
+            "text"
+        } else if hits
+            .inbox_row_areas
+            .iter()
+            .any(|(area, _)| area.contains(at))
+        {
+            "pointer"
+        } else {
+            "default"
+        };
+    }
     if contains(hits.areas.run_cancel, x, y) {
         return "pointer";
     }

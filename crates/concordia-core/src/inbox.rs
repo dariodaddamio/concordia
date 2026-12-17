@@ -13,6 +13,7 @@ pub use index::{Index, Snapshot};
 const MAX_ITEM_BYTES: u64 = 512 * 1024;
 const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 100_000;
+const MAX_BLOCKER: usize = 1_000;
 const MAX_PREVIEWS: usize = 8;
 const MAX_LINKS: usize = 8;
 const MAX_OPTIONS: usize = 9;
@@ -136,6 +137,8 @@ pub struct Item {
     pub severity: Severity,
     pub title: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
     pub previews: Vec<Preview>,
     pub links: Vec<Link>,
     pub options: Vec<ItemOption>,
@@ -227,6 +230,10 @@ pub fn read(root: &Path, id: &str) -> Result<Item, String> {
         return Err(format!("inbox item identity mismatch: {id}"));
     }
     if item.title.chars().count() > MAX_TITLE
+        || item
+            .blocker
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > MAX_BLOCKER)
         || item.media_notes.len() > MAX_PREVIEWS
         || item.media_notes.iter().any(|note| note.len() > 160)
     {
@@ -428,6 +435,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
     let severity: Severity = enum_arg(args, "severity")?.ok_or("inbox needs severity")?;
     let kind: Kind = enum_arg(args, "kind")?.unwrap_or(Kind::Notice);
     let body = text_arg(args, "body", MAX_BODY)?.unwrap_or_default();
+    let blocker = text_arg(args, "blocker", MAX_BLOCKER)?.filter(|s| !s.trim().is_empty());
     let mut previews = list_arg::<Preview>(args, "previews", MAX_PREVIEWS)?.unwrap_or_default();
     let links = list_arg::<Link>(args, "links", MAX_LINKS)?.unwrap_or_default();
     let options = list_arg::<ItemOption>(args, "options", MAX_OPTIONS)?.unwrap_or_default();
@@ -446,6 +454,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         severity,
         title,
         body,
+        blocker,
         previews,
         links,
         options,
@@ -487,6 +496,7 @@ pub fn read_own(root: &Path, caller: &Caller, id: &str) -> Result<Item, String> 
 pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<Item, String> {
     let title = text_arg(args, "title", MAX_TITLE)?;
     let body = text_arg(args, "body", MAX_BODY)?;
+    let blocker = text_arg(args, "blocker", MAX_BLOCKER)?;
     let severity: Option<Severity> = enum_arg(args, "severity")?;
     let mut previews = list_arg::<Preview>(args, "previews", MAX_PREVIEWS)?;
     let links = list_arg::<Link>(args, "links", MAX_LINKS)?;
@@ -511,6 +521,9 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
         }
         if let Some(body) = body {
             item.body = body;
+        }
+        if let Some(blocker) = blocker {
+            item.blocker = Some(blocker).filter(|s| !s.trim().is_empty());
         }
         if let Some(severity) = severity {
             item.severity = severity;
@@ -756,7 +769,7 @@ pub fn remember_chat_route(root: &Path, route: &ChatRoute) -> Result<(), String>
 }
 
 pub fn tool_schema() -> Value {
-    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Everything the owner needs to answer must be in the item. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The answer goes to the asking run and resumes its native session after the turn ends. Call status to read a saved answer sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page. For status, concatenate content fragments and parse the item JSON."},"revision":{"type":"integer","minimum":0,"description":"Pass the first status page revision on later pages."},"title":{"type":"string"},"body":{"type":"string","description":"Markdown"},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
+    json!({"name":"inbox","description":"Put something in the owner's inbox: a question, a decision with options, a screenshot, a PR, a report. Explain what is blocked in blocker and cite the exact evidence in previews. Include any earlier decisions the answer depends on in body. Severity: urgent = security or data at risk; blocking = your work is stopped until they answer; soon = you are using a default until told otherwise; whenever = taste or nice-to-have. The answer goes to the asking run and resumes its native session after the turn ends. Call status to read a saved answer sooner.","inputSchema":{"type":"object","additionalProperties":false,"properties":{"action":{"enum":["create","update","withdraw","status","list"]},"item_id":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page. For status, concatenate content fragments and parse the item JSON."},"revision":{"type":"integer","minimum":0,"description":"Pass the first status page revision on later pages."},"title":{"type":"string"},"body":{"type":"string","description":"Markdown. Include relevant history, dependencies and options."},"blocker":{"type":"string","maxLength":1000,"description":"What cannot proceed without the owner and why. For nonblocking questions, explain what the answer changes."},"kind":{"enum":["question","decision","review","pr","report","approval","notice"]},"severity":{"enum":["urgent","blocking","soon","whenever"]},"previews":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["text","markdown","diff","image","video"]},"label":{"type":"string"},"text":{"type":"string"},"path":{"type":"string","description":"File inside the project. Image paths may be PNG, JPEG, WebP or GIF (a GIF plays in place); video paths open in the owner's player"}},"required":["kind"]}},"links":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"target":{"type":"string"}},"required":["label","target"]}},"options":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,"properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"]}}},"required":["action"]}})
 }
 
 pub fn caller_from_env() -> Result<Caller, String> {
@@ -956,7 +969,7 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
     };
     let created = at.saturating_sub(live.created.elapsed().as_secs());
     let mut body = format!(
-        "{} in chat **{}** ({}).",
+        "{} in chat {} ({}).",
         live.kind.label(),
         live.chat,
         live.agent
@@ -974,7 +987,14 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         severity,
         title: live.title.clone(),
         body,
-        previews: Vec::new(),
+        blocker: live
+            .decision
+            .as_ref()
+            .map(|decision| decision.blocker.clone()),
+        previews: live
+            .decision
+            .as_ref()
+            .map_or_else(Vec::new, |decision| decision.previews.clone()),
         links: Vec::new(),
         options: Vec::new(),
         status: Status::Open,

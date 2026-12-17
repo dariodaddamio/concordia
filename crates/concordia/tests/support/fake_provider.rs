@@ -250,7 +250,9 @@ fn fake_appserver() {
     let mut approval_sent = false;
     let mut repeat_after_answer = None;
     let confirm_retransmissions = |thread: &str| {
-        emit(json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}));
+        emit(
+            json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}),
+        );
     };
     let large_tool = |thread: &str| {
         if let Some(bytes) = fixture["large_tool_bytes"].as_u64() {
@@ -330,7 +332,7 @@ fn fake_appserver() {
                         "turnId": "native-turn",
                         "itemId": "command-1",
                         "command": "synthetic command",
-                        "cwd": root,
+                        "cwd": "fixture-workspace",
                         "availableDecisions": ["accept", "acceptForSession", "decline", "cancel"]
                     }
                 }));
@@ -458,6 +460,8 @@ fn fake_appserver() {
                 };
                 let mut params = json!({"threadId":thread,"turnId":"native-turn","itemId":"command-1","command":"synthetic command","cwd":root,"availableDecisions":["accept","acceptForSession","decline","cancel"]});
                 if fixture["question"] == true {
+                    params.as_object_mut().unwrap().remove("command");
+                    params.as_object_mut().unwrap().remove("cwd");
                     params["questions"] = json!([{"id":"route","header":"Route","question":"Choose the route","isSecret":false,"isOther":false,"options":[{"label":"Direct","description":"Use direct routing"},{"label":"Review","description":"Review first"}]}]);
                     if fixture["freeform"] == true {
                         params["questions"][0]["options"] = Value::Null;

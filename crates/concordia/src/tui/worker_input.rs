@@ -40,6 +40,56 @@ pub(super) fn open(app: &mut App, id: u32) {
         app.flash("No live native request for that worker attempt");
         return;
     };
+    open_request(app, id, request);
+}
+
+pub(super) fn attention_id(
+    conversation: &str,
+    job: u32,
+    request: &crate::provider::turn::NativeRequest,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let envelope = request.envelope();
+    let binding = format!(
+        "{conversation}\0{}\0{}\0{}\0{:?}",
+        envelope.native_session_id, envelope.connection_id, envelope.request_id, envelope.owner
+    );
+    format!(
+        "worker-native:{job}:{:x}",
+        Sha256::digest(binding.as_bytes())
+    )
+}
+
+pub(super) fn for_attention(
+    app: &App,
+    id: &str,
+) -> Option<(u32, Arc<crate::provider::turn::NativeRequest>)> {
+    let (job, _) = id.strip_prefix("worker-native:")?.split_once(':')?;
+    let job = job.parse().ok()?;
+    let conversation = app.deleg.d.conversation_id();
+    let request = app
+        .deleg
+        .d
+        .get(job)?
+        .native_inputs()
+        .into_iter()
+        .find(|request| attention_id(conversation, job, request) == id)?;
+    Some((job, request))
+}
+
+pub(super) fn reply_from_inbox(app: &mut App, id: &str, reply: &str) -> Result<(), String> {
+    let (job, request) = for_attention(app, id).ok_or("The worker is no longer waiting.")?;
+    let result = request.choices_with_selections(&[Vec::new()], &[Some(reply.to_owned())])?;
+    app.deleg
+        .d
+        .answer_native_input(job, request.envelope(), result)
+}
+
+pub(super) fn open_request(
+    app: &mut App,
+    id: u32,
+    request: Arc<crate::provider::turn::NativeRequest>,
+) {
     app.deleg.input = Some(Review {
         job: id,
         request,

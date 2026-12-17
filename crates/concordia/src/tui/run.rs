@@ -153,7 +153,40 @@ fn focus_inbox_chat(tabs: &mut tabs::TabSet<RunTab>, item_id: &str) -> bool {
     true
 }
 
+fn send_inbox_live_reply(tabs: &mut tabs::TabSet<RunTab>, reply: inbox_ui::LiveReply) {
+    let result = tabs
+        .tabs
+        .iter_mut()
+        .find_map(|tab| {
+            let app = &mut tab.app;
+            app.sync_needs_you();
+            let item = app.needs_you.items().find(|item| item.id == reply.id)?;
+            Some(
+                if !item
+                    .decision
+                    .as_ref()
+                    .is_some_and(|decision| decision.can_reply)
+                {
+                    Err("Open the source to answer this request.".into())
+                } else if reply.id.starts_with("worker-native:") {
+                    worker_input::reply_from_inbox(app, &reply.id, &reply.text)
+                } else if questions::reply_from_inbox(app, &reply.text) {
+                    Ok(())
+                } else {
+                    Err("The chat could not accept the reply. Your draft is still here.".into())
+                },
+            )
+        })
+        .unwrap_or_else(|| {
+            Err("This request is no longer waiting. Your draft is still here.".into())
+        });
+    inbox_ui::finish_live_reply(&mut tabs.active_mut().app, result);
+}
+
 fn refresh_inbox_tabs(tabs: &mut tabs::TabSet<RunTab>) {
+    for tab in &mut tabs.tabs {
+        tab.app.sync_needs_you();
+    }
     let live = tabs
         .tabs
         .iter()
@@ -666,6 +699,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 }
             }
             let active = tabs.active;
+            refresh_inbox_tabs(&mut tabs);
             #[cfg(windows)]
             if use_window {
                 let mut needs_attention = false;
@@ -676,7 +710,6 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     .backend_mut()
                     .notifications_enabled(notifications_enabled);
                 for tab in &mut tabs.tabs {
-                    tab.app.sync_needs_you();
                     needs_attention |= tab.app.needs_you.items().any(|item| item.is_actionable());
                     working |= tab.app.busy || tab.app.deleg.d.any_active();
                     if notification.is_none() && notifications_enabled {
@@ -684,7 +717,13 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             .app
                             .needs_you
                             .items()
-                            .filter(|item| item.is_actionable())
+                            .filter(|item| {
+                                item.is_actionable()
+                                    && !item
+                                        .decision
+                                        .as_ref()
+                                        .is_some_and(|decision| decision.queued)
+                            })
                             .find(|item| {
                                 !crate::store::attention_notification_seen(&state_root, &item.id)
                                     && !(matches!(
@@ -724,7 +763,6 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 .tabs
                 .iter()
                 .any(|tab| tabs::TabState::needs_close_confirmation(&tab.app));
-            refresh_inbox_tabs(&mut tabs);
             {
                 let RunTab {
                     app, hits, turn_tx, ..
@@ -956,6 +994,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         }
                         if app.tab_request.is_some()
                             || app.inbox_chat_jump.is_some()
+                            || app.inbox_live_reply.is_some()
                             || app.session_ui.resume_request.is_some()
                             || !terminal_input.poll(Duration::ZERO)?
                         {
@@ -1069,6 +1108,10 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                 .or(notification_item);
             if let Some(item_id) = jump {
                 dirty |= focus_inbox_chat(&mut tabs, &item_id);
+            }
+            if let Some(reply) = tabs.active_mut().app.inbox_live_reply.take() {
+                send_inbox_live_reply(&mut tabs, reply);
+                dirty = true;
             }
             if let Some(request) = resume_request {
                 resume_in_tabs(&mut tabs, request, &state_root, use_window);
@@ -1934,8 +1977,8 @@ pub(super) fn write_osc_title(title: &str) -> io::Result<()> {
 #[cfg(test)]
 mod redraw_tests {
     use super::{
-        focus_inbox_chat, handle_key, inbox_ui, refresh_inbox_tabs, tabs, App, KeyCode, KeyEvent,
-        KeyModifiers, RunTab, TurnProgress,
+        focus_inbox_chat, handle_key, inbox_ui, refresh_inbox_tabs, send_inbox_live_reply, tabs,
+        App, KeyCode, KeyEvent, KeyModifiers, RunTab, TurnProgress,
     };
     use std::sync::Arc;
 
@@ -2057,11 +2100,105 @@ mod redraw_tests {
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             turn_tx,
         );
+        assert!(app.inbox_chat_jump.is_none());
+        handle_key(
+            app,
+            hits,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            turn_tx,
+        );
         let jump = tabs.active_mut().app.inbox_chat_jump.take().unwrap();
         assert_eq!(jump, item.id);
         assert!(focus_inbox_chat(&mut tabs, &jump));
         assert_eq!(tabs.active, 1);
         crate::needs_you::withdraw(&item.id);
+    }
+
+    #[test]
+    fn inbox_worker_reply_goes_to_the_reviewed_request_without_switching_tabs() {
+        use crate::provider::interaction::InteractionConnection;
+        use crate::store::ProviderKind;
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut tabs = tabs::TabSet::new(RunTab::new(App::new(
+            root.path().into(),
+            root.path().into(),
+        )));
+        tabs.add(RunTab::new(App::new(
+            root.path().into(),
+            root.path().into(),
+        )));
+        let app = &mut tabs.active_mut().app;
+        let job = app.deleg.d.push_test_job(
+            "fixture",
+            ProviderKind::Claude,
+            crate::delegate::WorkerState::Thinking,
+            "worker",
+            0,
+        );
+        let owner = app.deleg.d.test_native_owner(job, root.path());
+        let mut connection = InteractionConnection::new(
+            Some(owner),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        connection
+            .initialized_claude(crate::capacity::claude_capacity::CLI_VERSION)
+            .unwrap();
+        let (request, mut response) = connection.request(
+            "fixture-session", json!(1), "claude/ask_question".into(),
+            json!({"sessionId":"fixture-session","toolCall":{"toolCallId":"fixture-question"},"questions":[{"id":"file","prompt":"Which file should the worker use?","options":[{"id":"a","label":"A"}]}]}),
+        ).unwrap().unwrap();
+        app.deleg.d.test_native_input(job, request);
+        tabs.active = 0;
+        refresh_inbox_tabs(&mut tabs);
+        let active = tabs.active_mut();
+        inbox_ui::open(&mut active.app);
+        let mut screen =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(96, 27)).unwrap();
+        handle_key(
+            &mut active.app,
+            &mut active.hits,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &active.turn_tx,
+        );
+        super::frame::draw_test_frame(&mut screen, &mut active.app, &mut active.hits);
+        let visible = screen
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(
+            visible.contains("Which file should the worker use?"),
+            "{visible}"
+        );
+        assert!(
+            visible.contains("Press r or click here to write"),
+            "{visible}"
+        );
+        handle_key(
+            &mut active.app,
+            &mut active.hits,
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &active.turn_tx,
+        );
+        inbox_ui::paste(&mut active.app, "Use the verified export.");
+        handle_key(
+            &mut active.app,
+            &mut active.hits,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+            &active.turn_tx,
+        );
+        let reply = active.app.inbox_live_reply.take().unwrap();
+        send_inbox_live_reply(&mut tabs, reply);
+        assert_eq!(tabs.active, 0);
+        assert_eq!(
+            response.try_recv().unwrap()["outcome"]["answers"][0]["selectedOptionIds"][0],
+            "user_note: Use the verified export."
+        );
+        assert!(tabs.active().app.queue.items.is_empty());
     }
 
     #[test]
