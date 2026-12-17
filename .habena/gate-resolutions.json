@@ -21,5 +21,28 @@
       }
     ],
     "date": "2026-12-17T01:21:41.424Z"
+  },
+  {
+    "gate": "rust-tests",
+    "test": "concordia_core::grok_bot::tests::listener_is_loopback_only_and_absent_without_routines",
+    "fixedBy": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+    "passes": [
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "8451f059-dbf6-4116-a598-98c8a45c2090",
+        "finished": "2026-12-17T17:33:24.708Z"
+      },
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "9c4a823e-6eee-4fc0-8812-07a07f029a2d",
+        "finished": "2026-12-17T17:49:55.315Z"
+      },
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "db042aee-966e-4c44-a80a-93e1eb64e071",
+        "finished": "2026-12-17T17:58:26.469Z"
+      }
+    ],
+    "date": "2026-12-17T17:58:28.059Z"
   }
 ]

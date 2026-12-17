@@ -1,6 +1,17 @@
 use std::fs;
 use std::path::Path;
 
+#[cfg(test)]
+pub(crate) fn eventually(mut cond: impl FnMut() -> bool) -> bool {
+    for _ in 0..80 {
+        if cond() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    cond()
+}
+
 fn b64url(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
