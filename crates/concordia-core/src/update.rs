@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod notice;
+
 pub const PRIMARY_SLOT: &str = "concordia.exe";
 
 pub(crate) fn file_sha256(path: &Path) -> Result<String> {
@@ -337,9 +339,16 @@ pub fn spawn_job(
     }
 }
 
-pub fn start_update(cwd: PathBuf) -> Job {
+pub fn start_update(cwd: PathBuf, state_root: PathBuf) -> Job {
     spawn_job(JobKind::Update, move |ctl| {
-        JobResult::Update(update_auto_ctl(&cwd, ctl))
+        let result = update_auto_ctl(&cwd, ctl);
+        let problem = match &result {
+            Ok(UpdateOutcome::UpToDate(_)) => return JobResult::Update(result),
+            Ok(UpdateOutcome::Installed(_)) => None,
+            Err(error) => Some(notice::Problem::from_error(error, ctl.cancelled())),
+        };
+        notice::record_outcome(&state_root, problem);
+        JobResult::Update(result)
     })
 }
 
@@ -728,12 +737,18 @@ pub fn changelog_sections(text: &str) -> Vec<ChangelogSection> {
         if let Some(rest) = line.strip_prefix("### ") {
             out.extend(current.take());
             bullet = None;
-            let Some((kind, raw)) = rest.split_once("(`") else {
+            let Some((kind, raw)) = rest.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) else {
                 continue;
             };
-            let Some(stamp) = raw.strip_suffix("`)") else {
+            let stamp = raw
+                .split(',')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_matches('`');
+            if !valid_stamp(stamp) {
                 continue;
-            };
+            }
             current = Some(ChangelogSection {
                 kind: kind.trim().to_string(),
                 stamp: stamp.to_string(),
@@ -758,9 +773,40 @@ pub fn changelog_sections(text: &str) -> Vec<ChangelogSection> {
     out
 }
 
+fn valid_stamp(stamp: &str) -> bool {
+    matches!(stamp.as_bytes(), [a, b, c, d, b'-', e, f, b'-', g, h, suffix @ ..]
+        if [a, b, c, d, e, f, g, h].into_iter().all(u8::is_ascii_digit)
+            && suffix.iter().all(u8::is_ascii_lowercase))
+}
+
+fn compare_stamps(left: &str, right: &str) -> std::cmp::Ordering {
+    if let (Some((left_date, left_suffix)), Some((right_date, right_suffix))) =
+        (left.split_at_checked(10), right.split_at_checked(10))
+    {
+        return left_date
+            .cmp(right_date)
+            .then_with(|| left_suffix.len().cmp(&right_suffix.len()))
+            .then_with(|| left_suffix.cmp(right_suffix));
+    }
+    left.cmp(right)
+}
+
+fn changes_between(sections: &[ChangelogSection], previous: &str, current: &str) -> Vec<PreviewLine> {
+    grouped(sections, |stamp| {
+        compare_stamps(stamp, previous).is_gt() && !compare_stamps(stamp, current).is_gt()
+    })
+}
+
 fn grouped(sections: &[ChangelogSection], pick: impl Fn(&str) -> bool) -> Vec<PreviewLine> {
     let mut lines = Vec::new();
-    for kind in ["Added", "Changed", "Fixed", "Removed", "Security"] {
+    for kind in [
+        "Added",
+        "Changed",
+        "Fixed",
+        "Fixed and added",
+        "Removed",
+        "Security",
+    ] {
         let mut bullets: Vec<&String> = Vec::new();
         for section in sections.iter().filter(|s| s.kind == kind && pick(&s.stamp)) {
             for b in &section.bullets {
@@ -805,8 +851,9 @@ fn source_preview_for(
         .unwrap_or_default();
     let from = PreviewLine::Field("From", format!("source checkout · {branch} · {state}"));
     let mut lines = Vec::new();
-    let older = stamp.as_str() < installed;
-    let install_available = stamp.as_str() > installed;
+    let order = compare_stamps(&stamp, installed);
+    let older = order.is_lt();
+    let install_available = order.is_gt();
     if install_available || older {
         let note = if older {
             " · older than this build"
@@ -833,7 +880,7 @@ fn source_preview_for(
     } else if install_available {
         lines.push(PreviewLine::Text(INSTALL_BUILD.into()));
         lines.push(PreviewLine::Blank);
-        let news = grouped(&sections, |s| s > installed && s <= stamp.as_str());
+        let news = changes_between(&sections, installed, &stamp);
         if !news.is_empty() {
             lines.push(PreviewLine::Title("What's new".into()));
             lines.extend(news);
@@ -854,9 +901,9 @@ fn source_preview_for(
     }
     let history = builds(&sections, |s| {
         if install_available {
-            s <= installed
+            !compare_stamps(s, installed).is_gt()
         } else {
-            s < installed
+            compare_stamps(s, installed).is_lt()
         }
     });
     Ok(UpdatePreview {
@@ -874,7 +921,7 @@ fn builds(sections: &[ChangelogSection], include: impl Fn(&str) -> bool) -> Vec<
         .map(|s| s.stamp.as_str())
         .filter(|s| include(s))
         .collect();
-    stamps.sort_unstable_by(|a, b| b.cmp(a));
+    stamps.sort_unstable_by(|a, b| compare_stamps(b, a));
     stamps.dedup();
     let mut lines = Vec::new();
     for stamp in stamps {
@@ -1560,6 +1607,16 @@ pub fn ensure_on_user_path(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+pub fn restart_after_install(new_exe: &Path, cwd: &Path, use_window: bool) -> Result<Option<i32>> {
+    let restart = if use_window {
+        crate::logging::info("relaunch after update");
+        relaunch_window(new_exe, cwd).map(|()| None)
+    } else {
+        reexec_into(new_exe, cwd).map(Some)
+    };
+    restart.context("Update installed. Restart failed. Open Concordia again")
+}
+
 pub fn reexec_into(new_exe: &Path, cwd: &Path) -> Result<i32> {
     persist_concordia_exe_env(new_exe);
     let mut command = crate::process_ui::visible_command(new_exe);
@@ -2149,7 +2206,10 @@ mod tests {
 
     #[test]
     fn changelog_sections_group_only_stamped_builds_and_join_continuations() {
-        let sections = changelog_sections("### Fixed (`2026-10-31a`)\n- first `code`\n  continued\n### Added\n- ignored\n### Changed (`2026-10-30b`)\n- second\n");
+        let sections = changelog_sections(
+            "### Fixed (2026-10-31a, local source)\n- first `code`\n  continued\n\
+             ### Added (next build)\n- ignored\n### Changed (`2026-10-30b`)\n- second\n",
+        );
         assert_eq!(sections.len(), 2);
         assert_eq!(sections[0].bullets, ["first code continued"]);
         assert_eq!(sections[1].stamp, "2026-10-30b");

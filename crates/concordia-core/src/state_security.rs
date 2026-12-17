@@ -290,10 +290,17 @@ fn is_account_principal(principal: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_parent() -> tempfile::TempDir {
+        match option_env!("CARGO_TARGET_DIR") {
+            Some(target) => tempfile::tempdir_in(target).unwrap(),
+            None => tempfile::tempdir().unwrap(),
+        }
+    }
+
     #[test]
     fn new_state_dir_is_owner_only() {
-        let target = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..\\..\\target");
-        let parent = tempfile::Builder::new().tempdir_in(target).unwrap();
+        let parent = state_parent();
         let dir = parent.path().join("state");
         crate::store::ensure_state_root(&dir).unwrap();
         assert!(
@@ -305,8 +312,7 @@ mod tests {
 
     #[test]
     fn files_created_inside_inherit_owner_only() {
-        let target = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..\\..\\target");
-        let parent = tempfile::Builder::new().tempdir_in(target).unwrap();
+        let parent = state_parent();
         let dir = parent.path().join("state");
         crate::store::ensure_state_root(&dir).unwrap();
         let file = dir.join("child");

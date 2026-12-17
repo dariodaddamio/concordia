@@ -738,6 +738,10 @@ impl App {
                 None => self.flash("nothing to copy yet"),
             },
             CommandOutcome::Update => self.open_update_preview(),
+            CommandOutcome::WhatsNew => match crate::update::notice::whats_new(&self.state_root) {
+                Ok(lines) => self.open_whats_new(lines),
+                Err(error) => self.flash(format!("Could not open the changelog: {error}")),
+            },
             CommandOutcome::Ok => {}
         }
         true

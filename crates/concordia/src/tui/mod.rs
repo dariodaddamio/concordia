@@ -8,10 +8,7 @@ use crate::provider::turn::{
     plan_provider_turn, run_provider_turn_with_transport, ProviderTurnRequest, RunningTurn,
     TurnOutcome, TurnProgress,
 };
-use crate::sessions::{
-    list_recent_sessions, native_session_picker_rows, tasks_to_picker_rows, trust_picker_rows,
-    PickerRow,
-};
+use crate::sessions::{native_session_picker_rows, tasks_to_picker_rows, trust_picker_rows, PickerRow};
 use crate::store::{
     default_store_root, ensure_default_selection, get_settings, get_use_selection, set_trust_mode,
     set_use_selection, ProviderKind, TrustMode, UseSelection,

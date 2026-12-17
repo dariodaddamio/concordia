@@ -1121,7 +1121,7 @@ pub fn run_cli_report() -> (String, bool) {
     .filter_map(|k| resolve_provider_bin(k).ok().map(|l| (k, l.path)))
     .map(|(k, p)| {
         let state_root = crate::store::default_store_root();
-        let h = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             compat::detect_with_mode(
                 k,
                 &p,
@@ -1129,8 +1129,7 @@ pub fn run_cli_report() -> (String, bool) {
                 Some(&state_root),
                 compat::CacheMode::ReadOnly,
             )
-        });
-        h
+        })
     })
     .collect();
     for h in detections {
