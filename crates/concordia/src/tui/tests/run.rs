@@ -855,8 +855,10 @@ fn the_update_screen_turns_into_progress_and_esc_cancels_the_update() {
         }],
         ..Default::default()
     };
-    let evidence = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/preview/model-effort-update");
+    let evidence = option_env!("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join("preview/model-effort-update");
     std::fs::create_dir_all(&evidence).unwrap();
     for (width, height) in [(40, 12), (90, 28), (150, 45)] {
         let mut h = Harness::new(width, height);

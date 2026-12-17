@@ -2291,6 +2291,9 @@ mod tests {
                         }),
                     )
                 }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
+                }
             };
             let (request, _rx) = connection
                 .request(session, serde_json::json!(1), method.into(), params)
@@ -2407,6 +2410,9 @@ mod tests {
                         "cursor/ask_question",
                         serde_json::json!({"sessionId":session,"toolCallId":"ask","questions":[{"id":"route","prompt":"Route?","options":[{"id":"Direct","label":"Direct"},{"id":"Review","label":"Review"}]}]}),
                     )
+                }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
                 }
             };
             let (request, mut rx) = connection

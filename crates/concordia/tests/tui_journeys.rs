@@ -1672,6 +1672,9 @@ fn home_intro_and_connected_usage_keep_the_requested_details_visible() {
     .unwrap();
     let mut s = Session::launch(dir.path());
     s.request(serde_json::json!({"op":"resize","columns":113,"rows":30}));
+    s.until("startup Chat before opening Home", |s| {
+        s.find("\u{2190} Home").is_some()
+    });
     s.send("\x1b[D");
     s.until("Home usage rows", |s| {
         let screen = s.screen();
@@ -2417,6 +2420,9 @@ fn main_window_close_checks_a_running_non_active_tab() {
     let artifact = artifact_root().join("preview/main-window-close-guard");
     std::fs::create_dir_all(&artifact).unwrap();
     let mut s = Session::launch(dir.path());
+    s.until("startup Chat before opening a second tab", |s| {
+        s.find("\u{2190} Home").is_some()
+    });
 
     s.request(serde_json::json!({
         "op": "key",
@@ -4101,6 +4107,132 @@ fn update_mode_is_visible_in_config_and_does_not_open_a_modal_notice() {
 
 const SIZES: [(u16, u16); 3] = [(160, 45), (120, 36), (80, 24)];
 
+fn launch_after_update(root: &Path) -> Session {
+    let install = root.join("bin");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::write(install.join("channel"), "offline fixture").unwrap();
+    for marker in ["shortcut-start-removed", "shortcut-desktop-removed"] {
+        std::fs::write(install.join(marker), "removed").unwrap();
+    }
+    Session::launch_env(
+        root,
+        &root.join("workspace"),
+        &[],
+        &[
+            ("CONCORDIA_INSTALL_DIR", install.to_str().unwrap()),
+            ("CONCORDIA_TEST_GUARD", "1"),
+            ("CONCORDIA_TEST_HOME", root.join("profile").to_str().unwrap()),
+            ("CONCORDIA_LOG", "off"),
+        ],
+    )
+}
+
+#[test]
+fn after_update_shows_changes_once_and_reopens_them() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    std::fs::write(
+        dir.path().join("concordia.log"),
+        "2026-12-14T01:00:00Z INFO  pid=100 start concordia 0.0.4 (2026-12-13a, abc1234) exe=concordia.exe\n",
+    )
+    .unwrap();
+    let title = format!(
+        "Updated to {} ({})",
+        concordia::version::BUILD_STAMP,
+        concordia::version::BUILD_REV.split('+').next().unwrap(),
+    );
+    let mut s = launch_after_update(dir.path());
+    s.resize_to((80, 24));
+    let screen = s.screen();
+    assert!(screen.contains(&title), "{screen}");
+    assert!(screen.contains("Changed"), "{screen}");
+    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    assert!(!screen.contains("/whats-new for changes"), "{screen}");
+    assert!(!screen.contains("Ctrl+N shows waiting"), "{screen}");
+    let evidence = artifact_root().join("preview/after-update");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::write(evidence.join("first-start.txt"), screen).unwrap();
+    s.send("\x1b");
+    s.exit();
+    std::fs::remove_file(dir.path().join("concordia.log")).unwrap();
+
+    let mut s = launch_after_update(dir.path());
+    assert!(!s.screen().contains("Updated to"));
+    s.submit("/whats-new");
+    s.resize_to((80, 24));
+    s.send("\x1b[F");
+    let screen = s.screen();
+    assert!(screen.contains("Ctrl+N shows waiting"), "{screen}");
+    assert!(!screen.contains("Agents can put an item"), "{screen}");
+    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    assert!(!screen.contains("/whats-new for changes"), "{screen}");
+    std::fs::write(evidence.join("reopened-and-scrolled.txt"), screen).unwrap();
+    s.send("\x1b");
+    s.exit();
+}
+
+#[test]
+fn after_update_fresh_start_shows_a_short_welcome() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut s = launch_after_update(dir.path());
+    let screen = s.screen();
+    assert!(screen.contains("Use /help to get started"), "{screen}");
+    assert!(!screen.contains("Updated to"), "{screen}");
+    assert!(!screen.contains("Grok Build retains"), "{screen}");
+    s.exit();
+}
+
+#[test]
+fn after_update_reports_previous_failure_or_cancellation_once() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for cancelled in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        setup(dir.path(), ProviderKind::Codex);
+        let notice = if cancelled {
+            std::fs::write(
+                dir.path().join("concordia.log"),
+                format!(
+                    "2026-12-14T01:00:00Z INFO  pid=100 start {} exe=concordia.exe\n\
+                     2026-12-14T01:01:00Z INFO  pid=100 update-cancelled\n",
+                    concordia::version::version_line(),
+                ),
+            )
+            .unwrap();
+            "Last update was cancelled"
+        } else {
+            let config = dir.path().join("config.toml");
+            let original = std::fs::read_to_string(&config).unwrap();
+            std::fs::write(
+                &config,
+                format!("{original}\n[updates]\ninstall_on_launch = true\n"),
+            )
+            .unwrap();
+            let mut s = launch_after_update(dir.path());
+            s.until("the offline update saves its failure", |_| {
+                std::fs::read_to_string(dir.path().join("update-notice.json"))
+                    .is_ok_and(|state| state.contains("\"pending_problem\":\"Failed\""))
+            });
+            s.exit();
+            std::fs::write(config, original).unwrap();
+            "Last update failed"
+        };
+        let mut s = launch_after_update(dir.path());
+        let screen = s.screen();
+        assert!(screen.contains(notice), "{screen}");
+        assert!(screen.contains("Esc close"), "{screen}");
+        assert!(!screen.contains("↑↓ scroll"), "{screen}");
+        assert!(!screen.contains("/whats-new for changes"), "{screen}");
+        s.send("\x1b");
+        s.exit();
+        let mut s = launch_after_update(dir.path());
+        assert!(!s.screen().contains(notice));
+        s.exit();
+    }
+}
+
 fn ui_batch_session(dir: &Path, envs: &[(&str, &str)]) -> Session {
     setup(dir, ProviderKind::Codex);
     std::fs::write(
@@ -4110,8 +4242,8 @@ fn ui_batch_session(dir: &Path, envs: &[(&str, &str)]) -> Session {
     .unwrap();
     let s = Session::launch_env(dir, &dir.join("workspace"), &[], envs);
     s.request(serde_json::json!({"op":"activate"}));
-    s.until("navigation is drawn", |s| {
-        s.find("\u{2192} Chat  Concordia").is_some() || s.find("\u{2190} Home").is_some()
+    s.until("startup opens Chat for the connected account", |s| {
+        s.find("\u{2190} Home").is_some()
     });
     s
 }
@@ -4191,9 +4323,8 @@ impl Session {
     }
 
     fn open_home(&mut self) {
-        if self.find("\u{2190} Home").is_some() {
-            self.send("\x1b[D");
-        }
+        self.open_chat();
+        self.send("\x1b[D");
         self.until("Home is open", |s| {
             s.find("\u{2192} Chat  Concordia").is_some()
         });
@@ -4217,7 +4348,6 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
-    s.open_chat();
     for place in ["chat", "home", "two tabs"] {
         if place == "home" {
             s.open_home();
@@ -4305,6 +4435,7 @@ fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
             (border.saturating_sub(2) + 1, row + 1),
             "{size:?}: paused composer must start with the composer chevron"
         );
+        s.save_ui_batch(&format!("2-paused-caret-{}x{}", size.0, size.1));
         let check = s.pixels("paused composer", "");
         if size != (80, 24) {
             assert!(
@@ -4312,11 +4443,10 @@ fn paused_composer_starts_with_the_composer_chevron_even_with_the_home_logo() {
                 "{size:?}: Home logo should stay on screen: {check}"
             );
         }
-        s.save_ui_batch(&format!("2-paused-caret-{}x{}", size.0, size.1));
         s.send("\x1b");
         s.until("dropdown closed", |s| !s.overlays().contains("model"));
     }
-    s.send("\x1b[C");
+    s.open_chat();
     s.submit("/usage");
     s.until("usage paused composer", |s| {
         s.find("message \u{b7} paused").is_some()
@@ -4335,7 +4465,6 @@ fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let mut s = ui_batch_session(dir.path(), &[]);
-    s.open_chat();
     for home in [false, true] {
         if home {
             s.open_home();

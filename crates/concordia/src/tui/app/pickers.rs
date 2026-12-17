@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::sessions::list_recent_sessions;
 
 impl App {
     pub(in crate::tui) fn open_guided_command(&mut self, command: &str, choices: Vec<PickerRow>) {
@@ -2508,6 +2509,7 @@ impl App {
                 }
             }
             PickerKind::Update
+            | PickerKind::WhatsNew
             | PickerKind::Tokens
             | PickerKind::Related
             | PickerKind::Integrations
@@ -2523,7 +2525,12 @@ fn build_resume_picker_payload(
     cwd: &Path,
     current_task: Option<&str>,
 ) -> (String, Vec<PickerRow>) {
-    let sessions = list_recent_sessions(state_root, 40);
+    let scan = crate::sessions::scan_recent_sessions(state_root, 40);
+    let sessions: Vec<_> = scan
+        .records
+        .into_iter()
+        .map(|(session, _)| session)
+        .collect();
     let tasks = crate::store::list_tasks(state_root);
     let persisted_ids: std::collections::HashSet<_> = tasks
         .iter()
@@ -2567,12 +2574,23 @@ fn build_resume_picker_payload(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "cwd".into());
-    let title = format!("chats · {folder} · {} total", rows.len());
+    let mut title = format!("chats · {folder} · {} total", rows.len());
+    if scan.truncated {
+        title.push_str(" · scan limit reached");
+    }
     if rows.is_empty() {
         rows.push(PickerRow {
             id: "none".into(),
-            label: "no chats yet".into(),
-            detail: "send a message first — then switch here".into(),
+            label: if scan.truncated {
+                "no chats found in the scan".into()
+            } else {
+                "no chats yet".into()
+            },
+            detail: if scan.truncated {
+                "The scan reached its limit. Check provider history with /terminal native.".into()
+            } else {
+                "send a message first — then switch here".into()
+            },
         });
     }
     (title, rows)

@@ -32,6 +32,11 @@ pub fn structured_usage_limit(provider: ProviderKind, input: &str) -> bool {
             "usage_limit_reached",
             "usage_limit_exceeded",
         ],
+        ProviderKind::Antigravity => &[
+            "RESOURCE_EXHAUSTED",
+            "quota_exceeded",
+            "rate_limit_exceeded",
+        ],
         ProviderKind::Opencode => &[
             "rate_limit",
             "rate_limit_exceeded",

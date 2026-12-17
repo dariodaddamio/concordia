@@ -8,6 +8,7 @@ pub(super) fn provider(kind: ProviderKind) -> &'static str {
         ProviderKind::Claude => "✻",
         ProviderKind::GrokBuild => "➤",
         ProviderKind::Opencode => "◇",
+        ProviderKind::Antigravity => "△",
     }
 }
 
@@ -17,6 +18,7 @@ pub(super) fn provider_name(kind: ProviderKind) -> &'static str {
         ProviderKind::Claude => "Claude Code",
         ProviderKind::GrokBuild => "Grok Build",
         ProviderKind::Opencode => "opencode",
+        ProviderKind::Antigravity => "Antigravity",
     }
 }
 

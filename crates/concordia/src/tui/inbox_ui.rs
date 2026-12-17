@@ -1246,14 +1246,14 @@ fn markdown_lines(text: &str, width: usize) -> Vec<Line<'static>> {
                 line.indent + line.hang
             };
             let mut spans = vec![Span::raw(" ".repeat(pad))];
-            for at in start..end {
+            for (at, ch) in chars.iter().enumerate().take(end).skip(start) {
                 let mut style = line.base;
                 for (from, to, run) in &line.runs {
                     if (*from..*to).contains(&at) {
                         style = style.patch(*run);
                     }
                 }
-                let c = chars[at].to_string();
+                let c = ch.to_string();
                 match spans.last_mut() {
                     Some(last) if last.style == style && at > start => {
                         last.content.to_mut().push_str(&c);

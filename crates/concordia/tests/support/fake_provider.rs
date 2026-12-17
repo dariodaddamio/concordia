@@ -691,6 +691,53 @@ fn fake_claude_control(args: &[String]) {
 fn main() {
     maybe_probe_grandchild();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::var_os("FAKE_PROVIDER_AGY").is_some() {
+        match args
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["--help"] => {
+                print!("{}", include_str!("../fixtures/agy-help.txt"));
+                return;
+            }
+            ["--version"] => {
+                println!("1.5.30");
+                return;
+            }
+            ["login", "--status"] => {
+                std::thread::sleep(std::time::Duration::from_millis(550));
+                if std::env::var_os("FAKE_AGY_SIGNED_OUT").is_some() {
+                    std::process::exit(1);
+                }
+                print!(
+                    "{}",
+                    include_str!("../fixtures/streams/agy/1.5.30/login-status.stdout.txt")
+                );
+                return;
+            }
+            ["models"] if std::env::var_os("FAKE_AGY_MODELS_FAIL").is_none() => {
+                print!(
+                    "{}",
+                    include_str!("../fixtures/streams/agy/1.5.30/models.stdout.txt")
+                );
+                return;
+            }
+            [.., "models"] => {
+                eprintln!("private provider diagnostic");
+                std::process::exit(1);
+            }
+            ["usage", "--json"] => {
+                print!(
+                    "{}",
+                    include_str!("../fixtures/streams/agy/1.5.30/usage-json.stdout.txt")
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
     if args.first().is_some_and(|arg| arg == "--version")
         && std::env::var("FAKE_PROVIDER_NATIVE_CLAUDE").as_deref() == Ok("1")
     {
@@ -813,10 +860,23 @@ fn main() {
         for a in &args {
             rec.push_str(&format!("ARG:{}\n", hex(a)));
         }
-        for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_API_KEY"] {
+        for key in [
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CURSOR_API_KEY",
+            "USERPROFILE",
+            "HOME",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+            "AGY_ENABLE_SHARED_SERVER",
+        ] {
             if let Ok(v) = std::env::var(key) {
                 rec.push_str(&format!("ENV:{key}={}\n", hex(&v)));
             }
+        }
+        if std::env::var_os("FAKE_PROVIDER_AGY").is_some()
+            && std::env::var_os("GEMINI_API_KEY").is_some()
+        {
+            rec.push_str("ENV:GEMINI_API_KEY=70726573656e74\n");
         }
         if let Ok(cwd) = std::env::current_dir() {
             rec.push_str(&format!("CWD:{}\n", hex(&cwd.to_string_lossy())));
@@ -849,7 +909,9 @@ fn main() {
                 for line in body.lines() {
                     let _ = writeln!(stdout, "{line}");
                     let _ = stdout.flush();
-                    if mode == "gated-stream" && line.contains("item.started") {
+                    if mode == "gated-stream"
+                        && (line.contains("item.started") || line.contains(r#""text_delta":"ok""#))
+                    {
                         let gate = std::env::var("FAKE_PROVIDER_GATE").expect("fake stream gate");
                         let deadline =
                             std::time::Instant::now() + std::time::Duration::from_secs(15);

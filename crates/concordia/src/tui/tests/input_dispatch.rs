@@ -289,19 +289,28 @@ fn use_picker_always_offers_add_account() {
 
 #[test]
 fn add_account_flow_from_the_picker_to_a_connected_announcement() {
-    let _iso = Isolated::new();
+    let iso = Isolated::new();
     let mut h = Harness::new(80, 24);
     let launched = h.fake_connect();
 
     h.type_str("/use");
     h.enter();
+    assert_eq!(h.picker_ids()[0], "use-add");
+    let codex = iso.base.path().join("codex-stub.exe");
+    std::fs::write(&codex, b"stub").unwrap();
+    let previous_codex_bin = std::env::var_os("CONCORDIA_CODEX_BIN");
+    std::env::set_var("CONCORDIA_CODEX_BIN", codex);
     h.enter();
+    match previous_codex_bin {
+        Some(binary) => std::env::set_var("CONCORDIA_CODEX_BIN", binary),
+        None => std::env::remove_var("CONCORDIA_CODEX_BIN"),
+    }
     let picker = h.app.picker.as_ref().expect("provider picker");
     assert!(picker.kind == PickerKind::AddProvider);
     let providers: Vec<_> = picker
         .rows
         .iter()
-        .take(5)
+        .take(6)
         .map(|row| (row.id.split_once(':').unwrap().1, row.label.as_str()))
         .collect();
     assert_eq!(
@@ -311,6 +320,7 @@ fn add_account_flow_from_the_picker_to_a_connected_announcement() {
             ("claude", "Claude Code"),
             ("grok-build", "Cursor CLI"),
             ("grok-cli", "Grok CLI"),
+            ("antigravity", "Antigravity"),
             ("opencode", "opencode"),
         ]
     );

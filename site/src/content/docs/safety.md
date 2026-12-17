@@ -13,7 +13,7 @@ Native provider approvals stay visible to you. Concordia scopes a response to th
 
 ## Files and processes
 
-Read-only, Edit and Full modes translate into provider-native sandbox and approval settings. Cancellation targets the process owned by the active turn. File edits remain subject to provider permissions and project policy.
+Plan, Ask, Edit and Full modes translate into provider-native sandbox and approval settings. Cancellation targets the process owned by the active turn. File edits remain subject to provider permissions and project policy.
 
 ## External text
 

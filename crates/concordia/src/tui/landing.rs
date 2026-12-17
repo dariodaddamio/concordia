@@ -265,6 +265,7 @@ pub struct Landing {
     welcome: bool,
     chats_ready: bool,
     accounts_ready: bool,
+    agy_status_revision: u64,
     accounts: Vec<crate::accounts::AccountDef>,
     load_run: Option<u64>,
     load_failures: u8,
@@ -1092,6 +1093,7 @@ fn open_with_mode(
         welcome,
         chats_ready: !sessions.is_empty(),
         accounts_ready: false,
+        agy_status_revision: 0,
         accounts: Vec::new(),
         load_run: None,
         load_failures: 0,
@@ -1305,6 +1307,15 @@ pub(super) fn poll(app: &mut App) -> bool {
                 start_home_load(app)
             }
             _ => {}
+        }
+    }
+    if let Some(landing) = app.landing.as_mut() {
+        let revision = crate::provider::antigravity::status_revision();
+        if landing.agy_status_revision != revision {
+            landing.agy_status_revision = revision;
+            landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
+            landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
+            applied = true;
         }
     }
     refresh_meters(app);

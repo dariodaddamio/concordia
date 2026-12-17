@@ -70,6 +70,7 @@ When the prompt queue is focused, its edit/selection acknowledgement stays visib
 | `/copy` | `` | copy the last reply | everyday |
 | `/doctor` | `` | check your setup | everyday |
 | `/update` | `` | update Concordia | everyday |
+| `/whats-new` | `` | read changes in the installed build | everyday |
 | `/exit` | `` | exit Concordia | everyday |
 <!-- COMMANDS:END -->
 
@@ -111,6 +112,7 @@ daily cap before dispatch.
 | Codex | `codex` |
 | Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
 | opencode | `opencode` |
+| Antigravity | `agy` |
 | Grok Bot | Optional routine webhook |
 
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
