@@ -148,7 +148,7 @@ bypassing limits or protective measures, quoted in the full rows.
 | Native Grok Build | xAI / SpaceXSI | `grok agent stdio` (ACP) | Native Grok sign-in | Provider documents `XAI_API_KEY`. Concordia clears it on this route. | Use the installed Grok CLI and its own account home. | [Grok Build](docs/provider-terms.md#native-grok-build) |
 | OpenCode | Direct API, Console, gateway or local model | `opencode acp` | Depends on backend and login method | Configure authorized billing in OpenCode | Check the actual model service, account and data terms before handoff. | [OpenCode](docs/provider-terms.md#opencode-and-its-backends) |
 | Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
-| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
+| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | Concordia clears `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AGY_LLM_GATEWAY_API_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` when the account home is isolated, and not otherwise. | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
 
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
 
