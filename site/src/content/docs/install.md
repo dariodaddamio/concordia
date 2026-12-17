@@ -39,8 +39,8 @@ Get-FileHash .\concordia-x86_64-pc-windows-msvc.exe -Algorithm SHA256
 For an attested release, verify the executable or zip against the GitHub Actions build provenance:
 
 ```powershell
-gh attestation verify .\concordia-x86_64-pc-windows-msvc.exe -o OWNER/REPOSITORY
-gh attestation verify .\concordia-x86_64-pc-windows-msvc.zip -o OWNER/REPOSITORY
+gh attestation verify .\concordia-x86_64-pc-windows-msvc.exe -R dariodaddamio/concordia
+gh attestation verify .\concordia-x86_64-pc-windows-msvc.zip -R dariodaddamio/concordia
 ```
 
 You can also build from source and compare the source revision with the release tag.

@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-16b, local source)
+
+- Correct documentation commands and trust modes, restore the site icon, and remove unsolicited page actions.
+
 ### Fixed (2026-12-16a, local source)
 
 - The documentation site uses the correct GitHub Pages address and the same Starlight theme setup as Lock.

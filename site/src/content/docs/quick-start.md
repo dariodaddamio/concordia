@@ -13,7 +13,7 @@ Open the provider setup flow and complete login in the provider's own CLI. Conco
 
 ## 3. Choose the trust mode
 
-Use Read-only when a turn should inspect files. Use Edit when the provider can change files under the project policy. Native approval requests remain visible to you. Full access is a provider option with greater risk and should be chosen deliberately.
+Use Plan for read-only work, Ask for approval-oriented work. Use Edit when the provider can change files under the project policy. Native approval requests remain visible to you. Full access is a provider option with greater risk and should be chosen deliberately.
 
 ## 4. Send a turn
 

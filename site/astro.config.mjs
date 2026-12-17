@@ -8,7 +8,7 @@ export default defineConfig({
   integrations: [starlight({
     title: 'Concordia',
     description: 'Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.',
-    plugins: [starlightThemeBlack({ navLinks: [
+    plugins: [starlightThemeBlack({ docs: { showMarkdownActions: false }, navLinks: [
       { label: 'Docs', link: '/' },
       { label: 'Releases', link: 'https://github.com/dariodaddamio/concordia/releases' },
     ] })],
