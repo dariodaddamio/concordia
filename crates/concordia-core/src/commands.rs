@@ -378,6 +378,17 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         None
     ),
     command!(
+        "/point",
+        [],
+        "URL|cancel",
+        "select a browser element for this chat",
+        "On Windows, open a local web page in a temporary browser window. Pick an element to add its screenshot, URL and selector to this chat's draft, then add a note and send.",
+        true,
+        CommandCategory::Workspace,
+        None,
+        None
+    ),
+    command!(
         "/copy",
         ["/cp"],
         "",

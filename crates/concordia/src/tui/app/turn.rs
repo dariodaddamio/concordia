@@ -763,6 +763,10 @@ impl App {
         visible_change |= self.poll_reference_journal();
         visible_change |= self.questions.refresh_native();
         visible_change |= self.poll_images();
+        #[cfg(windows)]
+        {
+            visible_change |= browser_point::poll(self);
+        }
         visible_change |= self.raster.poll();
         visible_change |= inbox_ui::sync(self);
         self.tick_count = self.tick_count.wrapping_add(1);

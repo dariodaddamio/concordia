@@ -189,6 +189,18 @@ pub struct ProcessTree {
     pid: u32,
 }
 
+#[cfg(windows)]
+pub fn own_windows_process(
+    process: &impl std::os::windows::io::AsHandle,
+) -> Result<ProcessTree, String> {
+    use std::os::windows::io::AsRawHandle;
+    let process = process.as_handle().as_raw_handle();
+    windows::bind_raw(process.cast());
+    let job = windows::CaptureJob::new()?;
+    job.bind_raw(process.cast())?;
+    Ok(ProcessTree { _job: job })
+}
+
 pub(crate) fn own_std_process(child: &std::process::Child) -> Result<ProcessTree, String> {
     bind_std_to_concordia(child);
     #[cfg(windows)]

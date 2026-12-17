@@ -140,7 +140,7 @@ impl App {
         });
         true
     }
-    fn attach_imported(&mut self, attachment: Attachment, preview: bool) -> Result<(), String> {
+    pub(super) fn add_draft_attachment(&mut self, attachment: Attachment) -> Result<(), String> {
         self.images.pressed = None;
         if self.images.count() >= crate::attachments::MAX_IMAGES {
             return Err("At most four attachments; original draft retained".into());
@@ -186,12 +186,17 @@ impl App {
                 );
             }
         }
-        let document = if let Attachment::TextDocument(document) = &attachment {
+        self.images.draft.push(attachment);
+        Ok(())
+    }
+
+    fn attach_imported(&mut self, attachment: Attachment, preview: bool) -> Result<(), String> {
+        self.add_draft_attachment(attachment)?;
+        let document = if let Some(Attachment::TextDocument(document)) = self.images.draft.last() {
             Some(document.clone())
         } else {
             None
         };
-        self.images.draft.push(attachment);
         self.persist_draft_now();
         if let Some(document) = document {
             if preview
