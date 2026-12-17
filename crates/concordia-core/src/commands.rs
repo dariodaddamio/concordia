@@ -28,6 +28,7 @@ pub enum SlashCommand {
     Harness(String),
     Customization(bool),
     Mcp(String),
+    Point(String),
     Invalid(String),
     Unknown(String),
 }
@@ -107,6 +108,10 @@ pub fn parse_slash(line: &str) -> Option<(SlashCommand, bool)> {
         "version" | "ver" | "about" => Some((SlashCommand::Version, false)),
         "copy" | "cp" => Some((SlashCommand::Copy, false)),
         "doctor" | "diag" => Some((SlashCommand::Doctor, false)),
+        "point" => Some((
+            SlashCommand::Point(body[cmd.len()..].trim().to_owned()),
+            false,
+        )),
         "mcp" => Some((
             SlashCommand::Mcp(body[cmd.len()..].trim().to_string()),
             false,
@@ -181,7 +186,9 @@ pub fn parse_provider(s: &str) -> Option<ProviderKind> {
     match s.trim().to_lowercase().as_str() {
         "codex" => Some(ProviderKind::Codex),
         "claude" => Some(ProviderKind::Claude),
-        "cursor" | "cursor-agent" | "agent" | "grok" | "grok-build" => Some(ProviderKind::GrokBuild),
+        "cursor" | "cursor-agent" | "agent" | "grok" | "grok-build" => {
+            Some(ProviderKind::GrokBuild)
+        }
         "opencode" | "open-code" => Some(ProviderKind::Opencode),
         _ => None,
     }
@@ -381,7 +388,7 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         "/point",
         [],
         "URL|cancel",
-        "select a browser element for this chat",
+        "select an element on a local web page and attach it to this chat's draft on Windows",
         "On Windows, open a local web page in a temporary browser window. Pick an element to add its screenshot, URL and selector to this chat's draft, then add a note and send.",
         true,
         CommandCategory::Workspace,
@@ -619,6 +626,10 @@ pub fn dispatch_slash(
             )
         }
         SlashCommand::Unknown(_) => (CommandOutcome::Ok, Vec::new()),
+        SlashCommand::Point(_) => (
+            CommandOutcome::Ok,
+            vec!["Browser element selection requires the Windows chat UI".into()],
+        ),
         SlashCommand::Harness(_) | SlashCommand::Customization(_) => (
             CommandOutcome::Ok,
             vec!["/harness runs inside the Concordia TUI".into()],

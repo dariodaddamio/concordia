@@ -68,7 +68,8 @@
             return;
         }
         globalThis.concordiaPoint = {
-            url: location.href, selector: path, x: scrollX + left, y: scrollY + top, width, height
+            url: location.href, selector: path, x: left, y: top, width, height,
+            pixel_ratio: devicePixelRatio
         };
         stop();
     }

@@ -62,6 +62,8 @@ impl RunTab {
     }
 
     fn shut_down(&mut self) {
+        #[cfg(windows)]
+        self.app.browser_point.take();
         self.app.local_terminal.stop();
         self.app.persist_draft_now();
         self.handle_rx.close();
@@ -1001,7 +1003,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     confirm_and_close_tab(
                         &mut tabs,
                         &mut close_armed,
-                        "This tab has a running turn or an unsent draft. Ctrl+W again closes it.",
+                        "This tab has work in progress. Ctrl+W again closes it.",
                     );
                     dirty = true;
                 }
@@ -1014,7 +1016,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     confirm_and_close_tab(
                         &mut tabs,
                         &mut close_armed,
-                        "This tab has a running turn or unsent draft. Click \u{00d7} again to close.",
+                        "This tab has work in progress. Click \u{00d7} again to close.",
                     );
                     dirty = true;
                 }

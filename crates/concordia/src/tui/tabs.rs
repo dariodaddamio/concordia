@@ -11,6 +11,10 @@ pub(crate) trait TabState {
 
 impl TabState for App {
     fn needs_close_confirmation(&self) -> bool {
+        #[cfg(windows)]
+        if self.browser_point.is_some() {
+            return true;
+        }
         self.busy
             || self.local_terminal.running()
             || self.deleg.d.any_active()

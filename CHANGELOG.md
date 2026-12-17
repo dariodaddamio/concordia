@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-16d, local source)
+
+- `/point` and `/point cancel` work while a provider turn runs. Closing the chat cancels its picker, and opening the chat's first provider session keeps the picker open.
+- Browser selection survives same-origin page reloads, crops fixed elements on scrolled pages, and treats closing the browser window as cancellation.
+
 ### Added (2026-12-16c, local source)
 
 - On Windows, select a browser element with `/point URL` to add its screenshot, page URL and selector to the current chat draft. Add a note and send when ready.

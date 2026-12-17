@@ -23,6 +23,9 @@ const BIN: &str = env!("CARGO_BIN_EXE_concordia");
 const FAKE: &str = env!("CARGO_BIN_EXE_concordia-fake-provider");
 static JOURNEY_LOCK: Mutex<()> = Mutex::new(());
 
+#[path = "support/browser_point.rs"]
+mod browser_point;
+
 #[cfg(windows)]
 fn artifact_root() -> PathBuf {
     option_env!("CARGO_TARGET_DIR")
@@ -1132,61 +1135,50 @@ fn browser_pointing_explains_the_local_scope_and_empty_state() {
 }
 
 #[test]
-#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
-fn browser_pointing_stages_the_crop_in_the_original_chat() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU, VK_RETURN,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsWindow, SetForegroundWindow,
-    };
-
-    unsafe extern "system" fn find_fixture(hwnd: HWND, data: LPARAM) -> i32 {
-        let (title, result) = &mut *(data as *mut (String, HWND));
-        let mut name = [0u16; 512];
-        let len = GetWindowTextW(hwnd, name.as_mut_ptr(), name.len() as i32);
-        if String::from_utf16_lossy(&name[..len as usize]).contains(title.as_str()) {
-            *result = hwnd;
-            return 0;
-        }
-        1
-    }
-
+fn browser_pointing_stays_local_during_a_turn() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path(), ProviderKind::Codex);
-    let marker = format!("Pointing fixture {}", uuid::Uuid::new_v4());
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let url = format!("http://{}/element", listener.local_addr().unwrap());
-    let body = format!(
-        r#"<!doctype html><html lang="en"><title>Waiting for picker</title>
-        <style>
-        html {{background:#fff}}
-        #target {{box-sizing:border-box;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:240px;height:144px;background:#294b78;color:#fff;border:0}}
-        </style>
-        <button id="target" autofocus>Save [Grzegorz Brzęczyszczykiewicz-Szczebrzeszyńska]</button>
-        <button>Another element</button>
-        <script>new MutationObserver(() => {{
-            if ([...document.documentElement.children].some(node => node.tagName === 'DIV'))
-                document.title = {marker};
-        }}).observe(document.documentElement, {{childList:true}});</script>"#,
-        marker = serde_json::to_string(&marker).unwrap()
-    );
-    let _server = std::thread::spawn(move || {
-        for mut client in listener.incoming().flatten().take(12) {
-            client.set_read_timeout(Some(Duration::from_secs(2))).ok();
-            let mut first = String::new();
-            if BufReader::new(&client).read_line(&mut first).is_ok() {
-                let _ = write!(
-                    client,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-            }
-        }
+    let commands = dir.path().join("commands");
+    std::fs::create_dir(&commands).unwrap();
+    std::fs::write(
+        commands.join("point.md"),
+        "This must never reach the provider",
+    )
+    .unwrap();
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    session.submit("[wait] Keep this turn running");
+    session.until("provider turn started", |s| {
+        s.prompts().len() == 1 && s.screen().contains("Run command")
     });
+    session.submit("/point https://example.invalid/");
+    session.until("local validation while busy", |s| {
+        let screen = s.screen();
+        assert!(!screen.contains("Enter again to interrupt"), "{screen}");
+        screen.contains("Enter an HTTP or HTTPS loopback URL")
+    });
+    session.submit("/point cancel");
+    session.until("local cancellation while busy", |s| {
+        s.screen().contains("There is no browser selection")
+    });
+    assert_eq!(session.prompts(), ["[wait] Keep this turn running"]);
+    assert!(!session.screen().contains("Enter again to interrupt"));
+    session.release();
+    session.until("original provider turn completes", |s| {
+        s.screen()
+            .contains("FAKE REPLY: [wait] Keep this turn running")
+    });
+    session.exit();
+}
 
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_stages_the_crop_in_the_original_chat() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let fixture = browser_point::Fixture::start();
     let mut session = Session::launch(dir.path());
     session.resize_to((118, 33));
     session.submit("Original tab");
@@ -1194,22 +1186,7 @@ fn browser_pointing_stages_the_crop_in_the_original_chat() {
         s.screen().contains("FAKE REPLY: Original tab")
     });
     let original = session.focused_tab();
-    session.submit(&format!("/point {url}"));
-    let mut browser: (String, HWND) = (marker, std::ptr::null_mut());
-    let deadline = Instant::now() + Duration::from_secs(25);
-    loop {
-        unsafe {
-            EnumWindows(
-                Some(find_fixture),
-                (&mut browser as *mut (String, HWND)) as LPARAM,
-            )
-        };
-        if !browser.1.is_null() {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{}", session.screen());
-        std::thread::sleep(Duration::from_millis(75));
-    }
+    let browser = fixture.open(&mut session, "/element");
 
     session.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
     session.until("a different chat is active", |s| {
@@ -1219,82 +1196,52 @@ fn browser_pointing_stages_the_crop_in_the_original_chat() {
     session.until("other chat has its draft", |s| {
         s.screen().contains("Other tab draft [keep me]")
     });
-    if let Some(driver) = std::env::var_os("CONCORDIA_POINT_TEST_INPUT") {
-        assert!(Command::new(driver)
-            .args(["--pick", &url])
-            .status()
-            .unwrap()
-            .success());
-    } else {
-        unsafe {
-            SetForegroundWindow(browser.1);
-            assert_eq!(
-                GetForegroundWindow(),
-                browser.1,
-                "The fixture browser must be foreground"
-            );
-            let keys = [
-                (VK_MENU, 0),
-                (VK_RETURN, 0),
-                (VK_RETURN, KEYEVENTF_KEYUP),
-                (VK_MENU, KEYEVENTF_KEYUP),
-            ]
-            .map(|(key, flags)| INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: key,
-                        dwFlags: flags,
-                        ..Default::default()
-                    },
-                },
-            });
-            assert_eq!(
-                SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32),
-                keys.len() as u32
-            );
-        }
-    }
-    session.until("browser closes after capturing", |_| unsafe {
-        IsWindow(browser.1) == 0
+    fixture.input(browser, "/element", "--pick");
+    session.until("browser closes after capturing", |_| {
+        browser_point::closed(browser)
     });
     assert!(session.screen().contains("Other tab draft [keep me]"));
     assert!(!session.screen().contains("browser-element.png"));
     assert_eq!(session.prompts(), ["Original tab"]);
 
     session.request(serde_json::json!({"op":"key","code":"1","modifiers":["CTRL"]}));
-    session.resize_to((58, 28));
+    let selector = serde_json::to_string(browser_point::ODD_SELECTOR).unwrap();
     session.until("browser draft is in the original chat", |s| {
         let screen = s.screen();
         s.focused_tab() == original
             && screen.contains("browser-element.png")
-            && screen.contains(&url)
-            && screen.contains("Selector: \"#target\"")
+            && screen.contains(&fixture.url("/element"))
+            && screen.contains(&format!("Selector: {selector}"))
     });
     session.paste("Move the save button");
     let evidence = artifact_root().join("browser-pointing");
     std::fs::create_dir_all(&evidence).unwrap();
     for (size, label) in [((58, 28), "narrow-chat"), ((118, 33), "wide-chat")] {
         session.resize_to(size);
-        std::fs::write(evidence.join(format!("{label}.txt")), session.screen()).unwrap();
         let png = evidence.join(format!("{label}.png"));
-        let screenshot = session.request(serde_json::json!({"op":"pixels","png":png}));
-        assert_eq!(screenshot["saved"], true, "{label}: {screenshot}");
+        session.until("rendered browser attachment preview", |s| {
+            let screen = s.screen();
+            if !screen.contains("browser-element.png")
+                || !screen.contains("Note: Move the save button")
+                || screen.contains("Preparing preview")
+            {
+                return false;
+            }
+            let screenshot = s.request(serde_json::json!({"op":"pixels","png":png}));
+            screenshot["saved"] == true
+                && screenshot["images"]
+                    .as_array()
+                    .is_some_and(|images| images.iter().any(|image| image["drawn"].is_array()))
+                && image::open(&png)
+                    .unwrap()
+                    .to_rgb8()
+                    .pixels()
+                    .any(|pixel| pixel.0 == [41, 75, 120])
+        });
+        std::fs::write(evidence.join(format!("{label}.txt")), session.screen()).unwrap();
     }
 
-    let crop = std::fs::read_dir(dir.path().join("attachments"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let pixels = image::open(&crop).unwrap().to_rgb8();
-    assert!(
-        pixels.width().abs_diff(240) <= 1 && pixels.height().abs_diff(144) <= 1,
-        "{:?}",
-        pixels.dimensions()
-    );
-    assert_eq!(pixels.get_pixel(10, 10).0, [41, 75, 120]);
+    let crop = browser_point::crop(dir.path());
     std::fs::copy(crop, evidence.join("browser-element.png")).unwrap();
     session.enter();
     session.until("the image and note reached the provider", |s| {
@@ -1303,6 +1250,246 @@ fn browser_pointing_stages_the_crop_in_the_original_chat() {
     });
     assert_eq!(session.prompts().len(), 2);
     assert!(session.prompts()[1].contains("Note: Move the save button"));
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_cancels_when_the_browser_window_closes() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/empty");
+    close_window(browser);
+    session.until("closing the browser cancels the selection", |s| {
+        let screen = s.screen();
+        assert!(!screen.contains("Browser selection failed"), "{screen}");
+        screen.contains("Browser selection cancelled")
+    });
+    assert!(!session.screen().contains("Browser selection failed"));
+    assert!(session.draft().is_empty());
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_confirmed_tab_close_cancels_the_picker_before_reopen() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    session.submit("First tab");
+    session.until("first tab has a stable title", |s| {
+        s.focused_tab() == "First tab" && s.screen().contains("FAKE REPLY: First tab")
+    });
+    let first = session.focused_tab();
+    session.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    session.until("second tab opened", |s| s.focused_tab() != first);
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/element");
+    let second = session.focused_tab();
+
+    session.request(serde_json::json!({"op":"key","code":"w","modifiers":["CTRL"]}));
+    session.until("picker makes tab close confirmable", |s| {
+        assert_eq!(s.focused_tab(), second, "first Ctrl+W closed the tab");
+        s.screen().contains("Ctrl+W again closes it")
+    });
+    assert!(!browser_point::closed(browser));
+    session.request(serde_json::json!({"op":"key","code":"w","modifiers":["CTRL"]}));
+    session.until("confirmed close terminates the picker", |s| {
+        s.focused_tab() == first && browser_point::closed(browser)
+    });
+    session.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL","SHIFT"]}));
+    session.until("tab reopens without a delayed capture", |s| {
+        s.focused_tab() == second
+    });
+    session.submit("/point cancel");
+    session.until("reopened tab has no picker", |s| {
+        s.screen().contains("There is no browser selection")
+    });
+    assert!(!session.screen().contains("browser-element.png"));
+    assert_eq!(session.prompts(), ["First tab"]);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_survives_the_first_provider_session_and_local_cancel_while_busy() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/element");
+    session.submit("[wait] First turn");
+    session.until("first turn running", |s| s.screen().contains("Run command"));
+    session.release();
+    session.until(
+        "the first turn finishes while its picker remains open",
+        |s| {
+            let screen = s.screen();
+            assert!(!screen.contains("changed sessions"), "{screen}");
+            screen.contains("FAKE REPLY: [wait] First turn")
+        },
+    );
+    std::fs::remove_file(dir.path().join("gate")).unwrap();
+    session.submit("[wait] Second turn");
+    session.until("second turn running", |s| s.prompts().len() == 2);
+    assert!(!browser_point::closed(browser));
+    session.submit(&format!("/point {}", fixture.url("/empty")));
+    session.until("the first session kept its picker", |s| {
+        s.screen()
+            .contains("This chat already has a browser selection open")
+    });
+    assert!(!browser_point::closed(browser));
+    session.submit("/point cancel");
+    session.until(
+        "active selection cancellation keeps the turn running",
+        |s| {
+            browser_point::closed(browser)
+                && s.screen().contains("Browser selection cancelled")
+                && !s.screen().contains("FAKE REPLY: [wait] Second turn")
+        },
+    );
+    session.release();
+    session.until("second turn completed after cancellation", |s| {
+        s.screen().contains("FAKE REPLY: [wait] Second turn")
+    });
+    assert_eq!(
+        session.prompts(),
+        ["[wait] First turn", "[wait] Second turn"]
+    );
+    assert!(!session.screen().contains("changed sessions"));
+    assert!(session.draft().is_empty());
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_reinjects_after_same_origin_navigation() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    session.submit(&format!("/point {}", fixture.url("/redirect")));
+    let browser = fixture.ready(&session, "/fixed");
+    fixture.input(browser, "/fixed", "--escape");
+    session.until("Escape reaches the picker on the redirected page", |s| {
+        browser_point::closed(browser) && s.screen().contains("Browser selection cancelled")
+    });
+    assert!(session.draft().is_empty());
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_crops_a_scrolled_fixed_element_by_mouse() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/fixed");
+    fixture.input(browser, "/fixed", "--click");
+    session.until("fixed element preview is visible after clicking", |s| {
+        s.screen().contains("browser-element.png") && s.screen().contains('\u{2580}')
+    });
+    assert!(session.draft().contains(&fixture.url("/fixed")));
+    assert!(session
+        .draft()
+        .contains("Selector: \":root > :nth-child(2) > :nth-child(1) > :nth-child(1)\""));
+    browser_point::crop(dir.path());
+    assert!(session.prompts().is_empty());
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_empty_escape_unreachable_and_chat_replacement_have_distinct_results() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/empty");
+    fixture.input(browser, "/empty", "--escape");
+    session.until("Escape cancels the empty page", |s| {
+        browser_point::closed(browser) && s.screen().contains("Browser selection cancelled")
+    });
+    assert!(session.draft().is_empty());
+
+    let unused = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = unused.local_addr().unwrap();
+    drop(unused);
+    session.submit(&format!("/point http://{address}/"));
+    session.until("unreachable server error", |s| {
+        s.screen()
+            .contains("Check that the local server is running")
+    });
+    assert!(session.draft().is_empty());
+
+    session.submit("Old chat");
+    session.until("old chat finished", |s| {
+        s.screen().contains("FAKE REPLY: Old chat")
+    });
+    let browser = fixture.open(&mut session, "/element");
+    session.submit("/new");
+    session.until("replacing the chat cancels its selection", |s| {
+        browser_point::closed(browser) && s.screen().contains("changed sessions")
+    });
+    assert!(session.draft().is_empty());
+    assert_eq!(session.prompts(), ["Old chat"]);
+    session.exit();
+}
+
+#[test]
+fn browser_pointing_attachment_limit_keeps_the_existing_four_images() {
+    use concordia::attachments::Message;
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    for i in 1..=4u8 {
+        let name = format!("fixture-{i}.png");
+        let file = dir.path().join("workspace").join(&name);
+        image::RgbImage::from_pixel(10, 10, image::Rgb([i, 0, 0]))
+            .save(&file)
+            .unwrap();
+        let command = format!("/attach {name}");
+        session.paste(&command);
+        session.until("image command ready", |s| {
+            Message::decode(&s.draft()).text == command
+        });
+        session.enter();
+        session.until("image staged", |s| {
+            Message::decode(&s.draft()).attachments.len() == usize::from(i)
+                && s.screen().contains(&name)
+        });
+    }
+    let command = "/point http://127.0.0.1:1/";
+    session.paste(command);
+    session.until("picker command ready", |s| {
+        Message::decode(&s.draft()).text == command
+    });
+    session.enter();
+    session.until("picker attachment limit", |s| {
+        s.screen()
+            .contains("Remove an attachment before selecting a browser element")
+    });
+    assert!(session.screen().contains("fixture-4.png"));
+    assert_eq!(Message::decode(&session.draft()).attachments.len(), 4);
+    assert!(session.prompts().is_empty());
     session.exit();
 }
 

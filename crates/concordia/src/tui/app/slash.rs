@@ -353,19 +353,6 @@ impl App {
                 trimmed
             ));
         }
-        if let Some(argument) = trimmed
-            .strip_prefix("/point")
-            .filter(|arg| arg.is_empty() || arg.starts_with(char::is_whitespace))
-        {
-            #[cfg(windows)]
-            browser_point::command(self, argument.trim());
-            #[cfg(not(windows))]
-            {
-                let _ = argument;
-                self.push_system("Browser element selection is available on Windows");
-            }
-            return true;
-        }
         if line.trim() == "/open" {
             self.open_related_files();
             self.guide_open_picker(
@@ -490,6 +477,11 @@ impl App {
         let Some((cmd, _)) = parse_slash(line) else {
             return false;
         };
+        #[cfg(windows)]
+        if let SlashCommand::Point(argument) = &cmd {
+            browser_point::command(self, argument);
+            return true;
+        }
         if self.busy
             && matches!(
                 &cmd,

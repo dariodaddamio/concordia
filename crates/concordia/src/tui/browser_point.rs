@@ -5,7 +5,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    io::Write,
+    io::{self, Write},
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -46,6 +46,7 @@ struct Selection {
     y: f64,
     width: f64,
     height: f64,
+    pixel_ratio: f64,
 }
 
 pub(super) fn command(app: &mut App, argument: &str) {
@@ -102,15 +103,18 @@ pub(super) fn command(app: &mut App, argument: &str) {
 }
 
 pub(super) fn poll(app: &mut App) -> bool {
-    let Some(pending) = app.browser_point.as_ref() else {
+    let Some(pending) = app.browser_point.as_mut() else {
         return false;
     };
     if pending.conversation != app.deleg.d.conversation_id()
-        || pending.native_session != app.native_session_id
+        || (pending.native_session.is_some() && pending.native_session != app.native_session_id)
     {
         app.browser_point = None;
         app.push_system("Browser selection closed because this chat changed sessions");
         return true;
+    }
+    if pending.native_session.is_none() {
+        pending.native_session.clone_from(&app.native_session_id);
     }
     let outcome = match pending.result.try_recv() {
         Ok(outcome) => outcome,
@@ -169,7 +173,7 @@ struct DevTools<'a> {
     buffer: Vec<u8>,
     next_id: u64,
     session: Option<String>,
-    navigated: bool,
+    frame_loader: Option<String>,
     cancelled: &'a AtomicBool,
 }
 
@@ -202,13 +206,38 @@ impl DevTools<'_> {
                 let message: Value = serde_json::from_slice(&self.buffer[..end])?;
                 self.buffer.drain(..=end);
                 searched = 0;
-                if message["method"] == "Page.frameNavigated"
+                if let Some(session) = self.session.as_deref() {
+                    if (message["method"] == "Target.detachedFromTarget"
+                        && message["params"]["sessionId"].as_str() == Some(session))
+                        || (message["method"] == "Inspector.detached"
+                            && message["sessionId"].as_str() == Some(session))
+                    {
+                        return Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
+                    }
+                }
+                if message["sessionId"].as_str() == self.session.as_deref()
+                    && message["method"] == "Page.frameNavigated"
                     && message["params"]["frame"]["parentId"].is_null()
                 {
-                    self.navigated = true;
+                    self.frame_loader = message["params"]["frame"]["loaderId"]
+                        .as_str()
+                        .map(str::to_owned);
                 }
                 if message["id"] == id {
                     if !message["error"].is_null() {
+                        let reason = message["error"]["message"].as_str().unwrap_or_default();
+                        if matches!(reason, "Session with given id not found." | "Target closed") {
+                            return Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
+                        }
+                        if matches!(
+                            reason,
+                            "Cannot find context with specified id"
+                                | "Execution context was destroyed."
+                                | "No frame for given id found"
+                                | "Inspected target navigated or closed"
+                        ) {
+                            return Err(anyhow::Error::msg(DocumentReplaced));
+                        }
                         bail!("The browser could not complete {method}");
                     }
                     return Ok(message["result"].clone());
@@ -245,6 +274,98 @@ impl DevTools<'_> {
     }
 }
 
+#[derive(Debug)]
+struct DocumentReplaced;
+
+impl std::fmt::Display for DocumentReplaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The browser document was replaced")
+    }
+}
+
+fn browser_closed(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<io::Error>().is_some_and(|error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::UnexpectedEof
+        )
+    })
+}
+
+impl DevTools<'_> {
+    fn install_picker(&mut self, url: &Url, expression: &str) -> Result<Option<(u64, String)>> {
+        let tree = self.call("Page.getFrameTree", json!({}))?;
+        let frame = &tree["frameTree"]["frame"];
+        let frame_url = frame["url"].as_str().context("Browser page unavailable")?;
+        if frame_url == "about:blank" {
+            return Ok(None);
+        }
+        if !local_page(frame_url).is_ok_and(|page| page.origin() == url.origin()) {
+            bail!("The page opened outside the requested local origin");
+        }
+        let loader = frame["loaderId"]
+            .as_str()
+            .context("Browser document unavailable")?;
+        self.frame_loader = Some(loader.to_owned());
+        let world = self.call(
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame["id"], "worldName": "Concordia element picker" }),
+        )?["executionContextId"]
+            .as_u64()
+            .context("Browser picker unavailable")?;
+        if self.frame_loader.as_deref() == Some(loader)
+            && self.evaluate(world, expression)? == true
+            && self.frame_loader.as_deref() == Some(loader)
+        {
+            return Ok(Some((world, loader.to_owned())));
+        }
+        Ok(None)
+    }
+
+    fn pick(&mut self, url: &Url) -> Result<Option<(Selection, String)>> {
+        let expression = format!("{PICKER}({})", json!(url.origin().ascii_serialization()));
+        let deadline = Instant::now() + PICK_TIMEOUT;
+        let mut ready_by = Instant::now() + CALL_TIMEOUT;
+        let mut document = None;
+        while Instant::now() < deadline {
+            if let Some((world, loader)) = &document {
+                let result = self.evaluate(*world, "globalThis.concordiaPoint");
+                if result.as_ref().is_err_and(browser_closed) {
+                    return Ok(None);
+                }
+                if self.frame_loader.as_ref() != Some(loader)
+                    || result
+                        .as_ref()
+                        .is_err_and(|error| error.is::<DocumentReplaced>())
+                {
+                    document = None;
+                    ready_by = Instant::now() + CALL_TIMEOUT;
+                } else {
+                    let result = result?;
+                    if result["cancelled"] == true {
+                        return Ok(None);
+                    }
+                    if result.is_object() {
+                        return Ok(Some((serde_json::from_value(result)?, loader.clone())));
+                    }
+                }
+            } else {
+                match self.install_picker(url, &expression) {
+                    Ok(installed) => document = installed,
+                    Err(error) if browser_closed(&error) => return Ok(None),
+                    Err(error) if error.is::<DocumentReplaced>() => {}
+                    Err(error) => return Err(error),
+                }
+                if document.is_none() && Instant::now() >= ready_by {
+                    bail!("The page was not ready for selection");
+                }
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        bail!("Selection timed out");
+    }
+}
+
 fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result<Option<Feedback>> {
     let profile = tempfile::Builder::new()
         .prefix("concordia-browser-")
@@ -255,7 +376,7 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
         buffer: Vec::new(),
         next_id: 0,
         session: None,
-        navigated: false,
+        frame_loader: None,
         cancelled,
     };
     let initial = Instant::now() + CALL_TIMEOUT;
@@ -298,66 +419,20 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
     if navigation["errorText"].is_string() || navigation["isDownload"] == true {
         bail!("The page could not load. Check that the local server is running.");
     }
-    let origin = url.origin().ascii_serialization();
-    let initial = Instant::now() + CALL_TIMEOUT;
-    let (world, expression) = loop {
-        let tree = browser.call("Page.getFrameTree", json!({}))?;
-        let frame = &tree["frameTree"]["frame"];
-        let frame_url = frame["url"].as_str().unwrap_or_default();
-        if frame_url != "about:blank" {
-            let loaded = local_page(frame_url)
-                .ok()
-                .is_some_and(|page| page.origin() == url.origin());
-            if !loaded {
-                bail!("The page opened outside the requested local origin");
-            }
-            let world = browser.call(
-                "Page.createIsolatedWorld",
-                json!({ "frameId": frame["id"] }),
-            )?["executionContextId"]
-                .as_u64()
-                .context("Browser picker unavailable")?;
-            let expression = format!("{PICKER}({})", json!(origin));
-            break (world, expression);
-        }
-        if Instant::now() >= initial {
-            bail!("The local page did not load");
-        }
-        thread::sleep(Duration::from_millis(80));
-    };
-    browser.navigated = false;
-    while browser.evaluate(world, &expression)? != true {
-        if browser.navigated || Instant::now() >= initial {
-            bail!("The page was not ready for selection");
-        }
-        thread::sleep(Duration::from_millis(80));
-    }
-    let deadline = Instant::now() + PICK_TIMEOUT;
-    let selection = loop {
-        let result = browser.evaluate(world, "globalThis.concordiaPoint")?;
-        if browser.navigated {
-            bail!("The page navigated. Open the picker for its new URL.");
-        }
-        if result["cancelled"] == true {
-            return Ok(None);
-        }
-        if result.is_object() {
-            break serde_json::from_value::<Selection>(result)?;
-        }
-        if Instant::now() >= deadline {
-            bail!("Selection timed out");
-        }
-        thread::sleep(Duration::from_millis(80));
+    let Some((selection, loader)) = browser.pick(url)? else {
+        return Ok(None);
     };
     if local_page(&selection.url)?.origin() != url.origin() || selection.selector.len() > 2048 {
         bail!("The selected element belongs to a different page");
     }
-    let scale = (1200.0 / selection.width.max(selection.height)).min(1.0);
-    let screenshot = browser.call("Page.captureScreenshot", json!({
-        "format": "png", "captureBeyondViewport": true,
-        "clip": { "x": selection.x, "y": selection.y, "width": selection.width, "height": selection.height, "scale": scale }
-    }))?;
-    if browser.navigated {
+    let screenshot = browser.call(
+        "Page.captureScreenshot",
+        json!({
+            "format": "png", "captureBeyondViewport": false
+        }),
+    )?;
+    let tree = browser.call("Page.getFrameTree", json!({}))?;
+    if tree["frameTree"]["frame"]["loaderId"].as_str() != Some(loader.as_str()) {
         bail!("The page navigated during capture");
     }
     let png = base64::engine::general_purpose::STANDARD.decode(
@@ -370,7 +445,21 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
         return Ok(None);
     }
     let file = profile.path().join("browser-element.png");
-    std::fs::write(&file, png)?;
+    let viewport = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?;
+    let ratio = selection.pixel_ratio;
+    let x = (selection.x * ratio).floor() as u32;
+    let y = (selection.y * ratio).floor() as u32;
+    let right = (((selection.x + selection.width) * ratio).ceil() as u32).min(viewport.width());
+    let bottom = (((selection.y + selection.height) * ratio).ceil() as u32).min(viewport.height());
+    if right <= x || bottom <= y {
+        bail!("The selected element is outside the visible page");
+    }
+    let crop = viewport.crop_imm(x, y, right - x, bottom - y);
+    if crop.width() > 1200 || crop.height() > 1200 {
+        crop.thumbnail(1200, 1200).save(&file)?;
+    } else {
+        crop.save(&file)?;
+    }
     let image = attachments::import(root, &file).map_err(|error| anyhow!("{error}"))?;
     Ok(Some(Feedback { selection, image }))
 }
