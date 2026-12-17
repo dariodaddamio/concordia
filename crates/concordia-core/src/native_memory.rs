@@ -479,7 +479,10 @@ pub fn verified_claude_session(
                     && row["sessionId"] == binding.session_id
                     && row["forkedFrom"].is_null()
                     && row["isMeta"] != true
-                    && sessions::claude_user_text(&row).is_some_and(|text| !text.starts_with('/'))
+                    && sessions::claude_user_text(&row).is_some_and(|text| {
+                        let text = crate::text_safe::visible_user_history(&text).trim();
+                        !text.is_empty() && !text.starts_with('/')
+                    })
             });
         if !has_prompt {
             return Err("Claude did not record a user message in the child chat".into());

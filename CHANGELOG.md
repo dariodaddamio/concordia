@@ -1,5 +1,11 @@
 # Changelog
 
+### Fixed (2026-12-17b, local source)
+
+- Home keeps your selection when a saved chat's account or workspace becomes unavailable.
+- Find opens while Home loads. Refocusing keeps the query and results, and editing cancels a search in progress. Message search uses the text shown in chat history.
+- A chat's native terminal and provider commands wait until its saved history finishes loading.
+
 ### Fixed (2026-12-17a, local source)
 
 - `concordia chat list --json` and `--limit` return the requested number of chats when more are saved.

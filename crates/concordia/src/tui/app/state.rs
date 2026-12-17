@@ -1580,7 +1580,9 @@ impl App {
                 return;
             }
         };
-        if self.session_ui.loading() && (!line.starts_with('/') || user_prompt.is_some()) {
+        if self.session_ui.loading()
+            && (!line.starts_with('/') || user_prompt.is_some() || provider_passthrough)
+        {
             self.flash("recent messages are loading; your draft is kept");
             return;
         }

@@ -34,6 +34,10 @@ Build `2026-12-17a` passes the verified parent transcript path and reserved chil
 Claude Code. `/fork <name>` passes the name to the native CLI. Open Home tabs pick up
 saved lineage changes. For Claude transcripts without a working directory, Home checks
 existing directories against the native project key and requires a unique match.
+Build `2026-12-17b` opens Find while the Home list loads and searches visible
+message text. Editing cancels the current search, and refocusing Find keeps the
+query and completed results. Home keeps the selected row visible when its account
+or original workspace is unavailable.
 The content-derived groups and handoff behavior below describe the target design.
 
 ## The idea

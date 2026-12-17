@@ -1218,6 +1218,16 @@ pub(super) fn close(app: &mut App) {
     }
 }
 
+pub(super) fn show_status(app: &mut App, status: &str) -> bool {
+    if !visible(app) {
+        return false;
+    }
+    if let Some(landing) = app.landing.as_mut() {
+        landing.library.status = crate::text_safe::terminal_safe(status);
+    }
+    true
+}
+
 pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
     if !visible(app) || text.is_empty() {
         return false;
@@ -1451,7 +1461,10 @@ fn apply_home_chat(app: &mut App, data: HomeChatData) {
     let skip_home = sessions.is_empty()
         && store_warning.is_none()
         && app.landing.as_ref().is_some_and(|landing| {
-            !landing.from_chat && landing.library.entries.is_empty() && !landing.accounts.is_empty()
+            !landing.from_chat
+                && landing.library.view == View::Active
+                && landing.library.entries.is_empty()
+                && !landing.accounts.is_empty()
         });
     if let Some(warning) = store_warning {
         app.store_warning = Some(warning);
@@ -1491,6 +1504,9 @@ fn activate_chat(app: &mut App) {
     let Some(landing) = app.landing.as_mut() else {
         return;
     };
+    if landing.library.busy() {
+        return;
+    }
     match landing.rows().get(landing.chat_sel).copied() {
         Some(ChatRow::Group(g)) => landing.groups[g].expanded = !landing.groups[g].expanded,
         Some(ChatRow::Quick(g)) => {
@@ -1498,7 +1514,12 @@ fn activate_chat(app: &mut App) {
         }
         Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
             let session = landing.selected_chat().expect("selected chat row").clone();
-            if session.provider == crate::store::ProviderKind::Claude && session.cwd.is_none() {
+            if session.cwd.as_deref().is_some_and(|cwd| {
+                let path = Path::new(cwd);
+                !path.is_absolute() || !path.is_dir()
+            }) || (session.provider == crate::store::ProviderKind::Claude
+                && session.cwd.is_none())
+            {
                 landing.library.status = "Original workspace unavailable.".into();
                 return;
             }
@@ -1563,11 +1584,12 @@ fn select_view(app: &mut App, view: View) {
     let Some(landing) = app.landing.as_mut() else {
         return;
     };
-    landing.library.view = view;
     landing.pane = Pane::Chats;
-    if view != View::Search || !landing.library.busy() {
-        landing.library.cancel_search();
+    if landing.library.view == view {
+        return;
     }
+    landing.library.view = view;
+    landing.library.cancel_search();
     landing.chat_sel = 0;
     landing.regroup(&app.cwd);
 }
@@ -1584,17 +1606,25 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Esc => landing.library.menu = None,
             KeyCode::Up => menu.selected = previous(menu.selected, menu.choices.len()),
             KeyCode::Down => menu.selected = next(menu.selected, menu.choices.len()),
+            KeyCode::Home => menu.selected = 0,
+            KeyCode::End => menu.selected = menu.choices.len().saturating_sub(1),
             KeyCode::Enter => library::choose(app),
             _ => {}
         }
         return true;
     }
-    if landing.chats_ready && !landing.welcome {
+    if !landing.welcome
+        && (landing.chats_ready || landing.accounts_ready)
+        && matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char('f' | 'F'), KeyModifiers::CONTROL)
+        )
+    {
+        select_view(app, View::Search);
+        return true;
+    }
+    if (landing.chats_ready || landing.library.view == View::Search) && !landing.welcome {
         match (key.code, key.modifiers) {
-            (KeyCode::Char('f' | 'F'), KeyModifiers::CONTROL) => {
-                select_view(app, View::Search);
-                return true;
-            }
             (KeyCode::Char('l' | 'L'), KeyModifiers::CONTROL) => {
                 let view = landing.library.view.next();
                 select_view(app, view);
@@ -2080,10 +2110,8 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         && landing.accounts.is_empty()
         && landing.chats_ready
         && landing.welcome;
-    let chats_waiting = chats_loading
-        || (landing.groups.is_empty()
-            && landing.library.view == View::Active
-            && !landing.provider_health_ready)
+    let chats_waiting = (landing.library.view == View::Active
+        && (chats_loading || (landing.groups.is_empty() && !landing.provider_health_ready)))
         || welcome_skeleton;
     let usage_status = if !landing.tokens_ready {
         Some(" reading usage… ")
@@ -2251,8 +2279,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 }
                 hits.landing_list_top = chat_top;
                 let width = inner.width as usize;
-                let query = landing.library.query.text();
-                let query = query.trim().to_lowercase();
+                let query = Library::search_term(&landing.library.query.text());
                 let lines: Vec<Line> = rows
                     .iter()
                     .enumerate()
@@ -2584,7 +2611,7 @@ fn draw_library_bar(
             };
         let controls = [search_label.to_owned(), next_view, actions_label.to_owned()];
         for (index, label) in controls.into_iter().enumerate() {
-            if index == 2 && landing.selected_chat().is_none() {
+            if index == 2 && (library.busy() || landing.selected_chat().is_none()) {
                 break;
             }
             let width = label.width() as u16;

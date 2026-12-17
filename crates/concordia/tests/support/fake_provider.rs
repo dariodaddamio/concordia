@@ -731,6 +731,11 @@ fn fake_claude_fork(args: &[String]) {
             std::thread::sleep(std::time::Duration::from_millis(600));
         }
         if text == "metadata-only" {
+            let setup = serde_json::json!({
+                "type": "user", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+                "message": {"role": "user", "content": "<system-reminder>startup only</system-reminder>"}
+            });
+            writeln!(output, "{setup}").unwrap();
             return;
         }
     }

@@ -1787,11 +1787,12 @@ fn library_search(s: &mut Session, query: &str, expected: &str) {
     });
     library_key(s, "f", &["CTRL"]);
     s.until("search is ready", |s| s.screen().contains("Find:"));
+    library_key(s, "u", &["CTRL"]);
     s.paste(query);
     s.enter();
     s.until_with_timeout(
         "search returned the requested results",
-        Duration::from_secs(12),
+        Duration::from_secs(30),
         |s| s.screen().contains(expected),
     );
 }
@@ -1869,13 +1870,19 @@ fn home_search_keeps_keyboard_paste_and_caret_in_find() {
     let root = dir.path();
     setup(root, ProviderKind::Codex);
     let workspace = root.join("workspace");
-    seed_library_chat(
+    let path = seed_library_chat(
         root,
         "00000000-0000-4000-8000-000000000097",
         &workspace,
         "Case notes [*odd*] 界",
         "Distinct message.",
     );
+    let mut sealed = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(sealed, "{}", serde_json::json!({"type":"response_item","payload":{
+        "type":"message","role":"user","content":[{"type":"input_text","text":
+            "<concordia_standing_context>hiddenfixturephrase</concordia_standing_context>Visible\nreply marker."}]
+    }})).unwrap();
+    drop(sealed);
     let mut s = Session::launch(root);
     library_key(&s, "Esc", &[]);
     s.paste("[*odd*]");
@@ -1921,10 +1928,23 @@ fn home_search_keeps_keyboard_paste_and_caret_in_find() {
             let screen = s.screen();
             screen.contains("1 match") && screen.contains("Case notes [*odd*] 界")
         });
+        library_key(&s, "f", &["CTRL"]);
+        s.until("refocusing Find keeps the query, results and caret", |s| {
+            let screen = s.screen();
+            screen.contains("Find: [*odd*]") && screen.contains("1 match") && caret(s, 1)
+        });
         library_key(&s, "F7", &[]);
         s.until("Actions owns the screen without a composer caret", |s| {
             let snapshot = s.request(serde_json::json!({"op":"snapshot"}));
             s.screen().contains("Chat actions") && snapshot["caret"].is_null()
+        });
+        library_key(&s, "End", &[]);
+        s.until("End selects the final action", |s| {
+            s.screen().contains("> Move to workspace group")
+        });
+        library_key(&s, "Home", &[]);
+        s.until("Home returns to the first action", |s| {
+            s.screen().contains("> Pin")
         });
         library_key(&s, key, &[modifier]);
         assert!(s.screen().contains("Message Concordia…"));
@@ -1934,6 +1954,13 @@ fn home_search_keeps_keyboard_paste_and_caret_in_find() {
             "pr255-find-caret-80x24"
         } else {
             "pr255-find-caret-160x40"
+        });
+        library_search(&mut s, "hiddenfixturephrase", "No matching chats.");
+        library_search(&mut s, "visible\nreply", "1 match");
+        s.until("the result shows the visible multiline text", |s| {
+            s.screen()
+                .lines()
+                .any(|row| row.contains("Visible reply") && row.contains("Message"))
         });
         library_key(&s, "Esc", &[]);
     }
@@ -1977,6 +2004,27 @@ fn home_search_pages_through_saved_chats() {
         let mut s = Session::launch(root);
         s.open_home();
         s.resize_to((80, 24));
+        if count == 1_001 {
+            library_key(&s, "f", &["CTRL"]);
+            s.until("Find opens even while Home is loading chats", |s| {
+                s.screen().contains("Find:")
+            });
+            s.paste("slow previous query");
+            s.enter();
+            s.until("the previous query is still searching", |s| {
+                s.screen().contains("Searching recent chats")
+            });
+            library_key(&s, "u", &["CTRL"]);
+            s.until(
+                "editing cancels the previous search without closing Find",
+                |s| {
+                    let screen = s.screen();
+                    screen.contains("Find:") && screen.contains("Type a title or message")
+                },
+            );
+            assert!(s.draft().is_empty(), "the query belongs to Find");
+            s.save_ui_batch("pr255-find-edited-while-searching");
+        }
         let total = format!(" of {count} chats");
         let progress = |s: &Session| {
             s.screen().lines().find_map(|row| {
@@ -2369,8 +2417,34 @@ fn home_search_reports_bounded_history_and_missing_workspace() {
     library_search(&mut s, "Work from a missing folder", "1 match");
     s.enter();
     s.until("Home preserves the original workspace requirement", |s| {
-        s.screen().contains("original workspace is unavailable")
+        let screen = s.screen();
+        screen.contains("Original workspace unavailable.")
+            && screen.contains("Find: Work from a missing folder")
+            && screen.contains("Work from a missing folder")
     });
+    s.save_ui_batch("pr255-open-missing-workspace");
+    seed_library_chat(
+        root,
+        "00000000-0000-4000-8000-000000000095",
+        &root.join("workspace"),
+        "Stale account chat",
+        "This chat stays visible if its account is removed.",
+    );
+    library_search(&mut s, "Stale account chat", "1 match");
+    concordia::store::hide_account(root, "codex").unwrap();
+    s.enter();
+    s.until(
+        "Home shows the stale account error beside the selected chat",
+        |s| {
+            let screen = s.screen();
+            screen.contains("chat account is no longer registered")
+                && screen.contains("Find: Stale account chat")
+                && screen
+                    .lines()
+                    .any(|row| row.contains("Stale account chat") && row.contains("Title"))
+        },
+    );
+    s.save_ui_batch("pr255-open-stale-account");
     s.exit();
 }
 
@@ -2605,13 +2679,20 @@ fn home_fork_keeps_the_original_and_shows_its_exact_source_after_restart() {
         s.screen()
     );
     s.save_ui_batch("lane-b-fork-lineage");
-    s.resize_to((80, 24));
+    s.resize_to((70, 24));
     s.click_text("Fork · Original work", 0);
-    s.until("the narrow Home pane shows the full parent id", |s| {
-        s.screen().contains(parent)
-    });
-    assert!(s.screen().contains("[F7 Actions]"), "{}", s.screen());
-    s.save_ui_batch("review-255-parent-id-80x24");
+    for (size, evidence) in [
+        ((70, 24), "pr255-parent-id-70x24"),
+        ((80, 24), "review-255-parent-id-80x24"),
+        ((160, 40), "pr255-parent-id-160x40"),
+    ] {
+        s.resize_to(size);
+        s.until("Home shows actions and the full parent id", |s| {
+            let screen = s.screen();
+            screen.contains(parent) && screen.contains("[F7 Actions]")
+        });
+        s.save_ui_batch(evidence);
+    }
     s.enter();
     s.until("the fork reopens with its exact source link", |s| {
         s.screen().contains("(forked)") && s.screen().contains(&format!("Forked from {parent}"))

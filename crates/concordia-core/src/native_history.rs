@@ -2,7 +2,7 @@ use crate::provider::stream_cards::{
     classify_codex_event, format_card_line, upsert_card, StreamCard, StreamPart,
 };
 use crate::store::ProviderKind;
-use crate::text_safe::terminal_safe;
+use crate::text_safe::{terminal_safe, visible_user_history};
 use serde_json::Value;
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -539,44 +539,5 @@ impl HistoryBuffer {
             start_ordinal: 0,
             end_ordinal: total_messages,
         }
-    }
-}
-
-pub(crate) fn visible_user_history(mut text: &str) -> &str {
-    loop {
-        text = text.trim_start();
-        let wrapper = [
-            "environment_context",
-            "permissions instructions",
-            "skills_instructions",
-            "collaboration_mode",
-            "task-notification",
-            "system-reminder",
-            "local-command-caveat",
-            "concordia_standing_context",
-        ]
-        .into_iter()
-        .find(|tag| text.starts_with(&format!("<{tag}>")));
-        let Some(tag) = wrapper else {
-            const START: &str = "You run inside Concordia, which hosts native provider CLIs.";
-            const END: &str = "Do not ask the user to do work Concordia can do.";
-            if text.starts_with(START) {
-                if let Some(index) = text.find(END) {
-                    text = &text[index + END.len()..];
-                    continue;
-                }
-            }
-            break;
-        };
-        let end = format!("</{tag}>");
-        let Some(index) = text.find(&end) else {
-            return "";
-        };
-        text = &text[index + end.len()..];
-    }
-    if text.starts_with("# AGENTS.md instructions") {
-        ""
-    } else {
-        crate::prompt_time::strip_header(text)
     }
 }

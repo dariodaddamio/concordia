@@ -117,9 +117,53 @@ fn match_chat_messages(
         if digest(&bytes) != span.sha256 {
             return Err("native message changed while searching".into());
         }
-        let value = serde_json::from_slice(&bytes).map_err(|_| "invalid native message")?;
-        if let Some(text) = contains_text(&value, query) {
-            return Ok(Some(crate::text_safe::terminal_safe(&text)));
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid native message")?;
+        let provider = index.binding.provider;
+        let text = if provider == ProviderKind::GrokBuild {
+            value
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        } else if provider == ProviderKind::Codex && value["type"] == "event_msg" {
+            value
+                .pointer("/payload/message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        } else {
+            let content = if provider == ProviderKind::Codex {
+                &value["payload"]["content"]
+            } else {
+                &value["message"]["content"]
+            };
+            content.as_str().map(str::to_owned).or_else(|| {
+                Some(
+                    content
+                        .as_array()?
+                        .iter()
+                        .filter_map(|block| {
+                            match block.get("type").and_then(Value::as_str).unwrap_or("text") {
+                                "text" | "input_text" | "output_text" => block["text"].as_str(),
+                                _ => None,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })
+        };
+        let Some(text) = text else { continue };
+        let text = if span.role == "user" {
+            if value["isMeta"] == true {
+                continue;
+            }
+            crate::text_safe::visible_user_history(&text)
+        } else {
+            &text
+        };
+        let text = crate::text_safe::terminal_safe(text);
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.to_lowercase().contains(query) {
+            return Ok(Some(line));
         }
     }
     Ok(None)

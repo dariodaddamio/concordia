@@ -378,7 +378,9 @@ impl App {
         let key = match super::chat_ownership::Key::for_resume(&self.state_root, account, id) {
             Ok(key) => key,
             Err(error) => {
-                self.push_system(format!("resume unavailable: {error}"));
+                if !super::landing::show_status(self, &error) {
+                    self.push_system(format!("resume unavailable: {error}"));
+                }
                 return false;
             }
         };

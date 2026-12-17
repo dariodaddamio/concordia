@@ -649,6 +649,10 @@ pub(super) fn native_command(app: &mut App, command_line: &str) {
 }
 
 pub(super) fn fork_claude(app: &mut App, name: &str) {
+    if app.session_ui.loading() {
+        app.flash("Wait for the selected chat to finish loading before forking");
+        return;
+    }
     if app.busy {
         app.flash("Finish the active turn before forking");
         return;
@@ -664,6 +668,10 @@ pub(super) fn fork_claude(app: &mut App, name: &str) {
 }
 
 fn open_native(app: &mut App, initial_input: Option<&str>, fork: Option<ClaudeFork>) {
+    if app.session_ui.loading() {
+        app.flash("Wait for the selected chat to finish loading before opening its terminal");
+        return;
+    }
     app.provider_commands = None;
     let expected_owner = format!(
         "{}\0{}\0{}\0{}\0{}\0{}",

@@ -137,17 +137,17 @@ impl Library {
     }
 
     pub(super) fn insert_query(&mut self, text: &str) {
-        let mut room = 512
-            - self
-                .query
+        let mut room = 512usize.saturating_sub(
+            self.query
                 .chars()
                 .iter()
                 .copied()
                 .map(char::len_utf8)
-                .sum::<usize>();
-        let text: String = text
+                .sum::<usize>(),
+        );
+        let text: String = crate::text_safe::terminal_safe(text)
             .chars()
-            .filter(|c| !c.is_control())
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
             .take_while(|c| {
                 if c.len_utf8() <= room {
                     room -= c.len_utf8();
@@ -161,12 +161,10 @@ impl Library {
     }
 
     pub(super) fn edit_query(&mut self, edit: impl FnOnce(&mut Editor)) {
-        if self.busy() {
-            return;
-        }
         let revision = self.query.revision();
         edit(&mut self.query);
         if revision != self.query.revision() {
+            self.search = None;
             self.clear_results();
         }
     }
@@ -206,7 +204,7 @@ impl Library {
     }
 
     pub(super) fn launch_search(&mut self, root: PathBuf, older: bool) {
-        let query = self.query.text().trim().to_lowercase();
+        let query = Self::search_term(&self.query.text());
         if query.is_empty() || self.busy() || (older && !self.can_search_older()) {
             return;
         }
@@ -257,7 +255,7 @@ impl Library {
                         && chat
                             .preview
                             .as_deref()
-                            .is_some_and(|title| title.to_lowercase().contains(&query))
+                            .is_some_and(|title| Self::search_term(title).contains(&query))
                     {
                         report.matches.push((chat, None));
                         continue;
@@ -339,6 +337,13 @@ impl Library {
     pub(super) fn busy(&self) -> bool {
         self.search.is_some()
     }
+
+    pub(super) fn search_term(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
 }
 
 pub(super) fn excerpt(text: &str, query: &str) -> String {
@@ -361,6 +366,9 @@ pub(super) fn menu(app: &mut App) {
     let Some(landing) = app.landing.as_mut() else {
         return;
     };
+    if landing.library.busy() {
+        return;
+    }
     let Some(chat) = landing.selected_chat().cloned() else {
         return;
     };
