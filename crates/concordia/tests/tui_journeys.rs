@@ -1784,6 +1784,117 @@ fn library_search(s: &mut Session, query: &str, expected: &str) {
 }
 
 #[test]
+#[ignore = "native-window search pagination journey"]
+fn home_search_pages_through_saved_chats() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for count in [0, 1, 40, 41, 500, 1_001] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        setup(root, ProviderKind::Codex);
+        let workspace = root.join("workspace");
+        for index in 0..count {
+            let id = format!("00000000-0000-4000-8000-{index:012}");
+            let title = if index == 0 {
+                "Grzegorz Brzęczyszczykiewicz-Szczebrzeszyńska [*odd*] 界"
+            } else {
+                "Another saved chat"
+            };
+            let content = if index == 0 {
+                "After a long introduction, the message contains cobalt-sunbird."
+            } else {
+                "A separate message."
+            };
+            let path = seed_library_chat(root, &id, &workspace, title, content);
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_750_000_000 + index))
+                .unwrap();
+        }
+
+        let mut s = Session::launch(root);
+        s.open_home();
+        s.resize_to((80, 24));
+        let total = format!(" of {count} chats");
+        let progress = |s: &Session| {
+            s.screen().lines().find_map(|row| {
+                let (_, coverage) = row.split_once("Searched ")?;
+                let (searched, _) = coverage.split_once(&total)?;
+                searched.parse::<u64>().ok()
+            })
+        };
+        library_search(&mut s, "cobalt-sunbird", &total);
+        let mut searched = progress(&s).unwrap();
+        if count <= 41 {
+            assert_eq!(searched, count.min(40));
+        } else {
+            assert!((1..=40).contains(&searched));
+        }
+        let screen = s.screen();
+        if count > 40 {
+            assert!(
+                screen.contains("No matching chats.") && screen.contains("Partial history"),
+                "{screen}"
+            );
+            assert!(screen.contains("[Ctrl+O Search older history]"), "{screen}");
+        }
+        let first = searched;
+        while searched < count {
+            if searched == first {
+                s.click_text("[Ctrl+O Search older history]", 0);
+            } else {
+                library_key(&s, "o", &["CTRL"]);
+            }
+            s.until_with_timeout(
+                "older page advances the chat count",
+                Duration::from_secs(12),
+                |s| progress(s).is_some_and(|visible| visible > searched),
+            );
+            let previous = searched;
+            searched = progress(&s).unwrap();
+            assert!(searched <= count && searched - previous <= 40);
+            let screen = s.screen();
+            assert_eq!(
+                screen.contains("[Ctrl+O Search older history]"),
+                searched < count,
+                "{screen}"
+            );
+            assert_eq!(
+                screen.contains("Partial history"),
+                searched < count,
+                "{screen}"
+            );
+        }
+        let screen = s.screen();
+        assert!(
+            !screen.contains("[Ctrl+O Search older history]"),
+            "{screen}"
+        );
+        if count > 0 {
+            assert!(
+                screen
+                    .lines()
+                    .any(|row| row.contains("cobalt-sunbird") && row.contains("Message")),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("1 match") && screen.contains("[F7 Actions]"),
+                "{screen}"
+            );
+        } else {
+            assert!(screen.contains("No matching chats."), "{screen}");
+        }
+        if count == 500 {
+            s.save_ui_batch("review-255-search-500-80x24");
+        } else if count == 1_001 {
+            s.save_ui_batch("review-255-search-1001-80x24");
+        }
+        s.exit();
+    }
+}
+
+#[test]
 #[ignore = "native-window chat library journey"]
 fn home_library_searches_and_reorganizes_exact_native_chats() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1820,10 +1931,40 @@ fn home_library_searches_and_reorganizes_exact_native_chats() {
     s.open_home();
     s.resize_to((160, 40));
     library_search(&mut s, "cobalt-sunbird", "1 match");
-    s.until("message match shows the excerpt", |s| s.screen().contains("cobalt-sunbird") && s.screen().contains("Message"));
+    s.until("message match shows the excerpt", |s| {
+        s.screen()
+            .lines()
+            .any(|row| row.contains("cobalt-sunbird") && row.contains("Message"))
+    });
+    let draft = s.draft();
+    library_key(&s, "u", &["CTRL"]);
+    s.paste("xcobalt-sunbird remove");
+    library_key(&s, "Backspace", &["CTRL"]);
+    library_key(&s, "Home", &[]);
+    library_key(&s, "Delete", &[]);
+    library_key(&s, "Left", &[]);
+    library_key(&s, "Right", &[]);
+    library_key(&s, "End", &[]);
+    library_key(&s, "Tab", &[]);
+    library_key(&s, "BackTab", &[]);
+    library_key(&s, "o", &["CTRL", "SHIFT"]);
+    s.until("the search edit keys stay in Find", |s| {
+        let screen = s.screen();
+        screen.contains("Find: cobalt-sunbird")
+            && !screen.contains("remove")
+            && !screen.contains("Nothing to expand")
+    });
+    assert_eq!(s.draft(), draft);
+    s.enter();
+    s.until("the edited query finds the message", |s| {
+        s.screen().contains("1 match")
+    });
     s.save_ui_batch("lane-b-content-search");
     library_key(&s, "F7", &[]);
     s.until("chat menu shows its target and actions", |s| s.screen().contains("Snooze for 1 hour") && s.screen().contains("Move to workspace group"));
+    library_key(&s, "z", &[]);
+    library_key(&s, "Tab", &[]);
+    assert_eq!(s.draft(), draft);
     s.enter();
     s.until("pin is visible on the search result", |s| s.screen().contains("Pinned"));
     library_key(&s, "F7", &[]);
@@ -1876,19 +2017,43 @@ fn home_library_searches_and_reorganizes_exact_native_chats() {
         transcript.push_str(&format!("{row}\n"));
     }
     std::fs::write(&older, transcript).unwrap();
-    s.resize_to((64, 24));
+    s.resize_to((80, 24));
     library_search(&mut s, "cobalt-sunbird", "[Ctrl+O Search older history]");
-    assert!(s.screen().contains("1 match") && !s.screen().contains("Older [*notes*]"), "{}", s.screen());
+    assert!(s.screen().contains("1 match") && !s.screen().contains("Older ["), "{}", s.screen());
     assert!(s.screen().contains(id), "{}", s.screen());
-    s.save_ui_batch("lane-b-recent-before-older-64x24");
+    let result_row = s
+        .screen()
+        .lines()
+        .position(|row| row.contains("cobalt-sunbird") && row.contains("Message"))
+        .unwrap();
+    s.save_ui_batch("review-255-recent-before-older-80x24");
     library_key(&s, "o", &["CTRL"]);
     s.until("the older match follows the recent one", |s| {
         let screen = s.screen();
         screen.contains("2 matches")
             && screen.contains("1 from older history")
-            && screen.find("Grzegorz").zip(screen.find("Older [*notes*]")).is_some_and(|(a, b)| a < b)
+            && screen.lines().nth(result_row).is_some_and(|row| row.contains("Pinned") && row.contains("cobalt-sunbird"))
+            && screen.lines().nth(result_row + 1).is_some_and(|row| row.contains("Older [") && row.contains("cobalt-sunbird"))
     });
-    s.save_ui_batch("lane-b-older-results-64x24");
+    assert_eq!(
+        s.screen()
+            .lines()
+            .position(|row| row.contains("cobalt-sunbird") && row.contains("Message")),
+        Some(result_row)
+    );
+    s.save_ui_batch("review-255-older-results-80x24");
+    library_key(&s, "F7", &[]);
+    s.until(
+        "the first action occupies the same row as the first match",
+        |s| {
+            s.screen()
+                .lines()
+                .nth(result_row)
+                .is_some_and(|row| row.contains("> Unpin"))
+        },
+    );
+    s.save_ui_batch("review-255-search-actions-80x24");
+    library_key(&s, "Esc", &[]);
     library_key(&s, "Esc", &[]);
     s.resize_to((160, 40));
     library_search(&mut s, "Earlier message", "[Ctrl+O Search older history]");
@@ -1908,6 +2073,54 @@ fn home_library_searches_and_reorganizes_exact_native_chats() {
 }
 
 #[test]
+#[ignore = "native-window search limits and missing workspace journey"]
+fn home_search_reports_bounded_history_and_missing_workspace() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup(root, ProviderKind::Codex);
+    let workspace = root.join("unavailable-workspace");
+    let path = seed_library_chat(
+        root,
+        "00000000-0000-4000-8000-000000000096",
+        &workspace,
+        "Work from a missing folder",
+        "Answer outside the bounded window.",
+    );
+    let mut source = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for index in 0..1_200 {
+        writeln!(source, "{}", serde_json::json!({"type":"response_item","payload":{
+            "type":"message","role":"assistant","content":[{"type":"output_text","text":format!("More detail {index}")}]
+        }})).unwrap();
+    }
+    drop(source);
+
+    let mut s = Session::launch(root);
+    s.open_home();
+    s.resize_to((80, 24));
+    library_search(
+        &mut s,
+        "outside the bounded window",
+        "[Ctrl+O Search older history]",
+    );
+    library_key(&s, "o", &["CTRL"]);
+    s.until("transcript limit stays visible after the last page", |s| {
+        let screen = s.screen();
+        screen.contains("Searched 1 of 1 chats")
+            && screen.contains("Partial history")
+            && screen.contains("No matching chats.")
+            && !screen.contains("[Ctrl+O Search older history]")
+    });
+    s.save_ui_batch("review-255-transcript-limit-80x24");
+    library_search(&mut s, "Work from a missing folder", "1 match");
+    s.enter();
+    s.until("Home preserves the original workspace requirement", |s| {
+        s.screen().contains("original workspace is unavailable")
+    });
+    s.exit();
+}
+
+#[test]
 #[ignore = "native-window fork journey"]
 fn home_fork_keeps_the_original_and_shows_its_exact_source_after_restart() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1922,6 +2135,18 @@ fn home_fork_keeps_the_original_and_shows_its_exact_source_after_restart() {
     let other_workspace = root.join("another-workspace");
     std::fs::create_dir(&other_workspace).unwrap();
     let mut s = Session::launch_env(root, &other_workspace, &[], &[("FAKE_PROVIDER_NATIVE_CODEX", "1")]);
+    s.submit("/fork");
+    s.until("Codex shows the failed command", |s| {
+        s.screen().contains("Could not start the turn")
+    });
+    library_key(&s, "Esc", &[]);
+    s.click_text("Could not start the turn", 0);
+    s.until("Codex requires a saved chat", |s| {
+        s.screen().contains("Open an existing chat before forking")
+    });
+    library_key(&s, "Esc", &[]);
+    s.send("\x01");
+    s.send("\x08");
     s.open_home();
     library_search(&mut s, "Original work", "1 match");
     s.enter();
@@ -1937,10 +2162,26 @@ fn home_fork_keeps_the_original_and_shows_its_exact_source_after_restart() {
     s.until("the search labels the child fork", |s| s.screen().contains("Fork · Original work"));
     assert!(s.screen().lines().any(|line| line.contains("Original work") && !line.contains("Fork ·")), "{}", s.screen());
     s.save_ui_batch("lane-b-fork-lineage");
+    s.resize_to((80, 24));
     s.click_text("Fork · Original work", 0);
+    s.until("the narrow Home pane shows the full parent id", |s| {
+        s.screen().contains(parent)
+    });
+    assert!(s.screen().contains("[F7 Actions]"), "{}", s.screen());
+    s.save_ui_batch("review-255-parent-id-80x24");
     s.enter();
     s.until("the fork reopens with its exact source link", |s| s.screen().contains("(forked)") && s.screen().contains(&format!("Forked from {parent}")));
     assert!(std::fs::read_to_string(original).unwrap().contains("Parent-only response."));
+    std::fs::write(workspace.join("appserver-fixture.json"), r#"{"unavailable":true}"#).unwrap();
+    s.submit("/fork");
+    s.until("Codex shows the failed fork", |s| s.screen().contains("Expand"));
+    library_key(&s, "Esc", &[]);
+    library_key(&s, "o", &["CTRL"]);
+    s.until("an unavailable app-server is reported without changing the fork", |s| {
+        let screen = s.screen();
+        screen.contains("Codex native protocol unavailable")
+    });
+    assert_eq!(concordia::chat_library::entries(root).len(), 1);
     s.exit();
 }
 
@@ -1963,12 +2204,28 @@ fn home_claude_fork_records_only_the_verified_child() {
     std::fs::write(&source, &transcript).unwrap();
 
     let mut s = Session::launch(root);
+    s.submit("/fork");
+    s.until("Claude requires a saved chat", |s| {
+        s.screen().contains("Open a saved Claude chat first")
+    });
     s.open_home();
     library_search(&mut s, "Original Claude session", "1 match");
     s.enter();
     s.until("the parent is open", |s| s.screen().contains("Original Claude session [notes]."));
     s.submit("/fork");
     s.until("the native window is waiting for a user message", |s| s.screen().contains("Native fork ready"));
+    s.paste("metadata-only");
+    s.enter();
+    s.until(
+        "matching metadata without a user message is not saved",
+        |s| s.screen().contains("did not record a user message"),
+    );
+    assert!(concordia::chat_library::entries(root).is_empty());
+    library_key(&s, "F11", &[]);
+    s.submit("/fork");
+    s.until("the native window is waiting for a user message", |s| {
+        s.screen().contains("Native fork ready")
+    });
     assert!(concordia::chat_library::entries(root).is_empty());
     s.save_ui_batch("lane-b-claude-fork-native");
     s.paste("mismatch");
@@ -1995,9 +2252,28 @@ fn home_claude_fork_records_only_the_verified_child() {
     s.until("the original chat can still be used after the fork", |s| {
         s.screen().contains("Original Claude session [notes].")
     });
-    s.exit();
-
-    let mut s = Session::launch(root);
+    s.submit("/fork");
+    s.until("a running terminal explains how to close it", |s| {
+        s.screen()
+            .contains("Close the running terminal before forking")
+    });
+    s.open_home();
+    library_search(
+        &mut s,
+        "Verified Claude child",
+        "Fork · Verified Claude child",
+    );
+    s.enter();
+    s.until("the fork terminal prevents a second owner", |s| {
+        s.screen()
+            .contains("This chat is open in the Claude fork terminal.")
+    });
+    s.click_text("Original Claude", 0);
+    library_key(&s, "F11", &[]);
+    s.until("the fork terminal is still open", |s| {
+        s.screen().contains("Ctrl+Shift+W Close")
+    });
+    library_key(&s, "w", &["CTRL", "SHIFT"]);
     s.open_home();
     library_search(&mut s, "Verified Claude child", "Fork · Verified Claude child");
     s.until("Home shows the exact parent", |s| s.screen().contains(&format!("Forked from {parent}")));

@@ -1185,7 +1185,7 @@ pub fn index_session(
 }
 
 pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
-    let (mut file, index, _) = recent_index(root, binding)?;
+    let (mut file, index, _) = recent_index(root, binding, &mut sessions::DiscoveryCache::default())?;
     save_index(root, &mut file, index)
 }
 
@@ -1197,8 +1197,9 @@ struct WindowCoverage {
 fn recent_index(
     root: &Path,
     binding: &Binding,
+    discovery: &mut sessions::DiscoveryCache,
 ) -> Result<(Source, SourceIndex, WindowCoverage), String> {
-    let (mut file, mut index) = open_bound(root, binding)?;
+    let (mut file, mut index) = open_bound_cached(root, binding, discovery)?;
     let end = index.source_len;
     let coverage = index_window(&mut file, &mut index, end, MAX_MESSAGES)?;
     Ok((file, index, coverage))
@@ -1268,6 +1269,14 @@ fn index_window(
 }
 
 fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
+    open_bound_cached(root, binding, &mut sessions::DiscoveryCache::default())
+}
+
+fn open_bound_cached(
+    root: &Path,
+    binding: &Binding,
+    discovery: &mut sessions::DiscoveryCache,
+) -> Result<(Source, SourceIndex), String> {
     if binding.provider == ProviderKind::GrokBuild {
         let home = binding.account_home(root)?;
         let mut source = cursor_history::open(root, binding)?;
@@ -1294,11 +1303,12 @@ fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), S
         ));
     }
     let allowed = binding.verify(root)?;
-    let (_, path) = sessions::find_native_record(
+    let (_, path) = sessions::find_native_record_cached(
         root,
         &binding.account,
         Some(binding.provider),
         &binding.session_id,
+        discovery,
     )?
     .ok_or("explicit native session was not found")?;
     let canonical = fs::canonicalize(&path).map_err(|_| "native source unavailable")?;

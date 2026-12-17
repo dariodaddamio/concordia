@@ -19,6 +19,7 @@ const RECENT_CHATS: usize = 40;
 const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const LIBRARY_BAR_ROWS: u16 = 2;
+const SEARCH_BAR_ROWS: u16 = 7;
 const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
 const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
     crate::store::ProviderKind::Codex,
@@ -1218,18 +1219,18 @@ pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
     if !visible(app) || text.is_empty() {
         return false;
     }
-    let Some(landing) = app
-        .landing
-        .as_mut()
-        .filter(|landing| landing.library.view == View::Search)
-    else {
+    let Some(landing) = app.landing.as_mut() else {
         return false;
     };
-    if landing.library.menu.is_none() {
-        landing.library.append_query(text);
-        landing.chat_sel = 0;
-        landing.last_click = None;
+    if landing.library.menu.is_some() {
+        return true;
     }
+    if landing.library.view != View::Search {
+        return false;
+    }
+    landing.library.insert_query(text);
+    landing.chat_sel = 0;
+    landing.last_click = None;
     true
 }
 
@@ -1544,6 +1545,7 @@ fn select_view(app: &mut App, view: View) {
         return;
     };
     landing.library.view = view;
+    landing.pane = Pane::Chats;
     if view != View::Search || !landing.library.busy() {
         landing.library.cancel_search();
     }
@@ -1552,6 +1554,9 @@ fn select_view(app: &mut App, view: View) {
 }
 
 pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+    if matches!(key.code, KeyCode::Char('c' | 'C')) && key.modifiers == KeyModifiers::CONTROL {
+        return false;
+    }
     let Some(landing) = app.landing.as_mut() else {
         return false;
     };
@@ -1561,7 +1566,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Up => menu.selected = previous(menu.selected, menu.choices.len()),
             KeyCode::Down => menu.selected = next(menu.selected, menu.choices.len()),
             KeyCode::Enter => library::choose(app),
-            _ => return false,
+            _ => {}
         }
         return true;
     }
@@ -1596,24 +1601,36 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             }
             KeyCode::Up => landing.chat_sel = previous(landing.chat_sel, rows),
             KeyCode::Down => landing.chat_sel = next(landing.chat_sel, rows),
-            KeyCode::Backspace => {
-                if !landing.library.busy() {
-                    landing.library.query.pop();
-                    landing.library.append_query("");
+            _ => {
+                let ctrl = key.modifiers == KeyModifiers::CONTROL;
+                let revision = landing.library.query.revision();
+                match key.code {
+                    KeyCode::Left => landing.library.edit_query(|e| e.move_left(false)),
+                    KeyCode::Right => landing.library.edit_query(|e| e.move_right(false)),
+                    KeyCode::Home => landing.library.edit_query(|e| e.move_to(0, false)),
+                    KeyCode::End => landing
+                        .library
+                        .edit_query(|e| e.move_to(e.chars().len(), false)),
+                    KeyCode::Backspace if ctrl => {
+                        landing.library.edit_query(|e| e.delete_word_left())
+                    }
+                    KeyCode::Backspace => landing.library.edit_query(|e| e.backspace()),
+                    KeyCode::Delete => landing.library.edit_query(|e| e.delete()),
+                    KeyCode::Char('u' | 'U') if ctrl => landing.library.edit_query(|e| e.clear()),
+                    KeyCode::Char(c)
+                        if !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    {
+                        landing.library.insert_query(c.encode_utf8(&mut [0; 4]));
+                    }
+                    _ => {}
+                }
+                if revision != landing.library.query.revision() {
                     landing.chat_sel = 0;
                     landing.last_click = None;
                 }
             }
-            KeyCode::Char(c)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                landing.library.append_query(c.encode_utf8(&mut [0; 4]));
-                landing.chat_sel = 0;
-                landing.last_click = None;
-            }
-            _ => return false,
         }
         return true;
     }
@@ -2276,9 +2293,19 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                                     .as_deref()
                                     .map(|_| "Message".to_owned())
                                     .unwrap_or_else(|| "Title".into());
-                                let text = preview.as_ref().map_or(title.clone(), |preview| {
-                                    format!("{} · {preview}", clipped(title, (width / 2).max(10)))
-                                });
+                                let text = if let Some(preview) = preview {
+                                    let room = width.saturating_sub(lead.len() + when.width() + 2);
+                                    let query_width = landing.library.query.text().trim().width();
+                                    let title_room =
+                                        (width / 2).min(room.saturating_sub(query_width + 4));
+                                    if title_room >= 5 {
+                                        format!("{} · {preview}", clipped(title, title_room))
+                                    } else {
+                                        preview.clone()
+                                    }
+                                } else {
+                                    title
+                                };
                                 (text, when, false)
                             }
                         };
@@ -2502,11 +2529,18 @@ fn draw_library_bar(
         Line::styled(heading, emphasis)
     } else {
         let mut spans = vec![];
-        for (index, label) in [
-            (0, "[Ctrl+F Search]".into()),
-            (1, format!("[{}]", library.view.next().label())),
-            (2, "[F7 Actions]".into()),
-        ] {
+        let next_view = format!("[{}]", library.view.next().label());
+        let actions_label = "[F7 Actions]";
+        let search_label =
+            if "[Ctrl+F Search]".width() + next_view.width() + actions_label.width() + 2
+                <= usize::from(inner.width)
+            {
+                "[Ctrl+F Search]"
+            } else {
+                "[Ctrl+F]"
+            };
+        let controls = [search_label.to_owned(), next_view, actions_label.to_owned()];
+        for (index, label) in controls.into_iter().enumerate() {
             if index == 2 && landing.selected_chat().is_none() {
                 break;
             }
@@ -2524,13 +2558,18 @@ fn draw_library_bar(
     let detail = if library.view == View::Search && library.menu.is_none() {
         let prefix = "Find: ";
         let room = usize::from(inner.width).saturating_sub(prefix.len());
-        let query = if library.query.width() > room {
-            let reversed: String = library.query.chars().rev().collect();
-            clipped(reversed, room).chars().rev().collect()
-        } else {
-            library.query.clone()
-        };
-        format!("{prefix}{query}")
+        let (_, column) = library.query.cursor_pos(1024);
+        let offset = column.saturating_sub(room.saturating_sub(1));
+        let query = library.query.text();
+        let start = query
+            .char_indices()
+            .find(|(i, _)| query[..*i].width() >= offset)
+            .map_or(query.len(), |(i, _)| i);
+        if landing.pane == Pane::Chats && room > 0 && inner.height > 1 {
+            let caret = column.saturating_sub(query[..start].width()) as u16;
+            f.set_cursor_position((inner.x + prefix.len() as u16 + caret, inner.y + 1));
+        }
+        format!("{prefix}{}", &query[start..])
     } else if let Some(menu) = &library.menu {
         crate::sessions::clean_preview(menu.chat.preview.as_deref(), 80)
     } else if !library.status.is_empty() {
@@ -2538,26 +2577,54 @@ fn draw_library_bar(
     } else if let Some(entry) = landing.selected_chat().and_then(|chat| library.entry(chat)) {
         entry
             .forked_from
-            .as_ref()
-            .map(|id| format!("Forked from {id}"))
+            .as_deref()
+            .map(|id| fork_source_label(id, inner.width))
             .unwrap_or_default()
     } else {
         String::new()
     };
     let mut lines = vec![top, Line::from(detail)];
     if library.view == View::Search && library.menu.is_none() {
-        let status = if library.status.is_empty() {
-            "Type a title or message, then press Enter."
+        let status = if !library.status.is_empty() {
+            library.status.clone()
+        } else if library.searched() {
+            let count = library.results.len();
+            let noun = if count == 1 { "match" } else { "matches" };
+            if let Some(added) = library.older_matches {
+                format!("{count} {noun} · {added} from older history")
+            } else {
+                format!("{count} {noun} · Recent")
+            }
         } else {
-            &library.status
+            "Type a title or message, then press Enter.".into()
         };
         lines.push(Line::from(status));
+        lines.push(Line::from(
+            if library.searched() && (!library.busy() || library.total_chats > 0) {
+                format!(
+                    "Searched {} of {} chats",
+                    library.searched_chats, library.total_chats
+                )
+            } else {
+                String::new()
+            },
+        ));
+        let mut coverage = Vec::new();
+        if library.partial_history() {
+            coverage.push("Partial history".to_owned());
+        }
+        if library.unavailable > 0 {
+            coverage.push(format!("{} unreadable", library.unavailable));
+        } else if library.inventory_limited {
+            coverage.push("Inventory limit".to_owned());
+        }
+        lines.push(Line::from(coverage.join(" · ")));
         let source = landing
             .selected_chat()
             .map(|chat| {
                 let entry = library.entry(chat);
                 if let Some(parent) = entry.and_then(|entry| entry.forked_from.as_deref()) {
-                    return format!("Forked from {parent}");
+                    return fork_source_label(parent, inner.width);
                 }
                 let workspace = entry
                     .and_then(|entry| entry.group.as_deref())
@@ -2589,12 +2656,24 @@ fn draw_library_bar(
             lines.push(Line::default());
         }
     }
+    if library.view == View::Search {
+        lines.resize(usize::from(SEARCH_BAR_ROWS), Line::default());
+    }
     let height = (lines.len() as u16).min(inner.height);
     f.render_widget(Paragraph::new(lines), Rect { height, ..inner });
     Rect {
         y: inner.y + height,
         height: inner.height - height,
         ..inner
+    }
+}
+
+fn fork_source_label(parent: &str, width: u16) -> String {
+    let label = format!("Forked from {parent}");
+    if label.width() <= usize::from(width) {
+        label
+    } else {
+        parent.to_owned()
     }
 }
 

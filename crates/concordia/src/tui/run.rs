@@ -303,6 +303,17 @@ fn resume_in_tabs(
         return;
     }
 
+    if tabs
+        .tabs
+        .iter()
+        .any(|tab| tab.app.local_terminal.owns_fork(&request.key))
+    {
+        tabs.active_mut().app.push_system(
+            "This chat is open in the Claude fork terminal. In the parent tab, use F11 to show it and Ctrl+Shift+W to close it.",
+        );
+        return;
+    }
+
     if let Err(error) = chat_ownership::Lease::check_resume_writer(state_root, &request.key) {
         tabs.active_mut().app.push_system(format!(
             "Cannot open this chat yet: {error}. Existing drafts were kept."

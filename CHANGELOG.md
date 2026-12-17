@@ -1,9 +1,10 @@
 # Changelog
 
-### Added (2026-12-16c, local source)
+### Fixed (2026-12-16d, local source)
 
-- Home shows recent search results first. Choose Search older history or press `Ctrl+O` to check earlier messages and chats skipped by the recent pass.
-- In a saved Claude chat, `/fork` opens Claude Code's native fork. Home records the child and its source after verifying the child's transcript.
+- Home shows recent search results first. Choose Search older history or press `Ctrl+O` to work through every page of saved chats found by native discovery. Home displays “Searched N of M chats” and flags partial coverage.
+- In a saved Claude chat, `/fork` opens Claude Code's native fork. After Claude records a user message in the verified child transcript, Home shows the child and its source. Close the fork terminal before reopening the child as a regular chat.
+- Home keeps search and chat-action keys inside the active panel. Narrow Home panes show the search hit, chat actions and the complete parent session ID.
 
 ### Added (2026-12-16b, local source)
 

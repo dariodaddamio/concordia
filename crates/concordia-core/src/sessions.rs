@@ -21,7 +21,7 @@ struct Discovery {
 }
 
 #[derive(Default)]
-struct DiscoveryCache {
+pub(crate) struct DiscoveryCache {
     by_home: std::collections::HashMap<(ProviderKind, PathBuf), Discovery>,
 }
 
@@ -903,17 +903,24 @@ pub fn list_native_records_bounded(
     account: Option<&str>,
     provider: Option<ProviderKind>,
 ) -> NativeRecordScan {
-    scan_native_records(state_root, limit, account, provider, true)
+    scan_native_records(
+        state_root,
+        Some(limit.clamp(1, MAX_SUMMARIZED_RECORDS)),
+        account,
+        provider,
+        true,
+        || false,
+    )
 }
 
 fn scan_native_records(
     state_root: &Path,
-    limit: usize,
+    limit: Option<usize>,
     account: Option<&str>,
     provider: Option<ProviderKind>,
     include_child_agents: bool,
+    cancelled: impl Fn() -> bool,
 ) -> NativeRecordScan {
-    let limit = limit.clamp(1, 1000);
     let accounts: Vec<_> = list_all_accounts(state_root)
         .into_iter()
         .filter(|a| account.is_none_or(|id| a.account == id))
@@ -925,7 +932,7 @@ fn scan_native_records(
     let mut files_left = MAX_DISCOVERED_FILES;
     let mut truncated = accounts.len() > MAX_DISCOVERED_ACCOUNTS;
     for a in accounts.iter().take(MAX_DISCOVERED_ACCOUNTS) {
-        if entries_left == 0 || files_left == 0 {
+        if cancelled() || entries_left == 0 || files_left == 0 {
             truncated = true;
             break;
         }
@@ -957,45 +964,41 @@ fn scan_native_records(
         );
     }
     candidates.sort_by_key(|(_, _, _, _, ms)| std::cmp::Reverse(*ms));
-    for (index, (account, provider, home, path, ms)) in candidates.iter().enumerate() {
-        if records.len() >= limit {
-            break;
-        }
-        if index >= MAX_SUMMARIZED_RECORDS {
+    let mut known = std::collections::HashSet::new();
+    for (index, (account, provider, home, path, ms)) in candidates.into_iter().enumerate() {
+        if cancelled()
+            || limit.is_some_and(|limit| records.len() >= limit || index >= MAX_SUMMARIZED_RECORDS)
+        {
             truncated = true;
             break;
         }
-        let summarized = if *provider == ProviderKind::Codex && !include_child_agents {
-            summarize_codex_with_child(account, path, *ms)
+        let summarized = if provider == ProviderKind::Codex && !include_child_agents {
+            summarize_codex_with_child(&account, &path, ms)
                 .filter(|(_, child)| !*child)
-                .map(|(summary, _)| (summary, path.clone()))
+                .map(|(summary, _)| (summary, path))
         } else {
-            summarize_one(account, *provider, path, *ms)
+            summarize_one(&account, provider, &path, ms)
         };
         if let Some(mut record) = summarized {
             if !include_child_agents
-                && records
-                    .iter()
-                    .any(|(known, _): &(SessionSummary, PathBuf)| {
-                        known.provider == record.0.provider
-                            && known.account == record.0.account
-                            && known.session_id == record.0.session_id
-                            && known.cwd == record.0.cwd
-                    })
+                && (record.0.user_messages == 0
+                    || !known.insert((
+                        provider,
+                        account.clone(),
+                        record.0.session_id.clone(),
+                        record.0.cwd.clone(),
+                    )))
             {
                 continue;
             }
             if let Some(title) = crate::session_titles::get(
                 state_root,
-                *provider,
-                account,
-                home,
+                provider,
+                &account,
+                &home,
                 &record.0.session_id,
             ) {
                 record.0.preview = Some(title);
-            }
-            if !include_child_agents && record.0.user_messages == 0 {
-                continue;
             }
             records.push(record);
         }
@@ -1142,7 +1145,7 @@ pub fn find_native_record(
     find_native_record_cached(state_root, account, provider, session_id, &mut cache)
 }
 
-fn find_native_record_cached(
+pub(crate) fn find_native_record_cached(
     state_root: &Path,
     account: &str,
     provider: Option<ProviderKind>,
@@ -1230,12 +1233,22 @@ fn find_native_record_cached(
 }
 
 pub fn list_recent_sessions(state_root: &Path, limit: usize) -> Vec<SessionSummary> {
-    scan_native_records(state_root, limit.clamp(1, 100), None, None, false)
-        .records
-        .into_iter()
-        .filter(|(session, _)| session.user_messages > 0)
-        .map(|(session, _)| session)
-        .collect()
+    scan_native_records(
+        state_root,
+        Some(limit.clamp(1, 100)),
+        None,
+        None,
+        false,
+        || false,
+    )
+    .records
+    .into_iter()
+    .map(|(session, _)| session)
+    .collect()
+}
+
+pub fn scan_saved_chats(state_root: &Path, cancelled: impl Fn() -> bool) -> NativeRecordScan {
+    scan_native_records(state_root, None, None, None, false, cancelled)
 }
 
 pub fn count_sessions_here(sessions: &[SessionSummary], prefer_cwd: Option<&Path>) -> usize {
@@ -1645,10 +1658,11 @@ mod tests {
         for _ in 0..2 {
             let recent = scan_native_records(
                 dir.path(),
-                10,
+                Some(10),
                 Some("synthetic-title-account"),
                 Some(ProviderKind::Codex),
                 false,
+                || false,
             );
             let mut ids: Vec<_> = recent
                 .records

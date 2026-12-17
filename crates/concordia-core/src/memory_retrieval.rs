@@ -60,33 +60,48 @@ pub enum ChatSearchScope {
     Extended,
 }
 
-pub fn chat_content_match(
-    root: &Path,
-    binding: &Binding,
-    query: &str,
-    scope: ChatSearchScope,
-) -> Result<ChatContentMatch, String> {
-    let (mut file, mut index, recent) = recent_index(root, binding)?;
-    let mut hit = if matches!(scope, ChatSearchScope::Older) {
-        None
-    } else {
-        match_chat_messages(&mut file, &index, query)?
-    };
-    let has_older = recent.before > 0;
-    let mut partial = recent.skipped;
-    if !matches!(scope, ChatSearchScope::Recent) && hit.is_none() && has_older {
-        let older = index_window(&mut file, &mut index, recent.before, OLDER_CHAT_MESSAGES)?;
-        hit = match_chat_messages(&mut file, &index, query)?;
-        partial |= older.skipped || older.before > 0;
+pub struct ChatSearch<'a> {
+    root: &'a Path,
+    query: &'a str,
+    discovery: sessions::DiscoveryCache,
+}
+
+impl<'a> ChatSearch<'a> {
+    pub fn new(root: &'a Path, query: &'a str) -> Self {
+        Self {
+            root,
+            query,
+            discovery: sessions::DiscoveryCache::default(),
+        }
     }
-    if binding.provider != ProviderKind::GrokBuild {
-        let _ = open_index_source(root, &index)?;
+
+    pub fn find(
+        &mut self,
+        binding: &Binding,
+        scope: ChatSearchScope,
+    ) -> Result<ChatContentMatch, String> {
+        let (mut file, mut index, recent) = recent_index(self.root, binding, &mut self.discovery)?;
+        let mut hit = if matches!(scope, ChatSearchScope::Older) {
+            None
+        } else {
+            match_chat_messages(&mut file, &index, self.query)?
+        };
+        let has_older = recent.before > 0;
+        let mut partial = recent.skipped;
+        if !matches!(scope, ChatSearchScope::Recent) && hit.is_none() && has_older {
+            let older = index_window(&mut file, &mut index, recent.before, OLDER_CHAT_MESSAGES)?;
+            hit = match_chat_messages(&mut file, &index, self.query)?;
+            partial |= older.skipped || older.before > 0;
+        }
+        if binding.provider != ProviderKind::GrokBuild {
+            let _ = open_index_source(self.root, &index)?;
+        }
+        Ok(ChatContentMatch {
+            hit,
+            partial,
+            has_older: matches!(scope, ChatSearchScope::Recent) && has_older,
+        })
     }
-    Ok(ChatContentMatch {
-        hit,
-        partial,
-        has_older: matches!(scope, ChatSearchScope::Recent) && has_older,
-    })
 }
 
 fn match_chat_messages(

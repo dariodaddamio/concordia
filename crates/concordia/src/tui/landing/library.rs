@@ -1,9 +1,12 @@
 use super::*;
 use crate::chat_library::{self, Change, Entry};
-use crate::native_memory::retrieval::{chat_content_match, ChatSearchScope};
 use crate::native_memory::Binding;
+use crate::native_memory::retrieval::{ChatSearch, ChatSearchScope};
+use crate::tui::editor::Editor;
+use std::collections::VecDeque;
 
 type SearchCandidate = (SessionSummary, Option<Binding>);
+const SEARCH_PAGE: usize = RECENT_CHATS;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum View {
@@ -46,15 +49,19 @@ impl View {
 pub(super) struct Library {
     pub(super) view: View,
     pub(super) entries: Vec<Entry>,
-    pub(super) query: String,
+    pub(super) query: Editor,
     pub(super) results: Vec<(SessionSummary, Option<String>)>,
     pub(super) status: String,
     pub(super) menu: Option<Menu>,
     search: Option<(mpsc::Receiver<SearchResult>, mpsc::Sender<()>, bool)>,
-    older: Vec<SearchCandidate>,
-    unavailable: usize,
-    limited: bool,
-    submitted: String,
+    older: VecDeque<SearchCandidate>,
+    pub(super) searched_chats: usize,
+    pub(super) total_chats: usize,
+    pub(super) unavailable: usize,
+    pub(super) older_matches: Option<usize>,
+    pub(super) inventory_limited: bool,
+    history_limited: bool,
+    submitted: bool,
     pub(super) expires: Option<u128>,
 }
 
@@ -72,9 +79,13 @@ pub(super) fn same_chat(a: &SessionSummary, b: &SessionSummary) -> bool {
 #[derive(Default)]
 struct SearchResult {
     matches: Vec<(SessionSummary, Option<String>)>,
-    older: Vec<SearchCandidate>,
+    older: VecDeque<SearchCandidate>,
+    entries: Option<Vec<Entry>>,
+    total_chats: usize,
+    searched_chats: usize,
     unavailable: usize,
-    limited: bool,
+    inventory_limited: bool,
+    history_limited: bool,
 }
 
 pub(super) struct Menu {
@@ -93,27 +104,19 @@ impl Library {
     }
 
     pub(super) fn inventory(&self, recent: &[SessionSummary]) -> Vec<SessionSummary> {
-        let mut chats = recent.to_vec();
-        let ids: HashSet<_> = recent
+        let mut ids = HashSet::new();
+        recent
             .iter()
-            .map(|chat| {
-                (
+            .chain(self.entries.iter().map(|entry| &entry.summary))
+            .filter(|chat| {
+                ids.insert((
                     chat.provider,
                     chat.account.as_str(),
                     chat.session_id.as_str(),
-                )
+                ))
             })
-            .collect();
-        chats.extend(self.entries.iter().filter_map(|entry| {
-            let chat = &entry.summary;
-            (!ids.contains(&(
-                chat.provider,
-                chat.account.as_str(),
-                chat.session_id.as_str(),
-            )))
-            .then(|| chat.clone())
-        }));
-        chats
+            .cloned()
+            .collect()
     }
 
     pub(super) fn view_of(&self, chat: &SessionSummary, now: u128) -> View {
@@ -124,40 +127,77 @@ impl Library {
         }
     }
 
-    pub(super) fn append_query(&mut self, text: &str) {
-        if self.search.is_some() {
+    pub(super) fn insert_query(&mut self, text: &str) {
+        let mut room = 512
+            - self
+                .query
+                .chars()
+                .iter()
+                .copied()
+                .map(char::len_utf8)
+                .sum::<usize>();
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take_while(|c| {
+                if c.len_utf8() <= room {
+                    room -= c.len_utf8();
+                    true
+                } else {
+                    false
+                }
+            })
+            .collect();
+        self.edit_query(|editor| editor.insert_str(&text));
+    }
+
+    pub(super) fn edit_query(&mut self, edit: impl FnOnce(&mut Editor)) {
+        if self.busy() {
             return;
         }
-        for c in text.chars().filter(|c| !c.is_control()) {
-            if self.query.len() + c.len_utf8() > 512 {
-                break;
-            }
-            self.query.push(c);
+        let revision = self.query.revision();
+        edit(&mut self.query);
+        if revision != self.query.revision() {
+            self.clear_results();
         }
+    }
+
+    fn clear_results(&mut self) {
         self.results.clear();
         self.older.clear();
+        self.searched_chats = 0;
+        self.total_chats = 0;
         self.unavailable = 0;
-        self.limited = false;
-        self.submitted.clear();
+        self.older_matches = None;
+        self.inventory_limited = false;
+        self.history_limited = false;
+        self.submitted = false;
         self.status.clear();
     }
 
     pub(super) fn searched(&self) -> bool {
-        !self.submitted.is_empty()
+        self.submitted
     }
 
     pub(super) fn can_search_older(&self) -> bool {
         !self.older.is_empty() && !self.busy()
     }
 
+    pub(super) fn partial_history(&self) -> bool {
+        self.history_limited
+            || self.inventory_limited
+            || self.unavailable > 0
+            || !self.older.is_empty()
+    }
+
     pub(super) fn cancel_search(&mut self) {
         self.search = None;
-        self.query.clear();
-        self.append_query("");
+        self.query = Editor::default();
+        self.clear_results();
     }
 
     pub(super) fn launch_search(&mut self, root: PathBuf, older: bool) {
-        let query = self.query.trim().to_lowercase();
+        let query = self.query.text().trim().to_lowercase();
         if query.is_empty() || self.busy() || (older && !self.can_search_older()) {
             return;
         }
@@ -167,26 +207,46 @@ impl Library {
         match std::thread::Builder::new()
             .name("concordia-chat-search".into())
             .spawn(move || {
-                const CONTENT_CHATS: usize = 40;
-                let inventory = match candidates {
+                let cancelled =
+                    || matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+                let mut report = SearchResult::default();
+                let mut pending = match candidates {
                     Some(chats) => chats,
-                    None => Library {
-                        entries: chat_library::entries(&root),
-                        ..Library::default()
+                    None => {
+                        let scan = crate::sessions::scan_saved_chats(&root, cancelled);
+                        if cancelled() {
+                            return;
+                        }
+                        let saved = scan
+                            .records
+                            .into_iter()
+                            .map(|(chat, _)| chat)
+                            .collect::<Vec<_>>();
+                        let library = Library {
+                            entries: chat_library::entries(&root),
+                            ..Library::default()
+                        };
+                        let inventory = library.inventory(&saved);
+                        report.entries = Some(library.entries);
+                        report.total_chats = inventory.len();
+                        report.inventory_limited = scan.truncated;
+                        inventory.into_iter().map(|chat| (chat, None)).collect()
                     }
-                    .inventory(&scan_home_sessions(&root))
-                    .into_iter()
-                    .map(|chat| (chat, None))
-                    .collect::<Vec<_>>(),
                 };
                 let deadline = Instant::now() + std::time::Duration::from_secs(4);
-                let mut report = SearchResult::default();
-                let mut checked = 0;
-                for (chat, binding) in inventory {
-                    if matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+                let mut search = ChatSearch::new(&root, &query);
+                for checked in 0..SEARCH_PAGE {
+                    if checked > 0 && Instant::now() >= deadline {
+                        break;
+                    }
+                    let Some((chat, binding)) = pending.pop_front() else {
+                        break;
+                    };
+                    if cancelled() {
                         return;
                     }
-                    if !older
+                    report.searched_chats += usize::from(binding.is_none());
+                    if binding.is_none()
                         && chat
                             .preview
                             .as_deref()
@@ -195,15 +255,6 @@ impl Library {
                         report.matches.push((chat, None));
                         continue;
                     }
-                    if checked == CONTENT_CHATS || Instant::now() >= deadline {
-                        if older {
-                            report.limited = true;
-                        } else {
-                            report.older.push((chat, None));
-                        }
-                        continue;
-                    }
-                    checked += 1;
                     let scope = match (older, binding.is_some()) {
                         (false, _) => ChatSearchScope::Recent,
                         (true, true) => ChatSearchScope::Older,
@@ -212,31 +263,32 @@ impl Library {
                     let result = binding
                         .map_or_else(|| chat_library::binding(&root, &chat), Ok)
                         .and_then(|binding| {
-                            chat_content_match(&root, &binding, &query, scope)
-                                .map(|result| (result, binding))
+                            search.find(&binding, scope).map(|result| (result, binding))
                         });
                     match result {
                         Ok((result, binding)) => {
-                            report.limited |= result.partial;
+                            report.history_limited |= result.partial;
                             if let Some(hit) = result.hit {
                                 let preview = excerpt(&hit, &query);
                                 report.matches.push((chat, Some(preview)));
                             } else if result.has_older {
-                                report.older.push((chat, Some(binding)));
+                                report.older.push_back((chat, Some(binding)));
                             }
                         }
                         Err(_) => report.unavailable += 1,
                     }
                 }
+                pending.append(&mut report.older);
+                report.older = pending;
                 let _ = tx.send(report);
             }) {
             Ok(_) => {
                 self.search = Some((rx, keep, older));
-                self.submitted = self.query.clone();
+                self.submitted = true;
                 self.status = if older {
                     "Searching older history…"
                 } else {
-                    "Searching chat titles and recent messages…"
+                    "Searching recent chats…"
                 }
                 .into();
             }
@@ -250,30 +302,26 @@ impl Library {
         };
         match rx.try_recv() {
             Ok(report) => {
-                let added = report.matches.len();
+                if *older {
+                    self.older_matches =
+                        Some(self.older_matches.unwrap_or_default() + report.matches.len());
+                }
+                if let Some(entries) = report.entries {
+                    self.entries = entries;
+                    self.total_chats = report.total_chats;
+                    self.inventory_limited = report.inventory_limited;
+                }
                 self.results.extend(report.matches);
                 self.older = report.older;
-                self.limited |= report.limited;
+                self.history_limited |= report.history_limited;
+                self.searched_chats += report.searched_chats;
                 self.unavailable += report.unavailable;
-                let count = self.results.len();
-                let matches = if count == 1 { "match" } else { "matches" };
-                self.status = if *older {
-                    format!("{count} {matches} · {added} from older history")
-                } else {
-                    format!("{count} {matches} · Recent")
-                };
-                if self.unavailable > 0 {
-                    self.status
-                        .push_str(&format!(" · {} unreadable", self.unavailable));
-                }
-                if self.limited || !self.older.is_empty() {
-                    self.status.push_str(" · Partial history");
-                }
+                self.status.clear();
             }
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 if !*older {
-                    self.submitted.clear();
+                    self.submitted = false;
                 }
                 self.status = "Chat search stopped. Try again.".into();
             }
@@ -290,13 +338,17 @@ impl Library {
 fn excerpt(text: &str, query: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = line.to_lowercase();
-    let start = lower.find(query).unwrap_or(0);
-    let preceding = lower[..start].chars().count().saturating_sub(12);
-    let mut excerpt: String = line.chars().skip(preceding).take(100).collect();
-    if preceding > 0 {
-        excerpt.insert(0, '…');
-    }
-    excerpt
+    let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = lower.find(&query).unwrap_or(0);
+    let mut folded_bytes = 0;
+    let start = line
+        .char_indices()
+        .find_map(|(offset, ch)| {
+            folded_bytes += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+            (folded_bytes > start).then_some(offset)
+        })
+        .unwrap_or(0);
+    line[start..].chars().take(100).collect()
 }
 
 pub(super) fn menu(app: &mut App) {

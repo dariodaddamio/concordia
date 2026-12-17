@@ -211,6 +211,9 @@ fn fake_appserver() {
     let fixture: Value =
         serde_json::from_slice(&std::fs::read(root.join("appserver-fixture.json")).unwrap())
             .unwrap();
+    if fixture["unavailable"] == true {
+        return;
+    }
     let emit = |value: Value| {
         println!("{value}");
         std::io::stdout().flush().unwrap();
@@ -706,13 +709,38 @@ fn fake_claude_fork(args: &[String]) {
     if text.is_empty() {
         return;
     }
+    let path = folder.join(format!("{child}.jsonl"));
+    if text != "mismatch" {
+        let mut output = std::fs::File::create(&path).unwrap();
+        for tick in 0..5 {
+            let row = serde_json::json!({
+                "type": "system", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+                "tick": tick
+            });
+            writeln!(output, "{row}").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+        if text == "metadata-only" {
+            return;
+        }
+    }
     let id = if text == "mismatch" { parent } else { child };
     let row = serde_json::json!({
         "type": "user", "sessionId": id,
         "cwd": std::env::current_dir().unwrap(),
         "message": {"role": "user", "content": text}
     });
-    std::fs::write(folder.join(format!("{child}.jsonl")), format!("{row}\n")).unwrap();
+    let mut output = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(output, "{row}").unwrap();
+    drop(output);
+    if text != "mismatch" {
+        let mut close = String::new();
+        std::io::stdin().read_line(&mut close).unwrap();
+    }
 }
 
 fn main() {
