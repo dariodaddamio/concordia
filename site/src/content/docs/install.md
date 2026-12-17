@@ -7,7 +7,7 @@ Concordia targets Windows. Build it from source or use a published release when 
 
 ## Source install
 
-Install Rust with the official Rust installer. Clone the Concordia repository and run this command from its root:
+Install Rust with the official Rust installer. Clone the [Concordia repository](https://github.com/dariodaddamio/concordia) and run this command from its root:
 
 ```powershell
 cargo build -p concordia --release
@@ -33,6 +33,7 @@ Use the published SHA-256 checksum in PowerShell. Compare the output with the li
 filename in `SHA256SUMS` or its per-file `.sha256` file:
 
 ```powershell
+Get-FileHash .\concordia-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 Get-FileHash .\concordia-x86_64-pc-windows-msvc.exe -Algorithm SHA256
 ```
 

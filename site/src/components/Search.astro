@@ -1,11 +1,11 @@
-﻿---
+---
 import { Icon } from '@astrojs/starlight/components';
 
 const label = Astro.locals.t('search.label');
 ---
 
 <docs-search data-base={import.meta.env.BASE_URL}>
-  <button type="button" data-open aria-keyshortcuts="Control+K Meta+K" aria-label={label}>
+  <button type="button" data-open aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" aria-label={label} disabled>
     <Icon name="magnifier" />
     <span>{label}</span>
   </button>
@@ -48,26 +48,36 @@ const label = Astro.locals.t('search.label');
         return item;
       };
 
-      const show = () => {
-        dialog.showModal();
-        input.focus();
-      };
-
-      open.addEventListener('click', show);
+      open.addEventListener('click', () => dialog.showModal());
       this.querySelector('[data-close]')!.addEventListener('click', () => dialog.close());
-      dialog.addEventListener('close', () => open.focus());
       this.querySelector('form')!.addEventListener('submit', (event) => event.preventDefault());
-      document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && dialog.open) {
-          event.preventDefault();
-          dialog.close();
-          return;
-        }
-        if (event.key !== 'k' || !(event.ctrlKey || event.metaKey)) return;
+      dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.isComposing) return;
         event.preventDefault();
-        if (dialog.open) dialog.close();
-        else show();
+        dialog.close();
       });
+      document.addEventListener('keydown', (event) => {
+        if (event.defaultPrevented || event.key.toLowerCase() !== 'k' ||
+            !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (dialog.open) dialog.close();
+        else if (!document.querySelector('dialog[open]')) dialog.showModal();
+      });
+      results.addEventListener('click', (event) => {
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const link = (event.target as Element).closest('a');
+        if (!link) return;
+
+        dialog.close();
+        if (link.origin === location.origin && link.pathname === location.pathname &&
+            link.search === location.search && link.hash) {
+          const target = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+          // Let native fragment navigation focus the heading without adding a tab stop.
+          if (target && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+        }
+      });
+      open.disabled = false;
 
       input.addEventListener('input', () => {
         const current = ++revision;
@@ -129,6 +139,10 @@ const label = Astro.locals.t('search.label');
     cursor: pointer;
   }
 
+  button:disabled {
+    cursor: default;
+  }
+
   input {
     width: 100%;
     min-width: 0;
@@ -139,11 +153,13 @@ const label = Astro.locals.t('search.label');
   }
 
   dialog {
+    --dialog-top: min(15dvh, 6rem);
     position: fixed;
-    inset: min(15vh, 6rem) 0 auto;
+    inset: var(--dialog-top) 0 auto;
     margin-inline: auto;
     width: min(35rem, calc(100% - 1.5rem));
-    max-height: calc(100dvh - 8rem);
+    max-height: calc(100dvh - var(--dialog-top) - 1rem);
+    overscroll-behavior: contain;
     padding: 1rem;
     border: 1px solid var(--sl-color-gray-4);
     border-radius: 0.75rem;

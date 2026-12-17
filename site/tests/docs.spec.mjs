@@ -49,6 +49,14 @@ async function assertNoPageOverflow(page) {
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
 }
 
+async function tabTo(page, control, limit = 35) {
+  for (let step = 0; step < limit; step++) {
+    if (await control.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  await expect(control).toBeFocused();
+}
+
 async function contrast(text) {
   return text.evaluate((element) => {
     const context = document.createElement('canvas').getContext('2d');
@@ -109,13 +117,18 @@ for (const [path, title] of guides) {
 test('switches theme with the keyboard and keeps the choice on another page', async ({ page }) => {
   await page.goto('./');
   const toggle = page.locator('starlight-theme-black-select button');
-  await toggle.focus();
+  await tabTo(page, toggle);
   await page.keyboard.press('Space');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.goto('install/');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await contrast(page.locator('.sl-markdown-content p').first())).toBeGreaterThanOrEqual(4.5);
-  await toggle.focus();
+  const { dialog } = await openSearch(page);
+  expect(await contrast(dialog.getByRole('status'))).toBeGreaterThanOrEqual(4.5);
+  await tabTo(page, dialog.getByRole('button', { name: 'Close' }));
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await tabTo(page, toggle);
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
@@ -142,6 +155,13 @@ test('guides fit the viewport and long commands can be read with the keyboard', 
     }
   }
   await page.goto('install/');
+  const source = page.getByRole('link', { name: 'Concordia repository', exact: true });
+  await expect(source).toBeVisible();
+  const repository = await page.getByRole('link', { name: 'GitHub', exact: true }).getAttribute('href');
+  await expect(source).toHaveAttribute('href', repository);
+  await expect(page.getByRole('link', { name: 'Edit page', exact: true }))
+    .toHaveAttribute('href', `${repository}/edit/main/site/src/content/docs/install.md`);
+  await expect(page.locator('pre').filter({ hasText: 'Get-FileHash' })).toContainText(/Get-FileHash \S+\.zip -Algorithm SHA256/);
   const code = page.locator('pre').filter({ hasText: 'gh attestation verify' });
   await expect(code).toContainText(/-R \S+\/concordia/);
   await code.scrollIntoViewIfNeeded();
@@ -150,10 +170,7 @@ test('guides fit the viewport and long commands can be read with the keyboard', 
   if (page.viewportSize().width === 390) {
     expect(overflow).toBeGreaterThan(0);
     await expect(code).toHaveAttribute('tabindex', '0');
-    for (let step = 0; step < 35 && !(await code.evaluate((element) => element === document.activeElement)); step++) {
-      await page.keyboard.press('Tab');
-    }
-    await expect(code).toBeFocused();
+    await tabTo(page, code);
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => code.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   }
@@ -162,45 +179,67 @@ test('guides fit the viewport and long commands can be read with the keyboard', 
 
 test('keyboard users can reach guides from the navigation', async ({ page }) => {
   await page.goto('./');
-  const menu = page.locator('button[aria-controls="docs-mobile-navigation"]');
-  const sidebar = page.locator(page.viewportSize().width < 1024 ? '#docs-mobile-navigation' : '#starlight__sidebar');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const drawer = page.getByRole('dialog', { name: 'Documentation menu' });
+  const narrow = page.viewportSize().width < 1024;
+  const sidebar = narrow ? drawer.getByRole('navigation') : page.locator('#starlight__sidebar');
   const target = sidebar.getByRole('link', { name: 'Commands', exact: true });
-  if (page.viewportSize().width === 390) {
+  if (narrow) {
     await expect(target).toBeHidden();
-    await menu.focus();
+    await expect(menu).toBeEnabled();
+    await tabTo(page, menu);
     await page.keyboard.press('Enter');
-    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Close menu' })).toBeFocused();
     await expect(target).toBeVisible();
+    expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44);
     await screenshot(page, 'drawer');
     await page.keyboard.press('Escape');
     await expect(target).toBeHidden();
     await expect(menu).toBeFocused();
     await page.keyboard.press('Space');
   }
-  for (let step = 0; step < 25 && !(await target.evaluate((element) => element === document.activeElement)); step++) {
-    await page.keyboard.press('Tab');
-  }
-  await expect(target).toBeFocused();
+  await tabTo(page, target);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Commands', exact: true, level: 1 })).toBeVisible();
+  if (narrow) {
+    await expect(menu).toBeEnabled();
+    await tabTo(page, menu);
+    await page.keyboard.press('Enter');
+    await expect(target).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Enter');
+    await expect(drawer).toBeHidden();
+    await expect(menu).toBeFocused();
+  }
 });
 
 test('navigation remains available across the tablet breakpoint', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
   await page.goto('./');
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   const drawer = page.getByRole('navigation', { name: 'Documentation', exact: true });
-  for (const width of [760, 800, 900, 1023]) {
-    await page.setViewportSize({ width, height: 880 });
+  await expect(menu).toBeEnabled();
+  await tabTo(page, menu);
+  await page.keyboard.press('Enter');
+  const commands = drawer.getByRole('link', { name: 'Commands', exact: true });
+  await tabTo(page, commands);
+  for (const width of [320, 760, 800, 900, 1023, 799]) {
+    await page.setViewportSize({ width, height: 600 });
+    // Wait for the paint after resize so a delayed media-query listener cannot hide the drawer afterward.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await assertNoPageOverflow(page);
-    await menu.focus();
-    await page.keyboard.press('Enter');
-    await expect(drawer.getByRole('link', { name: 'Commands', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
+    await expect(commands).toBeFocused();
+    await expect(commands).toBeInViewport();
   }
-  await page.setViewportSize({ width: 1280, height: 880 });
+  await page.setViewportSize({ width: 1024, height: 600 });
   await expect(menu).toBeHidden();
-  await expect(page.locator('#starlight__sidebar').getByRole('link', { name: 'Commands' })).toBeVisible();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Concordia', exact: true })).toBeFocused();
+  const desktopCommands = page.locator('#starlight__sidebar').getByRole('link', { name: 'Commands' });
+  await expect(desktopCommands).toBeVisible();
+  await tabTo(page, desktopCommands);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Commands', exact: true, level: 1 })).toBeVisible();
 });
 
 test('404 explains the missing page and links back to docs', async ({ page }) => {
@@ -208,8 +247,13 @@ test('404 explains the missing page and links back to docs', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   expect((await page.goto('no-such-guide/')).status()).toBe(404);
   await expect(page.getByText('The address may have changed.', { exact: false })).toBeVisible();
+  const { dialog, input } = await openSearch(page);
+  await input.fill('smartscreen');
+  await expect(dialog.getByRole('link', { name: 'Windows security warnings' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   const home = page.getByRole('link', { name: 'Documentation home' });
-  await home.focus();
+  await tabTo(page, home);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Concordia', exact: true, level: 1 })).toBeVisible();
 });
@@ -217,7 +261,7 @@ test('404 explains the missing page and links back to docs', async ({ page }) =>
 async function openSearch(page) {
   const button = page.getByRole('button', { name: 'Search docs', exact: true });
   await expect(button).toBeEnabled();
-  await button.focus();
+  await tabTo(page, button);
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Search docs' });
   await expect(dialog).toBeVisible();
@@ -238,7 +282,12 @@ test('search renders zero, one and many results and opens a result via keyboard'
   await expect(input).toHaveValue(odd);
   await expect(dialog.getByText(/no results/i)).toBeVisible();
   await assertNoPageOverflow(page);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await expect(dialog.getByRole('status')).toHaveText('Type to search the documentation.');
+  await expect(results).toHaveCount(0);
   await input.fill('provider');
+  await expect(dialog.getByRole('status')).toHaveText(/^\d+ results$/);
   await expect.poll(() => results.count()).toBeGreaterThan(1);
   await screenshot(page, 'search');
   await page.keyboard.press('Escape');
@@ -251,9 +300,56 @@ test('search renders zero, one and many results and opens a result via keyboard'
   await expect(install).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Windows security warnings', exact: true }))
     .toHaveAttribute('href', '/concordia/install/#windows-security-warnings');
-  await page.keyboard.press('Tab');
-  if (!(await install.evaluate((element) => element === document.activeElement))) await page.keyboard.press('Tab');
-  await expect(install).toBeFocused();
+  await tabTo(page, install);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Install', exact: true, level: 1 })).toBeVisible();
+});
+
+for (const activation of ['keyboard', 'pointer']) {
+  test(`same-page search reveals and focuses the section by ${activation}`, async ({ page }) => {
+    await page.goto('install/');
+    const { dialog } = await openSearch(page);
+    await page.keyboard.insertText('smartscreen');
+    await expect(dialog.getByRole('status')).toHaveText('1 result');
+    const result = dialog.getByRole('link', { name: 'Windows security warnings', exact: true });
+    if (activation === 'keyboard') {
+      await tabTo(page, result);
+      await page.keyboard.press('Enter');
+    } else {
+      await result.click();
+    }
+    await expect(page).toHaveURL(/\/install\/#windows-security-warnings$/);
+    await expect(dialog).toBeHidden();
+    const heading = page.getByRole('heading', { name: 'Windows security warnings', exact: true });
+    await expect(heading).toBeInViewport();
+    await expect(heading).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('main :focus')).toBeVisible();
+  });
+}
+
+test('search wraps long titles with accented letters and Markdown characters', async ({ page }) => {
+  const title = 'Żaneta Źrebak [draft] **Heading** <Introduction> ' + 'Łódź'.repeat(35);
+  await page.route('**/pagefind/pagefind.js', (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: `export async function search() {
+      return { results: [{ data: async () => (${JSON.stringify({
+        url: '/install/',
+        meta: { title },
+        excerpt: 'Use <mark>Plan</mark> with &lt;example&gt;.',
+      })}) }] };
+    }`,
+  }));
+  await page.goto('./');
+  const { dialog, input } = await openSearch(page);
+  await input.fill('draft');
+  const result = dialog.getByRole('link', { name: title, exact: true });
+  await expect(result).toBeVisible();
+  await expect(dialog.getByText('Use Plan with <example>.', { exact: true })).toBeVisible();
+  expect(await contrast(result)).toBeGreaterThanOrEqual(4.5);
+  expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  await assertNoPageOverflow(page);
+  await tabTo(page, result);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Install', exact: true, level: 1 })).toBeVisible();
 });
@@ -291,4 +387,9 @@ test('unavailable search explains how to retry and the dialog can still close', 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(button).toBeFocused();
+  await page.unroute('**/pagefind/pagefind.js');
+  await page.reload();
+  const recovered = await openSearch(page);
+  await recovered.input.fill('smartscreen');
+  await expect(recovered.dialog.getByRole('link', { name: 'Windows security warnings' })).toBeVisible();
 });

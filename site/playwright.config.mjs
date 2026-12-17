@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:4328/concordia/';
+const port = Number(process.env.CONCORDIA_DOCS_TEST_PORT ?? 4328);
+const baseURL = `http://127.0.0.1:${port}/concordia/`;
 
 export default defineConfig({
   testDir: './tests',
@@ -14,7 +15,7 @@ export default defineConfig({
     { name: 'mobile', use: { viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4328 --strictPort',
+    command: `node ./node_modules/astro/bin/astro.mjs preview --host 127.0.0.1 --port ${port} --strictPort --ignore-lock`,
     url: baseURL,
   },
 });

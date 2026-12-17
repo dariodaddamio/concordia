@@ -2,21 +2,7 @@
   max-width: 100%;
 }
 
-:is(.header, .sl-markdown-content) :focus-visible {
+:is(.header, .sl-markdown-content, #starlight__sidebar) :focus-visible {
   outline: 2px solid var(--sl-color-text-accent);
   outline-offset: 2px;
-}
-
-.mobile-nav-section:has(.mobile-nav-links:empty) {
-  display: none;
-}
-
-.header .site-title {
-  display: flex;
-}
-
-@media (width < 64rem) {
-  .header black-menu-button button {
-    display: inline-flex;
-  }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-17b, local source)
+
+- Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
+
 ### Fixed (2026-12-17a, local source)
 
 - Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
@@ -10,7 +14,7 @@
 
 ### Fixed (2026-12-16a, local source)
 
-- The documentation site uses the correct GitHub Pages address and the same Starlight theme setup as Lock.
+- The documentation site uses the correct GitHub Pages address and a readable Starlight theme.
 
 ### Fixed (2026-12-14f, local source)
 
