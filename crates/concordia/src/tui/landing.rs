@@ -10,10 +10,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
+use unicode_width::UnicodeWidthStr;
+
+pub(super) mod library;
+use library::{Library, View};
 
 const RECENT_CHATS: usize = 40;
 const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
+const LIBRARY_BAR_ROWS: u16 = 2;
 const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
 const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
     crate::store::ProviderKind::Codex,
@@ -24,6 +29,7 @@ const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
 #[derive(Debug, Clone)]
 pub struct ChatGroup {
     pub folder: String,
+    root: Option<PathBuf>,
     pub sessions: Vec<SessionSummary>,
     pub expanded: bool,
     pub quick_questions: bool,
@@ -38,15 +44,27 @@ pub(crate) struct LandingMeter {
 }
 
 pub fn group_sessions(sessions: Vec<SessionSummary>, cwd: &Path) -> Vec<ChatGroup> {
+    group_library_sessions(sessions, cwd, &Library::default())
+}
+
+fn group_library_sessions(
+    sessions: Vec<SessionSummary>,
+    cwd: &Path,
+    library: &Library,
+) -> Vec<ChatGroup> {
     let current = crate::workspace_paths::display_path(&project_root(cwd));
     let probe = crate::cursor_usage::probe_dir();
     let mut groups: BTreeMap<PathBuf, Vec<SessionSummary>> = BTreeMap::new();
     for session in sessions {
-        let folder = match session.cwd.as_deref().map(Path::new) {
+        let origin = match session.cwd.as_deref().map(Path::new) {
             Some(path) if path == probe => continue,
             Some(path) => crate::workspace_paths::display_path(&project_root(path)),
             None => PathBuf::from("other"),
         };
+        let folder = library
+            .entry(&session)
+            .and_then(|entry| entry.group.clone())
+            .unwrap_or(origin);
         groups.entry(folder).or_default().push(session);
     }
     let name = |path: &Path| {
@@ -61,7 +79,12 @@ pub fn group_sessions(sessions: Vec<SessionSummary>, cwd: &Path) -> Vec<ChatGrou
     let mut groups: Vec<_> = groups
         .into_iter()
         .map(|(root, mut sessions)| {
-            sessions.sort_by_key(|s| std::cmp::Reverse(s.modified_ms));
+            sessions.sort_by_key(|s| {
+                std::cmp::Reverse((
+                    library.entry(s).is_some_and(|entry| entry.pinned),
+                    s.modified_ms,
+                ))
+            });
             let expanded = current == root;
             let folder = name(&root);
             let folder = if names[&folder] > 1 {
@@ -75,6 +98,7 @@ pub fn group_sessions(sessions: Vec<SessionSummary>, cwd: &Path) -> Vec<ChatGrou
             };
             ChatGroup {
                 folder,
+                root: (root != Path::new("other")).then_some(root),
                 sessions,
                 expanded,
                 quick_questions: false,
@@ -121,18 +145,6 @@ fn hidden_workspace(path: &Path, temp_root: Option<&Path>) -> bool {
         })
 }
 
-fn landing_sessions(
-    sessions: Vec<SessionSummary>,
-    cwd: &Path,
-    show_all: bool,
-    temp_root: Option<&Path>,
-) -> Vec<SessionSummary> {
-    sessions
-        .into_iter()
-        .filter(|session| show_all || !hidden_session(session, cwd, temp_root))
-        .collect()
-}
-
 fn hidden_session(session: &SessionSummary, cwd: &Path, temp_root: Option<&Path>) -> bool {
     session.cwd.as_deref().is_some_and(|session_cwd| {
         let path = Path::new(session_cwd);
@@ -143,20 +155,22 @@ fn hidden_session(session: &SessionSummary, cwd: &Path, temp_root: Option<&Path>
     })
 }
 
-fn hidden_count(sessions: &[SessionSummary], cwd: &Path, temp_root: Option<&Path>) -> usize {
-    sessions
-        .iter()
-        .filter(|s| hidden_session(s, cwd, temp_root))
-        .count()
-}
-
-fn display_groups_at(sessions: Vec<SessionSummary>, cwd: &Path, now_ms: u128) -> Vec<ChatGroup> {
-    let mut groups = group_sessions(sessions, cwd);
+fn display_library_groups(
+    sessions: Vec<SessionSummary>,
+    cwd: &Path,
+    now_ms: u128,
+    library: &Library,
+) -> Vec<ChatGroup> {
+    let mut groups = group_library_sessions(sessions, cwd, library);
     let mut result = Vec::new();
     for mut group in groups.drain(..) {
         let (quick, recent): (Vec<_>, Vec<_>) = group.sessions.into_iter().partition(|session| {
-            session.user_messages <= 2 && now_ms.saturating_sub(session.modified_ms) >= 86_400_000
+            library.view == View::Active
+                && library.entry(session).is_none()
+                && session.user_messages <= 2
+                && now_ms.saturating_sub(session.modified_ms) >= 86_400_000
         });
+        group.expanded |= library.view != View::Active;
         group.sessions = recent;
         group.quick_sessions = quick;
         if !group.sessions.is_empty() || !group.quick_sessions.is_empty() {
@@ -164,14 +178,6 @@ fn display_groups_at(sessions: Vec<SessionSummary>, cwd: &Path, now_ms: u128) ->
         }
     }
     result
-}
-
-fn display_groups(sessions: Vec<SessionSummary>, cwd: &Path) -> Vec<ChatGroup> {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    display_groups_at(sessions, cwd, now_ms)
 }
 
 fn project_root(folder: &Path) -> PathBuf {
@@ -263,6 +269,7 @@ enum ChatRow {
     Chat(usize, usize),
     Quick(usize),
     QuickChat(usize, usize),
+    Found(usize),
 }
 
 pub struct Landing {
@@ -280,6 +287,7 @@ pub struct Landing {
     provider_health_ready: bool,
     from_chat: bool,
     all_sessions: Vec<SessionSummary>,
+    library: Library,
     hidden_total: usize,
     show_all: bool,
     pub(crate) hidden_temp_root: Option<PathBuf>,
@@ -332,6 +340,11 @@ static HOME_LOAD_SCAN_PANICS: std::sync::LazyLock<
 
 impl Landing {
     fn rows(&self) -> Vec<ChatRow> {
+        if self.library.view == View::Search {
+            return (0..self.library.results.len())
+                .map(ChatRow::Found)
+                .collect();
+        }
         let mut rows = Vec::new();
         for (g, group) in self.groups.iter().enumerate() {
             rows.push(ChatRow::Group(g));
@@ -350,7 +363,58 @@ impl Landing {
         rows
     }
 
+    fn selected_chat(&self) -> Option<&SessionSummary> {
+        match *self.rows().get(self.chat_sel)? {
+            ChatRow::Chat(g, s) => self.groups.get(g)?.sessions.get(s),
+            ChatRow::QuickChat(g, s) => self.groups.get(g)?.quick_sessions.get(s),
+            ChatRow::Found(s) => self.library.results.get(s).map(|(chat, _)| chat),
+            _ => None,
+        }
+    }
+
+    fn regroup(&mut self, cwd: &Path) {
+        let now = library::now_ms();
+        let inventory = self.library.inventory(&self.all_sessions);
+        self.library.expires = self
+            .library
+            .entries
+            .iter()
+            .map(|entry| entry.snoozed_until_ms)
+            .filter(|until| *until > now)
+            .min();
+        let mut hidden = 0;
+        let sessions = inventory
+            .into_iter()
+            .filter(|chat| {
+                if self.library.view_of(chat, now) != self.library.view {
+                    return false;
+                }
+                let hide = self.library.view == View::Active
+                    && self.library.entry(chat).is_none()
+                    && hidden_session(chat, cwd, self.hidden_temp_root.as_deref());
+                hidden += usize::from(hide);
+                !hide || self.show_all
+            })
+            .collect();
+        self.hidden_total = hidden;
+        self.groups = display_library_groups(sessions, cwd, now, &self.library);
+        self.chat_top = 0;
+        self.chat_sel = self.chat_sel.min(self.rows().len().saturating_sub(1));
+        self.last_click = None;
+    }
+
     fn hint(&self, welcome: bool, has_draft: bool) -> String {
+        if self.library.menu.is_some() {
+            return "↑↓ Select · Enter Apply · Esc Back".into();
+        }
+        if self.library.view == View::Search {
+            return if self.library.searched() && !self.library.results.is_empty() {
+                "↑↓ Select · Enter Open · F7 Actions · Esc Back"
+            } else {
+                "Enter Search · Esc Back"
+            }
+            .into();
+        }
         if welcome {
             return if has_draft { "" } else { "Enter add account" }.into();
         }
@@ -367,12 +431,15 @@ impl Landing {
                 hints.push("Enter hide quick chats".into());
             }
             Some(ChatRow::Quick(_)) => hints.push("Enter show quick chats".into()),
-            Some(ChatRow::Chat(..) | ChatRow::QuickChat(..)) => {
-                hints.push("Enter open chat".into())
+            Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
+                hints.push("Enter open chat · F7 actions".into())
             }
             None => {}
         }
         hints.push("Esc chat".into());
+        if self.library.view != View::Search {
+            hints.push("Ctrl+L views".into());
+        }
         if self.hidden_total > 0 {
             hints.push(if self.show_all {
                 "h hide".into()
@@ -479,20 +546,7 @@ pub(crate) fn set_accounts_for_test(app: &mut App, accounts: Vec<crate::accounts
 pub(crate) fn set_hidden_temp_root(app: &mut App, root: PathBuf) {
     if let Some(landing) = app.landing.as_mut() {
         landing.hidden_temp_root = Some(root);
-        landing.hidden_total = hidden_count(
-            &landing.all_sessions,
-            &app.cwd,
-            landing.hidden_temp_root.as_deref(),
-        );
-        landing.groups = display_groups(
-            landing_sessions(
-                landing.all_sessions.clone(),
-                &app.cwd,
-                landing.show_all,
-                landing.hidden_temp_root.as_deref(),
-            ),
-            &app.cwd,
-        );
+        landing.regroup(&app.cwd);
     }
 }
 
@@ -940,7 +994,8 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
             session.session_id.clone(),
         )
     };
-    let selected = match landing.rows().get(landing.chat_sel).copied() {
+    let old_sel = landing.chat_sel;
+    let selected = match landing.rows().get(old_sel).copied() {
         Some(ChatRow::Chat(g, s)) => landing.groups[g]
             .sessions
             .get(s)
@@ -949,6 +1004,11 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
             .quick_sessions
             .get(s)
             .map(|session| SelectedRow::Session(key(session))),
+        Some(ChatRow::Found(s)) => landing
+            .library
+            .results
+            .get(s)
+            .map(|(chat, _)| SelectedRow::Session(key(chat))),
         Some(ChatRow::Group(g)) => landing
             .groups
             .get(g)
@@ -971,26 +1031,13 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
         .collect();
     let old_top = landing.chat_top;
     landing.all_sessions = sessions;
-    landing.groups = display_groups(
-        landing_sessions(
-            landing.all_sessions.clone(),
-            &app.cwd,
-            landing.show_all,
-            landing.hidden_temp_root.as_deref(),
-        ),
-        &app.cwd,
-    );
+    landing.regroup(&app.cwd);
     for group in &mut landing.groups {
         if let Some((expanded, quick)) = state.get(&group.folder) {
             group.expanded = *expanded;
             group.quick_questions = *quick;
         }
     }
-    landing.hidden_total = hidden_count(
-        &landing.all_sessions,
-        &app.cwd,
-        landing.hidden_temp_root.as_deref(),
-    );
     landing.sessions_generation = Some(generation);
     let rows = landing.rows();
     landing.chat_sel = selected
@@ -1002,6 +1049,9 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
                 (SelectedRow::Session(wanted), ChatRow::QuickChat(g, s)) => {
                     key(&landing.groups[g].quick_sessions[s]) == *wanted
                 }
+                (SelectedRow::Session(wanted), ChatRow::Found(s)) => {
+                    key(&landing.library.results[s].0) == *wanted
+                }
                 (SelectedRow::Group(wanted), ChatRow::Group(g)) => {
                     landing.groups[g].folder == *wanted
                 }
@@ -1011,7 +1061,7 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
                 _ => false,
             })
         })
-        .unwrap_or_else(|| landing.chat_sel.min(rows.len().saturating_sub(1)));
+        .unwrap_or_else(|| old_sel.min(rows.len().saturating_sub(1)));
     landing.chat_top = old_top.min(rows.len().saturating_sub(1));
 }
 
@@ -1083,19 +1133,7 @@ fn open_with_mode(
     } else {
         Some(std::env::temp_dir())
     };
-    let groups = display_groups(
-        landing_sessions(
-            sessions.clone(),
-            &app.cwd,
-            false,
-            hidden_temp_root.as_deref(),
-        ),
-        &app.cwd,
-    );
-    let work_rx = program
-        .as_ref()
-        .and_then(|program| begin_work_load(program.clone(), &groups));
-    let landing = Landing {
+    let mut landing = Landing {
         welcome,
         chats_ready: !sessions.is_empty(),
         accounts_ready: false,
@@ -1112,17 +1150,18 @@ fn open_with_mode(
             .collect(),
         provider_health_ready: false,
         from_chat,
-        hidden_total: hidden_count(&sessions, &app.cwd, hidden_temp_root.as_deref()),
+        hidden_total: 0,
         all_sessions: sessions,
+        library: Library::default(),
         show_all: false,
         hidden_temp_root,
-        groups,
+        groups: Vec::new(),
         pane: Pane::Chats,
         mode: Mode::Browse,
         chat_sel: 0,
         chat_top: 0,
         work: Vec::new(),
-        work_rx,
+        work_rx: None,
         work_area: Area::default(),
         last_click: None,
         tokens_24h: 0,
@@ -1135,6 +1174,9 @@ fn open_with_mode(
         meters: Vec::new(),
         sessions_generation: None,
     };
+    landing.library.entries = crate::chat_library::entries(&app.state_root);
+    landing.regroup(&app.cwd);
+    landing.work_rx = program.and_then(|program| begin_work_load(program, &landing.groups));
     app.footer_left = landing.hint(welcome, !app.editor.text().is_empty());
     app.landing = Some(landing);
 }
@@ -1173,8 +1215,19 @@ pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
     if !visible(app) || text.is_empty() {
         return false;
     }
-    let _ = text;
-    false
+    let Some(landing) = app
+        .landing
+        .as_mut()
+        .filter(|landing| landing.library.view == View::Search)
+    else {
+        return false;
+    };
+    if landing.library.menu.is_none() {
+        landing.library.append_query(text);
+        landing.chat_sel = 0;
+        landing.last_click = None;
+    }
+    true
 }
 
 pub(super) fn visible(app: &App) -> bool {
@@ -1335,6 +1388,31 @@ pub(super) fn poll(app: &mut App) -> bool {
     }
 }
 
+fn refresh_groups(app: &mut App) {
+    let Some(landing) = app.landing.as_mut() else {
+        return;
+    };
+    let generation = landing.sessions_generation.unwrap_or_default();
+    let sessions = landing.all_sessions.clone();
+    apply_session_list(app, sessions, generation);
+}
+
+pub(super) fn poll_library(app: &mut App) -> bool {
+    let Some(landing) = app.landing.as_mut() else {
+        return false;
+    };
+    let changed = landing.library.poll_search();
+    if landing
+        .library
+        .expires
+        .is_some_and(|until| until <= library::now_ms())
+    {
+        refresh_groups(app);
+        return true;
+    }
+    changed
+}
+
 fn apply_home_chat(app: &mut App, data: HomeChatData) {
     let HomeChatData {
         sessions,
@@ -1346,16 +1424,17 @@ fn apply_home_chat(app: &mut App, data: HomeChatData) {
         let Some(landing) = app.landing.as_mut() else {
             return;
         };
-        landing.welcome =
-            sessions.is_empty() && landing.accounts.is_empty() && store_warning.is_none();
+        landing.welcome = sessions.is_empty()
+            && landing.library.entries.is_empty()
+            && landing.accounts.is_empty()
+            && store_warning.is_none();
         landing.chats_ready = true;
     }
     let skip_home = sessions.is_empty()
         && store_warning.is_none()
-        && app
-            .landing
-            .as_ref()
-            .is_some_and(|landing| !landing.from_chat && !landing.accounts.is_empty());
+        && app.landing.as_ref().is_some_and(|landing| {
+            !landing.from_chat && landing.library.entries.is_empty() && !landing.accounts.is_empty()
+        });
     if let Some(warning) = store_warning {
         app.store_warning = Some(warning);
     }
@@ -1396,18 +1475,17 @@ fn activate_chat(app: &mut App) {
     };
     match landing.rows().get(landing.chat_sel).copied() {
         Some(ChatRow::Group(g)) => landing.groups[g].expanded = !landing.groups[g].expanded,
-        Some(ChatRow::Chat(g, s)) => {
-            let session = landing.groups[g].sessions[s].clone();
-            close(app);
-            app.request_resume_session(&session.account, &session.session_id);
-        }
         Some(ChatRow::Quick(g)) => {
             landing.groups[g].quick_questions = !landing.groups[g].quick_questions
         }
-        Some(ChatRow::QuickChat(g, s)) => {
-            let session = landing.groups[g].quick_sessions[s].clone();
+        Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
+            let session = landing.selected_chat().expect("selected chat row").clone();
             close(app);
-            app.request_resume_session(&session.account, &session.session_id);
+            app.request_resume_session_in_workspace(
+                &session.account,
+                &session.session_id,
+                session.cwd.as_deref().map(Path::new),
+            );
         }
         None => {}
     }
@@ -1427,6 +1505,9 @@ pub(super) fn navigation_key(app: &mut App, key: KeyEvent) -> bool {
         || app.activity.detail.is_some()
         || app.questions.focused
         || editing_goal(app)
+        || app.landing.as_ref().is_some_and(|landing| {
+            landing.library.view == View::Search || landing.library.menu.is_some()
+        })
     {
         return false;
     }
@@ -1437,7 +1518,12 @@ pub(super) fn navigation_key(app: &mut App, key: KeyEvent) -> bool {
     }
     match key.code {
         KeyCode::Left => {
-            if !visible(app) {
+            if !visible(app)
+                || app
+                    .landing
+                    .as_ref()
+                    .is_some_and(|landing| !landing.from_chat && !landing.chats_ready)
+            {
                 open_home(app);
             }
             true
@@ -1450,7 +1536,88 @@ pub(super) fn navigation_key(app: &mut App, key: KeyEvent) -> bool {
     }
 }
 
+fn select_view(app: &mut App, view: View) {
+    let Some(landing) = app.landing.as_mut() else {
+        return;
+    };
+    landing.library.view = view;
+    if !landing.library.busy() {
+        landing.library.status.clear();
+        if view == View::Search {
+            landing.library.query.clear();
+            landing.library.append_query("");
+        }
+    }
+    landing.chat_sel = 0;
+    landing.regroup(&app.cwd);
+}
+
 pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
+    let Some(landing) = app.landing.as_mut() else {
+        return false;
+    };
+    if let Some(menu) = landing.library.menu.as_mut() {
+        match key.code {
+            KeyCode::Esc => landing.library.menu = None,
+            KeyCode::Up => menu.selected = previous(menu.selected, menu.choices.len()),
+            KeyCode::Down => menu.selected = next(menu.selected, menu.choices.len()),
+            KeyCode::Enter => library::choose(app),
+            _ => return false,
+        }
+        return true;
+    }
+    if landing.chats_ready && !landing.welcome {
+        match (key.code, key.modifiers) {
+            (KeyCode::Char('f' | 'F'), KeyModifiers::CONTROL) => {
+                select_view(app, View::Search);
+                return true;
+            }
+            (KeyCode::Char('l' | 'L'), KeyModifiers::CONTROL) => {
+                let view = landing.library.view.next();
+                select_view(app, view);
+                return true;
+            }
+            (KeyCode::F(7), KeyModifiers::NONE) if landing.selected_chat().is_some() => {
+                library::menu(app);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if landing.library.view == View::Search {
+        let rows = landing.library.results.len();
+        match key.code {
+            KeyCode::Esc => select_view(app, View::Active),
+            KeyCode::Enter if !landing.library.searched() => {
+                landing.library.launch_search(app.state_root.clone());
+            }
+            KeyCode::Enter => activate_chat(app),
+            KeyCode::Up => landing.chat_sel = previous(landing.chat_sel, rows),
+            KeyCode::Down => landing.chat_sel = next(landing.chat_sel, rows),
+            KeyCode::Backspace => {
+                if !landing.library.busy() {
+                    landing.library.query.pop();
+                    landing.library.append_query("");
+                    landing.chat_sel = 0;
+                    landing.last_click = None;
+                }
+            }
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                landing.library.append_query(c.encode_utf8(&mut [0; 4]));
+                landing.chat_sel = 0;
+                landing.last_click = None;
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
     if app
         .landing
         .as_ref()
@@ -1484,6 +1651,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     }
     let rows = landing.rows().len();
     match (key.code, landing.pane) {
+        (KeyCode::Esc, _) if landing.library.view != View::Active => select_view(app, View::Active),
         (KeyCode::Esc, _) => back_to_chat(app),
         (KeyCode::Up, Pane::Chats) => landing.chat_sel = previous(landing.chat_sel, rows),
         (KeyCode::Down, Pane::Chats) => landing.chat_sel = next(landing.chat_sel, rows),
@@ -1502,17 +1670,7 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         }
         (KeyCode::Char('h'), Pane::Chats) if plain && landing.hidden_total > 0 => {
             landing.show_all = !landing.show_all;
-            landing.groups = display_groups(
-                landing_sessions(
-                    landing.all_sessions.clone(),
-                    &app.cwd,
-                    landing.show_all,
-                    landing.hidden_temp_root.as_deref(),
-                ),
-                &app.cwd,
-            );
-            landing.chat_sel = landing.chat_sel.min(landing.rows().len().saturating_sub(1));
-            landing.chat_top = 0;
+            landing.regroup(&app.cwd);
         }
         (KeyCode::Char(_), _) if plain => {
             set_pane(app, Pane::Chats);
@@ -1555,9 +1713,20 @@ pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
             return true;
         }
     }
+    if hits
+        .landing_library_controls
+        .iter()
+        .any(|area| super::contains(*area, x, y))
+    {
+        return true;
+    }
     app.landing.as_ref().is_some_and(|l| {
         (super::contains(hits.landing_chats_area, x, y)
-            && l.chat_top + ((y - hits.landing_chats_area.y) as usize) < l.rows().len())
+            && hits.landing_list_top + ((y - hits.landing_chats_area.y) as usize)
+                < l.library
+                    .menu
+                    .as_ref()
+                    .map_or_else(|| l.rows().len(), |menu| menu.choices.len()))
             || super::contains(l.work_area, x, y)
     })
 }
@@ -1585,6 +1754,23 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
     let Some(landing) = app.landing.as_mut() else {
         return false;
     };
+    if m.kind == MouseEventKind::Down(MouseButton::Left) {
+        if let Some(index) = hits
+            .landing_library_controls
+            .iter()
+            .position(|area| super::contains(*area, m.column, m.row))
+        {
+            match index {
+                0 => select_view(app, View::Search),
+                1 => {
+                    let view = landing.library.view.next();
+                    select_view(app, view);
+                }
+                _ => library::menu(app),
+            }
+            return true;
+        }
+    }
     if welcome
         && m.kind == MouseEventKind::Down(MouseButton::Left)
         && super::contains(hits.landing_chats_area, m.column, m.row)
@@ -1595,6 +1781,29 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
     let inside = |r: Rect| {
         m.column >= r.x && m.column < r.x + r.width && m.row >= r.y && m.row < r.y + r.height
     };
+    if let Some(menu) = landing.library.menu.as_mut() {
+        if inside(hits.landing_chats_area.rect()) {
+            match m.kind {
+                MouseEventKind::ScrollUp => {
+                    menu.selected = previous(menu.selected, menu.choices.len())
+                }
+                MouseEventKind::ScrollDown => {
+                    menu.selected = next(menu.selected, menu.choices.len())
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let row =
+                        hits.landing_list_top + usize::from(m.row - hits.landing_chats_area.y);
+                    if row < menu.choices.len() {
+                        menu.selected = row;
+                        library::choose(app);
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        return false;
+    }
     let footer_label = landing.pane == Pane::Chats
         && landing.hidden_total > 0
         && inside(hits.areas.footer)
@@ -1605,17 +1814,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
         });
     if matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && footer_label {
         landing.show_all = !landing.show_all;
-        landing.groups = display_groups(
-            landing_sessions(
-                landing.all_sessions.clone(),
-                &app.cwd,
-                landing.show_all,
-                landing.hidden_temp_root.as_deref(),
-            ),
-            &app.cwd,
-        );
-        landing.chat_sel = landing.chat_sel.min(landing.rows().len().saturating_sub(1));
-        landing.chat_top = 0;
+        landing.regroup(&app.cwd);
         return true;
     }
     let rows = landing.rows().len();
@@ -1627,7 +1826,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
             landing.chat_sel = (landing.chat_sel + 3).min(rows.saturating_sub(1));
         }
         MouseEventKind::Down(MouseButton::Left) if inside(hits.landing_chats_area.rect()) => {
-            let row = landing.chat_top + (m.row - hits.landing_chats_area.y) as usize;
+            let row = hits.landing_list_top + (m.row - hits.landing_chats_area.y) as usize;
             if row >= rows {
                 return true;
             }
@@ -1651,13 +1850,20 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
 }
 
 fn clipped(text: String, width: usize) -> String {
-    if text.chars().count() <= width {
+    if text.width() <= width {
         return text;
     }
     if width <= 1 {
         return "…".chars().take(width).collect();
     }
-    let mut result: String = text.chars().take(width - 1).collect();
+    let mut used = 0;
+    let mut result: String = text
+        .chars()
+        .take_while(|c| {
+            used += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+            used < width
+        })
+        .collect();
     result.push('…');
     result
 }
@@ -1780,6 +1986,8 @@ pub(super) fn apply_usage(
 }
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
+    hits.landing_library_controls = Default::default();
+    hits.landing_list_top = 0;
     let welcome_visible = welcome_visible(app);
     let area = super::brand::draw(f, area, app, hits);
     if let Some(landing) = app.landing.as_ref() {
@@ -1816,7 +2024,9 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         && landing.chats_ready
         && landing.welcome;
     let chats_waiting = chats_loading
-        || (landing.groups.is_empty() && !landing.provider_health_ready)
+        || (landing.groups.is_empty()
+            && landing.library.view == View::Active
+            && !landing.provider_health_ready)
         || welcome_skeleton;
     let usage_status = if !landing.tokens_ready {
         Some(" reading usage… ")
@@ -1851,9 +2061,11 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         let mut block = Block::default()
             .borders(Borders::ALL)
             .title(if welcome_visible || welcome_skeleton {
-                " Welcome to Concordia "
+                " Welcome to Concordia ".to_owned()
+            } else if landing.library.view == View::Active {
+                " chats ".to_owned()
             } else {
-                " chats "
+                format!(" chats · {} ", landing.library.view.label())
             })
             .border_style(border(landing.pane == Pane::Chats));
         let usage = if usage_status.is_none()
@@ -1937,107 +2149,168 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 };
                 Line::from(format!("  {} CLI: {status}", provider.as_str()))
             }));
-            f.render_widget(Paragraph::new(lines), inner);
+            let reserved = LIBRARY_BAR_ROWS.min(inner.height);
+            f.render_widget(
+                Paragraph::new(lines),
+                Rect {
+                    y: inner.y + reserved,
+                    height: inner.height - reserved,
+                    ..inner
+                },
+            );
         } else {
-            let list_area = inner;
+            let list_area = draw_library_bar(f, inner, landing, hits, selected);
             hits.landing_chats_area = list_area.into();
-            let rows = landing.rows();
-            let height = list_area.height as usize;
-            if chat_sel < chat_top {
-                chat_top = chat_sel;
-            } else if height > 0 && chat_sel >= chat_top + height {
-                chat_top = chat_sel + 1 - height;
-            }
-            let width = inner.width as usize;
-            let lines: Vec<Line> = rows
-                .iter()
-                .enumerate()
-                .skip(chat_top)
-                .take(height)
-                .map(|(i, row)| {
-                    let focused = i == chat_sel && landing.pane == Pane::Chats;
-                    let lead = if focused { "> " } else { "  " };
-                    let (left, when, header) = match *row {
-                        ChatRow::Group(g) => {
-                            let group = &landing.groups[g];
-                            let mark = if group.expanded { "▾" } else { "▸" };
-                            (
-                                format!("{mark} {} ({})", group.folder, group.sessions.len()),
+            if let Some(menu) = &landing.library.menu {
+                let height = usize::from(list_area.height);
+                let top = (menu.selected + 1).saturating_sub(height);
+                hits.landing_list_top = top;
+                let choices = menu
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .skip(top)
+                    .take(height)
+                    .map(|(index, (label, _))| {
+                        let focused = index == menu.selected;
+                        Line::styled(
+                            format!(
+                                "{}{}",
+                                if focused { "> " } else { "  " },
+                                crate::text_safe::terminal_safe(label)
+                            ),
+                            if focused { selected } else { Style::default() },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                f.render_widget(Paragraph::new(choices), list_area);
+            } else {
+                let rows = landing.rows();
+                let height = list_area.height as usize;
+                if chat_sel < chat_top {
+                    chat_top = chat_sel;
+                } else if height > 0 && chat_sel >= chat_top + height {
+                    chat_top = chat_sel + 1 - height;
+                }
+                hits.landing_list_top = chat_top;
+                let width = inner.width as usize;
+                let lines: Vec<Line> = rows
+                    .iter()
+                    .enumerate()
+                    .skip(chat_top)
+                    .take(height)
+                    .map(|(i, row)| {
+                        let focused = i == chat_sel && landing.pane == Pane::Chats;
+                        let lead = if focused { "> " } else { "  " };
+                        let (left, when, header) = match *row {
+                            ChatRow::Group(g) => {
+                                let group = &landing.groups[g];
+                                let mark = if group.expanded { "▾" } else { "▸" };
+                                (
+                                    format!("{mark} {} ({})", group.folder, group.sessions.len()),
+                                    format_relative_time(
+                                        group
+                                            .sessions
+                                            .first()
+                                            .or(group.quick_sessions.first())
+                                            .unwrap()
+                                            .modified_ms,
+                                        now,
+                                    ),
+                                    true,
+                                )
+                            }
+                            ChatRow::Chat(g, s) => (
+                                format!(
+                                    "  {}{}",
+                                    chat_marker(landing, &landing.groups[g].sessions[s], now),
+                                    titles[g][s]
+                                ),
                                 format_relative_time(
-                                    group
-                                        .sessions
-                                        .first()
-                                        .or(group.quick_sessions.first())
-                                        .unwrap()
-                                        .modified_ms,
+                                    landing.groups[g].sessions[s].modified_ms,
                                     now,
                                 ),
-                                true,
-                            )
-                        }
-                        ChatRow::Chat(g, s) => (
-                            format!("  {}", titles[g][s]),
-                            format_relative_time(landing.groups[g].sessions[s].modified_ms, now),
-                            false,
-                        ),
-                        ChatRow::Quick(g) => {
-                            let group = &landing.groups[g];
-                            let mark = if group.quick_questions { "▾" } else { "▸" };
-                            (
-                                format!(
-                                    "  {mark} Quick questions ({})",
-                                    group.quick_sessions.len()
-                                ),
-                                format_relative_time(group.quick_sessions[0].modified_ms, now),
                                 false,
-                            )
-                        }
-                        ChatRow::QuickChat(g, s) => (
-                            format!(
-                                "    {}",
-                                crate::sessions::clean_preview(
-                                    landing.groups[g].quick_sessions[s].preview.as_deref(),
-                                    80
+                            ),
+                            ChatRow::Quick(g) => {
+                                let group = &landing.groups[g];
+                                let mark = if group.quick_questions { "▾" } else { "▸" };
+                                (
+                                    format!(
+                                        "  {mark} Quick questions ({})",
+                                        group.quick_sessions.len()
+                                    ),
+                                    format_relative_time(group.quick_sessions[0].modified_ms, now),
+                                    false,
                                 )
+                            }
+                            ChatRow::QuickChat(g, s) => (
+                                format!(
+                                    "    {}",
+                                    crate::sessions::clean_preview(
+                                        landing.groups[g].quick_sessions[s].preview.as_deref(),
+                                        80
+                                    )
+                                ),
+                                format_relative_time(
+                                    landing.groups[g].quick_sessions[s].modified_ms,
+                                    now,
+                                ),
+                                false,
                             ),
-                            format_relative_time(
-                                landing.groups[g].quick_sessions[s].modified_ms,
-                                now,
-                            ),
-                            false,
-                        ),
-                    };
-                    let room = width.saturating_sub(lead.len() + when.chars().count() + 2);
-                    let left: String = if left.chars().count() > room {
-                        let mut cut: String = left.chars().take(room.saturating_sub(1)).collect();
-                        cut.push('…');
-                        cut
+                            ChatRow::Found(s) => {
+                                let (chat, preview) = &landing.library.results[s];
+                                let title = format!(
+                                    "{}{}",
+                                    chat_marker(landing, chat, now),
+                                    crate::sessions::clean_preview(chat.preview.as_deref(), 80)
+                                );
+                                let when = preview
+                                    .as_deref()
+                                    .map(|_| "Message".to_owned())
+                                    .unwrap_or_else(|| "Title".into());
+                                let text = preview.as_ref().map_or(title.clone(), |preview| {
+                                    format!("{} · {preview}", clipped(title, (width / 2).max(10)))
+                                });
+                                (text, when, false)
+                            }
+                        };
+                        let room = width.saturating_sub(lead.len() + when.width() + 2);
+                        let left = clipped(crate::text_safe::terminal_safe(&left), room);
+                        let gap = width.saturating_sub(lead.len() + left.width() + when.width());
+                        let base = if focused {
+                            selected
+                        } else if header {
+                            Style::default().add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default()
+                        };
+                        Line::from(vec![
+                            Span::styled(lead, base),
+                            Span::styled(left, base),
+                            Span::raw(" ".repeat(gap)),
+                            Span::styled(when, if focused { selected } else { dim }),
+                        ])
+                    })
+                    .collect();
+                let lines = if lines.is_empty() {
+                    let text = if landing.library.view == View::Search
+                        && (!landing.library.searched() || landing.library.busy())
+                    {
+                        ""
+                    } else if landing.library.view == View::Active
+                        && landing.all_sessions.is_empty()
+                    {
+                        "No chats yet."
                     } else {
-                        left
+                        landing.library.view.empty()
                     };
-                    let gap = width
-                        .saturating_sub(lead.len() + left.chars().count() + when.chars().count());
-                    let base = if focused {
-                        selected
-                    } else if header {
-                        Style::default().add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default()
-                    };
-                    Line::from(vec![
-                        Span::styled(lead, base),
-                        Span::styled(left, base),
-                        Span::raw(" ".repeat(gap)),
-                        Span::styled(when, if focused { selected } else { dim }),
-                    ])
-                })
-                .collect();
-            let lines = if lines.is_empty() {
-                vec![Line::from("No chats yet.")]
-            } else {
-                lines
-            };
-            f.render_widget(Paragraph::new(lines), list_area);
+                    vec![Line::from(text)]
+                } else {
+                    lines
+                };
+                f.render_widget(Paragraph::new(lines), list_area);
+            }
         }
     } else {
         hits.landing_chats_area = Area::default();
@@ -2182,6 +2455,125 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         Paragraph::new(visual.into_iter().take(height).collect::<Vec<_>>()),
         inner,
     );
+}
+
+fn chat_marker(landing: &Landing, chat: &SessionSummary, now: u128) -> String {
+    let mut marker = String::new();
+    if let Some(entry) = landing.library.entry(chat) {
+        if entry.pinned {
+            marker.push_str("Pinned · ");
+        }
+        if entry.forked_from.is_some() {
+            marker.push_str("Fork · ");
+        }
+        if landing.library.view == View::Search {
+            match landing.library.view_of(chat, now) {
+                View::Snoozed => marker.push_str("Snoozed · "),
+                View::Archived => marker.push_str("Archived · "),
+                _ => {}
+            }
+        }
+    }
+    marker
+}
+
+fn draw_library_bar(
+    f: &mut Frame,
+    inner: Rect,
+    landing: &Landing,
+    hits: &mut Hits,
+    emphasis: Style,
+) -> Rect {
+    let library = &landing.library;
+    let mut x = inner.x;
+    let top = if let Some(menu) = &library.menu {
+        let heading = if menu.moving {
+            "Move to workspace group"
+        } else {
+            "Chat actions"
+        };
+        Line::styled(heading, emphasis)
+    } else {
+        let mut spans = vec![];
+        for (index, label) in [
+            (0, "[Ctrl+F Search]".into()),
+            (1, format!("[{}]", library.view.next().label())),
+            (2, "[F7 Actions]".into()),
+        ] {
+            if index == 2 && landing.selected_chat().is_none() {
+                break;
+            }
+            let width = label.width() as u16;
+            if x.saturating_add(width) > inner.right() {
+                break;
+            }
+            hits.landing_library_controls[index] = Area::new(x, inner.y, width, 1);
+            x = x.saturating_add(width + 1);
+            spans.push(Span::styled(label, emphasis));
+            spans.push(Span::raw(" "));
+        }
+        Line::from(spans)
+    };
+    let detail = if library.view == View::Search && library.menu.is_none() {
+        let prefix = "Find: ";
+        let room = usize::from(inner.width).saturating_sub(prefix.len());
+        let query = if library.query.width() > room {
+            let reversed: String = library.query.chars().rev().collect();
+            clipped(reversed, room).chars().rev().collect()
+        } else {
+            library.query.clone()
+        };
+        format!("{prefix}{query}")
+    } else if let Some(menu) = &library.menu {
+        crate::sessions::clean_preview(menu.chat.preview.as_deref(), 80)
+    } else if !library.status.is_empty() {
+        library.status.clone()
+    } else if let Some(entry) = landing.selected_chat().and_then(|chat| library.entry(chat)) {
+        entry
+            .forked_from
+            .as_ref()
+            .map(|id| format!("Forked from {id}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut lines = vec![top, Line::from(detail)];
+    if library.view == View::Search && library.menu.is_none() {
+        let status = if library.status.is_empty() {
+            "Type a title or message, then press Enter."
+        } else {
+            &library.status
+        };
+        lines.push(Line::from(status));
+        let source = landing
+            .selected_chat()
+            .map(|chat| {
+                let entry = library.entry(chat);
+                if let Some(parent) = entry.and_then(|entry| entry.forked_from.as_deref()) {
+                    return format!("Forked from {parent}");
+                }
+                let workspace = entry
+                    .and_then(|entry| entry.group.as_deref())
+                    .or_else(|| chat.cwd.as_deref().map(Path::new))
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy());
+                match workspace {
+                    Some(workspace) => {
+                        format!("{} · {workspace} · {}", chat.account, chat.session_id)
+                    }
+                    None => format!("{} · {}", chat.account, chat.session_id),
+                }
+            })
+            .unwrap_or_default();
+        lines.push(Line::from(crate::text_safe::terminal_safe(&source)));
+    }
+    let height = (lines.len() as u16).min(inner.height);
+    f.render_widget(Paragraph::new(lines), Rect { height, ..inner });
+    Rect {
+        y: inner.y + height,
+        height: inner.height - height,
+        ..inner
+    }
 }
 
 fn wrap_goal_line(line: Line<'_>, width: usize) -> Vec<Line<'static>> {

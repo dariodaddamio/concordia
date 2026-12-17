@@ -1147,6 +1147,11 @@ pub fn index_session(
 }
 
 pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
+    let (mut file, index) = recent_index(root, binding)?;
+    save_index(root, &mut file, index)
+}
+
+fn recent_index(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
     let (mut file, mut index) = open_bound(root, binding)?;
     let source_len = index.source_len;
     let start = source_len.saturating_sub(TAIL_BYTES);
@@ -1200,7 +1205,7 @@ pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
     }
     index.messages = messages;
     index.truncated = truncated;
-    save_index(root, &mut file, index)
+    Ok((file, index))
 }
 
 fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {

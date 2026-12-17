@@ -6,6 +6,7 @@ pub mod attachments;
 pub mod capacity;
 pub mod catalog;
 pub mod chat_cli;
+pub mod chat_library;
 pub mod commands;
 pub mod config;
 pub mod connect;

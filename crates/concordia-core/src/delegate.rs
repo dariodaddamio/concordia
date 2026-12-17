@@ -1567,7 +1567,7 @@ fn apply_progress(j: &mut Job, p: TurnProgress) {
             request.invalidate();
             j.snippet = "Native input was withheld outside its worker owner queue".into();
         }
-        TurnProgress::Session(id) => {
+        TurnProgress::Session(id) | TurnProgress::Forked { child: id, .. } => {
             if let Some(attempt) = j.attempt_records.last_mut() {
                 attempt.native_session = Some(id.clone());
             }

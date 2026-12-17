@@ -17,6 +17,12 @@ Grok session records retain their account, home and exact native session ID. The
 history replay still uses `cursor-agent` ACP. The `grok` fallback supports exact-session resume
 through ACP. Its history indexing remains outside the implemented slice.
 
+Build `2026-12-16b` adds local Home workspace placement and lifecycle metadata keyed to the
+native provider, account, home and session ID. Home search reads a bounded recent window of
+native messages on demand. A workspace-group move organizes Home and preserves the native
+working directory. Native app-server forks record the exact parent session ID for display.
+The content-derived groups and handoff behavior below describe the target design.
+
 ## The idea
 
 Concordia wraps the provider CLIs, so it can own what happens when a chat fills up. The

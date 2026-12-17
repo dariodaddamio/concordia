@@ -233,6 +233,27 @@ impl App {
                     }
                 }
             }
+            TurnProgress::Forked { parent, child } => {
+                self.apply_progress(TurnProgress::Session(child.clone()));
+                self.save_turn_checkpoint(true);
+                self.push_system(format!("Forked from {parent}"));
+                let summary = crate::sessions::SessionSummary {
+                    account: self.account.clone(),
+                    provider: self.provider,
+                    session_id: child,
+                    cwd: Some(self.cwd.to_string_lossy().into_owned()),
+                    preview: self.session_ui.title.clone(),
+                    modified_ms: landing::library::now_ms(),
+                    user_messages: 1,
+                };
+                let result = self.home_path.as_ref()
+                    .ok_or_else(|| "native home is unavailable".to_owned())
+                    .and_then(|home| crate::native_memory::Binding::new(self.provider, &self.account, home, &summary.session_id))
+                    .and_then(|binding| crate::chat_library::change(&self.state_root, &binding, &summary, crate::chat_library::Change::ForkedFrom(parent)));
+                if let Err(error) = result {
+                    self.push_system(format!("Fork opened, but its source link could not be saved: {error}"));
+                }
+            }
             TurnProgress::Commands {
                 owner,
                 session_id,
@@ -827,6 +848,7 @@ impl App {
         visible_change |= self.poll_picker_load();
         visible_change |= self.poll_job();
         visible_change |= landing::poll(self);
+        visible_change |= landing::poll_library(self);
         visible_change |= tokens::poll(self);
         visible_change |= integrations::poll(self);
         visible_change |= artifacts::poll(self);

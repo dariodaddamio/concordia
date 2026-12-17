@@ -47,6 +47,33 @@ pub(super) fn contains_text(value: &Value, query: &str) -> Option<String> {
     }
 }
 
+pub fn chat_content_match(
+    root: &Path,
+    binding: &Binding,
+    query: &str,
+) -> Result<(Option<String>, bool), String> {
+    let (mut file, index) = recent_index(root, binding)?;
+    let mut hit = None;
+    for span in index.messages.iter().rev() {
+        if !matches!(span.role.as_str(), "user" | "assistant") {
+            continue;
+        }
+        let bytes = read_at(&mut file, span.start, span.len)?;
+        if digest(&bytes) != span.sha256 {
+            return Err("native message changed while searching".into());
+        }
+        let value = serde_json::from_slice(&bytes).map_err(|_| "invalid native message")?;
+        if let Some(text) = contains_text(&value, query) {
+            hit = Some(crate::text_safe::terminal_safe(&text));
+            break;
+        }
+    }
+    if binding.provider != ProviderKind::GrokBuild {
+        let _ = open_index_source(root, &index)?;
+    }
+    Ok((hit, index.truncated))
+}
+
 fn search_page(root: &Path, id: &str, query: &str, report: &mut Report) -> Result<(), String> {
     let index = load(root, id)?;
     let mut source = open_index_source(root, &index)?;

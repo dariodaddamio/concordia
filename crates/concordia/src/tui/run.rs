@@ -276,6 +276,7 @@ fn show_existing_chat(app: &mut App) {
     if !landing::editing_goal(app) {
         landing::close(app);
     }
+    app.show_fork_parent();
     app.flash("This chat is already open; switched to its owning tab.");
 }
 
@@ -324,6 +325,17 @@ fn resume_in_tabs(
         return;
     }
 
+    let workspace = match request.workspace.as_deref() {
+        Some(path) if path.is_absolute() => path.canonicalize().ok().filter(|path| path.is_dir()),
+        Some(_) => None,
+        None => Some(tabs.active().app.cwd.clone()),
+    };
+    let Some(workspace) = workspace else {
+        tabs.active_mut().app.push_system("Cannot open this chat: its original workspace is unavailable.");
+        return;
+    };
+    let expected_workspace = request.workspace.as_ref().map(|_| workspace.clone());
+
     let native_lease = match chat_ownership::Lease::acquire(state_root, &request.key) {
         Ok(lease) => lease,
         Err(error) => {
@@ -345,10 +357,10 @@ fn resume_in_tabs(
                 MsgRole::User | MsgRole::Assistant | MsgRole::Card | MsgRole::Thinking
             )
         });
-    if has_work {
-        let workspace = tabs.active().app.cwd.clone();
+    let current_workspace = app.cwd.canonicalize().unwrap_or_else(|_| app.cwd.clone());
+    if has_work || (expected_workspace.is_some() && workspace != current_workspace) {
         let mut app = new_tab_app(state_root, &workspace, native);
-        if app.resume_session(&request.account, &request.session) {
+        if app.resume_session_in_workspace(&request.account, &request.session, expected_workspace) {
             app.task_id = request.task;
             let mut tab = RunTab::new(app);
             tab.chat_lease = Some(native_lease);
@@ -364,7 +376,7 @@ fn resume_in_tabs(
         }
     } else {
         let tab = tabs.active_mut();
-        if tab.app.resume_session(&request.account, &request.session) {
+        if tab.app.resume_session_in_workspace(&request.account, &request.session, expected_workspace) {
             tab.app.task_id = request.task;
             tab.chat_lease = Some(native_lease);
             if let Err(error) = tab.acquire_chat_ownership() {
@@ -1364,6 +1376,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         };
                         let mut rollover = false;
                         if inbox_route.is_none()
+                            && !(provider == crate::store::ProviderKind::Codex && prompt.trim() == "/fork")
                             && policy.rollover_percent.is_some()
                             && session.is_some()
                         {

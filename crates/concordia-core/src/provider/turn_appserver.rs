@@ -755,8 +755,7 @@ pub(super) async fn run(
             anyhow::ensure!(fork["approvalPolicy"] == approval && fork["approvalsReviewer"] == "user", "Codex fork did not honor the approval policy; the chat stays on the original thread");
             conn.thread = Some(forked.into());
             conn.out.session_id = Some(forked.into());
-            conn.emit(TurnProgress::Session(forked.into())).await;
-            conn.emit(TurnProgress::Notice("Forked into a new Codex thread; this chat continues there and the original thread is unchanged.".into())).await;
+            conn.emit(TurnProgress::Forked { parent: id.into(), child: forked.into() }).await;
             return Ok::<(), anyhow::Error>(());
         }
         if command == "/review" && req.prompt.split_whitespace().count() == 1 {

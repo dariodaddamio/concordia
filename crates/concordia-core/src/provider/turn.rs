@@ -248,6 +248,7 @@ pub enum TurnProgress {
     Interaction(Box<NativeRequest>),
     Question(DeferredQuestion),
     Session(String),
+    Forked { parent: String, child: String },
     Commands {
         owner: InteractionOwner,
         session_id: String,
@@ -710,6 +711,11 @@ async fn run_provider_turn_inner(
     ask_server_executable: Option<PathBuf>,
 ) -> Result<TurnOutcome> {
     let timing = Instant::now();
+    let codex_fork = req.provider == ProviderKind::Codex && req.prompt.trim() == "/fork";
+    if codex_fork {
+        anyhow::ensure!(req.native_session_id.is_some(), "Open an existing chat before forking");
+        anyhow::ensure!(owner.is_some() && req.images.is_empty(), "Fork requires an owned chat with no attachments");
+    }
     let idle_timeout = idle_timeout.min(Duration::from_secs(365 * 24 * 60 * 60));
     let source_started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -908,7 +914,7 @@ async fn run_provider_turn_inner(
             return Ok(out);
         }
     }
-    if mode == crate::native_input::Mode::CodexAppServer
+    if codex_fork || mode == crate::native_input::Mode::CodexAppServer
         || (req.provider == ProviderKind::Codex
             && mode == crate::native_input::Mode::Standard
             && owner.is_some()
@@ -936,6 +942,9 @@ async fn run_provider_turn_inner(
             Err(error) => return Err(error),
         };
         if !(out.failed && out.stderr_tail.starts_with(appserver::UNAVAILABLE)) {
+            return Ok(out);
+        }
+        if codex_fork {
             return Ok(out);
         }
         if out.stderr_tail.contains(appserver::INCOMPATIBLE)

@@ -347,7 +347,6 @@ pub(super) fn handle_key(
     }
     if app.picker.is_none()
         && landing::visible(app)
-        && !key.modifiers.contains(KeyModifiers::CONTROL)
         && landing::handle_key(app, key)
     {
         return false;

@@ -137,6 +137,8 @@ pub(in crate::tui) struct Hits {
     pub(in crate::tui) footer_left: String,
     pub(in crate::tui) landing_titles: Option<(Instant, Vec<String>, Vec<Vec<String>>)>,
     pub(in crate::tui) landing_chats_area: Area,
+    pub(in crate::tui) landing_library_controls: [Area; 3],
+    pub(in crate::tui) landing_list_top: usize,
     pub(in crate::tui) transcript_view: transcript::TranscriptView,
     pub(in crate::tui) transcript_content_height: usize,
     pub(in crate::tui) transcript_viewport_height: usize,

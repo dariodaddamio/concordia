@@ -1,5 +1,10 @@
 # Changelog
 
+### Added (2026-12-16b, local source)
+
+- Home can search recent chat titles and messages. Use `Ctrl+F` to search, `Ctrl+L` to switch between active, snoozed and archived chats, and `F7` on a chat to pin, snooze, archive, restore or move it to a workspace group. Home moves keep the native session's working directory.
+- `/fork` shows the source session ID and saves that link for the new chat in Home when the native app server supports forking.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

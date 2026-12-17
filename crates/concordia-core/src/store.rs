@@ -267,6 +267,8 @@ pub struct OrchestratorStore {
     pub selection: Option<UseSelection>,
     #[serde(default)]
     pub chats: Vec<ChatLaunchRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_library: Vec<crate::chat_library::Entry>,
     #[serde(default)]
     pub tasks: Vec<TaskRecord>,
     #[serde(default)]
@@ -285,6 +287,7 @@ impl Default for OrchestratorStore {
             version: 1,
             selection: None,
             chats: Vec::new(),
+            chat_library: Vec::new(),
             tasks: Vec::new(),
             accounts: Vec::new(),
             hidden_accounts: Vec::new(),

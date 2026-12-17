@@ -17,16 +17,54 @@ use crate::native_history::{
 };
 pub use crate::native_history::{History, HistoryMessage};
 
+#[derive(Debug)]
+pub struct HistoryOpenError {
+    pub message: String,
+    pub workspace_unverified: bool,
+}
+
 pub fn read_history(
     root: &Path,
     account: &str,
     provider: ProviderKind,
     session_id: &str,
 ) -> Result<History, String> {
-    let (session, path) = sessions::find_native_record(root, account, Some(provider), session_id)?
-        .ok_or_else(|| "session not found in that registered account and provider".to_string())?;
-    let mut history =
-        crate::native_history::read_bound(root, account, provider, session_id, &path)?;
+    read_history_in_workspace(root, account, provider, session_id, None)
+        .map_err(|error| error.message)
+}
+
+pub fn read_history_in_workspace(
+    root: &Path,
+    account: &str,
+    provider: ProviderKind,
+    session_id: &str,
+    workspace: Option<&Path>,
+) -> Result<History, HistoryOpenError> {
+    let source_error = |message| HistoryOpenError {
+        message,
+        workspace_unverified: workspace.is_some(),
+    };
+    let (session, path) = sessions::find_native_record(root, account, Some(provider), session_id)
+        .map_err(source_error)?
+        .ok_or_else(|| {
+            source_error("session not found in that registered account and provider".into())
+        })?;
+    if let Some(workspace) = workspace {
+        let found = session
+            .cwd
+            .as_deref()
+            .and_then(|cwd| Path::new(cwd).canonicalize().ok());
+        if found.as_deref() != Some(workspace) {
+            return Err(source_error(
+                "the native chat workspace changed since selection".into(),
+            ));
+        }
+    }
+    let mut history = crate::native_history::read_bound(root, account, provider, session_id, &path)
+        .map_err(|message| HistoryOpenError {
+            message,
+            workspace_unverified: false,
+        })?;
     history.title = session
         .preview
         .as_deref()
