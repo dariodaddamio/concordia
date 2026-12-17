@@ -379,32 +379,39 @@ fn run_child_with_format(
         cmd.process_group(0);
     }
     let mut child = cmd.spawn().context("spawn build")?;
-    if cargo_json {
-        lower_process_priority(&child)?;
-    }
     let mut tree = match crate::process_lifetime::own_std_process(&child) {
         Ok(tree) => Some(tree),
         Err(error) => {
             let _ = child.kill();
+            let _ = child.wait();
             bail!("cannot own build process: {error}");
         }
     };
+    if cargo_json {
+        if let Err(error) = lower_process_priority(&child) {
+            drop(tree.take());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    }
     let read_failed = Arc::new(AtomicBool::new(false));
+    let cargo_busy = Arc::new(AtomicBool::new(false));
     let tail: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let mut readers = Vec::new();
-    for stream in [
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    {
+    let streams: [(bool, Option<Box<dyn Read + Send>>); 2] = [
+        (
+            false,
+            child.stdout.take().map(|stream| Box::new(stream) as _),
+        ),
+        (
+            true,
+            child.stderr.take().map(|stream| Box::new(stream) as _),
+        ),
+    ];
+    for (is_stderr, stream) in streams {
+        let Some(stream) = stream else { continue };
+        let cargo_busy = Arc::clone(&cargo_busy);
         let (tail, ctl, read_failed) = (Arc::clone(&tail), ctl.clone(), Arc::clone(&read_failed));
         readers.push(std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
@@ -423,6 +430,9 @@ fn run_child_with_format(
                     }
                 }
                 let line = String::from_utf8_lossy(&bytes).trim_end().to_owned();
+                if cargo_json && is_stderr && cargo_waiting_for_build_lock(&line) {
+                    cargo_busy.store(true, Ordering::Relaxed);
+                }
                 if !line.trim().is_empty() {
                     if cargo_json {
                         if let Ok(record) = serde_json::from_str::<serde_json::Value>(&line) {
@@ -462,41 +472,58 @@ fn run_child_with_format(
             }
         }));
     }
-    let finish = |readers: Vec<std::thread::JoinHandle<()>>| {
-        for r in readers {
-            let _ = r.join();
-        }
-    };
-    loop {
-        if ctl.cancelled() || read_failed.load(Ordering::Relaxed) {
+    let status = loop {
+        if ctl.cancelled()
+            || read_failed.load(Ordering::Relaxed)
+            || cargo_busy.load(Ordering::Relaxed)
+        {
             drop(tree.take());
             let _ = child.kill();
-            finish(readers);
-            if read_failed.load(Ordering::Relaxed) {
-                bail!("build output could not be read or exceeded the 1 MiB line limit");
-            }
-            bail!("cancelled");
+            break child.wait().context("wait for cancelled build");
         }
         match child.try_wait().context("wait for build")? {
-            Some(status) => {
-                drop(tree.take());
-                finish(readers);
-                if read_failed.load(Ordering::Relaxed) {
-                    bail!("build output could not be read or exceeded the 1 MiB line limit");
-                }
-                let lines = tail
-                    .lock()
-                    .map(|t| t.iter().cloned().collect::<Vec<_>>())
-                    .unwrap_or_default();
-                return Ok((
-                    status.success(),
-                    status.code().unwrap_or(-1),
-                    tail_lines(&lines.join("\n"), 12),
-                ));
-            }
+            Some(status) => break Ok(status),
             None => std::thread::sleep(Duration::from_millis(40)),
         }
+    };
+    drop(tree);
+    for reader in readers {
+        let _ = reader.join();
     }
+    if read_failed.load(Ordering::Relaxed) {
+        bail!("build output could not be read or exceeded the 1 MiB line limit");
+    }
+    if ctl.cancelled() {
+        bail!("cancelled");
+    }
+    if cargo_busy.load(Ordering::Relaxed) {
+        bail!("another Cargo process is running; Concordia will try again later");
+    }
+    let status = status?;
+    let lines = tail
+        .lock()
+        .map(|t| t.iter().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    Ok((
+        status.success(),
+        status.code().unwrap_or(-1),
+        tail_lines(&lines.join("\n"), 12),
+    ))
+}
+
+fn cargo_waiting_for_build_lock(line: &str) -> bool {
+    let directory = line
+        .trim_start()
+        .strip_prefix("Blocking")
+        .and_then(|status| {
+            status
+                .trim_start()
+                .strip_prefix("waiting for file lock on ")
+        });
+    matches!(
+        directory.and_then(|directory| directory.split(" (").next()),
+        Some("build directory" | "artifact directory")
+    )
 }
 
 #[cfg(windows)]
@@ -997,9 +1024,6 @@ pub fn perform_update_ctl(cwd: &Path, ctl: &JobControl) -> Result<UpdateResult> 
 
     let expected_source = source_version(&root)?;
     let cargo = which::which("cargo").context("cargo not on PATH")?;
-    if cargo_process_is_running() {
-        bail!("another Cargo process is running; Concordia will try again later")
-    }
     // Prefer default target/; if this process is that release exe (locked), build aside.
     let default_built = root.join("target").join("release").join("concordia.exe");
     let aside_dir = root.join("target").join("concordia-update");
@@ -1634,6 +1658,10 @@ fn run_cargo_build(
     let mut cmd = crate::process_ui::command(cargo);
     cmd.args([
         "build",
+        "--color",
+        "never",
+        "--config",
+        "term.quiet=false",
         "-p",
         "concordia",
         "--release",
@@ -1675,86 +1703,6 @@ fn run_cargo_build(
     }
     let built = cargo_executable(root, &log_tail)?;
     Ok((built, display))
-}
-
-fn cargo_process_is_running() -> bool {
-    #[cfg(windows)]
-    {
-        let ancestors = {
-            let procs = crate::sysstats::process_pairs();
-            let mut set = std::collections::HashSet::new();
-            let mut pid = std::process::id();
-            set.insert(pid);
-            for _ in 0..64 {
-                let Some(parent) = procs
-                    .iter()
-                    .find_map(|&(child, parent)| (child == pid).then_some(parent))
-                else {
-                    break;
-                };
-                if parent == 0 || !set.insert(parent) {
-                    break;
-                }
-                pid = parent;
-            }
-            set
-        };
-        crate::process_ui::command("tasklist")
-            .args(["/FI", "IMAGENAME eq cargo.exe", "/FO", "CSV", "/NH"])
-            .output()
-            .map(|output| {
-                String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-                    let line = line.trim_start();
-                    if !line.starts_with("\"cargo.exe\"") {
-                        return false;
-                    }
-                    let pid = line
-                        .split(',')
-                        .nth(1)
-                        .and_then(|field| field.trim_matches('"').parse::<u32>().ok());
-                    pid.is_none_or(|pid| !ancestors.contains(&pid))
-                })
-            })
-            .unwrap_or(true)
-    }
-    #[cfg(not(windows))]
-    {
-        let me = std::process::id();
-        crate::process_ui::command("pgrep")
-            .args(["-x", "cargo"])
-            .output()
-            .map(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .split_whitespace()
-                    .filter_map(|pid| pid.parse::<u32>().ok())
-                    .any(|pid| pid != me && !is_ancestor_of(me, pid))
-            })
-            .unwrap_or(true)
-    }
-}
-
-#[cfg(not(windows))]
-fn is_ancestor_of(child: u32, candidate: u32) -> bool {
-    let mut pid = child;
-    for _ in 0..64 {
-        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
-            return false;
-        };
-        let Some(parent) = status.lines().find_map(|line| {
-            line.strip_prefix("PPid:")
-                .and_then(|value| value.trim().parse::<u32>().ok())
-        }) else {
-            return false;
-        };
-        if parent == candidate {
-            return true;
-        }
-        if parent == 0 || parent == pid {
-            return false;
-        }
-        pid = parent;
-    }
-    false
 }
 
 fn cargo_executable(root: &Path, log: &str) -> Result<PathBuf> {

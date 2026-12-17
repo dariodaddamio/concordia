@@ -64,7 +64,7 @@ impl Drop for Sandbox {
 
 fn eventually(mut cond: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(8) {
+    while start.elapsed() < Duration::from_secs(30) {
         if cond() {
             return true;
         }
@@ -342,6 +342,62 @@ fn restart_failure_keeps_the_successful_install_notice() {
             text.contains("Last update failed") || text.contains("/update to try again"),
         _ => false,
     }));
+}
+
+#[test]
+fn update_defers_when_cargo_holds_the_release_directory_lock() {
+    use concordia::update::{record_source_root, start_update, JobResult, UpdateStage};
+
+    let sb = Sandbox::new();
+    let installed = install_binary(Path::new(CONCORDIA)).unwrap();
+    assert_eq!(installed, sb.concordia_exe());
+    let pointer_before = std::fs::read(current_pointer_path()).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    record_source_root(&repo.canonicalize().unwrap());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let release = target.path().join("release");
+    std::fs::create_dir(&release).unwrap();
+    let lock = std::fs::File::create(release.join(".cargo-lock")).unwrap();
+    lock.try_lock().unwrap();
+
+    let previous_target = std::env::var_os("CARGO_TARGET_DIR");
+    std::env::set_var("CARGO_TARGET_DIR", target.path());
+    let update = start_update(elsewhere.path().to_path_buf(), sb.dir.path().join("state"));
+    let mut result = None;
+    let completed_while_locked = eventually(|| {
+        result = update.poll();
+        result.is_some()
+    });
+    if !completed_while_locked {
+        update.cancel();
+        let _ = eventually(|| update.poll().is_some());
+    }
+    match previous_target {
+        Some(target) => std::env::set_var("CARGO_TARGET_DIR", target),
+        None => std::env::remove_var("CARGO_TARGET_DIR"),
+    }
+
+    assert!(
+        completed_while_locked,
+        "update waited for a busy Cargo directory"
+    );
+    assert_eq!(update.snapshot().stage, Some(UpdateStage::Building));
+    let Some(JobResult::Update(Err(error))) = result else {
+        panic!("update must defer while its Cargo directory is busy");
+    };
+    assert_eq!(
+        error.to_string(),
+        "another Cargo process is running; Concordia will try again later"
+    );
+    assert_eq!(
+        std::fs::read(current_pointer_path()).unwrap(),
+        pointer_before
+    );
+    assert_eq!(
+        std::fs::read(installed).unwrap(),
+        std::fs::read(CONCORDIA).unwrap()
+    );
 }
 
 #[cfg(windows)]

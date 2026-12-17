@@ -1,0 +1,8 @@
+[
+  {
+    "test": "install::update_defers_when_cargo_holds_the_release_directory_lock",
+    "gate": "rust-tests",
+    "reason": "Failed once at 9a83578 while three other Rust builds loaded the machine; its 8 s wait in eventually() timed out. The wait is now 30 s. Passed in the next full run (1,346 tests). Remove once three clean full runs follow this change.",
+    "expires": "2026-12-24T00:00:00Z"
+  }
+]

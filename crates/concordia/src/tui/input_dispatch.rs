@@ -510,7 +510,10 @@ pub(super) fn handle_key(
                 }
                 app.open_usage_picker();
             }
-            KeyCode::Char('r') if picker.kind == PickerKind::Model && picker.filter.is_empty() => {
+            KeyCode::Char('R')
+                if picker.kind == PickerKind::Model
+                    && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 app.refresh_model_picker()
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
@@ -762,6 +765,10 @@ pub(super) fn handle_key(
         return false;
     }
 
+    if !ctrl && !alt && (key.code == KeyCode::BackTab || key.code == KeyCode::Tab && shift) {
+        app.cycle_mode();
+        return false;
+    }
     if chatref::handle_key(app, &key) {
         return false;
     }
@@ -770,7 +777,7 @@ pub(super) fn handle_key(
         app.palette.clamp(entries.len());
         let chosen = entries[app.palette.selected].clone();
         match key.code {
-            KeyCode::Up | KeyCode::BackTab => {
+            KeyCode::Up => {
                 app.palette.up(entries.len());
                 return false;
             }
@@ -881,10 +888,6 @@ pub(super) fn handle_key(
             if !queue::tab(app) {
                 app.tab_complete_slash();
             }
-            false
-        }
-        KeyCode::BackTab => {
-            app.cycle_mode();
             false
         }
         KeyCode::Backspace if ctrl => {
