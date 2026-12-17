@@ -1,9 +1,9 @@
 # Concordia
 
-Concordia allows any supported provider to share context, continue the same task on another account after a usage limit, delegate work across providers with a model per role, and hand off exact pointers into provider history instead of summaries, among others ([full feature list](site/src/content/docs/features.md)).
-
-Concordia runs official provider CLIs under your accounts. Providers keep ownership of their
-authentication, sessions, approvals and tools. Concordia is independent and unofficial.
+Concordia is an independent Windows app for running coding agents, delegating tasks, and continuing
+work across provider sessions. Use your own authorized account or seat with the provider's installed
+CLI. The provider handles sign-in, approvals, tools and billing.
+[Features](site/src/content/docs/features.md) · [Provider terms and release audit](docs/provider-terms.md)
 
 Local source candidate `2026-11-18b` adds a steer-or-queue choice for plain text during Codex
 app-server turns. A draft clears only after acceptance. Cursor 2026.11.17 usage works again through
@@ -98,11 +98,8 @@ item in the latest message, while Ctrl+Shift+O expands every item there.
 During `/update`, the progress page shows the actual Prepare, Build/Download, Verify, Install and
 Restart stages. Warnings stay separate from progress; press D for compiler details and Esc to cancel.
 
-Ctrl+G is the current recovery surface for native agent reports and Concordia worker runs. The
-`/delegate` recovery view inspects or retries a selected run; older stop/use/collect command names
-are not advertised. Same-provider automatic account handoff is disabled unless the user accepts
-the provider-specific terms; manual continuation remains available. Automatic handoff reserves its
-daily cap before dispatch.
+Ctrl+G opens recovery for native agent reports and Concordia worker runs. The `/delegate` recovery
+view inspects or retries a selected run.
 
 ## Providers
 
@@ -115,10 +112,65 @@ daily cap before dispatch.
 | Antigravity | `agy` |
 | Grok Bot | Optional routine webhook |
 
+Policy information checked December 16, 2026.
+
+### What is allowed
+
+Several paid accounts of your own: Anthropic's and OpenAI's terms do not mention it ("Not stated"),
+OpenCode's hosted plans bar it to get around usage limits, and for Google Antigravity only forum
+answers address it. "Not stated" means the provider's text does not address it. Quotes, links and
+the full rows are in [what is allowed](docs/provider-terms.md#what-is-allowed).
+
+| Question | Anthropic Claude Code | OpenAI Codex | Cursor | Grok Build | OpenCode hosted plans | Google Antigravity |
+| --- | --- | --- | --- | --- | --- | --- |
+| Own several paid accounts | Not stated | Not stated | Not stated | Not stated | Not allowed to get around limits | Allowed (forum answer*) |
+| Use another person's account | Not allowed | Not allowed | Not stated as a ban | Not allowed | Not allowed | Not allowed |
+| Continue on your next account after a limit, manually | Not stated | Not stated | Not stated | Not stated | Not allowed | Forum answers* disagree |
+| Continue on your next account after a limit, automatically | Not stated | Not stated | Not stated | Not stated | Not allowed | Not allowed (forum answer*) |
+| Continue on another provider with a handoff | Not stated | Not stated | Not stated | Not stated | Not stated | Not stated |
+| Unattended or scripted runs | Allowed (`claude -p`) | Allowed (`codex exec`) | CLI page invites it; the AUP bars automated access | Allowed (headless mode) | Allowed (`opencode acp`) | Allowed (headless CLI) |
+| CI | Allowed | Allowed with an API key; ChatGPT sign-in only on trusted private runners | CLI page invites it; the AUP bars automated access | Allowed | Allowed with a provider API key | Allowed after an interactive `agy` sign-in |
+
+\* Forum answers come from Google developer forum members titled "Regular", not Google staff, and
+are not part of Google's terms. A 19 October answer allows switching by hand between your own paid
+accounts. A 9 December answer says accounts may not be pooled or cycled to bypass usage limits.
+
+Concordia supports continuing on your own next paid Anthropic or OpenAI account, by hand or with
+opt-in automatic handoff. Neither provider's terms mention one person holding several accounts.
+Both forbid sharing an account with another person, and both have general clauses against
+bypassing limits or protective measures, quoted in the full rows.
+
+| Tool/client | Backend/provider | Interface used | Subscription auth | API/metered auth | Required conditions | Evidence/status |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | Anthropic | `claude -p`, stream JSON or native stdio | Native Claude sign-in for ordinary individual use | Native API billing or a configured inference provider | Keep sign-in in Claude Code. Product distribution has Commercial Terms conditions. | [Claude Code](docs/provider-terms.md#claude-code) |
+| Codex | OpenAI | `codex exec` or local App Server | Codex-managed ChatGPT sign-in | Native OpenAI API-key login | Subscription CI is limited to documented trusted private runners. App Server auth has never been permitted for commercial or hosted services. | [Codex](docs/provider-terms.md#codex) |
+| Legacy Cursor Agent | Anysphere / applicable Grok Build plan | `cursor-agent --print` or ACP | Native login in the default home | Local key file injected as `CURSOR_API_KEY` | Verify the client channel and plan. | [Cursor Agent](docs/provider-terms.md#legacy-cursor-agent) |
+| Native Grok Build | xAI / SpaceXSI | `grok agent stdio` (ACP) | Native Grok sign-in | Provider documents `XAI_API_KEY`. Concordia clears it on this route. | Use the installed Grok CLI and its own account home. | [Grok Build](docs/provider-terms.md#native-grok-build) |
+| OpenCode | Direct API, Console, gateway or local model | `opencode acp` | Depends on backend and login method | Configure authorized billing in OpenCode | Check the actual model service, account and data terms before handoff. | [OpenCode](docs/provider-terms.md#opencode-and-its-backends) |
+| Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
+| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | Concordia clears `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AGY_LLM_GATEWAY_API_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` when the account home is isolated, and not otherwise. | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
+
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
 
-Saved Cursor and Grok accounts appear together under Grok Build. Their account IDs and native
-homes stay available for selection. See the [provider guide](site/src/content/docs/providers.md).
+The app groups `cursor-agent` and `grok` under Grok Build. Their transports and account homes are
+distinct. See the [provider guide](site/src/content/docs/providers.md).
+
+### What a handoff sends
+
+At a usage stop, Concordia can pause for your choice or send the stopped request to another account
+or model. Automatic mode can try other accounts when the preferred one is not free. The new chat can
+get the original request and its files, a short map of recent work, file paths, pointers to the
+native history, and open questions or answers. The history files stay local. A later tool call can
+bring short excerpts into a turn. The handoff card shows what was prepared but does not wait for you.
+
+By default Concordia pauses at a limit and asks you what to do. Automatic handoff to your own next
+account stays off until you turn on **Continue on another account of the same provider** in
+`/config`, which also sets **When a limit is reached** to automatic. Concordia supports this for
+your own paid Anthropic and OpenAI accounts. Keep it off for OpenCode's hosted plans; the switch
+does not yet stop you turning it on there. Send work to another provider only if it may see your
+code, prompts and past output. Check the
+[release blockers and deployment limits](docs/provider-terms.md#release-blockers) before enabling
+automatic routing, running in CI, or distributing an integration.
 
 Needs attention uses the taskbar status and Windows notifications for actionable questions and
 approvals. Each item is notified once across focus changes and restarts. `/config` can turn off

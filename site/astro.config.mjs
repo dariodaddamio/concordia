@@ -25,7 +25,7 @@ export default defineConfig({
     editLink: { baseUrl: 'https://github.com/dariodaddamio/concordia/edit/main/site/' },
     sidebar: [
       { label: 'Start here', items: [{ label: 'Overview', link: '/' }, { label: 'Install', slug: 'install' }, { label: 'Quick start', slug: 'quick-start' }] },
-      { label: 'Use Concordia', items: [{ label: 'Features', slug: 'features' }, { label: 'Providers', slug: 'providers' }, { label: 'Harness and memory', slug: 'harness-memory' }, { label: 'Commands', slug: 'commands' }, { label: 'Configuration', slug: 'configuration' }, { label: 'Safety', slug: 'safety' }] }
+      { label: 'Use Concordia', items: [{ label: 'Features', slug: 'features' }, { label: 'Providers', slug: 'providers' }, { label: 'Harness and memory', slug: 'harness-memory' }, { label: 'Commands', slug: 'commands' }, { label: 'Configuration', slug: 'configuration' }, { label: 'Safety', slug: 'safety' }, { label: 'Provider terms', slug: 'provider-terms' }] }
     ]
   })]
 });

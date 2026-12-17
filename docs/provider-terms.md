@@ -1,182 +1,180 @@
-# Provider terms and how Concordia stays inside them
+# Provider terms and release audit
 
-> This is a good-faith engineering summary of public documents, not legal advice. Terms change;
-> re-read the linked originals before relying on any statement here, and before publishing Concordia.
-> Anything marked UNVERIFIED could not be read directly and is not a conclusion.
+Checked December 16, 2026 against Concordia `1b2e94f`. The public terms below can change. A subscription, CLI license, and authority to send data are separate requirements. Use the agreement for your region, plan, organization and model. The current build needs the fixes under [release blockers](#release-blockers) before its automatic routing is ready for open-source release.
 
-Concordia drives the official Codex, Claude Code and Cursor CLIs under **your own** logins. This page
-records what each provider's public documents say about that, what Concordia does to respect it, and
-what remains unresolved. All pages below were fetched on 2026-10-15 unless stated otherwise. The
-account-rotation decision was re-read on 2026-11-05.
+## What is allowed
 
-## The use case
+This section answers one question per row for each provider. **Allowed** and **Not allowed** mean the source says so in the quoted words. **Not stated** means the source does not address it. Where two sources differ, or the answer depends on the use, the status says so. The row then says what Concordia does. Quotes are short and exact. Every source was re-read on 16 December 2026. Terms change, so follow the link before you rely on a row.
 
-One person who pays for several subscriptions (Codex, Claude, Cursor, and sometimes more than one
-account with the same provider) and manages them in one interface instead of several. Nobody else
-uses those accounts, and nothing is shared, resold or pooled across people. The analysis separates
-three situations, because they are not equally clear:
+Anthropic's and OpenAI's terms do not mention one person holding several paid accounts. Both forbid sharing an account with another person, and both contain general clauses against bypassing limits or protective measures, quoted in the rows below. Concordia supports continuing on your own next paid Anthropic or OpenAI account, by hand or with opt-in automatic handoff. OpenCode's hosted plans bar using several accounts to get around usage limits. For Google Antigravity, only forum answers from members who are not Google staff address several accounts, and they do not fully agree.
 
-| Situation | Reading |
-| --- | --- |
-| **A.** One interface over your separate subscriptions with *different* providers | Compatible on everything read. Each provider is used within its own terms. |
-| **B.** Several of your own accounts with the *same* provider, switched by you (`/use`) | No clause on multiple accounts found in any provider's terms read. You choose the account; nothing is automated. |
-| **C.** Concordia *automatically* moving to another same-provider account when a limit is hit | The only grey area: it can be read as circumventing a rate limit (OpenAI wording) or "bypassing protective measures" (Anthropic wording). Treat carefully (see below). |
+### Anthropic Claude Code
 
-## What the documents say
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Not stated | Nothing on one person holding several accounts. The legal page does not prevent "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription". Concordia keeps each account in its own `CLAUDE_CONFIG_DIR`. | [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance) | 16 Dec 2026 |
+| Use another person's account | Not allowed | "You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else." | [Consumer Terms §2, effective 8 Oct 2025](https://www.anthropic.com/legal/consumer-terms) | 16 Dec 2026 |
+| Switch accounts manually | Not stated | Nothing on switching. Concordia switches with `/use`. Each account signs in through `claude login`. | [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Not stated | Nothing on it. By default Concordia pauses at the limit and asks (`/config`: **When a limit is reached** is **Pause and ask**). | [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not stated | Nothing on own accounts. §3 bars "bypassing any of our systems or protective measures". The legal page says "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK." Concordia does this only after you turn on **Continue on another account of the same provider** in `/config`. That switch records that you accept the provider's terms and also sets **When a limit is reached** to automatic. Each destination gets at most 3 automatic handoffs a day by default. | [Consumer Terms §3](https://www.anthropic.com/legal/consumer-terms), [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | On what you send: "you represent and warrant that you have all rights, licenses, and permissions that are necessary". Concordia sends a bounded handoff (see [what a handoff sends](#accounts-usage-stops-and-data-transfer)). | [Consumer Terms §4](https://www.anthropic.com/legal/consumer-terms) | 16 Dec 2026 |
+| Run unattended or scripted (`claude -p`) | Allowed | "To run Claude Code in non-interactive mode, pass -p". Signed-in runs "still draw from your subscription limits". | [Run programmatically](https://code.claude.com/docs/en/headless), [plan billing](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) | 16 Dec 2026 |
+| Run in CI | Allowed | "Quick setup works with the Claude API and Claude subscriptions." Concordia itself does not run in CI. | [GitHub Actions](https://code.claude.com/docs/en/github-actions) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Unresolved | "developers may not collect, store, or intermediate Claude.ai credentials or session tokens". The page does not say whether a local read counts. Concordia reads `.credentials.json` (or `credentials.json`) in the account's `CLAUDE_CONFIG_DIR`, checks that the access token is not empty, and takes the email, plan and account ID. It also reads `.claude.json` for the email, plan and organization name. It does not store or forward the token. | [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) | 16 Dec 2026 |
+| Redistribute or host Concordia | Local open-source app: Not stated. Running Claude Code in a product or hosted service: needs Commercial Terms | "preinstalling or running Claude Code in your products or services (e.g. in hosted sandboxes or other agent infrastructure) requires agreeing to our Commercial Terms of Service". Conditions include "The Claude Code binary must not be modified" and "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf." The CLI is "© Anthropic PBC. All rights reserved." Concordia is MIT, ships no Claude binary and runs the user's installed CLI locally. | [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance), [CLI licence](https://github.com/anthropics/claude-code/blob/main/LICENSE.md) | 16 Dec 2026 |
 
-### Anthropic (Claude Code)
+### OpenAI Codex
 
-Sources:
-- Claude Code legal and compliance: <https://code.claude.com/docs/en/legal-and-compliance> (fetched 2026-10-15)
-- Consumer Terms: <https://www.anthropic.com/legal/consumer-terms> ("Effective October 8, 2025", fetched 2026-10-15)
-- Commercial Terms and Usage Policy: not fetched, UNVERIFIED. Commercial Terms only apply to Team,
-  Enterprise and API users; the Usage Policy is referenced by the legal page as governing Claude Code.
-
-Clauses that matter:
-
-- Unmodified binary: "The Claude Code binary must not be modified. Claude Code must be installed and
-  run as published by Anthropic". Concordia only spawns the installed CLI.
-- Wrapping / hosting: Anthropic "does not permit third-party developers to offer Claude.ai login into
-  their own applications, or to route requests through Free, Pro, or Max plan credentials on behalf
-  of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials
-  or session tokens - sign-in to a Claude account must complete through Anthropic's own flow."
-- Explicit carve-out: this "does not prevent an end user from signing in to the unmodified Claude
-  Code binary with their own Claude subscription, including where a platform hosts Claude Code".
-- Reselling: "Customers may not pay for, resell, or intermediate Claude usage on their end users'
-  behalf. Each end user must authenticate with their own ... Claude subscription plan credentials".
-  Consumer Terms Section 3 also lists a ban on using the Services to "resell the Services".
-- Usage level: "Advertised usage limits for Pro and Max plans assume ordinary, individual usage of
-  Claude Code and the Agent SDK." OAuth "is designed to support ordinary use of Claude Code and other
-  native Anthropic applications."
-- Account sharing (Consumer Terms Section 2): "You may not share your Account login information,
-  Anthropic API key, or Account credentials with anyone else."
-- Automation (Consumer Terms Section 3): no access "through automated or non-human means, whether
-  through a bot, script, or otherwise", with an exception "via an Anthropic API Key or where we
-  otherwise explicitly permit it".
-- Multiple accounts: no clause found. Limits: no clause on usage limits, but Section 3 forbids
-  "bypassing any of our systems or protective measures".
-- Enforcement: "Anthropic reserves the right to take measures to enforce these restrictions and may
-  do so without prior notice."
-- Naming: you may say in plain text that a product runs Claude Code; you may not use the Claude Code
-  or Anthropic names or logos as part of your product name or imply endorsement.
-
-Assessment: Situations A and B are compatible on the text read. Concordia launches the unmodified
-binary, sign-in goes through Anthropic's own flow, and no credential is collected, stored or sent.
-Risks: (1) the Section 3 "automated ... script" clause is broad. Concordia drives the interactive
-CLI the user would otherwise run, and the legal page explicitly allows an end user signing in to the
-unmodified binary where a platform hosts it, but whether a TUI that sends prompts counts is not
-stated. UNVERIFIED. (2) Situation C is the feature closest to "bypassing protective measures" and
-"ordinary, individual usage". (3) Context: in February and April 2026 Anthropic enforced against
-third-party harnesses using subscription OAuth outside Claude Code
-([coverage](https://gigazine.net/gsc_news/en/20260220-anthropic-third-party-block),
-[coverage](https://alternativeto.net/news/2026/4/anthropic-ends-free-claude-access-for-third-party-tools-like-openclaw);
-secondary sources). Concordia differs because it runs Claude Code itself, but it sits in the area
-enforcement has targeted, so keep the design strictly as described below.
-
-### OpenAI (Codex)
-
-Sources:
-- Codex authentication docs: <https://learn.chatgpt.com/docs/auth> (read earlier; redirect target of
-  developers.openai.com/codex/auth)
-- Terms of Use: <https://openai.com/policies/terms-of-use/> and
-  <https://openai.com/policies/row-terms-of-use/> returned HTTP 403 to automated fetches on
-  2026-10-15. The current text is **UNVERIFIED**. The Services Agreement and usage policies were not read.
-- Fallback: the December 11, 2024 revision of the Terms through a
-  [third-party mirror](https://open.windriver.com/info/uni-license-list/licenses/openai-tou-20241211.html)
-  (a dated copy; wording may have changed since).
-
-Clauses that matter:
-
-- Credentials: "treat `~/.codex/auth.json` like a password: it contains access tokens. Don't commit
-  it, paste it into tickets, or share it in chat."
-- Automation: "Use API key authentication for programmatic Codex CLI workflows, such as CI/CD jobs."
-  ChatGPT sign-in tokens are "intended for trusted scripts, schedulers, and private CI runners."
-  Copying credentials is documented only "to machines you control."
-- Terms (2024 copy): prohibited to "Automatically or programmatically extract data or Output";
-  prohibited to "circumvent any rate limits or restrictions or bypass any protective measures or
-  safety mitigations"; "You may not share your account credentials or make your account available
-  to anyone else."
-- Multiple accounts: not addressed in anything read. Several accounts via `CODEX_HOME`: not addressed.
-- Reselling: not read, UNVERIFIED for the current Terms.
-
-Assessment: Situations A and B look compatible. The extraction clause targets scraping; `codex exec`
-and the interactive CLI are OpenAI's own interfaces and Concordia only runs them. Situation C is the
-risk: "circumvent any rate limits" is close to automatic account rotation on exhaustion.
-The current Terms of Use must be read by a person before publishing.
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Not stated | Nothing on one person holding several accounts. Concordia keeps each account in its own `CODEX_HOME`. | [Terms of Use, effective 1 Jan 2026](https://openai.com/policies/terms-of-use/) | 16 Dec 2026 |
+| Use another person's account | Not allowed | "You may not share your account credentials or make your account available to anyone else". | [Terms of Use](https://openai.com/policies/terms-of-use/) | 16 Dec 2026 |
+| Switch accounts manually | Not stated | Nothing on switching. Concordia switches with `/use`. Each account signs in through `codex login`. | [Codex auth](https://learn.chatgpt.com/docs/auth) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Not stated | Nothing on own accounts. By default Concordia pauses at the limit and asks. | [Terms of Use](https://openai.com/policies/terms-of-use/) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not stated | Nothing on own accounts. The terms bar: "Interfere with or disrupt our Services, including circumvent any rate limits or restrictions". Concordia does this only after you turn on **Continue on another account of the same provider**, with the same daily cap per destination. | [Terms of Use](https://openai.com/policies/terms-of-use/) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | Nothing on handoffs. Concordia sends a bounded handoff. | [Terms of Use](https://openai.com/policies/terms-of-use/) | 16 Dec 2026 |
+| Run unattended or scripted (`codex exec`) | Allowed | "Use `codex exec` to run Codex in scripts and CI". | [Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) | 16 Dec 2026 |
+| Run in CI | Allowed with an API key. ChatGPT sign-in only on trusted private runners | "API keys are the right default for automation". For ChatGPT sign-in in CI: "Do not use this workflow for public or open-source repositories." | [Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Not stated | The auth page says "treat `~/.codex/auth.json` like a password: it contains access tokens." Concordia reads `auth.json` in the account's `CODEX_HOME`, checks that the access or ID token is not empty, and decodes the ID token for the email and plan. Without an email it shows the first 8 characters of `account_id`. It does not store or forward the tokens. | [Codex auth](https://learn.chatgpt.com/docs/auth) | 16 Dec 2026 |
+| Redistribute or host Concordia | Local or open-source app: may continue. Commercial or hosted service with App Server auth: Not allowed | "If you’ve built a local or open-source application using Codex app-server authentication, you can continue using it". "App-server authentication has never been permitted for commercial or hosted services." The Codex CLI is under the "Apache License, Version 2.0". Concordia is MIT, ships no Codex binary and runs App Server locally under the user's own `codex login`. | [App Server](https://learn.chatgpt.com/docs/app-server#auth-endpoints), [CLI licence](https://github.com/openai/codex/blob/main/LICENSE) | 16 Dec 2026 |
 
 ### Cursor
 
-Source: Cursor Terms of Service, <https://cursor.com/terms-of-service> ("Last updated September 3,
-2026", fetched 2026-10-15). Only the summary below was returned by the fetch tool, not the full
-text; quotes are verbatim from that extraction.
+Cursor's pages now carry the banner "Cursor is now Grok Build". The rows below quote Cursor's own terms and AUP, which apply to the legacy `cursor-agent` CLI. Plans billed through SpaceXSI follow the [Grok Build table](#grok-build-spacexsi). The SpaceXSI X-Subscription terms add: "Your use of Cursor Third-Party Components is also subject to the Cursor Acceptable Use Policy".
 
-- Credentials: "You are solely responsible for maintaining the confidentiality of your account and
-  password." No explicit account-sharing ban found in the text returned. Staff replies on the
-  [community forum](https://forum.cursor.com/t/can-multiple-people-use-one-cursor-account/158868)
-  say sharing between people is against the terms and concurrent use may be restricted (secondary).
-- Automation: no clause on scripted access. Section 1.5 restricts conduct such as "harvest, scrape,
-  or extract data from the Service" and "probe, scan or attempt to penetrate the Service".
-- Multiple accounts: no clause found. Limits: no clause on circumventing usage limits.
-- Reselling: Section 1.5(iii): you may not "rent, lease, lend, or sell the Service."
-- Third-party tools: Section 6, use of third-party services "is subject to the terms provided by that
-  Third-Party Service." No CLI-specific clause.
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Not stated | Nothing on one person holding several accounts. The default Cursor home uses native login. Each extra legacy Cursor account uses its own key file. | [Cursor Terms, updated 3 Sep 2026](https://cursor.com/terms-of-service) | 16 Dec 2026 |
+| Use another person's account | Not stated as a ban | §3: "You are solely responsible for maintaining the confidentiality of your account and password". The AUP: "If you allow others to use the Service under your account, you are responsible for ensuring they know and follow this AUP". | [Cursor Terms §3](https://cursor.com/terms-of-service), [Cursor AUP, updated 11 Aug 2026](https://cursor.com/en-US/acceptable-use-policy) | 16 Dec 2026 |
+| Switch accounts manually | Not stated | Nothing on switching. Concordia switches with `/use`. | [Cursor Terms](https://cursor.com/terms-of-service) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Not stated | Nothing on own accounts. By default Concordia pauses and asks. | [Cursor AUP](https://cursor.com/en-US/acceptable-use-policy) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not stated | Nothing on own accounts. The AUP bars "circumventing any rate limits or restrictions" and "Manipulating, circumventing, or interfering with Anysphere's subscription, billing, or usage-metering systems, including through direct or automated means". Concordia does this only with the same opt-in and cap as above. | [Cursor AUP](https://cursor.com/en-US/acceptable-use-policy) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | Nothing on handoffs. Concordia sends a bounded handoff. | [Cursor Terms](https://cursor.com/terms-of-service) | 16 Dec 2026 |
+| Run unattended or scripted | The CLI page invites it. The AUP bars automated access | CLI page: "Use Cursor CLI in scripts and automation workflows." AUP: "Accessing the Service through automated or non-human means, whether through a bot, script, or otherwise". The AUP bullet states no exception. | [Cursor CLI](https://cursor.com/cli), [Cursor AUP](https://cursor.com/en-US/acceptable-use-policy) | 16 Dec 2026 |
+| Run in CI | The CLI page invites it. The AUP bars automated access | CLI page: "Integrate Cursor CLI with GitHub Actions for automated CI/CD workflows." The same AUP bullet applies. | [Cursor CLI](https://cursor.com/cli), [Cursor AUP](https://cursor.com/en-US/acceptable-use-policy) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Not stated | Nothing on it. Concordia reads `cli-config.json` in the Cursor home for the email and model. For extra legacy accounts it reads the key file you saved and passes it to the child as `CURSOR_API_KEY`, removing `CURSOR_AUTH_TOKEN`. | [Cursor Terms](https://cursor.com/terms-of-service) | 16 Dec 2026 |
+| Redistribute or host Concordia | Concordia: Not stated. Renting or selling the service: Not allowed | Under §1.5 you may not "(iii) rent, lease, lend, or sell the Service". Concordia ships no Cursor binary. | [Cursor Terms §1.5](https://cursor.com/terms-of-service) | 16 Dec 2026 |
 
-Assessment: A and B look compatible; nothing found forbids driving the Cursor CLI or holding several
-own accounts. UNVERIFIED: the fetch was a model-generated extraction, not the raw text, and Cursor
-may have separate usage or plan policies that were not read.
+### Grok Build (SpaceXSI)
 
-## What Concordia does (and must keep doing)
+These rows cover the native `grok` CLI and plans under the SpaceXSI consumer and X-Subscription terms, both last updated 27 Oct 2026. Concordia does not switch automatically between a `grok` home and a `cursor-agent` home.
 
-| Rule | Why | Where enforced |
-| --- | --- | --- |
-| Run the **unmodified** provider CLIs, as published | Anthropic requires an unmodified binary | `provider/*` spawn the installed CLI |
-| Sign-in is the provider's own flow, in its own window | "must complete through Anthropic's own flow" | `connect.rs` launches `codex login` / `claude login` |
-| Never collect, store, copy or transmit credentials or tokens | Anthropic: no collecting/storing/intermediating; OpenAI: treat as a password | Login checks look at file existence/size only. To label accounts, Concordia reads the account's email and plan from its own local files in memory (Codex `id_token`, Claude plan); nothing is stored, logged or sent |
-| One person's own accounts only; no credential sharing | Consumer terms forbid sharing or making an account available | accounts are local homes under the user's profile |
-| No network access of its own except `/update` | nothing to intermediate | `release.rs` |
-| Isolated homes (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`) | keeps each login separate and untouched | `connect.rs`, `provider/*` |
-| Do not use provider names or logos as Concordia's own branding | Anthropic's naming rule | docs and UI wording |
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Not stated | Nothing on one person holding several accounts. Concordia keeps each Grok account in its own home. | [SpaceXSI Terms](https://spacexsi.com/legal/terms-of-service), [X-Subscription Terms](https://spacexsi.com/legal/x-subscription-terms-of-service) | 16 Dec 2026 |
+| Use another person's account | Not allowed | "You may not share your account credentials or make your account available to anyone else, and are responsible for all activities that occur under your account". | [SpaceXSI Terms §2](https://spacexsi.com/legal/terms-of-service), [X-Subscription Terms §2](https://spacexsi.com/legal/x-subscription-terms-of-service) | 16 Dec 2026 |
+| Switch accounts manually | Not stated | Nothing on switching. Concordia switches with `/use`. | [SpaceXSI Terms](https://spacexsi.com/legal/terms-of-service) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Not stated | Nothing on own accounts. The terms say "we may implement rate limitations to accommodate system resources or usage needs". By default Concordia pauses and asks. | [SpaceXSI Terms §4](https://spacexsi.com/legal/terms-of-service) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not stated | Nothing on own accounts. The AUP bars "circumventing any rate limits or restrictions". Concordia does this only with the same opt-in and cap as above. | [SpaceXSI AUP, effective 14 Aug 2026](https://spacexsi.com/legal/acceptable-use-policy) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | Nothing on handoffs. Concordia sends a bounded handoff. | [SpaceXSI Terms](https://spacexsi.com/legal/terms-of-service) | 16 Dec 2026 |
+| Run unattended or scripted | Allowed | "Use headless mode for scripts, bots, or other machine-friendly tasks." The AUP bars access "through unauthorized automated or non-human means". | [Grok headless](https://docs.grok.com/build/cli/headless-scripting), [SpaceXSI AUP](https://spacexsi.com/legal/acceptable-use-policy) | 16 Dec 2026 |
+| Run in CI | Allowed | The docs say to pass `--no-auto-update` "in scripts, CI, or other automated environments". | [Grok headless](https://docs.grok.com/build/cli/headless-scripting) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Not stated | Nothing on it. Concordia checks that `config.toml` and `auth.json` exist in the Grok home and reads `config.toml` for the model. It does not open `auth.json`. It removes `XAI_API_KEY` from the child. | [SpaceXSI Terms](https://spacexsi.com/legal/terms-of-service) | 16 Dec 2026 |
+| Redistribute or host Concordia | Concordia: Not stated. Leasing or reselling the service: Not allowed | Under X-Subscription Terms §3 you may not "(iii) rent, lease, lend, or sell the Service". The AUP bars "Modifying, copying, translating, leasing, selling, reselling, distributing" the Service. Concordia ships no Grok binary. | [X-Subscription Terms §3](https://spacexsi.com/legal/x-subscription-terms-of-service), [SpaceXSI AUP](https://spacexsi.com/legal/acceptable-use-policy) | 16 Dec 2026 |
 
-## Context sharing without infringing, and with few tokens
+### OpenCode backends
 
-Sharing context does not collect credentials. The current engineering data flow is:
+OpenCode passes your prompt to whatever backend you configured. For an Anthropic or OpenAI backend, the tables above apply. The rows below cover OpenCode itself and its own hosted plans (Console, Go).
 
-- The compact map is built locally from Concordia conversation events. Native-source indexes
-  separately store metadata, identities and byte-range hashes for user-owned Codex/Claude session
-  files. Handoffs can carry these pointer IDs; exact excerpts are read on demand and may then be
-  included in a user-started provider turn. Native originals are not rewritten, and credential files
-  are excluded. See [native memory](native-memory.md). This updates implementation facts, not the
-  dated legal assessments above.
-- It is bounded (character budget), shown to the user with an estimated size, and only attached
-  after an explicit switch. No model is called to summarise it.
-- Provider sessions stay provider-native; Concordia binds to an explicit session id and never guesses.
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Not allowed to get around limits on OpenCode's hosted plans | Bars anyone who "creates, maintains, or uses multiple accounts to circumvent usage limits". | [OpenCode Terms of Use, effective 25 Nov 2026](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Use another person's account | Not allowed | Bars anyone who "resells, sublicenses, or otherwise makes the Services, or any account, API key, credentials, or Credits," "available to any third party, except as expressly approved by OpenCode in writing". | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Switch accounts manually | Not stated | Nothing on switching. Concordia's `/connect` sets up only the single built-in OpenCode account. | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Not allowed on OpenCode's hosted plans | Same clause: "uses multiple accounts to circumvent usage limits". | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not allowed on OpenCode's hosted plans | Same clause. Concordia does not yet stop this for OpenCode: the **Continue on another account of the same provider** switch can be turned on while OpenCode is selected. See [release blocker 1](#release-blockers). | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | Nothing on handoffs. Concordia sends a bounded handoff. | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Run unattended or scripted | Allowed | "`opencode acp` runs OpenCode as an Agent Client Protocol agent". | [OpenCode ACP](https://opencode.ai/docs/cli/acp/) | 16 Dec 2026 |
+| Run in CI | Allowed with a provider API key or a Console service account | "In CI, pass a provider API key as a secret and use standalone mode so the private server receives it." Console service account keys are listed as best for "CI, shared machines, and integrations". | [OpenCode commands](https://opencode.ai/docs/cli/commands), [Console API keys](https://opencode.ai/docs/console/api/) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Not stated | Nothing on it. Concordia checks whether `auth.json` or an `opencode.json` config exists and never opens `auth.json`. | [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
+| Redistribute or host Concordia | Allowed for the client. Not allowed for hosted access | Client: "Permission is hereby granted, free of charge". Hosted: bars anyone who "resells, sublicenses, or otherwise makes the Services ... available to any third party". | [MIT licence](https://github.com/anomalyco/opencode/blob/dev/LICENSE), [OpenCode Terms of Use](https://opencode.ai/legal/terms-of-service) | 16 Dec 2026 |
 
-## Open decision: automatic handoff on exhaustion
+### Antigravity (Google)
 
-As of 2026-11-05, same-provider automatic handoff is disabled by default. Enabling it requires a
-one-time, provider-specific notice: the provider's terms may restrict using multiple accounts to
-extend limits, and the user is responsible for accepting that risk. The default path asks first
-and proposes a different provider before another account of the same provider. Automatic handoffs
-into any account are capped at three per local day; workers are never fanned out across accounts
-to multiply throughput. Accounts must be the user's own, one per person, and must not be shared.
+The rows on owning several accounts, switching by hand, and continuing after a limit draw solely on Google developer forum answers. Both answers come from forum members titled "Regular" (19 Oct 2026 and 9 Dec 2026). Neither is Google staff, an admin or a moderator. The answers do not fully agree. The 19 Oct answer allows switching by hand. The 9 Dec answer says "you may not pool or cycle multiple accounts to bypass or expand Antigravity usage limits", although the question it answers was about another person's subscription.
 
-Situation A (move to a *different provider* you also pay for) needs no special care beyond telling
-the user. Situation C (automatic rotation among *same-provider* accounts) is the one place this could
-cross a line: it sits close to OpenAI's "circumvent any rate limits" and Anthropic's "bypassing any
-of our systems or protective measures" and "ordinary, individual usage". Design constraints:
+| Question | Status | What the source says | Source | Checked |
+| --- | --- | --- | --- | --- |
+| Own several paid accounts | Allowed (forum answer) | One person may "maintain two separate, fully paid Google AI Pro subscriptions on two different @gmail.com accounts". | [Forum answer, 19 Oct 2026](https://discuss.ai.google.dev/t/google-antigravity-using-two-separate-paid-google-ai-pro-accounts/190436) | 16 Dec 2026 |
+| Use another person's account | Not allowed | The terms bar "sharing, pooling, or reselling individual entitlements across multiple users". A forum answer adds: "each account should only be used by its authorized account holder rather than switching onto another person's subscription". | [Antigravity terms §6](https://antigravity.google/terms/), [forum answer, 9 Dec 2026](https://discuss.ai.google.dev/t/policy-clarification-manually-switching-between-two-independently-subscribed-accounts/209838) | 16 Dec 2026 |
+| Switch accounts manually | Allowed (forum answer) | "manually switch between them on the same computer", "switched manually through the official sign-in flow". | [Forum answer, 19 Oct 2026](https://discuss.ai.google.dev/t/google-antigravity-using-two-separate-paid-google-ai-pro-accounts/190436) | 16 Dec 2026 |
+| Continue on another own account after a limit, manually | Forum answers disagree | 19 Oct: "When you hit your quota on the first account, sign out ... and select your second Google account". 9 Dec: "you may not pool or cycle multiple accounts to bypass or expand Antigravity usage limits", and doing so "even manually on the same device without automation" "can be flagged as quota circumvention". | [Forum answer, 19 Oct 2026](https://discuss.ai.google.dev/t/google-antigravity-using-two-separate-paid-google-ai-pro-accounts/190436), [forum answer, 9 Dec 2026](https://discuss.ai.google.dev/t/policy-clarification-manually-switching-between-two-independently-subscribed-accounts/209838) | 16 Dec 2026 |
+| Continue on another own account after a limit, automatically | Not allowed (forum answer) | The 19 Oct permission applies "without automated account-rotation scripts or third-party tools". | [Forum answer, 19 Oct 2026](https://discuss.ai.google.dev/t/google-antigravity-using-two-separate-paid-google-ai-pro-accounts/190436) | 16 Dec 2026 |
+| Continue on another provider with a handoff file | Not stated | Nothing on handoffs. | [Antigravity terms](https://antigravity.google/terms/) | 16 Dec 2026 |
+| Run unattended or scripted | Allowed | "using the Antigravity CLI in headless mode ... is permitted". | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
+| Run in CI | Allowed after an interactive sign-in | "Run Antigravity CLI non-interactively to script agent tasks, integrate with CI pipelines, and capture machine-readable output." "Headless mode uses your cached credentials. Authenticate once with an interactive `agy` session first." | [Antigravity headless CLI](https://antigravity.google/docs/cli/headless/) | 16 Dec 2026 |
+| Concordia reading the CLI's credential files | Not allowed to use them elsewhere | Bars "using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software". Concordia checks sign-in with `agy login --status`. | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
+| Redistribute or host Concordia | Third-party UI wrapping: Allowed. Raw proxy, pooling or resale: Not allowed | Google permits "wrapping it with a third-party user interface (e.g., via agent client protocol)" and bars "repurposing the Antigravity harness to act as a raw model proxy" and "sharing, pooling, or reselling individual entitlements across multiple users". Concordia uses the installed headless CLI (`agy -p`, or `--print=<prompt>` when the prompt starts with `-`, with `--output-format stream-json`) and ships no Antigravity binary. | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
 
-1. **Ask first.** On exhaustion Concordia proposes the switch and the user confirms; no silent rotation.
-2. **Your own accounts only**, each signed in through its own provider flow. Prefer proposing a
-   *different provider* first.
-3. **No concurrency multiplication**: one active turn per conversation, no parallel fan-out
-   across accounts to multiply throughput.
-4. **Explicit session binding** and a bounded context pack, as above.
-5. **No hiding**: Concordia does not spoof identity, rotate credentials underneath running agents, or
-   evade detection.
+## Accounts, usage stops and data transfer
 
-## To do before publishing
+Install each provider's own CLI and authenticate in its native flow. Use an account, seat or billing project you are authorized to use. Keep approval prompts and provider safeguards in force. When a plan runs out, you can wait for the reset, use the provider's credits, continue on another paid account of your own (see the tables above for what each provider says), or move to another provider. Never share or pool seats with other people, sell access, reuse provider tokens outside their supported runtime, or switch identities to get around region, suspension or safety controls.
 
-- [ ] A person reads OpenAI's current Terms of Use and Services Agreement (403 to automated fetch).
-- [ ] A person reads Cursor's full Terms of Service text, and any Cursor usage policy.
-- [ ] Read Anthropic's Usage Policy and re-read Consumer Terms Section 3 on release day.
-- [ ] Decide whether same-provider failover (situation C) ships at all, and in what form.
+In the audited build, foreground usage continuation defaults to manual. Automatic mode can pick a different model on the same account or another authenticated account. A session preference tries one destination first, then falls through to other candidates. A separate opt-in enables automatic same-provider account changes. The build has a four-pair bound and a per-destination daily cap. These limits do not establish provider permission or prove two allowances are independent. The wait-for-reset option can resume the exact route when cached usage indicates the reset passed. An uncertain tool or process completion stops automatic replay. Worker records can report quota failure. The persisted worker failover switch has no dispatch consumer. [Foreground routing, line 251](../crates/concordia/src/tui/continuation.rs), [candidate selection, line 390](../crates/concordia/src/tui/continuation.rs), [dispatch, line 567](../crates/concordia/src/tui/continuation.rs), [worker completion, line 1237](../crates/concordia-core/src/delegate.rs).
+
+A retry can send the interrupted request, applicable attachments, a locally built conversation map, changed or referenced file paths, native history pointers, pending questions or answers, and scoped workspace or repair context. The map has a 6,000-character budget. Attachments and supplementary context have separate handling. The destination receives this as prompt context. The app does not copy the full native session into the destination. It can read bounded, session-bound excerpts locally through memory tools, and those excerpts can then enter a turn. The handoff card reports preparation with a size estimate. Sending proceeds without a review gate. The file tools exclude known credential-file paths, and local journal and stream recording apply redaction. These controls do not establish that prompts, attachments, native excerpts, or workspace files are free of secrets. [Context budget, line 5](../crates/concordia-core/src/context.rs), [map, line 747](../crates/concordia-core/src/threads.rs), [submission, line 1401](../crates/concordia/src/tui/run.rs), [native history, line 84](../crates/concordia-core/src/native_history.rs), [recording, line 24](../crates/concordia-core/src/provider/recording.rs).
+
+In `/config`, **When a limit is reached** defaults to **Pause and ask**. Turning on **Continue on another account of the same provider** records that you accept the current provider's terms for several accounts and also switches **When a limit is reached** to automatic; there is no separate notice. Concordia supports this between your own paid Anthropic or OpenAI accounts. Leave it off for OpenCode's hosted plans, whose terms bar using several accounts to get around limits; the switch does not yet stop you turning it on there. [Settings rows, line 163](../crates/concordia/src/tui/settings.rs), [switch handling, line 570](../crates/concordia/src/tui/settings.rs), [stored acceptance, line 761](../crates/concordia-core/src/store.rs). Select a destination on another provider only if your organization, customers and other rights holders allow that destination to receive the relevant code, prompts, prior output, attachments and histories under its data terms. Consider data residency, retention, training, incident response and third-party confidentiality. A clear advance authorization can cover specified destinations and data classes. The current preference is a routing preference with fallthrough, so it does not express that scope. For sensitive material, use a fresh session with a deliberately minimized prompt and approved files. Do not include credentials or needless confidential material. Passing output as temporary task context is different in purpose from training a substitute model, pooling access or operating a general inference service. Each provider's purpose restrictions still apply when work on the orchestrator itself could compete with its services.
+
+Concordia's CLI adapters launch local processes and consume their stdout/stderr and native session state. Provider and upstream service traffic runs through the selected client. Concordia also makes direct requests for its own release/update path, the optional Grok Bot webhook and configured integrations such as remote MCP. Tools and plugins may make additional requests. Local UI, journal, history, worker and usage records can contain user data. There is no Concordia-hosted inference service in this checkout. [Launch, line 798](../crates/concordia-core/src/provider/turn.rs), [release](../crates/concordia-core/src/release.rs), [MCP HTTP](../crates/concordia-core/src/mcp/http.rs), [Bot transport, line 118](../crates/concordia-core/src/grok_bot.rs).
+
+## Claude Code
+
+Launches the installed Anthropic `claude` using `-p` and stream JSON, including a native stdio control route with a version check. Set up a native login with `claude login` in the selected `CLAUDE_CONFIG_DIR`, or configure provider-approved API billing in the CLI. Local routing can inherit Anthropic gateway and model environment variables. For the account label, Concordia reads `.credentials.json` (or `credentials.json`) in the selected home: it checks that the OAuth access token is not empty and takes the email, plan and account ID. It also reads `.claude.json` for the email, plan and organization name. It does not forward Claude OAuth as a substitute API credential in the inspected turn path. Whether even transient parsing fits Anthropic's restriction on collecting credentials needs clarification. [Login, line 143](../crates/concordia-core/src/connect.rs), [auth-file read, line 136](../crates/concordia-core/src/identity.rs), [transport, line 335](../crates/concordia-core/src/provider/turn_claude.rs), [routing environment, line 24](../crates/concordia-core/src/provider/claude.rs).
+
+Claude Code legal guidance expressly allows a product to run the unmodified binary if the operator accepts Commercial Terms, preserves all built-in sign-in options, and users authenticate and pay directly. The same guidance says developers “may not collect, store, or intermediate Claude.ai credentials or session tokens”. It directs SDK/product integrations that handle access themselves to Console or supported cloud credentials. Consumer Terms §§2–4 include the automated-access exception for API keys or expressly permitted interfaces, bar bypassing protections and competitive uses, and require rights to submitted/shared material. Anthropic documents `claude -p` and confirms that ordinary plan-authenticated runs draw from subscription allowance. Linked Console credits on eligible plans use an API key and separate metering. Treat unattended product workloads that exceed ordinary individual use as unresolved under subscription auth. Reconcile the native-control messages used here with Anthropic before advertising general scripted use. The CLI is governed by the applicable Claude terms. Use names descriptively, without suggesting endorsement. Obtain separate redistribution rights if needed. [Claude Code legal](https://code.claude.com/docs/en/legal-and-compliance), [CLI license notice](https://github.com/anthropics/claude-code/blob/main/LICENSE.md), [programmatic mode](https://code.claude.com/docs/en/headless), [plan billing, October 7, 2026 update](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan), [consumer terms](https://www.anthropic.com/legal/consumer-terms), [commercial terms, June 17, 2025 version](https://www.anthropic.com/legal/commercial-terms), [usage policy, effective December 8, 2026](https://www.anthropic.com/legal/aup), [native login](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account).
+
+## Codex
+
+The installed OpenAI `codex` runs `exec --json` or local stdio App Server, with exact-session resume and native approval handling. Use `codex login` in the selected `CODEX_HOME` for native ChatGPT or the CLI's documented API login. Concordia reads `auth.json`, checks that the access or ID token is not empty, decodes the ID token for the email and plan, and falls back to a prefix of `tokens.account_id`. It does not supply externally managed ChatGPT tokens to App Server in the inspected path. Codex usage monitoring includes native log reads and App Server account limits. [Exec arguments, line 80](../crates/concordia-core/src/provider/codex.rs), [App Server, line 602](../crates/concordia-core/src/provider/turn_appserver.rs), [identity, line 89](../crates/concordia-core/src/identity.rs), [usage](../crates/concordia-core/src/usage_codex.rs).
+
+OpenAI's consumer terms, effective January 1, 2026, bar programmatic extraction and rate-limit circumvention. The product docs specifically invite using `codex exec` in scripts and piping its normal output into other tools, and define App Server event streaming for clients. The terms do not say whether reading your own runs through those interfaces for task continuation counts as programmatic extraction. Neither do they settle bulk historical extraction or arbitrary reuse of output. The App Server auth section says existing local/open-source apps can continue and states that this auth has never been permitted for commercial or hosted services. Concordia uses native login and has no registered Sign in with ChatGPT integration. OpenAI recommends API keys for automation and describes a limited ChatGPT-managed workflow on trusted private CI runners. It expressly excludes public or open-source repos from that subscription CI workflow. API deployments follow the Services Agreement §§3–4 and Service Terms §1. The November 20 Usage Policies require prior OpenAI review for direct model-access intermediaries and restrict substitute-model training. The Codex CLI source is Apache-2.0. Its code license does not extend access to the hosted service. [Terms of Use](https://openai.com/policies/terms-of-use/), [regional terms](https://openai.com/policies/eu-terms-of-use/), [Services Agreement](https://openai.com/policies/services-agreement/), [Service Terms, December 14, 2026](https://openai.com/policies/service-terms/), [usage policies](https://openai.com/policies/usage-policies/), [App Server auth](https://learn.chatgpt.com/docs/app-server#auth-endpoints), [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode), [native auth](https://learn.chatgpt.com/docs/auth), [Sign in with ChatGPT terms, November 4, 2026](https://openai.com/policies/sign-in-with-chatgpt-terms/), [CLI license](https://github.com/openai/codex/blob/main/LICENSE).
+
+## Legacy Cursor Agent
+
+Concordia runs the Anysphere-origin `cursor-agent` binary by name with print/stream JSON or its ACP mode. Use `cursor-agent login` in the normal home. Concordia reads `cli-config.json` in each Cursor home for the email and model. Extra legacy Cursor slots use an account-local key file. Concordia reads this API key and supplies it as `CURSOR_API_KEY` to the child. Concordia injects the key for the selected home and otherwise strips inherited key and token variables from that child. A distinct key file still does not establish distinct billing or quota. Concordia also creates a session-local question plugin and drives the native `/usage` screen via a PTY with scripted input. The latter has no verified machine-readable contract here. [Login and slots, line 415](../crates/concordia-core/src/connect.rs), [child auth, line 102](../crates/concordia-core/src/provider/cursor.rs), [question plug-in, line 988](../crates/concordia-core/src/provider/turn.rs), [usage PTY, line 167](../crates/concordia-core/src/cursor_usage.rs).
+
+Cursor documents a CLI for scripting. Its September 3, 2026 Terms §§1.5 and 3 and its AUP cover service license restrictions, account security, upstream model policies and limits. The AUP dated August 11, 2026 expressly bars circumvention and metering manipulation, and also bars accessing the Service "through automated or non-human means, whether through a bot, script, or otherwise", with no stated exception for the CLI the same company documents for scripts. The legacy CLI's exact ACP/plugin contract and subscription terms for unattended third-party orchestration remain less clear than print-mode invocation. Use an authorized Cursor key for documented metered automation, subject to that plan. The December unified Grok Build release supports migrating the old executable into a Grok channel, so confirm the installed channel and its contract. Team migrations can have addenda tied to the original contract. No general right to redistribute the service binary or host customer subscription access was established. [Cursor CLI](https://cursor.com/cli), [Cursor terms](https://cursor.com/terms-of-service), [Cursor AUP](https://cursor.com/en-US/acceptable-use-policy), [unified CLI migration](https://docs.grok.com/build/whats-new), [Cursor addendum](https://spacexsi.com/legal/x-subscription-cursor-addendum), [Grok addendum](https://spacexsi.com/legal/x-subscription-grok-addendum).
+
+## Native Grok Build
+
+The xAI-origin SpaceXSI Grok Build CLI is `grok`. Concordia runs `grok agent stdio` via ACP using its Grok home. The provider documents ACP from another tool with an authenticated local CLI, and `XAI_API_KEY` for metered scripts and CI. Concordia removes that variable from this route, so its provider-documented environment-key mode is unavailable here. Concordia treats a Grok home as signed in when `config.toml` and `auth.json` both exist, reads `config.toml` for the model, and does not open `auth.json`. Do not conflate native Grok, legacy Cursor, Cursor Cloud Agents, or Grok Bot. The unified CLI is v2 by vendor documentation, and this audit did not execute it. Check your consumer or business/bundled plan, rights to input, upstream model policy, and operator terms for deployment. The public installation instructions give no established third-party redistribution right. [Binary selection and auth, line 11](../crates/concordia-core/src/provider/grok.rs), [home check, line 258](../crates/concordia-core/src/identity.rs), [ACP and scripting](https://docs.grok.com/build/cli/headless-scripting), [unified CLI](https://docs.grok.com/build/whats-new), [consumer terms](https://spacexsi.com/legal/terms-of-service), [plan terms](https://spacexsi.com/legal/x-subscription-terms-of-service), [SpaceXSI AUP](https://spacexsi.com/legal/acceptable-use-policy), [enterprise terms, October 27, 2026](https://spacexsi.com/legal/terms-of-service-enterprise).
+
+## Grok Bot
+
+Optional direct cloud integration, separate from the CLI. A user registers an HTTPS endpoint and a per-routine bearer key with Concordia. Windows Credential Manager stores the routine key and separate Concordia callback token. The outbound POST sends the task and Concordia run ID to the registered endpoint. A loopback MCP listener can accept authenticated, size/rate-bounded results or questions tied to a run. Remote Bot access to that listener requires a user-managed public HTTPS route and connector configuration. The documented Bot routine contract accepts Bearer and JSON. Bot MCP supports Streamable HTTP and explicitly supports static Bearer headers. Grok Automations has separate HMAC webhook documentation. Use the exact Bot routine interface. A webhook acceptance is not completion. Check account, key scope, connected service authority, appropriate human review for consequential actions and hourly limits. Concordia's synthetic webhook evidence does not establish a real hosted round trip. [Registration/POST, line 50](../crates/concordia-core/src/grok_bot.rs), [callback, line 164](../crates/concordia-core/src/grok_bot.rs), [secret storage, line 649](../crates/concordia-core/src/grok_bot.rs), [Bot Terms §§1–4, October 31, 2026](https://spacexsi.com/legal/grok-bot-terms), [Bot routine triggers, December 8, 2026](https://docs.grok.com/grok-bot/routine-triggers#webhooks), [Bot MCP](https://docs.grok.com/grok-bot/mcp), [separate Grok Automations webhooks](https://docs.grok.com/grok/automations/webhooks).
+
+## OpenCode and its backends
+
+OpenCode from Anomaly Innovations is the MIT-licensed `opencode` project. Its documented `opencode acp` command exposes a local ACP agent. Sign in or connect billing inside OpenCode. Concordia checks local markers, sends prompts to the CLI, streams events, and uses its native session ID. It does not certify what backend, endpoint, credential type or organization is behind that session. The current upstream release resolved to v2.5.1 on December 16. The v2 documentation does not establish the auth routes or behavior of older installed builds, so check `opencode --version`. [OpenCode transport, line 455](../crates/concordia-core/src/provider/turn.rs), [local markers, line 30](../crates/concordia-core/src/provider/opencode.rs), [single OpenCode account, line 420](../crates/concordia-core/src/connect.rs), [ACP](https://opencode.ai/docs/cli/acp/), [MIT license](https://github.com/anomalyco/opencode/blob/dev/LICENSE), [release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1), [providers](https://opencode.ai/docs/cli/providers/).
+
+- **Direct Anthropic API.** Use a Console key and the Commercial Terms, usage policy and eligible regions. Reusing Claude OAuth outside Claude Code is expressly prohibited. OpenCode's separate Claude Agent route launches native Claude Code (2.1.248 or later per its docs) and inherits the Claude Code conditions above. Verify the installed OpenCode version and selected route.
+- **OpenAI API or ChatGPT.** Direct metered mode follows OpenAI's Services Agreement and usage limits. OpenCode documents registered Sign in with ChatGPT and legacy Codex sign-ins. Allow the registered route only where the app grant, plan and OpenAI terms cover the actual use. Treat legacy token routing as unresolved unless OpenAI confirms the exact integration. A grant to OpenCode cannot be transferred to another app.
+- **Gemini API or Google AI Ultra.** Use the paid or unpaid Gemini API terms for API-key access. OpenCode documents a Google AI Ultra pilot with a separate allowance and unpaid data terms, including potential human review. Verify enrollment and data authority. Antigravity entitlements are not Gemini API keys.
+- **OpenCode Console, Models, Go or a plan with bundled inference.** Apply OpenCode service terms, plan limits, model-specific and upstream conditions, and retention/training terms. The November 25 hosted Terms of Use restrict multi-account circumvention, automated extraction, significant content storage, competitive training and resale. Read those clauses alongside the documented ACP response path before using Console output in automation or handoffs. The provider of record and any underlying processor depend on the model and plan. Verify both before sending repository data. The MIT client license grants no inference entitlement.
+- **Vertex AI, Bedrock, Azure, OpenRouter and custom gateways.** Use the organization-approved credential, contract, endpoint and model. Review upstream and gateway terms and data location. Do not inject subscription tokens into compatible endpoints.
+- **xAI direct API, other catalog entries or local models.** Use the applicable API agreement, usage policy and model license. A genuinely local route has no inference subscription, but tools and plugins can still send data remotely. The configurable catalog is open-ended. Treat any backend without a reviewed contract as unresolved for automatic handoff.
+
+[OpenCode provider modes](https://opencode.ai/docs/cli/providers/), [OpenCode Console models](https://opencode.ai/docs/console/models/), [OpenCode hosted Terms of Use, November 25, 2026](https://opencode.ai/legal/terms-of-service), [Claude auth restrictions](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use), [OpenAI SIWC terms](https://openai.com/policies/sign-in-with-chatgpt-terms/), [Gemini API terms, March 23, 2026](https://aistudio.google.com/docs/terms), [Google Cloud service terms](https://cloud.google.com/terms/service-terms), [AWS service terms](https://aws.amazon.com/service-terms/), [Azure product terms](https://www.microsoft.com/licensing/terms/productoffering/MicrosoftAzure/MCA), [OpenRouter terms](https://openrouter.ai/terms), [SpaceXSI legal](https://spacexsi.com/legal).
+
+## Google Antigravity
+
+Concordia uses the headless `agy` CLI, one of the interfaces Google Antigravity Additional Terms §6
+allows for wrapping the unmodified runtime alongside supported ACP and subagent interfaces.
+The same provision bars external credential use, raw proxying, and pooling or resale. §§3–5 cover data and telemetry and §8 applies selected third-party model terms. Enterprise access follows the administrator's Google agreement. Google developer forum answers (from forum members, not Google staff, and not part of the terms) address several accounts. A 19 October answer allows one person to switch by hand between their own paid accounts through the official sign-in after a limit, and excludes automated account rotation. A 9 December answer about another person's subscription says accounts may not be pooled or cycled to bypass usage limits, even by hand. See the [Antigravity table](#antigravity-google). A paid Gemini API route and an eligible third-party Google AI Ultra grant have their own terms. No binary redistribution permission was verified. [Provider registry, line 6](../crates/concordia-core/src/provider_kind.rs), [Antigravity Additional Terms, undated](https://antigravity.google/terms/), [headless CLI](https://antigravity.google/docs/cli/headless/), [Google Terms](https://policies.google.com/terms), [Google AI use policy](https://policies.google.com/terms/generative-ai/use-policy).
+
+## Distribution, hosting and CI
+
+The source is MIT, with separate notices for its dependencies. The release workflow packages Concordia and notices, and excludes the fake provider and external provider binaries. Some connection flows offer provider install commands and launch the installer after confirmation. Treat this as managed execution of the provider's installer and check its terms, current provenance and channel. Calling a user-installed provider, bundling an executable, offering a hosted service, and allowing users to consume a service via CI have different terms. Preserve required notices for any redistributed Apache-2.0 or MIT code and check trademark and installer rules before bundling anything else. [License](../LICENSE), [notices](../NOTICE), [release contents, line 122](../.github/workflows/release.yml), [installer entry, line 82](../crates/concordia-core/src/connect.rs).
+
+Local personal use under native sign-in is the scope assessed for this build. A user-controlled server still needs the deployment and account terms for each route. Hosting for others, generic model access, organization-wide pooling and commercial operation need their own written or documented authorization and service architecture. Bot routines can run in the provider's cloud. Local workers may be unattended using the chosen CLI, subject to workload, authorization and review conditions. Concordia CI fixtures do not exercise subscriptions. Public CI should use the tool's documented metered identity and a workload approved for that runner. [OpenAI CI guidance](https://learn.chatgpt.com/docs/non-interactive-mode), [Anthropic product guidance](https://code.claude.com/docs/en/legal-and-compliance), [Grok scripted use](https://docs.grok.com/build/cli/headless-scripting).
+
+## Release blockers
+
+1. Keep same-provider continuation on the owner's own paid Anthropic and OpenAI accounts, manual and automatic. Pause it where a provider's terms bar it, which today means OpenCode's hosted plans. Today the same-provider switch does not check the provider, so it can be turned on for OpenCode. Remove the worker retry claim until the worker failover switch has a dispatch consumer.
+2. Bind automatic continuation to destinations the user or administrator authorized to receive defined data classes. Stop when a preferred destination is unavailable unless another destination is independently authorized. Show what moves before enabling automatic dispatch and provide a way to omit attachments, prior content and native excerpts. Use a content allowlist and secret exclusion on dispatch, including tool readback.
+3. **Planned:** take account and plan labels from each CLI's status output instead of reading token files (Claude `.credentials.json`, Codex `auth.json`). Keep provider secrets in the native client or a supported credential store. Replace the legacy Cursor disk-key workflow with supported secret handling and verify billing scope. Preserve native login options. Limit Bot use to exact provider endpoints or a knowingly approved user bridge, with scoped secrets and user-configured access.
+4. Qualify and name each supported CLI/channel and its auth mode, including Claude stdio, Cursor ACP/PTY, native Grok, Bot callbacks and OpenCode backend identification. Default unknown backends and allowance identities to a pause. Verify Anthropic operator terms before distributing and keep unqualified hosted, bundling or subscription-CI modes out of product claims.
+5. **Planned:** Concordia will require the owner to switch Antigravity accounts through the official sign-in flow and will block automatic account rotation. The current adapter has no Antigravity-specific rotation guard.
+
+Written clarification is needed on Claude's local open-source wrapper and credential metadata, Codex historical output and applicability of the App Server grandfathering clause, Cursor's legacy ACP/PTY and plan migration, Grok native and Bot deployment, and authorization of OpenCode's legacy or partner subscription modes. Primary-source support for the current native commands is stronger than evidence for this exact app and deployment. This audit inspected code and public sources, plus read-only CLI version checks. It did not exercise a live model turn.
