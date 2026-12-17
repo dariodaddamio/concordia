@@ -1,12 +1,20 @@
 # Changelog
 
-### Fixed (2026-12-17c, local source)
+### Fixed (2026-12-17e, local source)
 
 - Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
 
-### Fixed (2026-12-17b, local source)
+### Fixed (2026-12-17d, local source)
 
 - Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
+
+### Fixed (2026-12-17c, local source)
+
+- Grok Bot retries publishing its local callback address and warns if publication still fails.
+
+### Fixed (2026-12-17b, local source)
+
+- Grok Bot publishes its loopback callback address atomically, so readers cannot see an empty address during startup.
 
 ### Fixed (2026-12-17a, local source)
 
