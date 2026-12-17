@@ -65,28 +65,10 @@ pub(super) fn mouse(app: &mut App, hits: &mut Hits, event: &MouseEvent) -> bool 
 }
 
 pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> bool {
-    if app
-        .picker
-        .as_ref()
-        .is_some_and(|p| p.kind == PickerKind::Trust)
-    {
+    if app.picker.is_none() && app.activity.detail.is_none() {
         return false;
     }
-    let hint = if let Some(picker) = &app.picker {
-        if picker.kind == PickerKind::Update
-            && app.job.as_ref().is_some_and(|j| j.kind == JobKind::Update)
-        {
-            "Chat input is paused while the update runs."
-        } else if picker.filterable && picker.rows.iter().any(|row| !row.disabled()) {
-            "Typing filters the list, not your chat."
-        } else {
-            "Chat input is paused."
-        }
-    } else if app.activity.detail.is_some() {
-        "Typing searches output, not your chat."
-    } else {
-        return false;
-    };
+    let hint = "Chat input is paused.";
     hits.areas.bottom_button = Rect::default();
     hits.areas.input = Rect::default();
     let block = Block::default()
@@ -98,19 +80,9 @@ pub(super) fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) 
         ))
         .padding(ratatui::widgets::Padding::new(0, 1, 0, 0))
         .border_style(Style::default().fg(Color::DarkGray));
-    let inner = block.inner(area);
-    let width = inner.width as usize;
-    let hint = if width < 48 {
-        "Chat input is paused."
-    } else {
-        hint
-    };
-    let prompt = Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(ratatui::style::Modifier::BOLD);
     f.render_widget(
-        Paragraph::new(ratatui::text::Line::from(vec![
-            Span::styled("> ", prompt),
+        Paragraph::new(Line::from(vec![
+            Span::styled("> ", Style::default().fg(theme::muted())),
             Span::raw(hint),
         ]))
         .block(block)

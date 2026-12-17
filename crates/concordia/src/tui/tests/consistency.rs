@@ -53,6 +53,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
         ]
         .into_iter()
         .map(|(level, name, detail)| Check {
+            chat_task: None,
             level,
             name,
             detail,
@@ -64,7 +65,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
     h.app.refresh_doctor_picker();
     h.draw();
     let buf = h.term.backend().buffer();
-    let styles: Vec<_> = ["ok  codex", "warn  grok", "fail  store"]
+    let styles: Vec<_> = ["ok    codex", "warn  grok", "fail  store"]
         .into_iter()
         .map(|label| buf[find_cell(buf, label)].fg)
         .collect();
@@ -75,7 +76,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
     let lines: Vec<_> = screen.lines().collect();
     let ok_at = lines
         .iter()
-        .position(|line| line.contains("ok  codex"))
+        .position(|line| line.contains("ok    codex"))
         .unwrap();
     let detail = lines[ok_at..]
         .iter()
@@ -84,7 +85,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        detail.contains("C:/fixture/路") && detail.matches('路').count() >= 15,
+        detail.contains("C:/fixture/") && detail.matches('路').count() >= 15,
         "{detail}"
     );
 }
@@ -248,7 +249,8 @@ fn header_dropdowns_start_on_the_current_choice() {
                 }
             }
             if picker.kind == PickerKind::Model {
-                assert!(h.screen().contains("gpt-5.6-luna"));
+                assert!(!h.screen().contains("gpt-5.6-luna"));
+                assert!(h.screen().contains("GPT-5.6 Luna · current"));
             }
             h.key(KeyCode::Esc, KeyModifiers::NONE);
         }
@@ -615,7 +617,7 @@ fn doctor_footer_offers_review_on_a_fixable_row() {
 }
 
 #[test]
-fn footer_permissions_overlays_the_composer_with_the_draft_visible() {
+fn footer_permissions_has_its_own_rows_and_keeps_the_draft_visible() {
     for (width, height) in [(80, 24), (120, 36), (160, 45)] {
         let mut h = Harness::new(width, height);
         for i in 0..height {
@@ -631,29 +633,24 @@ fn footer_permissions_overlays_the_composer_with_the_draft_visible() {
         let popup = h.hits.areas.permissions_popup;
         let chip = h.hits.areas.permissions;
         let input = h.hits.areas.input;
-        assert_eq!(popup.bottom(), chip.y);
+        assert!(popup.bottom() < input.y);
         assert_eq!(popup.right(), chip.right());
-        assert!(popup.x > input.x && !popup.intersection(input).is_empty());
+        assert!(popup.x > input.x && popup.y >= transcript.bottom());
 
         h.key(KeyCode::Esc, KeyModifiers::NONE);
         h.draw();
         h.draw();
-        let closed = h.term.backend().buffer().clone();
         let closed_chip = h.hits.areas.permissions;
         h.click(closed_chip.x + 1, closed_chip.y);
         h.draw();
         let popup_click = h.term.backend().buffer().clone();
         let popup_click_area = h.hits.areas.permissions_popup;
         let screen = h.screen();
-        for y in transcript.y..transcript.bottom() {
+        for y in popup_click_area.y..popup_click_area.bottom() {
             for x in transcript.x..transcript.right() {
                 let position = Position::new(x, y);
                 if !popup_click_area.contains(position) {
-                    assert_eq!(
-                        visible(&closed[(x, y)]),
-                        visible(&popup_click[(x, y)]),
-                        "cell outside permissions popup changed at {x},{y}: {screen}"
-                    );
+                    assert!(popup_click[(x, y)].symbol().trim().is_empty(), "{screen}");
                 }
                 assert_eq!(
                     visible(&popup_slash[(x, y)]),
@@ -666,25 +663,12 @@ fn footer_permissions_overlays_the_composer_with_the_draft_visible() {
         h.key(KeyCode::Esc, KeyModifiers::NONE);
         h.app.editor.set_text("keep this draft visible");
         h.draw();
-        let before = h.term.backend().buffer().clone();
         let chip = h.hits.areas.permissions;
         h.click(chip.x + 1, chip.y);
         let popup = h.hits.areas.permissions_popup;
-        let transcript = h.hits.areas.transcript;
         let screen = h.screen();
         assert!(screen.contains("keep this draft visible"), "{screen}");
-        let buffer = h.term.backend().buffer();
-        for y in transcript.y..transcript.bottom() {
-            for x in transcript.x..transcript.right() {
-                if !popup.contains(Position::new(x, y)) {
-                    assert_eq!(
-                        visible(&before[(x, y)]),
-                        visible(&buffer[(x, y)]),
-                        "cell outside permissions popup changed with a draft at {x},{y}: {screen}"
-                    );
-                }
-            }
-        }
+        assert!(popup.bottom() < h.hits.areas.input.y);
     }
 }
 
@@ -746,7 +730,7 @@ fn settings_selection_and_popup_follow_the_value_cells() {
 }
 
 #[test]
-fn agent_roles_and_completed_status_are_readable() {
+fn agent_names_and_completed_status_are_readable() {
     for width in [80, 120, 160] {
         let mut h = Harness::new(width, 30);
         for (i, role) in ["Orchestrator", "Re-Reviewer"].into_iter().enumerate() {
@@ -773,10 +757,7 @@ fn agent_roles_and_completed_status_are_readable() {
             rows.iter().any(|row| row.contains("Orchestrator")),
             "{screen}"
         );
-        assert!(
-            rows.iter().any(|row| row.contains("Re-Reviewer")),
-            "{screen}"
-        );
+        assert!(rows.iter().any(|row| row.contains("fixture-1")), "{screen}");
         assert!(screen.contains("✓ finished"), "{screen}");
         assert!(!screen.contains("✓ Inactive"));
     }

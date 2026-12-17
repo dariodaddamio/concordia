@@ -8,10 +8,7 @@ use crate::provider::turn::{
     plan_provider_turn, run_provider_turn_with_transport, ProviderTurnRequest, RunningTurn,
     TurnOutcome, TurnProgress,
 };
-use crate::sessions::{
-    count_sessions_here, list_recent_sessions, native_session_picker_rows, tasks_to_picker_rows,
-    trust_picker_rows, PickerRow,
-};
+use crate::sessions::{native_session_picker_rows, tasks_to_picker_rows, trust_picker_rows, PickerRow};
 use crate::store::{
     default_store_root, ensure_default_selection, get_settings, get_use_selection, set_trust_mode,
     set_use_selection, ProviderKind, TrustMode, UseSelection,
@@ -20,7 +17,6 @@ use crate::update::{
     start_check, start_update, Job, JobKind, JobResult, UpdateOutcome, UpdatePreview,
 };
 use crate::usage::{usage_rows_for_accounts, usage_tone, UsageFetcher, UsageTone};
-use crate::version::short_stamp;
 use anyhow::Result;
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
@@ -338,19 +334,30 @@ fn fit_hints(width: usize) -> String {
     String::new()
 }
 
-fn condense_thinking(raw: &str) -> String {
-    markdown::thinking_preview(raw, THINKING_PREVIEW_CHARS)
+fn visible_reasoning(raw: &str) -> &str {
+    let raw = raw.trim();
+    let raw = raw
+        .strip_prefix("reasoning-start")
+        .filter(|rest| rest.starts_with(char::is_whitespace) || rest.is_empty())
+        .unwrap_or(raw)
+        .trim_start();
+    raw.strip_suffix("reasoning-end")
+        .filter(|rest| rest.ends_with(char::is_whitespace) || rest.is_empty())
+        .unwrap_or(raw)
+        .trim_end()
 }
 
-const THINKING_PREVIEW_CHARS: usize = 600;
+fn condense_thinking(raw: &str, width: usize) -> String {
+    let preview = markdown::thinking_preview(visible_reasoning(raw), width);
+    draw::ellipsis(
+        &preview.split_whitespace().collect::<Vec<_>>().join(" "),
+        width,
+    )
+}
 
 fn thinking_expandable(raw: &str) -> bool {
-    raw.trim().chars().count() > THINKING_PREVIEW_CHARS || raw.contains("```")
-}
-
-fn tail_lines(text: &str, n: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(n)..].join("\n")
+    let raw = visible_reasoning(raw);
+    raw.chars().map(text::char_width).sum::<usize>() > 36 || raw.contains('\n')
 }
 
 fn is_cli_noise(line: &str) -> bool {

@@ -284,7 +284,7 @@ pub(super) fn open(app: &mut App) {
     });
     app.show_picker(
         PickerKind::Integrations,
-        "integrations".into(),
+        "integrations · press N to add".into(),
         Vec::new(),
         false,
     );
@@ -689,7 +689,9 @@ fn start_action(app: &mut App) {
                             .map(|verdict| {
                                 format!(
                                     "verify {}: {verdict:?}",
-                                    crate::harness::display_provider_key(&worker_review.target.provider)
+                                    crate::harness::display_provider_key(
+                                        &worker_review.target.provider
+                                    )
                                 )
                             })
                         }
@@ -848,7 +850,12 @@ pub(super) fn poll(app: &mut App) -> bool {
                 })
                 .collect();
             let footer = catalog_footer(catalog);
-            app.show_picker(PickerKind::Integrations, "integrations".into(), rows, false);
+            app.show_picker(
+                PickerKind::Integrations,
+                "integrations · press N to add".into(),
+                rows,
+                false,
+            );
             app.footer_left = footer;
         } else {
             app.footer_left = "N new \u{b7} Esc close".into();

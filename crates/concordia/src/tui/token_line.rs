@@ -94,13 +94,13 @@ fn cost_text(c: f64) -> String {
 pub fn format_line(usage: &TurnUsage, elapsed: Option<Duration>) -> String {
     let mut parts = Vec::new();
     if let Some(n) = usage.input {
-        parts.push(format!("in {}", compact(n)));
+        parts.push(format!("{} input tokens", compact(n)));
     }
     if let Some(n) = usage.output {
-        parts.push(format!("out {}", compact(n)));
+        parts.push(format!("{} output tokens", compact(n)));
     }
     if let Some(n) = usage.cached {
-        parts.push(format!("cached {}", compact(n)));
+        parts.push(format!("{} cached tokens", compact(n)));
     }
     if let Some(c) = usage.cost_usd {
         parts.push(cost_text(c));
@@ -149,7 +149,7 @@ mod tests {
         };
         assert_eq!(
             format_line(&u, Some(Duration::from_millis(8200))),
-            "in 12.3k · out 1.4k · cached 9.8k · 8.2s"
+            "12.3k input tokens · 1.4k output tokens · 9.8k cached tokens · 8.2s"
         );
         let only_out = TurnUsage {
             output: Some(5),
@@ -157,7 +157,7 @@ mod tests {
         };
         assert_eq!(
             format_line(&only_out, Some(Duration::from_secs(75))),
-            "out 5 · 1m 15s"
+            "5 output tokens · 1m 15s"
         );
         assert_eq!(
             format_line(&TurnUsage::default(), Some(Duration::from_secs(2))),

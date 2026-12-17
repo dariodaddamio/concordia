@@ -1032,12 +1032,13 @@ pub fn compact_card_summary(card: &StreamCard) -> CardSummary {
                 "apply_patch" => append_patch_summary(&mut summary, value.as_str().unwrap_or("")),
                 "exec_command" => summary.text.push_str(&format!(
                     "{run} {}",
-                    command_purpose(
+                    command_summary(
                         value
                             .get("cmd")
                             .or_else(|| value.get("command"))
                             .and_then(Value::as_str)
-                            .unwrap_or("")
+                            .unwrap_or(""),
+                        card.status
                     )
                 )),
                 "write_stdin" => summary.text.push_str("Read command output"),
@@ -1071,6 +1072,7 @@ pub fn compact_card_summary(card: &StreamCard) -> CardSummary {
             },
         ));
     } else if label == "Run command" {
+        let input = input.split_once("\n\n").map_or(input, |(input, _)| input);
         let value = serde_json::from_str::<Value>(
             input
                 .strip_prefix("arguments: ")
@@ -1085,7 +1087,7 @@ pub fn compact_card_summary(card: &StreamCard) -> CardSummary {
             .unwrap_or(input.strip_prefix("command: ").unwrap_or(input));
         summary
             .text
-            .push_str(&format!("{run} {}", command_purpose(command)));
+            .push_str(&format!("{run} {}", command_summary(command, card.status)));
     } else if input.trim_start().starts_with("*** Begin Patch") {
         append_patch_summary(&mut summary, input);
     } else if matches!(label.as_str(), "Edit file" | "Write file" | "Read file") {
@@ -1229,6 +1231,26 @@ fn append_patch_summary(summary: &mut CardSummary, patch: &str) {
         .count();
     if added + removed > 0 {
         summary.text.push_str(&format!("  +{added} -{removed}"));
+    }
+}
+
+fn command_summary(command: &str, status: CardStatus) -> String {
+    if status != CardStatus::Error {
+        return command_purpose(command).into();
+    }
+    let command = command.lines().next().unwrap_or("").trim();
+    if !command.is_empty()
+        && !["Provider failed", "Interrupted", "Incomplete"]
+            .iter()
+            .any(|prefix| command.starts_with(*prefix))
+    {
+        let mut prefix: String = command.chars().take(70).collect();
+        if prefix.len() < command.len() {
+            prefix.push('…');
+        }
+        prefix
+    } else {
+        command_purpose(command).into()
     }
 }
 
