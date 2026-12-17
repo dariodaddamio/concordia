@@ -138,7 +138,7 @@ accounts. A 9 December answer says accounts may not be pooled or cycled to bypas
 Concordia supports continuing on your own next paid Anthropic or OpenAI account, by hand or with
 opt-in automatic handoff. Neither provider's terms mention one person holding several accounts.
 Both forbid sharing an account with another person, and both have general clauses against
-bypassing limits or protective measures, quoted in the full rows. Concordia supports Antigravity through the `agy` CLI.
+bypassing limits or protective measures, quoted in the full rows.
 
 | Tool/client | Backend/provider | Interface used | Subscription auth | API/metered auth | Required conditions | Evidence/status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -148,7 +148,7 @@ bypassing limits or protective measures, quoted in the full rows. Concordia supp
 | Native Grok Build | xAI / SpaceXSI | `grok agent stdio` (ACP) | Native Grok sign-in | Provider documents `XAI_API_KEY`. Concordia clears it on this route. | Use the installed Grok CLI and its own account home. | [Grok Build](docs/provider-terms.md#native-grok-build) |
 | OpenCode | Direct API, Console, gateway or local model | `opencode acp` | Depends on backend and login method | Configure authorized billing in OpenCode | Check the actual model service, account and data terms before handoff. | [OpenCode](docs/provider-terms.md#opencode-and-its-backends) |
 | Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
-| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | No separate API-key route | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
+| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
 
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
 

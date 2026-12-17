@@ -94,7 +94,7 @@ OpenCode passes your prompt to whatever backend you configured. For an Anthropic
 
 ### Antigravity (Google)
 
-Concordia supports Antigravity through the `agy` CLI. Four rows rely only on Google developer forum answers, not on the terms: owning several accounts, switching by hand, and both ways of continuing after a limit. Both answers come from forum members titled "Regular" (19 Oct 2026 and 9 Dec 2026). Neither is Google staff, an admin or a moderator. The answers do not fully agree. The 19 Oct answer allows switching by hand. The 9 Dec answer says "you may not pool or cycle multiple accounts to bypass or expand Antigravity usage limits", although the question it answers was about another person's subscription.
+The rows on owning several accounts, switching by hand, and continuing after a limit draw solely on Google developer forum answers. Both answers come from forum members titled "Regular" (19 Oct 2026 and 9 Dec 2026). Neither is Google staff, an admin or a moderator. The answers do not fully agree. The 19 Oct answer allows switching by hand. The 9 Dec answer says "you may not pool or cycle multiple accounts to bypass or expand Antigravity usage limits", although the question it answers was about another person's subscription.
 
 | Question | Status | What the source says | Source | Checked |
 | --- | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Concordia supports Antigravity through the `agy` CLI. Four rows rely only on Goo
 | Run unattended or scripted | Allowed | "using the Antigravity CLI in headless mode ... is permitted". | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
 | Run in CI | Allowed after an interactive sign-in | "Run Antigravity CLI non-interactively to script agent tasks, integrate with CI pipelines, and capture machine-readable output." "Headless mode uses your cached credentials. Authenticate once with an interactive `agy` session first." | [Antigravity headless CLI](https://antigravity.google/docs/cli/headless/) | 16 Dec 2026 |
 | Concordia reading the CLI's credential files | Not allowed to use them elsewhere | Bars "using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software". Concordia checks sign-in with `agy login --status`. | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
-| Redistribute or host Concordia | Wrapping through ACP: Allowed. Raw proxy, pooling or resale: Not allowed | Permitted: "wrapping it with a third-party user interface (e.g., via agent client protocol)". Barred: "repurposing the Antigravity harness to act as a raw model proxy" and "sharing, pooling, or reselling individual entitlements across multiple users". Concordia runs the installed `agy` CLI and ships no Antigravity binary. | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
+| Redistribute or host Concordia | Third-party UI wrapping: Allowed. Raw proxy, pooling or resale: Not allowed | Google permits "wrapping it with a third-party user interface (e.g., via agent client protocol)" and bars "repurposing the Antigravity harness to act as a raw model proxy" and "sharing, pooling, or reselling individual entitlements across multiple users". Concordia uses the installed headless CLI (`agy -p` with `--output-format stream-json`) and ships no Antigravity binary. | [Antigravity terms §6](https://antigravity.google/terms/) | 16 Dec 2026 |
 
 ## What a handoff sends
 
@@ -125,14 +125,15 @@ Send work to another provider only if your organization and customers allow that
 ## What Concordia does today
 
 - **Limit behaviour.** In `/config`, **When a limit is reached** defaults to **Pause and ask**: Concordia stops and asks. Automatic mode can try another model on the same account or another signed-in account. Moving to another account of the same provider needs a separate switch, **Continue on another account of the same provider**, which is off by default. Turning it on records that you accept the provider's terms for several accounts and also sets **When a limit is reached** to automatic. The switch does not yet stop you turning it on for OpenCode. Automatic attempts are bounded to four account and model pairs, with at most 3 automatic handoffs a day per destination by default. An uncertain tool or process result stops automatic replay. **This session's handoff** changes the behaviour for the current session only.
-- **Accounts.** Each account has its own CLI home. You switch with `/use`. Sign-in always goes through the provider's own flow.
+- **Accounts.** Each account has its own CLI home. You switch with `/use`. Sign-in always goes
+  through the provider's own flow. For Antigravity, Concordia checks sign-in with
+  `agy login --status`.
 - **Credential files.** To show an account and plan label, Concordia reads Claude's `.credentials.json` (checking that the access token is not empty) and `.claude.json`, and Codex's `auth.json` (checking the tokens and decoding the ID token). It does not store or forward the tokens. For Cursor it reads `cli-config.json` for the email and model; for extra legacy Cursor accounts it reads the key file you saved and passes it to that CLI. For Grok it checks that `config.toml` and `auth.json` exist and reads only `config.toml`. For OpenCode it checks that `auth.json` or a config file exists and never opens `auth.json`.
-- **Antigravity.** Concordia supports Antigravity through the `agy` CLI.
 - **Distribution.** Concordia is MIT. The release contains Concordia and its notices, and no provider binaries.
 
 ## Planned
 
 - Account and plan labels will come from each CLI's status output instead of token files.
-- Require the owner to initiate Antigravity account switches through the official sign-in flow and prevent automatic account rotation.
+- Concordia will require the owner to switch Antigravity accounts through the official sign-in flow and will block automatic account rotation. The current adapter has no Antigravity-specific rotation guard.
 
 The full list of open items is under [release blockers](https://github.com/dariodaddamio/concordia/blob/main/docs/provider-terms.md#release-blockers).
