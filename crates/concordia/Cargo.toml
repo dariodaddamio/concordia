@@ -63,3 +63,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_DataExchange", "Win3
 
 [dev-dependencies]
 concordia-core = { path = "../concordia-core", features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_UI_Input_Pointer"] }

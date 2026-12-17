@@ -1,5 +1,5 @@
 use super::{browser_pipe, App};
-use crate::attachments::{self, Attachment, Image};
+use crate::attachments::{self, Attachment};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine as _;
 use serde::Deserialize;
@@ -18,6 +18,9 @@ use url::{Host, Url};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(12);
 const PICK_TIMEOUT: Duration = Duration::from_secs(300);
+const REPLY_LIMIT: usize = 8 * 1024 * 1024;
+const SCREENSHOT_REPLY_LIMIT: usize = 64 * 1024 * 1024;
+const SCREENSHOT: &str = "Page.captureScreenshot";
 const PICKER: &str = include_str!("browser_point.js");
 
 pub(super) struct Pending {
@@ -35,7 +38,7 @@ impl Drop for Pending {
 
 struct Feedback {
     selection: Selection,
-    image: Image,
+    crop: tempfile::TempDir,
 }
 
 #[derive(Deserialize)]
@@ -86,7 +89,6 @@ pub(super) fn command(app: &mut App, argument: &str) {
         return;
     };
     let (send, result) = mpsc::channel();
-    let root = app.state_root.clone();
     let cancelled = Arc::new(AtomicBool::new(false));
     let worker_cancellation = cancelled.clone();
     app.browser_point = Some(Pending {
@@ -96,7 +98,7 @@ pub(super) fn command(app: &mut App, argument: &str) {
         result,
     });
     thread::spawn(move || {
-        let outcome = capture(&exe, &root, &url, &worker_cancellation);
+        let outcome = capture(&exe, &url, &worker_cancellation);
         let _ = send.send(outcome);
     });
     app.flash("Opening the element picker for this chat");
@@ -123,9 +125,15 @@ pub(super) fn poll(app: &mut App) -> bool {
     };
     app.browser_point = None;
     match outcome {
-        Ok(Some(Feedback { selection, image })) => {
+        Ok(Some(Feedback { selection, crop })) => {
             let note = app.editor.text();
-            match app.add_draft_attachment(Attachment::Image(image)) {
+            let result = if app.images.count() >= attachments::MAX_IMAGES {
+                Err("At most four attachments; original draft retained".into())
+            } else {
+                attachments::import(&app.state_root, &crop.path().join("browser-element.png"))
+                    .and_then(|image| app.add_draft_attachment(Attachment::Image(image)))
+            };
+            match result {
                 Ok(()) => {
                     app.editor.set_text(&format!(
                         "Browser feedback\nPage: {}\nSelector: {}\n\nNote: {}",
@@ -184,6 +192,11 @@ impl DevTools<'_> {
         }
         self.next_id += 1;
         let id = self.next_id;
+        let reply_limit = if method == SCREENSHOT {
+            SCREENSHOT_REPLY_LIMIT
+        } else {
+            REPLY_LIMIT
+        };
         let mut request = json!({ "id": id, "method": method, "params": params });
         if let Some(session) = &self.session {
             request["sessionId"] = json!(session);
@@ -203,7 +216,10 @@ impl DevTools<'_> {
             }
             if let Some(relative_end) = self.buffer[searched..].iter().position(|b| *b == 0) {
                 let end = searched + relative_end;
-                let message: Value = serde_json::from_slice(&self.buffer[..end])?;
+                if end > reply_limit {
+                    bail!("The browser returned an oversized response to {method}");
+                }
+                let mut message: Value = serde_json::from_slice(&self.buffer[..end])?;
                 self.buffer.drain(..=end);
                 searched = 0;
                 if let Some(session) = self.session.as_deref() {
@@ -240,9 +256,12 @@ impl DevTools<'_> {
                         }
                         bail!("The browser could not complete {method}");
                     }
-                    return Ok(message["result"].clone());
+                    return Ok(message["result"].take());
                 }
                 continue;
+            }
+            if self.buffer.len() > reply_limit {
+                bail!("The browser returned an oversized response to {method}");
             }
             let count = self
                 .pipe
@@ -253,9 +272,6 @@ impl DevTools<'_> {
             }
             searched = self.buffer.len();
             self.buffer.extend_from_slice(&chunk[..count]);
-            if self.buffer.len() > attachments::MAX_BYTES * 2 {
-                bail!("The browser returned an oversized capture");
-            }
         }
         bail!("The browser did not respond to {method}");
     }
@@ -330,9 +346,6 @@ impl DevTools<'_> {
         while Instant::now() < deadline {
             if let Some((world, loader)) = &document {
                 let result = self.evaluate(*world, "globalThis.concordiaPoint");
-                if result.as_ref().is_err_and(browser_closed) {
-                    return Ok(None);
-                }
                 if self.frame_loader.as_ref() != Some(loader)
                     || result
                         .as_ref()
@@ -352,7 +365,6 @@ impl DevTools<'_> {
             } else {
                 match self.install_picker(url, &expression) {
                     Ok(installed) => document = installed,
-                    Err(error) if browser_closed(&error) => return Ok(None),
                     Err(error) if error.is::<DocumentReplaced>() => {}
                     Err(error) => return Err(error),
                 }
@@ -366,7 +378,10 @@ impl DevTools<'_> {
     }
 }
 
-fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result<Option<Feedback>> {
+fn capture(exe: &Path, url: &Url, cancelled: &AtomicBool) -> Result<Option<Feedback>> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     let profile = tempfile::Builder::new()
         .prefix("concordia-browser-")
         .tempdir()?;
@@ -379,6 +394,33 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
         frame_loader: None,
         cancelled,
     };
+    let (selection, png) = match select_and_capture(&mut browser, url) {
+        Ok(Some(selection)) if !cancelled.load(Ordering::Relaxed) => selection,
+        Ok(_) => return Ok(None),
+        Err(error) if browser_closed(&error) => {
+            if let Some(code) = browser.pipe.failure_exit_code() {
+                bail!("The browser exited with error 0x{code:08X}");
+            }
+            if browser.session.is_some() {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    drop(browser);
+    let crop = tempfile::Builder::new()
+        .prefix("concordia-point-")
+        .tempdir()?;
+    let file = crop.path().join("browser-element.png");
+    save_crop(&selection, &png, &file)?;
+    Ok(Some(Feedback { selection, crop }))
+}
+
+fn select_and_capture(
+    browser: &mut DevTools<'_>,
+    url: &Url,
+) -> Result<Option<(Selection, Vec<u8>)>> {
     let initial = Instant::now() + CALL_TIMEOUT;
     let target_id = loop {
         let targets = browser.call("Target.getTargets", json!({}))?;
@@ -426,13 +468,18 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
         bail!("The selected element belongs to a different page");
     }
     let screenshot = browser.call(
-        "Page.captureScreenshot",
+        SCREENSHOT,
         json!({
             "format": "png", "captureBeyondViewport": false
         }),
     )?;
     let tree = browser.call("Page.getFrameTree", json!({}))?;
-    if tree["frameTree"]["frame"]["loaderId"].as_str() != Some(loader.as_str()) {
+    let frame = &tree["frameTree"]["frame"];
+    let page = frame["url"].as_str().unwrap_or_default();
+    let fragment = frame["urlFragment"].as_str().unwrap_or_default();
+    if frame["loaderId"].as_str() != Some(loader.as_str())
+        || selection.url != format!("{page}{fragment}")
+    {
         bail!("The page navigated during capture");
     }
     let png = base64::engine::general_purpose::STANDARD.decode(
@@ -440,12 +487,11 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
             .as_str()
             .context("The browser returned no screenshot")?,
     )?;
-    drop(browser);
-    if cancelled.load(Ordering::Relaxed) {
-        return Ok(None);
-    }
-    let file = profile.path().join("browser-element.png");
-    let viewport = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?;
+    Ok(Some((selection, png)))
+}
+
+fn save_crop(selection: &Selection, png: &[u8], file: &Path) -> Result<()> {
+    let viewport = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
     let ratio = selection.pixel_ratio;
     let x = (selection.x * ratio).floor() as u32;
     let y = (selection.y * ratio).floor() as u32;
@@ -456,10 +502,12 @@ fn capture(exe: &Path, root: &Path, url: &Url, cancelled: &AtomicBool) -> Result
     }
     let crop = viewport.crop_imm(x, y, right - x, bottom - y);
     if crop.width() > 1200 || crop.height() > 1200 {
-        crop.thumbnail(1200, 1200).save(&file)?;
+        crop.thumbnail(1200, 1200).save(file)?;
     } else {
-        crop.save(&file)?;
+        crop.save(file)?;
     }
-    let image = attachments::import(root, &file).map_err(|error| anyhow!("{error}"))?;
-    Ok(Some(Feedback { selection, image }))
+    if file.metadata()?.len() > attachments::MAX_BYTES as u64 {
+        crop.thumbnail(1024, 1024).to_rgb8().save(file)?;
+    }
+    Ok(())
 }

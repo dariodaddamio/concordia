@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-17a, local source)
+
+- Browser selection crops the visible element on large, high-DPI and pinch-zoomed pages. Closing the picker while the local page loads cancels the selection and keeps the draft. Browser exit errors appear in the chat.
+
 ### Fixed (2026-12-16d, local source)
 
 - `/point` and `/point cancel` work while a provider turn runs. Closing the chat cancels its picker, and opening the chat's first provider session keeps the picker open.

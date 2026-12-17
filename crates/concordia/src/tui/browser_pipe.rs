@@ -11,10 +11,11 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, ResumeThread,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED,
-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTUPINFOEXW,
+    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, ResumeThread, TerminateProcess, UpdateProcThreadAttribute,
+    WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTUPINFOEXW,
 };
 
 fn pipe(browser_reads: bool) -> io::Result<(File, OwnedHandle)> {
@@ -167,6 +168,15 @@ impl BrowserPipe {
             0 => Err(io::ErrorKind::UnexpectedEof.into()),
             count => Ok(count),
         }
+    }
+
+    pub(super) fn failure_exit_code(&self) -> Option<u32> {
+        let handle = self.process.as_raw_handle();
+        if unsafe { WaitForSingleObject(handle, 150) } != WAIT_OBJECT_0 {
+            return None;
+        }
+        let mut code = 0;
+        (unsafe { GetExitCodeProcess(handle, &mut code) } != 0 && code != 0).then_some(code)
     }
 }
 

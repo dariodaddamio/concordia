@@ -1111,7 +1111,12 @@ fn browser_pointing_explains_the_local_scope_and_empty_state() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path(), ProviderKind::Codex);
-    let mut session = Session::launch(dir.path());
+    let mut session = Session::launch_env(
+        dir.path(),
+        &dir.path().join("workspace"),
+        &[],
+        &[("CONCORDIA_BROWSER_BIN", "missing-browser.exe")],
+    );
     session.resize_to((58, 28));
     session.submit("/point");
     session.until("command instructions", |s| {
@@ -1125,6 +1130,11 @@ fn browser_pointing_explains_the_local_scope_and_empty_state() {
     session.submit("/point https://example.invalid/");
     session.until("local origin requirement", |s| {
         s.screen().contains("Enter an HTTP or HTTPS loopback URL")
+    });
+    session.submit("/point http://localhost:3000");
+    session.until("the browser dependency error is visible", |s| {
+        s.screen()
+            .contains("Browser selection needs an installed browser")
     });
     assert!(session.prompts().is_empty());
     assert!(session.draft().is_empty());
@@ -1187,6 +1197,7 @@ fn browser_pointing_stages_the_crop_in_the_original_chat() {
     });
     let original = session.focused_tab();
     let browser = fixture.open(&mut session, "/element");
+    let [ratio, ..] = browser_point::metrics(browser);
 
     session.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
     session.until("a different chat is active", |s| {
@@ -1241,7 +1252,7 @@ fn browser_pointing_stages_the_crop_in_the_original_chat() {
         std::fs::write(evidence.join(format!("{label}.txt")), session.screen()).unwrap();
     }
 
-    let crop = browser_point::crop(dir.path());
+    let crop = browser_point::crop(&session, ratio);
     std::fs::copy(crop, evidence.join("browser-element.png")).unwrap();
     session.enter();
     session.until("the image and note reached the provider", |s| {
@@ -1398,6 +1409,7 @@ fn browser_pointing_crops_a_scrolled_fixed_element_by_mouse() {
     session.resize_to((118, 33));
     let fixture = browser_point::Fixture::start();
     let browser = fixture.open(&mut session, "/fixed");
+    let [ratio, ..] = browser_point::metrics(browser);
     fixture.input(browser, "/fixed", "--click");
     session.until("fixed element preview is visible after clicking", |s| {
         s.screen().contains("browser-element.png") && s.screen().contains('\u{2580}')
@@ -1406,8 +1418,138 @@ fn browser_pointing_crops_a_scrolled_fixed_element_by_mouse() {
     assert!(session
         .draft()
         .contains("Selector: \":root > :nth-child(2) > :nth-child(1) > :nth-child(1)\""));
-    browser_point::crop(dir.path());
+    browser_point::crop(&session, ratio);
     assert!(session.prompts().is_empty());
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_handles_a_slow_page_being_closed_or_finishing() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((58, 28));
+    let fixture = browser_point::Fixture::start();
+    session.submit(&format!("/point {}", fixture.url("/slow")));
+    let browser = fixture.slow_window(&session);
+    session.paste("Keep my note while the page loads");
+    close_window(browser);
+    session.until("closing during navigation reports cancellation", |s| {
+        let screen = s.screen();
+        assert!(!screen.contains("Browser selection failed"), "{screen}");
+        screen.contains("Browser selection cancelled") && screen.contains("Keep my note while")
+    });
+    assert_eq!(session.draft(), "Keep my note while the page loads");
+    assert!(session.prompts().is_empty());
+    assert!(!dir.path().join("attachments").exists());
+    drop(fixture);
+
+    session.send("\x01");
+    let fixture = browser_point::Fixture::start();
+    session.submit(&format!("/point {}", fixture.url("/slow")));
+    fixture.slow_window(&session);
+    session.paste("A note typed before the server replied");
+    fixture.finish_response();
+    let browser = fixture.ready(&session, "/slow");
+    let [ratio, ..] = browser_point::metrics(browser);
+    fixture.input(browser, "/slow", "--pick");
+    session.until(
+        "the delayed page adds its crop and preserves the note",
+        |s| {
+            let screen = s.screen();
+            assert!(!screen.contains("Browser selection failed"), "{screen}");
+            screen.contains("browser-element.png")
+                && screen.contains("Selector: \"#slow\"")
+                && screen.contains("A note typed before the server replied")
+        },
+    );
+    browser_point::crop(&session, ratio);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_keyboard_selects_the_second_of_multiple_targets() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let url = fixture.url("/many#targets");
+    session.submit(&format!("/point {url}"));
+    let browser = fixture.ready(&session, "/many");
+    let [ratio, ..] = browser_point::metrics(browser);
+    fixture.input(browser, "/many#targets", "--tab");
+    fixture.input(browser, "/many#targets", "--pick");
+    session.until(
+        "keyboard focus picks the second target and keeps its URL fragment",
+        |s| {
+            let screen = s.screen();
+            assert!(!screen.contains("Browser selection failed"), "{screen}");
+            screen.contains("browser-element.png")
+                && screen.contains(&url)
+                && screen.contains("Selector: \"#second\"")
+        },
+    );
+    browser_point::crop(&session, ratio);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_crops_a_small_element_on_a_4k_noise_viewport() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/large");
+    fixture.input(browser, "/large", "--large");
+    session.until(
+        "visible viewport exceeds the old CDP screenshot limit",
+        |_| {
+            let [_, _, _, png_bytes] = browser_point::metrics(browser);
+            png_bytes > 6.0 * 1024.0 * 1024.0
+        },
+    );
+    let [ratio, ..] = browser_point::metrics(browser);
+    fixture.input(browser, "/large", "--pick");
+    session.until("the large viewport yields a crop and selector", |s| {
+        let screen = s.screen();
+        assert!(!screen.contains("Browser selection failed"), "{screen}");
+        screen.contains("browser-element.png") && screen.contains("Selector: \"#large\"")
+    });
+    browser_point::crop(&session, ratio);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires Windows touch injection and an installed browser; fake provider only"]
+fn browser_pointing_crops_the_visual_viewport_after_pinch_zoom() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/zoom");
+    fixture.input(browser, "/zoom", "--pinch");
+    session.until("touch zoom changes both scale and viewport origin", |_| {
+        let [_, scale, offset, _] = browser_point::metrics(browser);
+        scale > 1.25 && offset > 0.0
+    });
+    let [ratio, ..] = browser_point::metrics(browser);
+    fixture.input(browser, "/zoom", "--pick");
+    session.until("the zoomed button is in the chat", |s| {
+        let screen = s.screen();
+        assert!(!screen.contains("Browser selection failed"), "{screen}");
+        screen.contains("browser-element.png") && screen.contains("Selector: \"#zoom\"")
+    });
+    browser_point::crop(&session, ratio);
     session.exit();
 }
 
