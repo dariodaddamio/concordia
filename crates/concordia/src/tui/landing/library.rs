@@ -1,6 +1,9 @@
 use super::*;
 use crate::chat_library::{self, Change, Entry};
+use crate::native_memory::retrieval::{chat_content_match, ChatSearchScope};
 use crate::native_memory::Binding;
+
+type SearchCandidate = (SessionSummary, Option<Binding>);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum View {
@@ -47,7 +50,10 @@ pub(super) struct Library {
     pub(super) results: Vec<(SessionSummary, Option<String>)>,
     pub(super) status: String,
     pub(super) menu: Option<Menu>,
-    search: Option<(mpsc::Receiver<SearchResult>, mpsc::Sender<()>)>,
+    search: Option<(mpsc::Receiver<SearchResult>, mpsc::Sender<()>, bool)>,
+    older: Vec<SearchCandidate>,
+    unavailable: usize,
+    limited: bool,
     submitted: String,
     pub(super) expires: Option<u128>,
 }
@@ -63,8 +69,10 @@ pub(super) fn same_chat(a: &SessionSummary, b: &SessionSummary) -> bool {
     a.provider == b.provider && a.account == b.account && a.session_id == b.session_id
 }
 
+#[derive(Default)]
 struct SearchResult {
     matches: Vec<(SessionSummary, Option<String>)>,
+    older: Vec<SearchCandidate>,
     unavailable: usize,
     limited: bool,
 }
@@ -127,6 +135,9 @@ impl Library {
             self.query.push(c);
         }
         self.results.clear();
+        self.older.clear();
+        self.unavailable = 0;
+        self.limited = false;
         self.submitted.clear();
         self.status.clear();
     }
@@ -135,55 +146,83 @@ impl Library {
         !self.submitted.is_empty()
     }
 
-    pub(super) fn launch_search(&mut self, root: PathBuf) {
+    pub(super) fn can_search_older(&self) -> bool {
+        !self.older.is_empty() && !self.busy()
+    }
+
+    pub(super) fn cancel_search(&mut self) {
+        self.search = None;
+        self.query.clear();
+        self.append_query("");
+    }
+
+    pub(super) fn launch_search(&mut self, root: PathBuf, older: bool) {
         let query = self.query.trim().to_lowercase();
-        if query.is_empty() || self.search.is_some() {
+        if query.is_empty() || self.busy() || (older && !self.can_search_older()) {
             return;
         }
+        let candidates = older.then(|| self.older.clone());
         let (tx, rx) = mpsc::channel();
         let (keep, cancel) = mpsc::channel();
         match std::thread::Builder::new()
             .name("concordia-chat-search".into())
             .spawn(move || {
                 const CONTENT_CHATS: usize = 40;
-                let library = Library {
-                    entries: chat_library::entries(&root),
-                    ..Library::default()
+                let inventory = match candidates {
+                    Some(chats) => chats,
+                    None => Library {
+                        entries: chat_library::entries(&root),
+                        ..Library::default()
+                    }
+                    .inventory(&scan_home_sessions(&root))
+                    .into_iter()
+                    .map(|chat| (chat, None))
+                    .collect::<Vec<_>>(),
                 };
-                let inventory = library.inventory(&scan_home_sessions(&root));
                 let deadline = Instant::now() + std::time::Duration::from_secs(4);
-                let mut report = SearchResult {
-                    matches: Vec::new(),
-                    unavailable: 0,
-                    limited: false,
-                };
+                let mut report = SearchResult::default();
                 let mut checked = 0;
-                for chat in inventory {
+                for (chat, binding) in inventory {
                     if matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
                         return;
                     }
-                    if chat
-                        .preview
-                        .as_deref()
-                        .is_some_and(|title| title.to_lowercase().contains(&query))
+                    if !older
+                        && chat
+                            .preview
+                            .as_deref()
+                            .is_some_and(|title| title.to_lowercase().contains(&query))
                     {
                         report.matches.push((chat, None));
                         continue;
                     }
                     if checked == CONTENT_CHATS || Instant::now() >= deadline {
-                        report.limited = true;
+                        if older {
+                            report.limited = true;
+                        } else {
+                            report.older.push((chat, None));
+                        }
                         continue;
                     }
                     checked += 1;
-                    let result = chat_library::binding(&root, &chat).and_then(|binding| {
-                        crate::native_memory::retrieval::chat_content_match(&root, &binding, &query)
-                    });
+                    let scope = match (older, binding.is_some()) {
+                        (false, _) => ChatSearchScope::Recent,
+                        (true, true) => ChatSearchScope::Older,
+                        (true, false) => ChatSearchScope::Extended,
+                    };
+                    let result = binding
+                        .map_or_else(|| chat_library::binding(&root, &chat), Ok)
+                        .and_then(|binding| {
+                            chat_content_match(&root, &binding, &query, scope)
+                                .map(|result| (result, binding))
+                        });
                     match result {
-                        Ok((hit, limited)) => {
-                            report.limited |= limited;
-                            if let Some(hit) = hit {
+                        Ok((result, binding)) => {
+                            report.limited |= result.partial;
+                            if let Some(hit) = result.hit {
                                 let preview = excerpt(&hit, &query);
                                 report.matches.push((chat, Some(preview)));
+                            } else if result.has_older {
+                                report.older.push((chat, Some(binding)));
                             }
                         }
                         Err(_) => report.unavailable += 1,
@@ -192,35 +231,51 @@ impl Library {
                 let _ = tx.send(report);
             }) {
             Ok(_) => {
-                self.search = Some((rx, keep));
+                self.search = Some((rx, keep, older));
                 self.submitted = self.query.clone();
-                self.status = "Searching chat titles and recent messages…".into();
+                self.status = if older {
+                    "Searching older history…"
+                } else {
+                    "Searching chat titles and recent messages…"
+                }
+                .into();
             }
             Err(error) => self.status = format!("Couldn't start chat search: {error}"),
         }
     }
 
     pub(super) fn poll_search(&mut self) -> bool {
-        let Some((rx, _)) = self.search.as_ref() else {
+        let Some((rx, _, older)) = self.search.as_ref() else {
             return false;
         };
         match rx.try_recv() {
             Ok(report) => {
-                self.results = report.matches;
+                let added = report.matches.len();
+                self.results.extend(report.matches);
+                self.older = report.older;
+                self.limited |= report.limited;
+                self.unavailable += report.unavailable;
                 let count = self.results.len();
-                self.status = format!("{count} match{}", if count == 1 { "" } else { "es" });
-                if report.unavailable > 0 {
+                let matches = if count == 1 { "match" } else { "matches" };
+                self.status = if *older {
+                    format!("{count} {matches} · {added} from older history")
+                } else {
+                    format!("{count} {matches} · Recent")
+                };
+                if self.unavailable > 0 {
                     self.status
-                        .push_str(&format!(" · {} unreadable", report.unavailable));
+                        .push_str(&format!(" · {} unreadable", self.unavailable));
                 }
-                if report.limited {
+                if self.limited || !self.older.is_empty() {
                     self.status.push_str(" · Partial history");
                 }
             }
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.submitted.clear();
-                self.status = "Chat search stopped. Press Enter to retry.".into();
+                if !*older {
+                    self.submitted.clear();
+                }
+                self.status = "Chat search stopped. Try again.".into();
             }
         }
         self.search = None;

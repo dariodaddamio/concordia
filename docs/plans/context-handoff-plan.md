@@ -21,6 +21,11 @@ Build `2026-12-16b` adds local Home workspace placement and lifecycle metadata k
 native provider, account, home and session ID. Home search reads a bounded recent window of
 native messages on demand. A workspace-group move organizes Home and preserves the native
 working directory. Native app-server forks record the exact parent session ID for display.
+Build `2026-12-16c` adds **Search older history** (`Ctrl+O`) to Home when the recent search
+leaves earlier messages or unsearched chats. It adds results from bounded reads and reports
+remaining partial coverage. In a saved Claude chat, `/fork` opens the
+native terminal on the exact parent and requests a new child ID. Home records the lineage after
+verifying the child's transcript under the same account, native home and workspace.
 The content-derived groups and handoff behavior below describe the target design.
 
 ## The idea

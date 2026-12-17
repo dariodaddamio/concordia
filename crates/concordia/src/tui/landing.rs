@@ -408,6 +408,9 @@ impl Landing {
             return "↑↓ Select · Enter Apply · Esc Back".into();
         }
         if self.library.view == View::Search {
+            if self.library.searched() && self.library.results.is_empty() {
+                return "Esc Back".into();
+            }
             return if self.library.searched() && !self.library.results.is_empty() {
                 "↑↓ Select · Enter Open · F7 Actions · Esc Back"
             } else {
@@ -1541,12 +1544,8 @@ fn select_view(app: &mut App, view: View) {
         return;
     };
     landing.library.view = view;
-    if !landing.library.busy() {
-        landing.library.status.clear();
-        if view == View::Search {
-            landing.library.query.clear();
-            landing.library.append_query("");
-        }
+    if view != View::Search || !landing.library.busy() {
+        landing.library.cancel_search();
     }
     landing.chat_sel = 0;
     landing.regroup(&app.cwd);
@@ -1589,9 +1588,12 @@ pub(super) fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         match key.code {
             KeyCode::Esc => select_view(app, View::Active),
             KeyCode::Enter if !landing.library.searched() => {
-                landing.library.launch_search(app.state_root.clone());
+                landing.library.launch_search(app.state_root.clone(), false);
             }
             KeyCode::Enter => activate_chat(app),
+            KeyCode::Char('o' | 'O') if key.modifiers == KeyModifiers::CONTROL => {
+                landing.library.launch_search(app.state_root.clone(), true);
+            }
             KeyCode::Up => landing.chat_sel = previous(landing.chat_sel, rows),
             KeyCode::Down => landing.chat_sel = next(landing.chat_sel, rows),
             KeyCode::Backspace => {
@@ -1766,7 +1768,12 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> boo
                     let view = landing.library.view.next();
                     select_view(app, view);
                 }
-                _ => library::menu(app),
+                2 => library::menu(app),
+                _ => {
+                    if let Some(landing) = app.landing.as_mut() {
+                        landing.library.launch_search(app.state_root.clone(), true);
+                    }
+                }
             }
             return true;
         }
@@ -2557,15 +2564,30 @@ fn draw_library_bar(
                     .or_else(|| chat.cwd.as_deref().map(Path::new))
                     .and_then(Path::file_name)
                     .map(|name| name.to_string_lossy());
-                match workspace {
+                let detail = match workspace {
                     Some(workspace) => {
                         format!("{} · {workspace} · {}", chat.account, chat.session_id)
                     }
                     None => format!("{} · {}", chat.account, chat.session_id),
+                };
+                if detail.width() > usize::from(inner.width) {
+                    chat.session_id.clone()
+                } else {
+                    detail
                 }
             })
             .unwrap_or_default();
         lines.push(Line::from(crate::text_safe::terminal_safe(&source)));
+        if library.can_search_older() {
+            let label = "[Ctrl+O Search older history]";
+            let row = inner.y.saturating_add(lines.len() as u16);
+            if row < inner.bottom() && label.width() <= usize::from(inner.width) {
+                hits.landing_library_controls[3] = Area::new(inner.x, row, label.width() as u16, 1);
+            }
+            lines.push(Line::styled(label, emphasis));
+        } else {
+            lines.push(Line::default());
+        }
     }
     let height = (lines.len() as u16).min(inner.height);
     f.render_widget(Paragraph::new(lines), Rect { height, ..inner });

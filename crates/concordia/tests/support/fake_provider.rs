@@ -688,9 +688,40 @@ fn fake_claude_control(args: &[String]) {
     }
 }
 
+fn fake_claude_fork(args: &[String]) {
+    let argument = |name| {
+        args.windows(2).find(|pair| pair[0] == name).unwrap()[1].as_str()
+    };
+    let parent = argument("--resume");
+    let child = argument("--session-id");
+    assert_ne!(parent, child);
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR").unwrap();
+    let folder = std::path::PathBuf::from(home).join("projects/fixture");
+    assert!(folder.join(format!("{parent}.jsonl")).is_file());
+    println!("Native fork ready · {child}");
+    std::io::stdout().flush().unwrap();
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input).unwrap();
+    let text = input.trim();
+    if text.is_empty() {
+        return;
+    }
+    let id = if text == "mismatch" { parent } else { child };
+    let row = serde_json::json!({
+        "type": "user", "sessionId": id,
+        "cwd": std::env::current_dir().unwrap(),
+        "message": {"role": "user", "content": text}
+    });
+    std::fs::write(folder.join(format!("{child}.jsonl")), format!("{row}\n")).unwrap();
+}
+
 fn main() {
     maybe_probe_grandchild();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--fork-session") {
+        fake_claude_fork(&args);
+        return;
+    }
     if args.first().is_some_and(|arg| arg == "--version")
         && std::env::var("FAKE_PROVIDER_NATIVE_CLAUDE").as_deref() == Ok("1")
     {

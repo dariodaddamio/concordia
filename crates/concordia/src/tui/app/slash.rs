@@ -107,6 +107,10 @@ impl App {
 
     pub(in crate::tui) fn handle_slash(&mut self, line: &str) -> bool {
         let trimmed = line.trim();
+        if self.provider == ProviderKind::Claude && trimmed.eq_ignore_ascii_case("/fork") {
+            local_terminal::fork_claude(self);
+            return true;
+        }
         if self
             .provider_command
             .as_deref()

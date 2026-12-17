@@ -1863,6 +1863,42 @@ fn home_library_searches_and_reorganizes_exact_native_chats() {
     s.until("restore appears in archive", |s| s.screen().contains("Restore"));
     s.click_text("Restore", 0);
     s.until("restore removes chat from archive", |s| s.screen().contains("No archived chats."));
+    let older = seed_library_chat(
+        root, "00000000-0000-4000-8000-000000000094", &workspace,
+        "Older [*notes*] 界", "Earlier message contains cobalt-sunbird.",
+    );
+    let mut transcript = std::fs::read_to_string(&older).unwrap();
+    for line in 0..130 {
+        let row = serde_json::json!({"type":"response_item","payload":{
+            "type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":format!("Recent detail {line}")}]
+        }});
+        transcript.push_str(&format!("{row}\n"));
+    }
+    std::fs::write(&older, transcript).unwrap();
+    s.resize_to((64, 24));
+    library_search(&mut s, "cobalt-sunbird", "[Ctrl+O Search older history]");
+    assert!(s.screen().contains("1 match") && !s.screen().contains("Older [*notes*]"), "{}", s.screen());
+    assert!(s.screen().contains(id), "{}", s.screen());
+    s.save_ui_batch("lane-b-recent-before-older-64x24");
+    library_key(&s, "o", &["CTRL"]);
+    s.until("the older match follows the recent one", |s| {
+        let screen = s.screen();
+        screen.contains("2 matches")
+            && screen.contains("1 from older history")
+            && screen.find("Grzegorz").zip(screen.find("Older [*notes*]")).is_some_and(|(a, b)| a < b)
+    });
+    s.save_ui_batch("lane-b-older-results-64x24");
+    library_key(&s, "Esc", &[]);
+    s.resize_to((160, 40));
+    library_search(&mut s, "Earlier message", "[Ctrl+O Search older history]");
+    assert!(s.screen().contains("No matching chats."), "{}", s.screen());
+    s.click_text("[Ctrl+O Search older history]", 0);
+    s.until("the older pass found the exact chat from an empty first pass", |s| {
+        s.screen().contains("1 from older history") && s.screen().contains("Older [*notes*]")
+    });
+    s.save_ui_batch("lane-b-older-only-result-160x40");
+    library_key(&s, "Esc", &[]);
     std::fs::remove_file(stale).unwrap();
     library_search(&mut s, "cobalt-sunbird", "unreadable");
     s.enter();
@@ -1905,6 +1941,72 @@ fn home_fork_keeps_the_original_and_shows_its_exact_source_after_restart() {
     s.enter();
     s.until("the fork reopens with its exact source link", |s| s.screen().contains("(forked)") && s.screen().contains(&format!("Forked from {parent}")));
     assert!(std::fs::read_to_string(original).unwrap().contains("Parent-only response."));
+    s.exit();
+}
+
+#[test]
+#[ignore = "native-window Claude fork journey"]
+fn home_claude_fork_records_only_the_verified_child() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup(root, ProviderKind::Claude);
+    let workspace = root.join("workspace");
+    let folder = root.join("profile/.claude/projects/fixture");
+    std::fs::create_dir_all(&folder).unwrap();
+    let parent = "00000000-0000-4000-8000-000000000095";
+    let source = folder.join(format!("{parent}.jsonl"));
+    let transcript = format!("{}\n", serde_json::json!({
+        "type":"user", "sessionId":parent, "cwd":workspace,
+        "message":{"role":"user","content":"Original Claude session [notes]."}
+    }));
+    std::fs::write(&source, &transcript).unwrap();
+
+    let mut s = Session::launch(root);
+    s.open_home();
+    library_search(&mut s, "Original Claude session", "1 match");
+    s.enter();
+    s.until("the parent is open", |s| s.screen().contains("Original Claude session [notes]."));
+    s.submit("/fork");
+    s.until("the native window is waiting for a user message", |s| s.screen().contains("Native fork ready"));
+    assert!(concordia::chat_library::entries(root).is_empty());
+    s.save_ui_batch("lane-b-claude-fork-native");
+    s.paste("mismatch");
+    s.until("the native terminal received the message", |s| s.screen().contains("mismatch"));
+    s.enter();
+    s.until("an unverified child is reported", |s| s.screen().contains("fork could not be recorded"));
+    assert!(concordia::chat_library::entries(root).is_empty());
+    s.save_ui_batch("lane-b-claude-fork-unverified");
+    library_key(&s, "F11", &[]);
+    s.until("the parent is still open", |s| s.screen().contains("Original Claude session [notes]."));
+    s.submit("/fork");
+    s.until("an explicit second attempt opens a native fork", |s| s.screen().contains("Native fork ready"));
+    s.paste("Verified Claude child [*notes*].");
+    s.until("the native terminal received the child message", |s| s.screen().contains("Verified Claude child [*notes*]."));
+    s.enter();
+    s.until("Claude's exact child is recorded", |s| s.screen().contains("Claude fork saved in Home"));
+    let entry = concordia::chat_library::entries(root).into_iter().next().unwrap();
+    let child = entry.binding.session_id;
+    assert_ne!(child, parent);
+    assert_eq!(entry.forked_from.as_deref(), Some(parent));
+    assert_eq!(std::fs::read_to_string(source).unwrap(), transcript);
+    s.save_ui_batch("lane-b-claude-fork-verified");
+    library_key(&s, "F11", &[]);
+    s.until("the original chat can still be used after the fork", |s| {
+        s.screen().contains("Original Claude session [notes].")
+    });
+    s.exit();
+
+    let mut s = Session::launch(root);
+    s.open_home();
+    library_search(&mut s, "Verified Claude child", "Fork · Verified Claude child");
+    s.until("Home shows the exact parent", |s| s.screen().contains(&format!("Forked from {parent}")));
+    s.save_ui_batch("lane-b-claude-fork-home");
+    s.enter();
+    s.until("the child reopens with its message and source", |s| {
+        let screen = s.screen();
+        screen.contains("Verified Claude child [*notes*].") && screen.contains(&format!("Forked from {parent}"))
+    });
     s.exit();
 }
 

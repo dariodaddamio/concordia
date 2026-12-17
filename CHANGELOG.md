@@ -1,5 +1,10 @@
 # Changelog
 
+### Added (2026-12-16c, local source)
+
+- Home shows recent search results first. Choose Search older history or press `Ctrl+O` to check earlier messages and chats skipped by the recent pass.
+- In a saved Claude chat, `/fork` opens Claude Code's native fork. Home records the child and its source after verifying the child's transcript.
+
 ### Added (2026-12-16b, local source)
 
 - Home can search recent chat titles and messages. Use `Ctrl+F` to search, `Ctrl+L` to switch between active, snoozed and archived chats, and `F7` on a chat to pin, snooze, archive, restore or move it to a workspace group. Home moves keep the native session's working directory.

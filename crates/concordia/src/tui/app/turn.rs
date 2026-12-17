@@ -781,6 +781,10 @@ impl App {
         let mut visible_change = self.busy && self.appearance.ui.motion;
         visible_change |= self.poll_steer();
         visible_change |= self.local_terminal.poll();
+        if let Some(update) = self.local_terminal.take_fork_update() {
+            self.push_system(update);
+            visible_change = true;
+        }
         visible_change |= self.poll_reference_journal();
         visible_change |= self.questions.refresh_native();
         visible_change |= self.poll_images();

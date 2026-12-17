@@ -2,6 +2,7 @@ use super::*;
 
 const CANDIDATES: usize = 8;
 const HITS: usize = 12;
+const OLDER_CHAT_MESSAGES: usize = 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Hit {
@@ -47,31 +48,66 @@ pub(super) fn contains_text(value: &Value, query: &str) -> Option<String> {
     }
 }
 
+pub struct ChatContentMatch {
+    pub hit: Option<String>,
+    pub partial: bool,
+    pub has_older: bool,
+}
+
+pub enum ChatSearchScope {
+    Recent,
+    Older,
+    Extended,
+}
+
 pub fn chat_content_match(
     root: &Path,
     binding: &Binding,
     query: &str,
-) -> Result<(Option<String>, bool), String> {
-    let (mut file, index) = recent_index(root, binding)?;
-    let mut hit = None;
+    scope: ChatSearchScope,
+) -> Result<ChatContentMatch, String> {
+    let (mut file, mut index, recent) = recent_index(root, binding)?;
+    let mut hit = if matches!(scope, ChatSearchScope::Older) {
+        None
+    } else {
+        match_chat_messages(&mut file, &index, query)?
+    };
+    let has_older = recent.before > 0;
+    let mut partial = recent.skipped;
+    if !matches!(scope, ChatSearchScope::Recent) && hit.is_none() && has_older {
+        let older = index_window(&mut file, &mut index, recent.before, OLDER_CHAT_MESSAGES)?;
+        hit = match_chat_messages(&mut file, &index, query)?;
+        partial |= older.skipped || older.before > 0;
+    }
+    if binding.provider != ProviderKind::GrokBuild {
+        let _ = open_index_source(root, &index)?;
+    }
+    Ok(ChatContentMatch {
+        hit,
+        partial,
+        has_older: matches!(scope, ChatSearchScope::Recent) && has_older,
+    })
+}
+
+fn match_chat_messages(
+    file: &mut Source,
+    index: &SourceIndex,
+    query: &str,
+) -> Result<Option<String>, String> {
     for span in index.messages.iter().rev() {
         if !matches!(span.role.as_str(), "user" | "assistant") {
             continue;
         }
-        let bytes = read_at(&mut file, span.start, span.len)?;
+        let bytes = read_at(file, span.start, span.len)?;
         if digest(&bytes) != span.sha256 {
             return Err("native message changed while searching".into());
         }
         let value = serde_json::from_slice(&bytes).map_err(|_| "invalid native message")?;
         if let Some(text) = contains_text(&value, query) {
-            hit = Some(crate::text_safe::terminal_safe(&text));
-            break;
+            return Ok(Some(crate::text_safe::terminal_safe(&text)));
         }
     }
-    if binding.provider != ProviderKind::GrokBuild {
-        let _ = open_index_source(root, &index)?;
-    }
-    Ok((hit, index.truncated))
+    Ok(None)
 }
 
 fn search_page(root: &Path, id: &str, query: &str, report: &mut Report) -> Result<(), String> {

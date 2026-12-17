@@ -428,6 +428,44 @@ fn open_source(path: &Path, allowed: &Path) -> Result<File, String> {
     Ok(file)
 }
 
+pub fn verified_claude_session(
+    root: &Path,
+    binding: &Binding,
+    workspace: &Path,
+) -> Result<(sessions::SessionSummary, PathBuf), String> {
+    if binding.provider != ProviderKind::Claude
+        || uuid::Uuid::parse_str(&binding.session_id).is_err()
+    {
+        return Err("Claude requires an exact native session UUID".into());
+    }
+    let allowed = binding.verify(root)?;
+    let (summary, path) = sessions::find_native_record(
+        root,
+        &binding.account,
+        Some(binding.provider),
+        &binding.session_id,
+    )?
+    .ok_or("Claude session is unavailable")?;
+    let source_workspace = summary
+        .cwd
+        .as_deref()
+        .and_then(|cwd| fs::canonicalize(cwd).ok())
+        .ok_or("Claude session workspace is unavailable")?;
+    if fs::canonicalize(workspace).ok().as_ref() != Some(&source_workspace) {
+        return Err("Claude session belongs to another workspace".into());
+    }
+    let path = fs::canonicalize(path).map_err(|_| "Claude session transcript is unavailable")?;
+    let mut header = Vec::new();
+    open_source(&path, &allowed)?
+        .take(IDENTITY_BYTES)
+        .read_to_end(&mut header)
+        .map_err(|e| e.to_string())?;
+    if !sessions::identity_matches(binding.provider, &header, &binding.session_id)? {
+        return Err("Claude transcript does not confirm the session ID".into());
+    }
+    Ok((summary, path))
+}
+
 fn read_at(file: &mut Source, offset: u64, len: usize) -> Result<Vec<u8>, String> {
     file.seek(SeekFrom::Start(offset))
         .map_err(|e| e.to_string())?;
@@ -1147,16 +1185,34 @@ pub fn index_session(
 }
 
 pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
-    let (mut file, index) = recent_index(root, binding)?;
+    let (mut file, index, _) = recent_index(root, binding)?;
     save_index(root, &mut file, index)
 }
 
-fn recent_index(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
+struct WindowCoverage {
+    before: u64,
+    skipped: bool,
+}
+
+fn recent_index(
+    root: &Path,
+    binding: &Binding,
+) -> Result<(Source, SourceIndex, WindowCoverage), String> {
     let (mut file, mut index) = open_bound(root, binding)?;
-    let source_len = index.source_len;
-    let start = source_len.saturating_sub(TAIL_BYTES);
-    let bytes = read_at(&mut file, start, (source_len - start) as usize)?;
-    let skip = if start > 0 && read_at(&mut file, start - 1, 1)? != b"\n" {
+    let end = index.source_len;
+    let coverage = index_window(&mut file, &mut index, end, MAX_MESSAGES)?;
+    Ok((file, index, coverage))
+}
+
+fn index_window(
+    file: &mut Source,
+    index: &mut SourceIndex,
+    end: u64,
+    message_limit: usize,
+) -> Result<WindowCoverage, String> {
+    let start = end.saturating_sub(TAIL_BYTES);
+    let bytes = read_at(file, start, (end - start) as usize)?;
+    let skip = if start > 0 && read_at(file, start - 1, 1)? != b"\n" {
         bytes
             .iter()
             .position(|b| *b == b'\n')
@@ -1167,16 +1223,19 @@ fn recent_index(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex),
     let mut offset = start + skip as u64;
     let mut messages = Vec::new();
     let mut event_messages = Vec::new();
-    let mut truncated = start > 0;
+    let mut coverage = WindowCoverage {
+        before: if skip == bytes.len() { start } else { offset },
+        skipped: false,
+    };
     for line in bytes[skip..].split_inclusive(|b| *b == b'\n') {
         if line.len() > LINE_BYTES {
-            truncated = true;
+            coverage.skipped = true;
             offset += line.len() as u64;
             continue;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(line) {
             if let Some((role, is_event_message)) =
-                message_role(&value, binding.provider, &binding.session_id)
+                message_role(&value, index.binding.provider, &index.binding.session_id)
             {
                 let span = Span {
                     start: offset,
@@ -1191,7 +1250,7 @@ fn recent_index(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex),
                 }
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
-            truncated = true;
+            coverage.skipped = true;
         }
         offset += line.len() as u64;
     }
@@ -1199,13 +1258,13 @@ fn recent_index(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex),
         messages.extend(event_messages);
         messages.sort_by_key(|span| span.start);
     }
-    if messages.len() > MAX_MESSAGES {
-        truncated = true;
-        messages.drain(..messages.len() - MAX_MESSAGES);
+    if messages.len() > message_limit {
+        messages.drain(..messages.len() - message_limit);
+        coverage.before = messages[0].start;
     }
     index.messages = messages;
-    index.truncated = truncated;
-    Ok((file, index))
+    index.truncated = coverage.before > 0 || coverage.skipped;
+    Ok(coverage)
 }
 
 fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
