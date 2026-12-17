@@ -155,7 +155,7 @@ pub fn plan_login(
             ("grok", "grok login", Some("GROK_HOME"))
         }
         ProviderKind::GrokBuild => ("cursor-agent", "cursor-agent login", None),
-        ProviderKind::Opencode => ("opencode", "opencode auth login", Some("OPENCODE_HOME")),
+        ProviderKind::Opencode => ("opencode", "opencode auth login", None),
     };
     if !has_bin(bin) {
         return Err(format!(
@@ -417,6 +417,14 @@ pub fn add_account_with(
     provider: ProviderKind,
     fx: &Effects<'_>,
 ) -> Result<AddResult> {
+    if provider == ProviderKind::Opencode {
+        let account = crate::accounts::builtin_accounts()
+            .into_iter()
+            .find(|account| account.provider == provider)
+            .context("OpenCode account unavailable")?;
+        let home = account.home_path.context("OpenCode data directory unavailable")?;
+        return begin_login(fx, provider, account.account, account.label, home, false);
+    }
     let cursor_agent = provider == ProviderKind::GrokBuild && (fx.has_bin)("cursor-agent");
     let grok = provider == ProviderKind::GrokBuild && !cursor_agent;
     if grok && !(fx.has_bin)("grok") {
