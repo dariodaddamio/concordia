@@ -1,0 +1,25 @@
+[
+  {
+    "gate": "rust-tests",
+    "test": "install::update_rebuilds_and_installs_from_any_directory_once_the_checkout_is_recorded",
+    "fixedBy": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+    "passes": [
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "4baf50b0-2a28-4a3a-ac29-78b92b998eec",
+        "finished": "2026-12-17T00:57:11.567Z"
+      },
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "869ec94d-20cf-43cf-b67a-55e5ce0c3ea5",
+        "finished": "2026-12-17T01:04:53.225Z"
+      },
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "4993c3d3-f247-4fc8-812a-6d460c8f436e",
+        "finished": "2026-12-17T01:21:32.725Z"
+      }
+    ],
+    "date": "2026-12-17T01:21:41.424Z"
+  }
+]

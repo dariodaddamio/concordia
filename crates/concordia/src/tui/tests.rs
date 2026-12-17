@@ -494,7 +494,6 @@ fn landing_session(
     }
 }
 
-/// A landing page over two chats in this folder and one in a sibling `lock` folder.
 fn landing_harness() -> Harness {
     let mut h = Harness::new(100, 24);
     let here = h.app.cwd.clone();

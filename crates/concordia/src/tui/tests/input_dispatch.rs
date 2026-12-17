@@ -298,15 +298,21 @@ fn add_account_flow_from_the_picker_to_a_connected_announcement() {
     h.enter();
     let picker = h.app.picker.as_ref().expect("provider picker");
     assert!(picker.kind == PickerKind::AddProvider);
-    let labels: Vec<_> = picker
+    let providers: Vec<_> = picker
         .rows
         .iter()
         .take(5)
-        .map(|r| r.label.as_str())
+        .map(|row| (row.id.split_once(':').unwrap().1, row.label.as_str()))
         .collect();
     assert_eq!(
-        labels,
-        ["Codex", "Claude Code", "Cursor CLI", "Grok CLI", "opencode"]
+        providers,
+        [
+            ("codex", "Codex"),
+            ("claude", "Claude Code"),
+            ("grok-build", "Cursor CLI"),
+            ("grok-cli", "Grok CLI"),
+            ("opencode", "opencode"),
+        ]
     );
     assert_eq!(
         picker.rows[picker.state.selected().unwrap()].id,
@@ -1816,6 +1822,27 @@ fn model_picker_lists_provider_efforts_in_the_row() {
         .unwrap()
         .detail
         .contains("reported by CLI"));
+}
+
+#[test]
+fn daily_model_refresh_key_does_not_become_filter_text() {
+    let mut h = Harness::new(100, 24);
+    h.app.show_picker(PickerKind::Model, "Models".into(), Vec::new(), true);
+    h.key(KeyCode::Char('r'), KeyModifiers::NONE);
+    assert_eq!(h.app.picker.as_ref().unwrap().filter, "r");
+    h.key(KeyCode::Char('R'), KeyModifiers::SHIFT);
+    assert_eq!(h.app.picker.as_ref().unwrap().filter, "r");
+    assert!(h.app.model_refresh.is_some());
+}
+
+#[test]
+fn daily_hooks_command_reports_an_empty_inventory() {
+    let mut h = Harness::new(100, 24);
+    h.app.provider = ProviderKind::Claude;
+    h.app.home_path = Some(h.app.cwd.clone());
+    h.type_str("/hooks");
+    h.key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(h.screen().contains("No hooks found"));
 }
 
 #[test]

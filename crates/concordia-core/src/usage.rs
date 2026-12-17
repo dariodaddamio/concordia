@@ -850,7 +850,7 @@ fn cursor_source(note: &str, tail: &str) -> String {
     }
 }
 
-fn parse_cursor_windows(text: &str) -> Option<(Vec<UsageWindow>, String)> {
+pub(crate) fn parse_cursor_windows(text: &str) -> Option<(Vec<UsageWindow>, String)> {
     let mut plan: Option<String> = None;
     let mut reset: Option<String> = None;
     let mut on_demand = None;

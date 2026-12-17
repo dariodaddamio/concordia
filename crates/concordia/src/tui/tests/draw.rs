@@ -849,8 +849,8 @@ fn shift_tab_never_reaches_full() {
     let mut h = Harness::new(100, 12);
     assert_eq!(h.app.trust, TrustMode::Edit);
     let mut seen = Vec::new();
-    for _ in 0..3 {
-        h.key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    for code in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Tab] {
+        h.key(code, KeyModifiers::SHIFT);
         seen.push(h.app.trust);
         assert_eq!(get_settings(&h.app.state_root).trust, h.app.trust);
     }
@@ -948,7 +948,7 @@ fn full_mode_badge_is_red() {
 }
 
 #[test]
-fn shift_tab_moves_the_palette_up_and_tab_still_completes() {
+fn shift_tab_cycles_permissions_while_tab_still_completes_the_palette() {
     let _iso = Isolated::new();
     let mut h = Harness::new(100, 24);
     h.type_str("/use");
@@ -956,11 +956,9 @@ fn shift_tab_moves_the_palette_up_and_tab_still_completes() {
     h.key(KeyCode::Down, KeyModifiers::NONE);
     assert_eq!(h.app.palette.selected, 1);
     h.key(KeyCode::BackTab, KeyModifiers::SHIFT);
-    assert_eq!(h.app.palette.selected, 0);
-    assert_eq!(
-        h.app.trust, before,
-        "the mode must not change while the palette is open"
-    );
+    assert_eq!(h.app.palette.selected, 1);
+    assert_eq!(h.app.trust, next_mode(before));
+    h.key(KeyCode::Up, KeyModifiers::NONE);
     h.key(KeyCode::Tab, KeyModifiers::NONE);
     assert_eq!(h.app.editor.text(), "/use ");
 }

@@ -348,6 +348,7 @@ fn cursor_trust_modes_have_explicit_safe_argv() {
         "--output-format",
         "stream-json",
         "--stream-partial-output",
+        "--trust",
     ];
     let mut expected = common.clone();
     expected.extend(["--mode", "plan", "--resume", "chat-1", "hi"]);
