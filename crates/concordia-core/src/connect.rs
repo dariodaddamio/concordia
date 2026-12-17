@@ -1,4 +1,4 @@
-use crate::accounts::{is_logged_in, list_all_accounts};
+use crate::accounts::{is_logged_in, list_all_accounts, login_status};
 use crate::store::{upsert_stored_account, ProviderKind, StoredAccount};
 use anyhow::{Context, Result};
 use std::collections::HashSet;
@@ -20,31 +20,31 @@ pub struct Slot {
 
 use crate::accounts::display_provider_name as capitalized;
 
-pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Slot {
+pub fn pick_slot(state_root: &Path, provider: ProviderKind) -> Result<Slot> {
     pick_slot_for_cli(state_root, provider, false)
 }
 
-fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> Slot {
+fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> Result<Slot> {
     let accounts = list_all_accounts(state_root);
     let homes = homes_dir(state_root);
 
-    let mut abandoned: Vec<_> = accounts
+    let candidates = accounts
         .iter()
         .filter(|a| a.custom && a.provider == provider)
         .filter_map(|a| a.home_path.as_ref().map(|h| (a, h)))
-        .filter(|(_, h)| h.starts_with(&homes) && !is_logged_in(provider, h))
+        .filter(|(_, h)| h.starts_with(&homes))
         .filter(|(_, h)| {
             provider != ProviderKind::GrokBuild || crate::provider::grok::uses_grok_home(h) == grok
-        })
-        .collect();
-    abandoned.sort_by(|a, b| a.0.account.cmp(&b.0.account));
-    if let Some((a, h)) = abandoned.first() {
-        return Slot {
-            id: a.account.clone(),
-            label: a.label.clone(),
-            home: (*h).clone(),
-            reused: true,
-        };
+        });
+    for (account, home) in candidates {
+        if login_status(provider, home) == Some(false) {
+            return Ok(Slot {
+                id: account.account.clone(),
+                label: account.label.clone(),
+                home: home.clone(),
+                reused: true,
+            });
+        }
     }
 
     let taken: HashSet<&str> = accounts.iter().map(|a| a.account.as_str()).collect();
@@ -60,12 +60,12 @@ fn pick_slot_for_cli(state_root: &Path, provider: ProviderKind, grok: bool) -> S
                 taken.contains(legacy.as_str()) || homes.join(legacy).exists()
             });
         if !in_use {
-            return Slot {
+            return Ok(Slot {
                 label: format!("{} {n}", capitalized(provider)),
                 id,
                 home,
                 reused: false,
-            };
+            });
         }
         n += 1;
     }
@@ -77,6 +77,7 @@ pub struct LoginPlan {
     pub script: &'static str,
     pub env: Vec<(String, String)>,
     pub bin: &'static str,
+    executable: Option<PathBuf>,
 }
 
 pub fn official_install_command(provider: ProviderKind) -> Option<&'static str> {
@@ -85,6 +86,7 @@ pub fn official_install_command(provider: ProviderKind) -> Option<&'static str> 
         ProviderKind::Claude => Some("irm https://claude.ai/install.ps1 | iex"),
         ProviderKind::GrokBuild => Some("irm 'https://cursor.com/install?win32=true' | iex"),
         ProviderKind::Opencode => None,
+        ProviderKind::Antigravity => Some("irm https://antigravity.google/cli/install.ps1 | iex"),
     }
 }
 
@@ -156,26 +158,40 @@ pub fn plan_login(
         }
         ProviderKind::GrokBuild => ("cursor-agent", "cursor-agent login", None),
         ProviderKind::Opencode => ("opencode", "opencode auth login", None),
+        ProviderKind::Antigravity => ("agy", "agy login", None),
     };
     if !has_bin(bin) {
+        if provider == ProviderKind::Antigravity {
+            return Err(crate::provider::antigravity::INSTALL_HINT.into());
+        }
         return Err(format!(
             "{bin} not found on PATH — install the {} CLI, then try again",
             capitalized(provider)
         ));
     }
-    let env = match (env_key, home) {
+    let mut env = match (env_key, home) {
         (Some(k), Some(h)) => vec![(k.to_string(), h.to_string_lossy().into_owned())],
         _ => Vec::new(),
+    };
+    let executable = if provider == ProviderKind::Antigravity {
+        env.extend(crate::provider::antigravity::account_env(home));
+        Some(crate::provider::antigravity::binary().map_err(|error| error.to_string())?)
+    } else {
+        None
     };
     Ok(LoginPlan {
         provider,
         script,
         env,
         bin,
+        executable,
     })
 }
 
 pub fn login_command(plan: &LoginPlan) -> Command {
+    if let Some(executable) = &plan.executable {
+        return encoded_login_command(&antigravity_login_script(plan, executable));
+    }
     let mut cmd = console_command("Concordia login", "powershell.exe", plan.script);
     for (k, v) in &plan.env {
         cmd.env(k, v);
@@ -183,45 +199,101 @@ pub fn login_command(plan: &LoginPlan) -> Command {
     cmd
 }
 
+fn encoded_login_command(script: &str) -> Command {
+    use base64::Engine;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut command = crate::process_ui::command("cmd.exe");
+    command.args([
+        "/c",
+        "start",
+        "Concordia login",
+        "powershell.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &encoded,
+    ]);
+    command
+}
+
+fn antigravity_login_script(plan: &LoginPlan, executable: &Path) -> String {
+    let mut script = format!(
+        "& {{ $agyStart = New-Object System.Diagnostics.ProcessStartInfo; \
+         $agyStart.FileName = '{}'; $agyStart.Arguments = 'login'; \
+         $agyStart.UseShellExecute = $false; ",
+        executable.to_string_lossy().replace('\'', "''")
+    );
+    if !plan.env.is_empty() {
+        for key in crate::provider::antigravity::ISOLATED_ENV_REMOVE {
+            script.push_str(&format!("$agyStart.EnvironmentVariables.Remove('{key}'); "));
+        }
+        for (key, value) in &plan.env {
+            script.push_str(&format!(
+                "$agyStart.EnvironmentVariables['{key}'] = '{}'; ",
+                value.replace('\'', "''")
+            ));
+        }
+    }
+    script.push_str("[System.Diagnostics.Process]::Start($agyStart).WaitForExit() }");
+    script
+}
+
 fn launch_login(plan: &LoginPlan) -> Result<(), String> {
-    let launcher = if plan.provider == ProviderKind::GrokBuild {
-        use base64::Engine;
+    if plan.executable.is_some() {
+        return open_console(login_command(plan), "powershell.exe")
+            .map_err(|e| format!("could not open a login window: {e}"));
+    }
+    use base64::Engine;
+    let path = if plan.provider == ProviderKind::GrokBuild {
         let home = plan
             .env
             .iter()
             .find(|(key, _)| key == "GROK_HOME")
             .map(|(_, value)| Path::new(value));
-        let (located, _) = crate::provider::grok::locate_for_home(home)?;
-        let script = format!(
-            "& '{}' login",
-            located.path.display().to_string().replace('\'', "''")
-        );
-        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let mut command = crate::process_ui::command("cmd.exe");
-        command.args([
-            "/c",
-            "start",
-            "Concordia login",
-            "powershell.exe",
-            "-NoLogo",
-            "-NoProfile",
-            "-NoExit",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-EncodedCommand",
-            &encoded,
-        ]);
-        command.envs(plan.env.iter().map(|(key, value)| (key, value)));
-        command
+        crate::provider::grok::locate_for_home(home)?.0.path
     } else {
-        login_command(plan)
+        crate::doctor::resolve_provider_bin(plan.provider)
+            .map_err(|error| crate::doctor::format_not_found_turn_error(plan.provider, &error))?
+            .path
     };
-    open_console(launcher, "powershell.exe")
+    let args = if plan.provider == ProviderKind::Opencode {
+        "auth login"
+    } else {
+        "login"
+    };
+    let script = format!(
+        "& '{}' {args}",
+        path.display().to_string().replace('\'', "''")
+    );
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut command = crate::process_ui::command("cmd.exe");
+    command.args([
+        "/c",
+        "start",
+        "Concordia login",
+        "powershell.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &encoded,
+    ]);
+    command.envs(plan.env.iter().map(|(key, value)| (key, value)));
+    open_console(command, "powershell.exe")
         .map_err(|e| format!("could not open a login window: {e}"))
 }
 
 pub fn manual_login_hint(plan: &LoginPlan) -> String {
+    if let Some(executable) = &plan.executable {
+        return antigravity_login_script(plan, executable);
+    }
     let env: String = plan
         .env
         .iter()
@@ -365,25 +437,56 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
     }
 }
 
+pub const ACCOUNT_CLIS: [(&str, &str, &str); 6] = [
+    ("codex", "Codex", "codex"),
+    ("claude", "Claude Code", "claude"),
+    ("grok-build", "Cursor CLI", "cursor-agent"),
+    ("grok-cli", "Grok CLI", "grok"),
+    ("antigravity", "Antigravity", "agy"),
+    ("opencode", "opencode", "opencode"),
+];
+
+pub fn account_cli_status() -> [(&'static str, &'static str, bool); ACCOUNT_CLIS.len()] {
+    ACCOUNT_CLIS.map(|(id, label, bin)| (id, label, has_bin_on_path(bin)))
+}
+
 fn has_bin_on_path(name: &str) -> bool {
     match name {
         "cursor-agent" => crate::provider::cursor::find_agent_bin().is_ok(),
+        "agy" => crate::provider::antigravity::binary().is_ok(),
         "grok" => crate::provider::grok::locate_cli(
             &crate::provider::LocateEnv::from_process(ProviderKind::GrokBuild),
             Some(crate::provider::grok::Cli::Grok),
         )
         .is_ok(),
+        "codex" => !cli_missing(ProviderKind::Codex),
+        "claude" => !cli_missing(ProviderKind::Claude),
+        "opencode" => !cli_missing(ProviderKind::Opencode),
         _ => which::which(name).is_ok(),
     }
 }
 
 pub fn cli_missing(provider: ProviderKind) -> bool {
-    match provider {
-        ProviderKind::GrokBuild => crate::provider::locate_real(provider).is_err(),
-        ProviderKind::Codex => !has_bin_on_path("codex"),
-        ProviderKind::Claude => !has_bin_on_path("claude"),
-        ProviderKind::Opencode => !has_bin_on_path("opencode"),
-    }
+    crate::doctor::resolve_provider_bin(provider).is_err()
+}
+
+pub fn grok_cli_found(cli: crate::provider::grok::Cli) -> bool {
+    crate::provider::grok::locate_cli(
+        &crate::provider::LocateEnv::from_process(ProviderKind::GrokBuild),
+        Some(cli),
+    )
+    .is_ok()
+}
+
+pub fn add_grok_cli_account(state_root: &Path) -> Result<AddResult> {
+    add_account_with(
+        state_root,
+        ProviderKind::GrokBuild,
+        &Effects {
+            has_bin: &|name| name == "grok" && grok_cli_found(crate::provider::grok::Cli::Grok),
+            launch: &launch_login,
+        },
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -453,7 +556,7 @@ pub fn add_account_with(
         }
     }
 
-    let slot = pick_slot_for_cli(state_root, provider, grok);
+    let slot = pick_slot_for_cli(state_root, provider, grok)?;
 
     if cursor_agent {
         return add_cursor_key_slot(state_root, slot);
@@ -637,14 +740,14 @@ mod tests {
                 r#"{"claudeAiOauth":{"accessToken":"x"}}"#,
             )
             .unwrap(),
-            ProviderKind::Opencode => {}
+            ProviderKind::Opencode | ProviderKind::Antigravity => {}
         }
     }
 
     #[test]
     fn new_homes_live_under_concordia_state_never_the_users_profile() {
         let sb = Sandbox::new();
-        let slot = pick_slot(sb.state(), ProviderKind::Codex);
+        let slot = pick_slot(sb.state(), ProviderKind::Codex).unwrap();
         assert!(slot.home.starts_with(homes_dir(sb.state())));
         assert!(!slot.home.starts_with(sb.base()));
     }

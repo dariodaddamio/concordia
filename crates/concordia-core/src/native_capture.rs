@@ -439,6 +439,7 @@ fn tools(value: &Value, provider: ProviderKind) -> Vec<Tool> {
         ProviderKind::Claude => {
             unreachable!("provider tool records handled above")
         }
+        ProviderKind::Antigravity => return Vec::new(),
     };
     ids.into_iter()
         .filter_map(|id| {
@@ -462,6 +463,7 @@ fn unavailable_role(value: &Value, provider: ProviderKind, session: &str) -> Opt
         return None;
     }
     let payload = match provider {
+        ProviderKind::Antigravity => return None,
         ProviderKind::Codex => &value["payload"],
         ProviderKind::Claude => &value["message"],
         ProviderKind::GrokBuild | ProviderKind::Opencode => {

@@ -24,8 +24,8 @@ fn setup() -> (
         },
     )
     .unwrap();
-    for account in ["codex", "codex-2", "claude", "cursor", "grok", "opencode"] {
-        crate::store::hide_account(dir.path(), account).unwrap();
+    for account in crate::accounts::builtin_accounts() {
+        crate::store::hide_account(dir.path(), &account.account).unwrap();
     }
     let mut events = vec![
         serde_json::json!({"type":"session_meta","payload":{"id":"target-session","cwd":dir.path()}}).to_string(),

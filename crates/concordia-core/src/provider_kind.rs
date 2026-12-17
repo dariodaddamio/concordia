@@ -9,6 +9,7 @@ pub enum ProviderKind {
     #[serde(rename = "grok-build", alias = "cursor", alias = "grok")]
     GrokBuild,
     Opencode,
+    Antigravity,
 }
 
 impl ProviderKind {
@@ -25,6 +26,7 @@ impl ProviderKind {
             Self::Claude => "claude",
             Self::GrokBuild => "grok-build",
             Self::Opencode => "opencode",
+            Self::Antigravity => "antigravity",
         }
     }
 }

@@ -289,18 +289,45 @@ fn use_picker_always_offers_add_account() {
 
 #[test]
 fn add_account_flow_from_the_picker_to_a_connected_announcement() {
-    let _iso = Isolated::new();
+    let iso = Isolated::new();
     let mut h = Harness::new(80, 24);
     let launched = h.fake_connect();
 
     h.type_str("/use");
     h.enter();
+    assert_eq!(h.picker_ids()[0], "use-add");
+    let codex = iso.base.path().join("codex-stub.exe");
+    std::fs::write(&codex, b"stub").unwrap();
+    let previous_codex_bin = std::env::var_os("CONCORDIA_CODEX_BIN");
+    std::env::set_var("CONCORDIA_CODEX_BIN", codex);
     h.enter();
+    match previous_codex_bin {
+        Some(binary) => std::env::set_var("CONCORDIA_CODEX_BIN", binary),
+        None => std::env::remove_var("CONCORDIA_CODEX_BIN"),
+    }
     let picker = h.app.picker.as_ref().expect("provider picker");
     assert!(picker.kind == PickerKind::AddProvider);
-    let ids: Vec<_> = picker.rows.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, ["add:codex", "add:claude", "add:grok-build", "add:opencode"]);
-    assert_eq!(picker.rows[2].label, "Grok Build");
+    let providers: Vec<_> = picker
+        .rows
+        .iter()
+        .take(6)
+        .map(|row| (row.id.split_once(':').unwrap().1, row.label.as_str()))
+        .collect();
+    assert_eq!(
+        providers,
+        [
+            ("codex", "Codex"),
+            ("claude", "Claude Code"),
+            ("grok-build", "Cursor CLI"),
+            ("grok-cli", "Grok CLI"),
+            ("antigravity", "Antigravity"),
+            ("opencode", "opencode"),
+        ]
+    );
+    assert_eq!(
+        picker.rows[picker.state.selected().unwrap()].id,
+        "add:codex"
+    );
 
     h.enter();
     assert!(h.app.picker.is_none());
@@ -723,12 +750,10 @@ fn idle_options_open_next_to_the_visible_notice() {
         }
         let buffer = h.term.backend().buffer();
         let (_, notice_y) = find_cell(buffer, "No output from");
-        let (menu_x, menu_y) = find_cell(buffer, "turn is quiet");
-        if above {
-            assert_eq!(buffer[(menu_x - 2, notice_y - 1)].symbol(), "└");
-        } else {
-            assert_eq!(menu_y, notice_y + 1);
-        }
+        let (_, menu_y) = find_cell(buffer, "turn is quiet");
+        assert!(menu_y > notice_y);
+        assert!(!h.screen().contains("Esc cancels"));
+        assert!(h.screen().contains("Esc close"));
     }
 }
 
@@ -1116,6 +1141,8 @@ fn your_own_login_can_only_be_hidden_and_removing_the_active_account_switches_aw
         ["rm:hide:codex", "rm:cancel"],
         "no delete option for your own home"
     );
+    assert_eq!(h.app.picker.as_ref().unwrap().state.selected(), Some(1));
+    h.key(KeyCode::Up, KeyModifiers::NONE);
     h.enter();
     let t = h.transcript_text();
     assert!(t.contains("hidden from Concordia"), "{t}");
@@ -1264,11 +1291,7 @@ fn command_screens_explain_input_ownership_and_close_with_x_without_losing_draft
         h.draw();
         let screen = h.screen();
         if kind != PickerKind::Update {
-            let ownership = if filterable {
-                "Typing filters the list, not your chat"
-            } else {
-                "Chat input is paused"
-            };
+            let ownership = "Chat input is paused";
             assert!(
                 screen.contains(ownership),
                 "{kind:?}: expected ownership hint, got {screen}"
@@ -1327,7 +1350,7 @@ fn modal_typing_is_a_filter_and_output_x_matches_escape() {
     let id = h.app.messages.len() - 1;
     h.app.activity.open(id);
     h.draw();
-    assert!(h.screen().contains("Typing searches output"));
+    assert!(h.screen().contains("Chat input is paused.") && h.screen().contains("Find:"));
     let (rect, _) = h.hits.areas.modal_close.unwrap();
     h.down(rect.x, rect.y);
     h.up(rect.x, rect.y);
@@ -1851,7 +1874,6 @@ fn model_picker_filter_matches_names_and_ids() {
         title: "model".into(),
         rows,
         filter: "5.6-sol".into(),
-        filterable: true,
         state: super::PickerState::default(),
         usage_scroll: 0,
         usage_cols: 0,

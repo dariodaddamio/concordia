@@ -70,7 +70,13 @@ impl App {
             .as_ref()
             .and_then(|profile| profile.login.as_deref())
             .filter(|login| login.contains('@'))
-            .unwrap_or("not reported");
+            .map_or("not reported", |email| {
+                if self.header_email_revealed {
+                    email
+                } else {
+                    "hidden"
+                }
+            });
         let plan = identity
             .as_ref()
             .and_then(|profile| profile.plan.as_deref())
@@ -246,8 +252,12 @@ impl App {
             .into_iter()
             .filter_map(|a| a.home_path.map(|h| (a.account, a.provider, h)))
             .collect();
-        let rows_data =
-            usage_rows_for_accounts(&mut self.usage_fetcher, &accounts, &self.account, true);
+        let rows_data = usage_rows_for_accounts(
+            &mut self.usage_fetcher,
+            &accounts,
+            &self.account,
+            self.header_email_revealed,
+        );
         let rows: Vec<PickerRow> = if rows_data.is_empty() {
             vec![PickerRow {
                 id: "usage-add".into(),

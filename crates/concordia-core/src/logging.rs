@@ -26,6 +26,10 @@ pub fn info(msg: &str) {
     write_event("INFO", msg);
 }
 
+pub fn debug(msg: &str) {
+    write_event("DEBUG", msg);
+}
+
 pub fn warn(msg: &str) {
     write_event("WARN", msg);
 }

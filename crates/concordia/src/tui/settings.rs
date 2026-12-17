@@ -100,13 +100,13 @@ fn settings_rows(app: &App) -> Vec<(usize, SettingsRow)> {
         setting(
             0,
             "returns",
-            "Worker result delivery",
+            "Send worker results",
             String::from(if saved.delegate_auto_return {
                 "Automatic"
             } else {
                 "Manual"
             }),
-            "Automatic delivery may start a main-agent turn when the chat is idle",
+            "Automatically send results to this chat when it is idle",
         ),
         setting(
             1,
@@ -178,9 +178,9 @@ fn settings_rows(app: &App) -> Vec<(usize, SettingsRow)> {
         setting(
             3,
             "session-handoff",
-            "This session's handoff",
+            "Continue this chat",
             opens(),
-            "Session only: choose the next provider, or automatic or manual behavior",
+            "Choose the next provider and when to switch for this chat",
         ),
         setting(
             4,

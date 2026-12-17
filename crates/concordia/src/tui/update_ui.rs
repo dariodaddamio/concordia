@@ -1,7 +1,16 @@
-use crate::update::{JobSnapshot, PreviewLine as P, UpdatePreview, UpdateStage as S};
+use crate::update::{notice, JobSnapshot, PreviewLine as P, UpdatePreview, UpdateStage as S};
 use std::time::Duration;
 
-fn page(lines: Vec<P>) -> UpdatePreview {
+pub(super) fn show_startup(app: &mut super::App) {
+    match notice::on_start(&app.state_root) {
+        Ok(notice::Startup::Welcome) => app.flash("Welcome to Concordia. Use /help to get started."),
+        Ok(notice::Startup::Notice(lines)) => app.open_whats_new(lines),
+        Ok(notice::Startup::Unchanged) => {}
+        Err(error) => crate::logging::warn(&format!("Could not read startup update status: {error}")),
+    }
+}
+
+pub(super) fn page(lines: Vec<P>) -> UpdatePreview {
     UpdatePreview {
         lines,
         history: Vec::new(),

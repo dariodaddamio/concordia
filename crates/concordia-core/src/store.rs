@@ -958,16 +958,7 @@ fn chrono_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn eventually(mut cond: impl FnMut() -> bool) -> bool {
-        for _ in 0..80 {
-            if cond() {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        cond()
-    }
+    use crate::test_support::eventually;
 
     fn acct(id: &str) -> StoredAccount {
         StoredAccount {

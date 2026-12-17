@@ -83,6 +83,9 @@ fn role_valid(role: &str) -> bool {
 
 fn plaintext(value: &Value, provider: ProviderKind) -> Result<String, String> {
     let payload = match provider {
+        ProviderKind::Antigravity => {
+            return Err("Antigravity native history is unavailable in Concordia".into())
+        }
         ProviderKind::Codex => &value["payload"],
         ProviderKind::Claude => &value["message"],
         ProviderKind::GrokBuild | ProviderKind::Opencode => {
@@ -191,6 +194,7 @@ fn tool_kind(value: &Value, provider: ProviderKind, call_id: &str) -> Option<boo
         return None;
     }
     match provider {
+        ProviderKind::Antigravity => None,
         ProviderKind::Codex => {
             let payload = &value["payload"];
             if value["type"] != "response_item" || payload["call_id"] != call_id {

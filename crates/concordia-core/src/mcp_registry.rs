@@ -693,6 +693,7 @@ fn provider_files(accounts: Vec<crate::accounts::AccountDef>) -> Vec<(String, Pa
             crate::store::ProviderKind::Opencode => {
                 vec![home.join("opencode.json"), home.join("opencode.jsonc")]
             }
+            crate::store::ProviderKind::Antigravity => Vec::new(),
             _ => vec![
                 home.join("mcp.json"),
                 home.join(".mcp.json"),

@@ -57,6 +57,7 @@ fn default_for(provider: ProviderKind, home: Option<&Path>) -> Mode {
         }
         ProviderKind::GrokBuild => Mode::Standard,
         ProviderKind::Opencode => Mode::OpencodeAcp,
+        ProviderKind::Antigravity => Mode::Standard,
         ProviderKind::Claude => Mode::ClaudeStdio,
         ProviderKind::Codex => Mode::Standard,
     }

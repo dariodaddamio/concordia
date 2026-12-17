@@ -1,4 +1,4 @@
-use super::{App, Area, Hits, MsgRole, FOOTER_HINT};
+use super::{App, Area, Hits, MsgRole, PickerKind, FOOTER_HINT};
 use crate::sessions::{format_relative_time, list_recent_sessions, SessionSummary};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -15,11 +15,7 @@ const RECENT_CHATS: usize = 40;
 const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
-const HOME_PROVIDERS: [crate::store::ProviderKind; 3] = [
-    crate::store::ProviderKind::Codex,
-    crate::store::ProviderKind::Claude,
-    crate::store::ProviderKind::GrokBuild,
-];
+type ProviderHealth = [(&'static str, &'static str, bool); crate::connect::ACCOUNT_CLIS.len()];
 
 #[derive(Debug, Clone)]
 pub struct ChatGroup {
@@ -269,6 +265,7 @@ pub struct Landing {
     welcome: bool,
     chats_ready: bool,
     accounts_ready: bool,
+    agy_status_revision: u64,
     accounts: Vec<crate::accounts::AccountDef>,
     load_run: Option<u64>,
     load_failures: u8,
@@ -276,7 +273,7 @@ pub struct Landing {
     provider_health_received: bool,
     load_started: Instant,
     load_retry_at: Option<Instant>,
-    provider_health: Vec<(crate::store::ProviderKind, bool)>,
+    provider_health: ProviderHealth,
     provider_health_ready: bool,
     from_chat: bool,
     all_sessions: Vec<SessionSummary>,
@@ -307,7 +304,7 @@ struct HomeLoadRun {
     run: u64,
     chat_result: Option<HomeChatData>,
     chat_failed: bool,
-    provider_health: Option<Vec<(crate::store::ProviderKind, bool)>>,
+    provider_health: Option<ProviderHealth>,
     finished: bool,
 }
 
@@ -422,7 +419,7 @@ pub(super) fn open_with(app: &mut App, sessions: Vec<SessionSummary>, program: O
         landing.chats_ready = true;
         landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
         landing.accounts_ready = true;
-        landing.provider_health = crate::doctor::fast_provider_status();
+        landing.provider_health = crate::connect::account_cli_status();
         landing.provider_health_ready = true;
         landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
     }
@@ -446,10 +443,7 @@ pub(crate) fn apply_home_data_for_test(app: &mut App, sessions: Vec<SessionSumma
     );
     apply_provider_health(
         app,
-        HOME_PROVIDERS
-            .into_iter()
-            .map(|provider| (provider, false))
-            .collect(),
+        crate::connect::ACCOUNT_CLIS.map(|(id, label, _)| (id, label, false)),
     );
 }
 
@@ -882,7 +876,7 @@ fn run_home_load(root: PathBuf, run: u64) {
             return;
         }
     }
-    let provider_health = crate::doctor::fast_provider_status();
+    let provider_health = crate::connect::account_cli_status();
     let mut shared = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(run_state) = shared.get_mut(&root).filter(|state| state.run == run) {
         run_state.provider_health = Some(provider_health);
@@ -1099,6 +1093,7 @@ fn open_with_mode(
         welcome,
         chats_ready: !sessions.is_empty(),
         accounts_ready: false,
+        agy_status_revision: 0,
         accounts: Vec::new(),
         load_run: None,
         load_failures: 0,
@@ -1106,10 +1101,7 @@ fn open_with_mode(
         provider_health_received: false,
         load_started: Instant::now(),
         load_retry_at: None,
-        provider_health: HOME_PROVIDERS
-            .into_iter()
-            .map(|provider| (provider, false))
-            .collect(),
+        provider_health: crate::connect::ACCOUNT_CLIS.map(|(id, label, _)| (id, label, false)),
         provider_health_ready: false,
         from_chat,
         hidden_total: hidden_count(&sessions, &app.cwd, hidden_temp_root.as_deref()),
@@ -1179,7 +1171,12 @@ pub(super) fn handle_paste(app: &mut App, text: &str) -> bool {
 
 pub(super) fn visible(app: &App) -> bool {
     app.landing.is_some()
-        && (app.picker.is_none() || app.header_dropdown.is_some())
+        && app.picker.as_ref().is_none_or(|picker| {
+            matches!(
+                picker.kind,
+                PickerKind::Model | PickerKind::Effort | PickerKind::Use
+            )
+        })
         && (app
             .landing
             .as_ref()
@@ -1226,7 +1223,7 @@ pub(super) fn poll(app: &mut App) -> bool {
                     state.finished,
                     state.chat_result.clone(),
                     state.chat_failed,
-                    state.provider_health.clone(),
+                    state.provider_health,
                 )
             })
     });
@@ -1312,6 +1309,15 @@ pub(super) fn poll(app: &mut App) -> bool {
             _ => {}
         }
     }
+    if let Some(landing) = app.landing.as_mut() {
+        let revision = crate::provider::antigravity::status_revision();
+        if landing.agy_status_revision != revision {
+            landing.agy_status_revision = revision;
+            landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
+            landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
+            applied = true;
+        }
+    }
     refresh_meters(app);
     let mut changed = poll_recent_chats(app) || applied;
     let Some(landing) = app.landing.as_mut() else {
@@ -1383,7 +1389,7 @@ fn apply_home_chat(app: &mut App, data: HomeChatData) {
     refresh_meters(app);
 }
 
-fn apply_provider_health(app: &mut App, provider_health: Vec<(crate::store::ProviderKind, bool)>) {
+fn apply_provider_health(app: &mut App, provider_health: ProviderHealth) {
     if let Some(landing) = app.landing.as_mut() {
         landing.provider_health = provider_health;
         landing.provider_health_ready = true;
@@ -1666,7 +1672,7 @@ fn meter_window(window: &crate::usage::UsageWindow, cells: usize) -> String {
     let left = window.left_pct().round() as usize;
     let filled = (left * cells / 100).min(cells);
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(cells - filled));
-    format!("{} [{bar}] {left}%", window.label)
+    format!("{} [{bar}] {left}% left", window.label)
 }
 
 fn meter_lines(meter: &LandingMeter, width: usize) -> Vec<(String, Option<Color>)> {
@@ -1781,8 +1787,7 @@ pub(super) fn apply_usage(
 
 pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let welcome_visible = welcome_visible(app);
-    let area = super::brand::draw(f, area, app, hits);
-    if let Some(landing) = app.landing.as_ref() {
+    if let Some(landing) = app.landing.as_ref().filter(|_| app.picker.is_none()) {
         hits.footer_left = landing.hint(welcome_visible, !app.editor.text().is_empty());
     }
     let now = std::time::SystemTime::now()
@@ -1846,6 +1851,16 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .fg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
     let dim = Style::default().add_modifier(Modifier::DIM);
+    let provider_lines = || {
+        landing.provider_health.into_iter().map(|(_, label, found)| {
+            let status = match (landing.provider_health_ready, found) {
+                (true, true) => "CLI found",
+                (true, false) => "CLI not found",
+                (false, _) => "Checking…",
+            };
+            Line::from(format!("  {label} · {status}"))
+        })
+    };
 
     if !narrow_goals {
         let mut block = Block::default()
@@ -1861,19 +1876,15 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         {
             let day = super::token_line::compact(landing.tokens_24h);
             let total = super::token_line::compact(landing.tokens_all_time);
-            let coverage = if landing.tokens_partial {
-                " (incomplete)"
-            } else {
-                ""
-            };
+            let coverage = if landing.tokens_partial { " (partial)" } else { "" };
             let full = format!(
-                " {day} tokens logged in the last 24h · {total} in local history{coverage} "
+                " {day} tokens in last 24h · {total} logged locally{coverage} "
             );
             let width = usize::from(panes[0].width.saturating_sub(2));
             if full.chars().count() <= width {
                 Some(full)
             } else {
-                let short = format!(" {day} tokens logged in the last 24h{coverage} ");
+                let short = format!(" {day} tokens logged in the last 24h ");
                 (short.len() <= width).then_some(short)
             }
         } else {
@@ -1888,25 +1899,14 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             let mut lines = vec![
                 Line::from("Connect an account to start chatting."),
                 Line::default(),
-                Line::from("Installed provider CLIs"),
+                Line::from("Provider CLIs"),
             ];
             if landing.load_failures >= 5 {
                 lines.push(Line::from("Couldn't load chats - press r to retry"));
             } else if chats_loading {
                 lines.push(Line::from("Loading chats…"));
             }
-            for (provider, found) in &landing.provider_health {
-                let status = if landing.provider_health_ready {
-                    if *found {
-                        "found"
-                    } else {
-                        "not found"
-                    }
-                } else {
-                    "Checking…"
-                };
-                lines.push(Line::from(format!("  {} CLI: {status}", provider.as_str())));
-            }
+            lines.extend(provider_lines());
             lines.push(Line::styled("[ Enter ] Add account", selected));
             hits.landing_chats_area = if lines.len() <= inner.height as usize {
                 Area::new(
@@ -1925,18 +1925,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             } else {
                 "Loading chats…"
             })];
-            lines.extend(landing.provider_health.iter().map(|(provider, found)| {
-                let status = if landing.provider_health_ready {
-                    if *found {
-                        "found"
-                    } else {
-                        "not found"
-                    }
-                } else {
-                    "Checking…"
-                };
-                Line::from(format!("  {} CLI: {status}", provider.as_str()))
-            }));
+            lines.extend(provider_lines());
             f.render_widget(Paragraph::new(lines), inner);
         } else {
             let list_area = inner;

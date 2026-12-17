@@ -70,6 +70,7 @@ When the prompt queue is focused, its edit/selection acknowledgement stays visib
 | `/copy` | `` | copy the last reply | everyday |
 | `/doctor` | `` | check your setup | everyday |
 | `/update` | `` | update Concordia | everyday |
+| `/whats-new` | `` | read changes in the installed build | everyday |
 | `/exit` | `` | exit Concordia | everyday |
 <!-- COMMANDS:END -->
 
@@ -102,6 +103,15 @@ view inspects or retries a selected run.
 
 ## Providers
 
+| Provider | CLI or connection |
+| --- | --- |
+| Claude Code | `claude` |
+| Codex | `codex` |
+| Grok Build | `cursor-agent` preferred, with `grok` as the fallback |
+| opencode | `opencode` |
+| Antigravity | `agy` |
+| Grok Bot | Optional routine webhook |
+
 Policy information checked December 16, 2026.
 
 ### What is allowed
@@ -128,8 +138,7 @@ accounts. A 9 December answer says accounts may not be pooled or cycled to bypas
 Concordia supports continuing on your own next paid Anthropic or OpenAI account, by hand or with
 opt-in automatic handoff. Neither provider's terms mention one person holding several accounts.
 Both forbid sharing an account with another person, and both have general clauses against
-bypassing limits or protective measures, quoted in the full rows. Concordia has no Antigravity
-adapter.
+bypassing limits or protective measures, quoted in the full rows. Concordia supports Antigravity through the `agy` CLI.
 
 | Tool/client | Backend/provider | Interface used | Subscription auth | API/metered auth | Required conditions | Evidence/status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -139,7 +148,7 @@ adapter.
 | Native Grok Build | xAI / SpaceXSI | `grok agent stdio` (ACP) | Native Grok sign-in | Provider documents `XAI_API_KEY`. Concordia clears it on this route. | Use the installed Grok CLI and its own account home. | [Grok Build](docs/provider-terms.md#native-grok-build) |
 | OpenCode | Direct API, Console, gateway or local model | `opencode acp` | Depends on backend and login method | Configure authorized billing in OpenCode | Check the actual model service, account and data terms before handoff. | [OpenCode](docs/provider-terms.md#opencode-and-its-backends) |
 | Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
-| Antigravity | Google | No Concordia adapter | Unavailable in Concordia | Unavailable in Concordia | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
+| Antigravity | Google | `agy` CLI | Native Antigravity sign-in | No separate API-key route | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
 
 Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
 

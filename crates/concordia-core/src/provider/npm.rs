@@ -19,6 +19,7 @@ pub(crate) fn package_for_shim(
         crate::store::ProviderKind::Codex => ("codex", "@openai/codex", "bin/codex.js"),
         crate::store::ProviderKind::Claude => ("claude", "@anthropic-ai/claude-code", "cli.js"),
         crate::store::ProviderKind::GrokBuild
+        | crate::store::ProviderKind::Antigravity
         | crate::store::ProviderKind::Opencode => return None,
     };
     if !shim
@@ -60,6 +61,7 @@ pub fn node_bridge(
         crate::store::ProviderKind::Codex => ("codex", "@openai/codex", "bin/codex.js"),
         crate::store::ProviderKind::Claude => ("claude", "@anthropic-ai/claude-code", "cli.js"),
         crate::store::ProviderKind::GrokBuild
+        | crate::store::ProviderKind::Antigravity
         | crate::store::ProviderKind::Opencode => return None,
     };
     if !shim

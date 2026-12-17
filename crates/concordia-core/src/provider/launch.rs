@@ -55,12 +55,21 @@ fn cursor_powershell(launch: &mut Launch, shim: &Path, script: &Path) {
 
 pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
     let batch = is_batch_shim(&plan.command);
+    if batch && plan.provider == ProviderKind::Antigravity {
+        bail!("Antigravity requires the native agy executable");
+    }
     let mut launch = Launch {
         program: plan.command.clone(),
         args: plan.argv.clone(),
         env: Vec::new(),
         stdin: None,
     };
+    if plan.provider == ProviderKind::Antigravity {
+        if plan.prompt.len() > EXE_ARGV_MAX {
+            bail!("Antigravity print mode accepts prompts up to {EXE_ARGV_MAX} UTF-8 bytes. Shorten the prompt or use /terminal native.");
+        }
+        return Ok(launch);
+    }
     if plan.provider == ProviderKind::Codex {
         if let Some(native) = super::npm::codex(&plan.command) {
             launch.program = native.program.to_string_lossy().into_owned();
@@ -142,6 +151,7 @@ pub fn prepare(plan: &PlannedTurn) -> Result<Launch> {
             launch.stdin = Some(plan.prompt.clone());
             launch.args.pop();
         }
+        ProviderKind::Antigravity => unreachable!("Antigravity uses argv"),
     }
     Ok(launch)
 }

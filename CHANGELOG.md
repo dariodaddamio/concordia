@@ -1,5 +1,33 @@
 # Changelog
 
+### Fixed (2026-12-17e, local source)
+
+- Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
+
+### Fixed (2026-12-17d, local source)
+
+- Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
+
+### Fixed (2026-12-17c, local source)
+
+- Grok Bot retries publishing its local callback address and warns if publication still fails.
+
+### Fixed (2026-12-17b, local source)
+
+- Grok Bot publishes its loopback callback address atomically, so readers cannot see an empty address during startup.
+
+### Fixed (2026-12-17a, local source)
+
+- Startup opens Chat for a fresh profile with a connected account. The built-in Antigravity account now uses the configured profile root for chat discovery unless its own home is set.
+
+### Fixed (2026-12-16b, local source)
+
+- Correct documentation commands and trust modes, restore the site icon, and remove unsolicited page actions.
+
+### Fixed (2026-12-16a, local source)
+
+- The documentation site uses the correct GitHub Pages address and a readable Starlight theme.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

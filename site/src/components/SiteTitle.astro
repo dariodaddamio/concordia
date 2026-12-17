@@ -1,0 +1,126 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import StarlightSiteTitle from '@astrojs/starlight/components/SiteTitle.astro';
+import SidebarSublist from 'starlight-theme-black/overrides/SidebarSublist.astro';
+
+const menuLabel = Astro.locals.t('menuButton.accessibleLabel');
+const { sidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="site-identity">
+  <StarlightSiteTitle />
+  {sidebar.length > 0 && <>
+    <button id="docs-menu-button" type="button" aria-haspopup="dialog" aria-controls="docs-menu" disabled>
+      <Icon name="bars" />
+      <span>{menuLabel}</span>
+    </button>
+    <dialog id="docs-menu" aria-label="Documentation menu">
+      <form method="dialog">
+        <button type="submit" autofocus>Close menu</button>
+      </form>
+      <nav aria-label="Documentation">
+        <SidebarSublist sublist={sidebar} />
+      </nav>
+    </dialog>
+  </>}
+</div>
+
+<script>
+  const menu = document.querySelector<HTMLDialogElement>('#docs-menu');
+  const trigger = document.querySelector<HTMLButtonElement>('#docs-menu-button');
+
+  if (menu && trigger) {
+    const desktop = matchMedia('(min-width: 64rem)');
+    trigger.addEventListener('click', () => menu.showModal());
+    desktop.addEventListener('change', () => {
+      if (desktop.matches && menu.open) {
+        menu.close();
+        document.querySelector<HTMLElement>('.site-identity .site-title')?.focus();
+      }
+    });
+    trigger.disabled = false;
+  }
+</script>
+
+<style>
+  .site-identity {
+    display: flex;
+    align-items: center;
+    gap: var(--sl-nav-gap);
+  }
+
+  .site-identity :global(.site-title) {
+    display: flex;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.5rem;
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  dialog {
+    position: fixed;
+    inset: var(--sl-nav-height) 0 0;
+    margin: 0;
+    width: 100%;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    overscroll-behavior: contain;
+    padding: 1rem;
+    border: 0;
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+  }
+
+  dialog::backdrop {
+    background: var(--sl-color-backdrop-overlay);
+  }
+
+  nav :global(ul) {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  nav :global(.container-sidebar-entry.first) {
+    padding-block-start: 0.5rem;
+  }
+
+  nav :global(a.entry-link) {
+    min-height: 2.75rem;
+    height: auto;
+    width: 100%;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  @media (width < 24rem) {
+    #docs-menu-button span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
+  @media (width >= 64rem) {
+    #docs-menu-button {
+      display: none;
+    }
+  }
+</style>

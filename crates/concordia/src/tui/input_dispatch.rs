@@ -415,6 +415,7 @@ pub(super) fn handle_key(
         if matches!(
             picker.kind,
             PickerKind::Update
+                | PickerKind::WhatsNew
                 | PickerKind::Tokens
                 | PickerKind::Related
                 | PickerKind::Integrations
@@ -449,6 +450,7 @@ pub(super) fn handle_key(
                     }
                 }
                 KeyCode::Esc => app.dismiss_picker(),
+                KeyCode::Enter if picker.kind == PickerKind::WhatsNew => app.dismiss_picker(),
                 KeyCode::Enter
                     if picker.kind == PickerKind::Update
                         && app.job.is_none()
@@ -610,6 +612,7 @@ pub(super) fn handle_key(
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     if key.code == KeyCode::F(2)
+        && !app.is_home_tab()
         && key.modifiers.is_empty()
         && app.rename_editor.is_none()
         && app.workspace.focused.is_none()
@@ -1219,6 +1222,33 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
         }
         return;
     }
+    let idle_notice_hit = app.picker.is_none()
+        && hits
+            .areas
+            .idle_notice
+            .is_some_and(|area| contains(area, m.column, m.row));
+    if m.kind == MouseEventKind::Down(MouseButton::Left) {
+        hits.idle_notice_pressed = idle_notice_hit;
+        if idle_notice_hit {
+            return;
+        }
+    }
+    if hits.idle_notice_pressed {
+        match m.kind {
+            MouseEventKind::Up(MouseButton::Left) => {
+                hits.idle_notice_pressed = false;
+                if idle_notice_hit {
+                    app.open_idle_picker();
+                }
+                return;
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                hits.idle_notice_pressed = false;
+                return;
+            }
+            _ => {}
+        }
+    }
     let email_hit = hits
         .areas
         .header_email
@@ -1331,6 +1361,7 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
             matches!(
                 p.kind,
                 PickerKind::Update
+                    | PickerKind::WhatsNew
                     | PickerKind::Tokens
                     | PickerKind::Related
                     | PickerKind::Integrations
@@ -1445,16 +1476,6 @@ pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) {
                 return;
             }
             if contains(t, x, y) {
-                if let Some(i) = app.view.identity_at((y - t.y) as usize) {
-                    if app.messages.get(i).is_some_and(|line| {
-                        line.meta
-                            .as_ref()
-                            .is_some_and(|(_, label)| label == "__concordia_idle_notice__")
-                    }) {
-                        app.open_idle_picker();
-                        return;
-                    }
-                }
                 if x.saturating_sub(t.x) < 2 {
                     if let Some(i) = app.view.identity_at((y - t.y) as usize) {
                         if app.messages.get(i).is_some_and(ChatLine::toggles) {

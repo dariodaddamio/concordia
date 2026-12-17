@@ -31,6 +31,9 @@ fn cheap_model(provider: ProviderKind) -> String {
         ProviderKind::Codex => "gpt-5.6-luna",
         ProviderKind::Claude => "haiku",
         ProviderKind::Opencode => "opencode",
+        ProviderKind::Antigravity => {
+            unreachable!("Antigravity is outside the live provider matrix")
+        }
     }
     .to_string()
 }
@@ -48,7 +51,7 @@ fn mode(provider: ProviderKind) -> Mode {
     }
     match provider {
         ProviderKind::GrokBuild => Mode::GrokBuildAcp,
-        ProviderKind::Codex | ProviderKind::Claude => Mode::Standard,
+        ProviderKind::Codex | ProviderKind::Claude | ProviderKind::Antigravity => Mode::Standard,
         ProviderKind::Opencode => Mode::OpencodeAcp,
     }
 }
