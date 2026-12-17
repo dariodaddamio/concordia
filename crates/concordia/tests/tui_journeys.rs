@@ -1005,6 +1005,321 @@ fn lane_a_inbox_keeps_cited_evidence_beside_the_durable_reply() {
         screen.contains("Verify the checksum first.") && screen.contains("Keep the reviewed route.")
     });
     s.save_ui_batch("lane-a-action-history-narrow");
+    s.resize_to((160, 40));
+    s.send("e");
+    s.send("e");
+    s.send("e");
+    s.until("missing action is visible before replying", |s| {
+        let screen = s.screen();
+        screen.contains("Export plan") && screen.contains("file is unavailable")
+    });
+    s.send("r");
+    s.paste("The plan is missing. Hold the export.");
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until_with_timeout(
+        "the missing-file reply saves",
+        Duration::from_secs(5),
+        |s| s.screen().contains("Inbox · 2 open"),
+    );
+    std::fs::write(workspace.join("export-plan.md"), "## Restored plan").unwrap();
+    s.until("a restored action asks again", |s| {
+        s.screen().contains("Inbox · 3 open")
+    });
+    s.enter();
+    s.until("the missing-file reply remains in history", |s| {
+        let screen = s.screen();
+        screen.contains("Restored plan") && screen.contains("The plan is missing. Hold the export.")
+    });
+    s.save_ui_batch("lane-a-restored-plan");
+    s.exit();
+}
+
+#[test]
+fn lane_a_options_only_question_opens_provider_controls() {
+    lane_a_live_question(false, false);
+}
+
+#[test]
+fn lane_a_question_bundle_opens_provider_controls() {
+    lane_a_live_question(true, true);
+}
+
+#[test]
+fn lane_a_inline_reply_immediately_leaves_the_active_inbox() {
+    lane_a_live_question(true, false);
+}
+
+fn lane_a_live_question(freeform: bool, second_question: bool) {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    concordia::native_input::command(dir.path(), "codex", "on").unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::write(
+        workspace.join("appserver-fixture.json"),
+        serde_json::json!({
+            "question": true, "freeform": freeform, "second_question": second_question,
+            "finish_wait_for": "../gate"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut s = Session::launch(dir.path());
+    s.resize_to((110, 36));
+    s.submit("Review the synthetic route");
+    s.until("provider requests an answer", |s| {
+        s.status_dot() == "needs_attention"
+    });
+    s.send("\x0e");
+    s.until("one live item is listed", |s| {
+        s.screen().contains("Inbox · 1 open")
+    });
+    s.enter();
+    s.until("the inbox shows the active question", |s| {
+        s.screen().contains("Choose the route")
+    });
+
+    let note = "Use the review route.";
+    let inline = freeform && !second_question;
+    assert_eq!(
+        s.screen().contains("Press r or click here to write"),
+        inline
+    );
+    if inline {
+        s.send("r");
+        s.paste(note);
+        s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+        s.until_with_timeout(
+            "the reply clears the inbox before its next timed reload",
+            Duration::from_secs(1),
+            |s| s.screen().contains("Nothing needs you"),
+        );
+        s.enter();
+        assert!(s.screen().contains("Nothing needs you"), "{}", s.screen());
+        s.save_ui_batch("lane-a-live-reply-cleared");
+    } else {
+        s.enter();
+        s.until("Enter opens the provider question", |s| {
+            let screen = s.screen();
+            !screen.contains("Inbox ·") && screen.contains("Choose the route")
+        });
+        if freeform {
+            s.paste(note);
+        } else {
+            s.send("2");
+        }
+        s.enter();
+        if second_question {
+            s.until("the second question remains in provider controls", |s| {
+                s.screen().contains("When should it run?")
+            });
+            assert!(
+                !std::fs::read_to_string(workspace.join("appserver-calls.jsonl"))
+                    .unwrap()
+                    .lines()
+                    .any(|line| serde_json::from_str::<Value>(line).unwrap()["id"] == 100)
+            );
+            s.save_ui_batch("lane-a-live-second-question");
+            s.send("1");
+            s.enter();
+        }
+    }
+    s.release();
+    s.until("the answered turn completes", |s| s.status_dot() == "idle");
+    let calls = std::fs::read_to_string(workspace.join("appserver-calls.jsonl")).unwrap();
+    let replies: Vec<Value> = calls
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|call| call["id"] == 100)
+        .collect();
+    assert_eq!(replies.len(), 1);
+    let answers = &replies[0]["result"]["answers"];
+    let route = if freeform {
+        format!("user_note: {note}")
+    } else {
+        "Review".into()
+    };
+    assert_eq!(answers["route"]["answers"][0], route);
+    if second_question {
+        assert_eq!(answers["timing"]["answers"][0], "Now");
+    }
+    s.exit();
+}
+
+#[test]
+fn lane_a_evidence_key_cycles_visible_images() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let workspace = dir.path().join("workspace");
+    for (name, color) in [
+        ("first.png", [220, 40, 90, 255]),
+        ("second.png", [30, 160, 190, 255]),
+    ] {
+        image::RgbaImage::from_pixel(12, 8, image::Rgba(color))
+            .save(workspace.join(name))
+            .unwrap();
+    }
+    concordia::inbox::create(
+        dir.path(),
+        &concordia::inbox::Caller {
+            workspace,
+            conversation: "fixture-chat".into(),
+            run: "fixture-run".into(),
+            attempt: None,
+        },
+        &serde_json::json!({
+            "kind":"question","title":"Compare [route] *images*","severity":"blocking",
+            "previews":[
+                {"kind":"image","label":"First route","path":"first.png"},
+                {"kind":"image","label":"Second route","path":"second.png"},
+                {"kind":"text","label":"Calculation notes","text":"Check the route lengths.\n".repeat(25)}
+            ],
+            "body":"Compare the proposed paths before making a decision. ".repeat(20)
+        }),
+    )
+    .unwrap();
+    let mut s = Session::launch(dir.path());
+    for (columns, rows) in [(80, 24), (160, 36)] {
+        s.resize_to((columns, rows));
+        if columns == 80 {
+            s.send("\x0e");
+            s.until("image comparison is in the inbox", |s| {
+                s.screen().contains("Compare [route]")
+            });
+            s.enter();
+        }
+        for (index, active, file) in [
+            (1, "First route (1 of 2)", Some("first.png")),
+            (2, "Second route (2 of 2)", Some("second.png")),
+            (3, "Calculation notes", None),
+            (4, "First route (1 of 2)", Some("first.png")),
+        ] {
+            s.send("e");
+            s.until_with_timeout(active, Duration::from_secs(5), |s| {
+                let screen = s.screen();
+                screen.contains(active)
+                    && file.is_none_or(|file| {
+                        screen.contains('▀')
+                            && !screen
+                                .lines()
+                                .any(|line| line.contains(file) && line.contains("press ]"))
+                    })
+            });
+            s.save_ui_batch(&format!("lane-a-image-{columns}-{index}"));
+        }
+        if columns == 80 {
+            s.send("\x1b");
+            s.enter();
+        }
+    }
+    s.exit();
+}
+
+#[test]
+fn lane_a_chat_dispatch_only_consumes_the_current_answer() {
+    use concordia::inbox::{self, ChatRoute, Status};
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    concordia::native_input::command(dir.path(), "codex", "on").unwrap();
+    let workspace = dir.path().join("workspace");
+    let action = workspace.join("route.diff");
+    std::fs::write(&action, "+route: first").unwrap();
+    std::fs::write(
+        workspace.join("appserver-fixture.json"),
+        r#"{"question":true,"messages":["Synthetic route inspected"],"wait_for":"../gate"}"#,
+    )
+    .unwrap();
+
+    let mut s = Session::launch(dir.path());
+    s.resize_to((160, 40));
+    s.submit("Inspect the route before replay");
+    s.until("the original turn has a route and is still running", |s| {
+        s.screen().contains("Synthetic route inspected")
+            && std::fs::read_dir(dir.path().join("inbox-runs"))
+                .is_ok_and(|mut files| files.next().is_some())
+    });
+    let route: ChatRoute = std::fs::read_dir(dir.path().join("inbox-runs"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
+        .next()
+        .unwrap();
+    let item = inbox::create(
+        dir.path(),
+        &inbox::Caller {
+            workspace: workspace.clone(),
+            conversation: route.conversation,
+            run: route.run,
+            attempt: route.attempt,
+        },
+        &serde_json::json!({
+            "kind":"decision", "title":"Review route [A/B]", "severity":"blocking",
+            "previews":[{"kind":"diff","path":"route.diff"}]
+        }),
+    )
+    .unwrap();
+    s.send("\x0e");
+    s.until("filed question appears while source is busy", |s| {
+        s.screen().contains("Review route [A/B]")
+    });
+    s.enter();
+    s.until("first version is visible", |s| {
+        s.screen().contains("+route: first")
+    });
+    s.send("r");
+    s.paste("Use the first route.");
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until("the original answer is queued", |s| {
+        inbox::read(dir.path(), &item.id).unwrap().status == Status::Delivered
+            && s.queue()
+                .iter()
+                .any(|prompt| prompt.contains("Use the first route."))
+    });
+    std::fs::write(&action, "+route: second").unwrap();
+    s.until(
+        "editing before dispatch puts the question back in the inbox",
+        |s| s.screen().contains("Inbox · 1 open"),
+    );
+    s.release();
+    s.until("original turn completes with its stale answer held", |s| {
+        s.status_dot() != "working"
+            && s.queue()
+                .iter()
+                .any(|prompt| prompt.contains("Use the first route."))
+    });
+    s.enter();
+    s.until("revised evidence and the earlier reply are visible", |s| {
+        let screen = s.screen();
+        screen.contains("+route: second") && screen.contains("Use the first route.")
+    });
+    s.send("r");
+    s.paste("Use the second route.");
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until("only the revised reply starts a follow-up turn", |_| {
+        let calls = std::fs::read_to_string(workspace.join("appserver-calls.jsonl")).unwrap();
+        calls
+            .lines()
+            .filter(|line| line.contains("\"turn/start\""))
+            .count()
+            == 2
+            && calls.contains("Use the second route.")
+    });
+    s.until("the recipient finishes the revised turn", |s| {
+        s.status_dot() == "idle"
+    });
+    let calls = std::fs::read_to_string(workspace.join("appserver-calls.jsonl")).unwrap();
+    assert!(!calls.contains("Use the first route."));
+    std::fs::remove_file(action).unwrap();
+    assert_eq!(
+        inbox::read_current(dir.path(), &item.id).unwrap().status,
+        Status::Delivered
+    );
+    assert!(s.screen().contains("Nothing needs you"), "{}", s.screen());
+    s.save_ui_batch("lane-a-dispatched-reply-stays-closed");
     s.exit();
 }
 

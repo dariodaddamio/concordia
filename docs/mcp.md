@@ -65,8 +65,10 @@ files under `<state root>/inbox/`, written atomically and size-capped.
 
 Diff previews define the action by default. Set `"action": true` on a Markdown or text preview
 that contains the plan the owner is answering, or `"action": false` on a diff offered as context.
-An answered item reopens when action evidence changes, including edits to a cited action file.
-The previous answer moves to `answer_history`. Context-only updates keep the current answer.
+Before dispatch, an answered item reopens when action evidence changes, including when a cited
+action file disappears or returns. You can reply while the file is unavailable. The previous
+answer moves to `answer_history`. Context-only updates keep the current answer. After dispatch,
+later file edits alone leave the item closed.
 
 The server does not expose chat history, memory, usage or integrations.
 History remains available through the `concordia chat` CLI and handoff pointers. The per-turn

@@ -1,5 +1,11 @@
 # Changelog
 
+### Fixed (2026-12-16d, local source)
+
+- Needs You accepts a reply when an action file is unavailable. It asks again if the file returns before dispatch. Later file edits leave dispatched answers closed.
+- Multiple live questions open together in the asking chat, and an inline reply clears the answered item immediately.
+- Pressing `e` keeps each cited image in view as you cycle through the evidence.
+
 ### Changed (2026-12-16c, local source)
 
 - A filed question returns to Needs You when its actionable diff or plan changes. Earlier answers stay in the item's history. Context edits keep the current answer.

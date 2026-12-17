@@ -104,6 +104,7 @@ pub(super) struct DetailGeometry {
     pub videos: Vec<(Rect, usize)>,
     pub lines: Vec<String>,
     evidence: Vec<(usize, Option<usize>)>,
+    active_image: usize,
     pub reply: Option<Rect>,
 }
 
@@ -454,6 +455,9 @@ pub(super) fn queued_route(app: &App, prompt: &str) -> Option<Result<inbox::Chat
         inbox::read_receipt(&app.state_root, receipt).and_then(|item| {
             let item =
                 item.ok_or("Action evidence changed. Remove the superseded reply from the queue.")?;
+            if item.answer_dispatched() {
+                return Err("Inbox answer was already dispatched.".into());
+            }
             if item.answer_returned || !matches!(item.status, Status::Answered | Status::Delivered)
             {
                 return Err("Inbox answer was returned. Retry it from the inbox.".into());
@@ -865,6 +869,9 @@ fn detail_key(app: &mut App, hits: &Hits, key: KeyEvent) {
             let (line, image) = geometry.evidence[index];
             detail.scroll = line;
             if let Some(image) = image {
+                if image > geometry.active_image {
+                    detail.scroll = line.saturating_sub(IMAGE_ROWS - 1);
+                }
                 detail.image = image;
             }
         }
@@ -1023,6 +1030,14 @@ fn send_reply(app: &mut App) {
 pub(super) fn finish_live_reply(app: &mut App, result: Result<(), String>) {
     match result {
         Ok(()) => {
+            app.sync_needs_you();
+            if let Some(view) = app.inbox_view.as_mut() {
+                view.reload(
+                    app.inbox_index.snapshot(),
+                    &app.needs_you,
+                    &app.inbox_live_tabs,
+                );
+            }
             back_to_list(app);
             app.flash("Reply accepted by the asking chat or worker.");
         }
@@ -1923,6 +1938,7 @@ fn draw_detail(f: &mut Frame, mut inner: Rect, app: &App, detail: &Detail, hits:
             .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect(),
         evidence: column.evidence.clone(),
+        active_image: detail.image,
         reply,
     };
     let visible: Vec<Line<'static>> = column

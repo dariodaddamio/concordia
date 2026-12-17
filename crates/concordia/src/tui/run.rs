@@ -180,6 +180,12 @@ fn send_inbox_live_reply(tabs: &mut tabs::TabSet<RunTab>, reply: inbox_ui::LiveR
         .unwrap_or_else(|| {
             Err("This request is no longer waiting. Your draft is still here.".into())
         });
+    if result.is_ok() {
+        tabs.active_mut()
+            .app
+            .inbox_live_tabs
+            .retain(|item| item.id != reply.id);
+    }
     inbox_ui::finish_live_reply(&mut tabs.active_mut().app, result);
 }
 
@@ -1194,6 +1200,7 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         continue;
                     }
                     let inbox_route = inbox_route.ok().flatten();
+                    let inbox_receipt = crate::inbox::prompt_receipt(&prompt).map(str::to_owned);
                     let incoming = crate::attachments::Message::decode(&prompt);
                     let image_inputs = incoming.images();
                     if app.discard_cancelled_pending_turn() {
@@ -1653,6 +1660,17 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                         .await
                         .unwrap_or_else(|_| Err("native history capture worker stopped".into()));
                         let reference_run = owner.run_id.clone();
+                        if let Some(receipt) = inbox_receipt {
+                            if let Err(error) = crate::inbox::mark_dispatched(&state_root, &receipt)
+                            {
+                                let _ = done_tx.send(TurnOutcome {
+                                    failed: true,
+                                    stderr_tail: error,
+                                    ..Default::default()
+                                });
+                                return;
+                            }
+                        }
                         let _ = reference_sender.send(reference_journal::Started {
                             run: reference_run.clone(),
                             scope: capture_scope.clone(),

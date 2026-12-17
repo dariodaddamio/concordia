@@ -466,6 +466,13 @@ fn fake_appserver() {
                     if fixture["freeform"] == true {
                         params["questions"][0]["options"] = Value::Null;
                     }
+                    if fixture["second_question"] == true {
+                        params["questions"].as_array_mut().unwrap().push(json!({
+                            "id":"timing","header":"Timing","question":"When should it run?",
+                            "isSecret":false,"isOther":false,
+                            "options":[{"label":"Now","description":"Run immediately"},{"label":"Later","description":"Wait"}]
+                        }));
+                    }
                 }
                 if fixture["wrong_turn"] == true {
                     params["turnId"] = json!("foreign-turn");

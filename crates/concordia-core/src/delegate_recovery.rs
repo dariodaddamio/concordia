@@ -551,12 +551,22 @@ mod tests {
             (WorkerState::Cancelled, false),
             (WorkerState::Done, false),
         ] {
-            worker_inbox_reply(state, explicit_home, true);
+            worker_inbox_reply(state, explicit_home, true, false);
         }
-        worker_inbox_reply(WorkerState::Failed, false, false);
+        worker_inbox_reply(WorkerState::Failed, false, false, false);
     }
 
-    fn worker_inbox_reply(state: WorkerState, explicit_home: bool, has_session: bool) {
+    #[tokio::test]
+    async fn inbox_review_worker_waits_for_a_fresh_answer_when_its_receipt_is_superseded() {
+        worker_inbox_reply(WorkerState::Done, false, true, true);
+    }
+
+    fn worker_inbox_reply(
+        state: WorkerState,
+        explicit_home: bool,
+        has_session: bool,
+        superseded: bool,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let pane = dir.path().join("pane");
         let mut delegates = Delegates::default();
@@ -591,11 +601,14 @@ mod tests {
             conversation: worker.conversation_id.clone(),
             workspace: dir.path().into(),
         };
+        let action = dir.path().join("route.diff");
+        std::fs::write(&action, "+route: first").unwrap();
         let item = crate::inbox::create(
             dir.path(),
             &caller,
             &serde_json::json!({
-                "title":"Worker review", "severity":"blocking"
+                "title":"Worker review", "severity":"blocking",
+                "previews":[{"kind":"diff","path":"route.diff"}]
             }),
         )
         .unwrap();
@@ -625,6 +638,32 @@ mod tests {
         let data: serde_json::Value =
             serde_json::from_slice(&std::fs::read(pane.join("workers.json")).unwrap()).unwrap();
         assert_eq!(data["jobs"][1]["inbox_receipts"][0], item.id);
+        if superseded {
+            delegates.get_mut(b).unwrap().workspace =
+                Some(crate::workspaces::Request::shared(dir.path(), &[]).unwrap());
+            std::fs::write(&action, "+route: second").unwrap();
+            delegates.launch(b, Instant::now());
+            let worker = delegates.get(b).unwrap();
+            assert!(!delegates.any_active());
+            assert_eq!(worker.state, WorkerState::Failed, "{:?}", worker.error);
+            assert_eq!(
+                worker.error.as_deref(),
+                Some("Action evidence changed. Waiting for a fresh inbox answer.")
+            );
+            let reopened = crate::inbox::read_current(dir.path(), &item.id).unwrap();
+            assert_eq!(reopened.status, crate::inbox::Status::Open);
+            assert_eq!(reopened.answer_history[0].answer.text, "Ship it");
+            let fresh = crate::inbox::answer(dir.path(), &item.id, "Wait for review", None, vec![])
+                .unwrap();
+            index.refresh_blocking();
+            assert!(delegates.accept_inbox_answers(&index.snapshot()).is_empty());
+            let worker = delegates.get(b).unwrap();
+            assert_eq!(worker.state, WorkerState::Queued);
+            assert_eq!(
+                worker.inbox_reply.as_deref(),
+                Some(fresh.delivery_receipt().as_str())
+            );
+        }
     }
 
     #[test]

@@ -362,7 +362,7 @@ impl State {
             },
             |native| native_decision(native, self.native_approval_waiting(), cards),
         );
-        decision.can_reply = self.note_allowed();
+        decision.can_reply = self.questions.len() == 1 && self.note_allowed();
         Some((id, request, decision))
     }
 

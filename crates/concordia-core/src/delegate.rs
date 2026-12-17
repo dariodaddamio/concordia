@@ -324,6 +324,7 @@ pub enum Event {
     TaskReference(u32, Box<TaskReferences>),
     Paused(u32, String),
     DependencyReady(u32, String),
+    InboxDispatchFailed(u32, String),
 }
 
 pub struct Submit {
@@ -750,6 +751,24 @@ impl Delegates {
         });
     }
 
+    fn stop_superseded_inbox_reply(&mut self, id: u32, now: Instant) {
+        self.finish_workspace(id, true, true);
+        if let Some(job) = self.get_mut(id) {
+            job.inbox_reply = None;
+            job.state = WorkerState::Failed;
+            job.finished = Some(now);
+            job.error = Some("Action evidence changed. Waiting for a fresh inbox answer.".into());
+            if job
+                .attempt_records
+                .last()
+                .is_some_and(|attempt| attempt.started_at.is_none())
+            {
+                job.attempt_records.pop();
+            }
+        }
+        self.persist_recovery();
+    }
+
     fn launch_provider(&mut self, id: u32, now: Instant, dependency_prefix: Option<String>) {
         if self
             .get(id)
@@ -795,13 +814,16 @@ impl Delegates {
                     if item.run != job.run_id || item.conversation != job.conversation_id {
                         return Err("inbox answer belongs to another worker".into());
                     }
+                    if item.answer_dispatched() {
+                        return Err("Worker inbox answer was already dispatched.".into());
+                    }
                     let session = job
                         .inbox_session(&item)
                         .ok_or("worker session unavailable")?
                         .to_string();
                     let prompt =
                         crate::inbox::delivery_text(&item).ok_or("worker answer unavailable")?;
-                    Ok::<_, String>(Some((session, prompt)))
+                    Ok::<_, String>(Some((session, prompt, receipt.clone())))
                 })
             })
             .transpose();
@@ -809,22 +831,7 @@ impl Delegates {
             Ok(Some(Some(resume))) => Some(resume),
             Ok(None) => None,
             Ok(Some(None)) => {
-                self.finish_workspace(id, true, false);
-                if let Some(job) = self.get_mut(id) {
-                    job.inbox_reply = None;
-                    job.state = WorkerState::Failed;
-                    job.finished = Some(now);
-                    job.error =
-                        Some("Action evidence changed. Waiting for a fresh inbox answer.".into());
-                    if job
-                        .attempt_records
-                        .last()
-                        .is_some_and(|attempt| attempt.started_at.is_none())
-                    {
-                        job.attempt_records.pop();
-                    }
-                }
-                self.persist_recovery();
+                self.stop_superseded_inbox_reply(id, now);
                 return;
             }
             Err(error) => {
@@ -845,7 +852,7 @@ impl Delegates {
             attempt.home_id = crate::token_log::Attribution::bound_home(canonical.as_deref());
         }
         let mut spec = job.spec.clone();
-        if let Some((_, prompt)) = &inbox_resume {
+        if let Some((_, prompt, _)) = &inbox_resume {
             spec.prompt = prompt.clone();
         }
         let reference_storage = job.reference_storage && inbox_resume.is_none();
@@ -1000,7 +1007,9 @@ impl Delegates {
                 model: spec.model.as_deref(),
                 effort: spec.effort.as_deref(),
                 fast: false,
-                native_session_id: inbox_resume.as_ref().map(|(session, _)| session.as_str()),
+                native_session_id: inbox_resume
+                    .as_ref()
+                    .map(|(session, _, _)| session.as_str()),
                 trust: spec.trust,
                 context_prefix: Some(&standing_prefix),
                 local_time: state_root
@@ -1047,6 +1056,12 @@ impl Delegates {
                     ))
                     .await;
                 return;
+            }
+            if let (Some(root), Some((_, _, receipt))) = (&state_root, &inbox_resume) {
+                if let Err(error) = crate::inbox::mark_dispatched(root, receipt) {
+                    let _ = tx.send(Event::InboxDispatchFailed(id, error)).await;
+                    return;
+                }
             }
             let run = async {
                 match native_owner {
@@ -1328,6 +1343,24 @@ impl Delegates {
                 }
                 Event::Paused(id, error) => self.pause_dependency_job(id, error, now),
                 Event::DependencyReady(id, prefix) => self.launch_provider(id, now, Some(prefix)),
+                Event::InboxDispatchFailed(id, error) => {
+                    let superseded = self
+                        .recovery
+                        .as_ref()
+                        .zip(self.get(id).and_then(|job| job.inbox_reply.as_deref()))
+                        .is_some_and(|(recovery, receipt)| {
+                            matches!(
+                                crate::inbox::read_receipt(&recovery.state_root, receipt),
+                                Ok(None)
+                            )
+                        });
+                    if superseded {
+                        self.stop_superseded_inbox_reply(id, now);
+                    } else {
+                        self.finish_workspace(id, true, true);
+                        self.pause_dependency_job(id, error, now);
+                    }
+                }
             }
             self.persist_recovery();
         }

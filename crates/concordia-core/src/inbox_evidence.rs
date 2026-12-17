@@ -32,7 +32,7 @@ impl Item {
         for (index, preview) in self.previews.iter().enumerate() {
             if preview.defines_action() {
                 let payload =
-                    serde_json::to_vec(&(preview.kind, &preview.path, text(index)?)).ok()?;
+                    serde_json::to_vec(&(preview.kind, &preview.path, text(index))).ok()?;
                 fingerprints.push(format!("{:x}", Sha256::digest(payload)));
             }
         }
@@ -54,13 +54,14 @@ impl Item {
     }
 
     pub(super) fn watches_evidence(&self) -> bool {
-        self.answer_evidence.is_some()
+        !self.answer_dispatched()
+            && self.answer_evidence.is_some()
             && self.previews.iter().any(|preview| {
                 preview.defines_action() && preview.text.is_none() && preview.path.is_some()
             })
     }
 
-    fn evidence_changed(&self) -> bool {
+    pub(super) fn evidence_changed(&self) -> bool {
         self.watches_evidence() && self.current_evidence() != self.answer_evidence
     }
 
@@ -73,6 +74,7 @@ impl Item {
             self.answer_evidence = None;
             self.answer_generation = self.revision;
             self.answer_returned = false;
+            self.answer_dispatched = false;
             self.delivery_note = None;
             self.status = Status::Open;
         }

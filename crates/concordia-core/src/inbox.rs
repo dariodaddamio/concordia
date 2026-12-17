@@ -178,6 +178,8 @@ pub struct Item {
     pub delivery_note: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answer_returned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    answer_dispatched: bool,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -193,6 +195,10 @@ pub struct Caller {
 }
 
 impl Item {
+    pub fn answer_dispatched(&self) -> bool {
+        self.answer_dispatched
+    }
+
     pub fn matches_review(&self, revision: u64) -> bool {
         self.revision == revision || self.review_revision == Some(revision)
     }
@@ -501,6 +507,7 @@ pub fn create(root: &Path, caller: &Caller, args: &Value) -> Result<Item, String
         media_job: None,
         delivery_note: None,
         answer_returned: false,
+        answer_dispatched: false,
     };
     media::mark_pending(&mut item);
     write(root, &item)?;
@@ -544,11 +551,15 @@ pub fn update(root: &Path, caller: &Caller, id: &str, args: &Value) -> Result<It
         if matches!(item.status, Status::Dismissed | Status::Withdrawn) {
             return Err("a dismissed or withdrawn inbox item cannot be updated".into());
         }
-        let previous_evidence = item.answer.as_ref().map(|_| {
-            item.answer_evidence
-                .clone()
-                .or_else(|| item.current_evidence())
-        });
+        let previous_evidence = item
+            .answer
+            .as_ref()
+            .filter(|_| !item.answer_dispatched || previews.is_some() || options.is_some())
+            .map(|_| {
+                item.answer_evidence
+                    .clone()
+                    .or_else(|| item.current_evidence())
+            });
         let previous_option = item
             .answer
             .as_ref()
@@ -666,8 +677,7 @@ pub fn answer_with_evidence(
         if item.status != Status::Open {
             return Err("this inbox item is not open".into());
         }
-        let evidence =
-            evidence.ok_or("Open the item again when its action evidence is available.")?;
+        let evidence = evidence.ok_or("Open the item again to review its action evidence.")?;
         if item.current_evidence().as_ref() != Some(&evidence) {
             return Err("Action evidence changed. Open the item again to review it.".into());
         }
@@ -713,9 +723,32 @@ pub fn mark_delivered(root: &Path, receipt: &str) -> Result<(), String> {
     })
 }
 
+pub fn mark_dispatched(root: &Path, receipt: &str) -> Result<(), String> {
+    let id = receipt_item_id(receipt).ok_or("Invalid inbox reply receipt.")?;
+    modify(root, id, |item| {
+        if item.delivery_receipt() != receipt || item.evidence_changed() {
+            return Err("Action evidence changed. Review the item and answer again.".into());
+        }
+        if !matches!(item.status, Status::Answered | Status::Delivered)
+            || item.answer.is_none()
+            || item.answer_returned
+            || item.answer_dispatched
+        {
+            return Err("Inbox reply is unavailable for dispatch.".into());
+        }
+        item.status = Status::Delivered;
+        item.delivery_note = None;
+        item.answer_dispatched = true;
+        Ok(())
+    })
+}
+
 pub fn return_answer(root: &Path, receipt: &str) -> Result<(), String> {
     modify_receipt(root, receipt, |item| {
-        if !matches!(item.status, Status::Answered | Status::Delivered) || item.answer.is_none() {
+        if !matches!(item.status, Status::Answered | Status::Delivered)
+            || item.answer.is_none()
+            || item.answer_dispatched
+        {
             return Err("Inbox reply is unavailable.".into());
         }
         item.status = Status::Answered;
@@ -1144,6 +1177,7 @@ pub fn live_item(live: &crate::needs_you::Item, at: u64) -> Item {
         media_job: None,
         delivery_note: None,
         answer_returned: false,
+        answer_dispatched: false,
     }
 }
 
