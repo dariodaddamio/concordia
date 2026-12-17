@@ -171,7 +171,7 @@ pub fn builtin_accounts() -> Vec<AccountDef> {
             home_path: Some(
                 std::env::var_os("AO_ANTIGRAVITY_HOME")
                     .map(PathBuf::from)
-                    .unwrap_or_else(crate::test_guard::test_home),
+                    .unwrap_or_else(|| home.clone()),
             ),
             label: "Antigravity".into(),
             custom: false,

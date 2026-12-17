@@ -1672,6 +1672,9 @@ fn home_intro_and_connected_usage_keep_the_requested_details_visible() {
     .unwrap();
     let mut s = Session::launch(dir.path());
     s.request(serde_json::json!({"op":"resize","columns":113,"rows":30}));
+    s.until("startup Chat before opening Home", |s| {
+        s.find("\u{2190} Home").is_some()
+    });
     s.send("\x1b[D");
     s.until("Home usage rows", |s| {
         let screen = s.screen();
@@ -2417,6 +2420,9 @@ fn main_window_close_checks_a_running_non_active_tab() {
     let artifact = artifact_root().join("preview/main-window-close-guard");
     std::fs::create_dir_all(&artifact).unwrap();
     let mut s = Session::launch(dir.path());
+    s.until("startup Chat before opening a second tab", |s| {
+        s.find("\u{2190} Home").is_some()
+    });
 
     s.request(serde_json::json!({
         "op": "key",

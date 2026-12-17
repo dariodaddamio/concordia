@@ -319,6 +319,47 @@ fn home_shows_loading_then_loaded_after_poll() {
 }
 
 #[test]
+fn startup_opens_chat_with_only_codex_connected() {
+    let iso = Isolated::new();
+    std::env::remove_var("AO_ANTIGRAVITY_HOME");
+    let profile = iso.base.path().join("profile");
+    std::env::set_var("CONCORDIA_CODEX_HOME_BASE", &profile);
+    let codex_home = iso.base.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("auth.json"), "{}").unwrap();
+    let mut h = Harness::new(100, 24);
+
+    let root = &h.app.state_root;
+    crate::store::upsert_stored_account(
+        root,
+        crate::store::StoredAccount {
+            id: "codex".into(),
+            provider: ProviderKind::Codex,
+            home_path: Some(codex_home.to_string_lossy().into_owned()),
+            label: "Codex".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
+    let antigravity = get_account(root, "antigravity").unwrap();
+    assert_eq!(antigravity.home_path.as_deref(), Some(profile.as_path()));
+    let connected = accounts_with_auth(root);
+    assert_eq!(connected.len(), 1);
+    assert_eq!(connected[0].account, "codex");
+
+    h.app.refresh_binding();
+    landing::open(&mut h.app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while landing::visible(&h.app) && std::time::Instant::now() < deadline {
+        landing::poll(&mut h.app);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.draw();
+    assert!(!landing::visible(&h.app), "{}", h.screen());
+    assert_eq!(h.app.account, "codex");
+}
+
+#[test]
 fn home_loading_keeps_geometry_when_data_arrives() {
     let mut h = Harness::new(100, 24);
     landing::open_loading_for_test(&mut h.app);

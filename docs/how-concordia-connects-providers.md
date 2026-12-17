@@ -20,7 +20,8 @@ selected `GROK_HOME` and uses `grok login`. Source:
 [`accounts.rs` (`builtin_accounts`, `list_all_accounts`)](../crates/concordia-core/src/accounts.rs) and
 [`connect.rs` (`pick_slot`, `plan_login`, `add_account_with`)](../crates/concordia-core/src/connect.rs).
 
-The built-in Antigravity account uses the real profile and its `.gemini/antigravity-cli` directory.
+The built-in Antigravity account uses the shared profile root and its `.gemini/antigravity-cli`
+directory. `CONCORDIA_CODEX_HOME_BASE` overrides the shared root for built-in accounts.
 agy 1.5.30 advertises no separate account-home option. For added accounts, Concordia sets
 `USERPROFILE` on Windows or `HOME` on Unix for agy and enables file-based credential storage.
 Tools that agy starts inherit that environment. Cargo and rustup can look for `.cargo` and
