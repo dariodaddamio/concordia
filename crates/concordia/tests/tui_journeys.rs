@@ -1104,6 +1104,209 @@ fn cli_standing_context_is_sent_again_after_compaction() {
 }
 
 #[test]
+fn browser_pointing_explains_the_local_scope_and_empty_state() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((58, 28));
+    session.submit("/point");
+    session.until("command instructions", |s| {
+        s.screen().contains("http://localhost:PORT/PATH")
+    });
+    session.submit("/point cancel");
+    session.until("no pending selection", |s| {
+        s.screen().contains("There is no browser selection")
+    });
+    session.resize_to((118, 33));
+    session.submit("/point https://example.invalid/");
+    session.until("local origin requirement", |s| {
+        s.screen().contains("Enter an HTTP or HTTPS loopback URL")
+    });
+    assert!(session.prompts().is_empty());
+    assert!(session.draft().is_empty());
+    let evidence = artifact_root().join("browser-pointing");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::write(evidence.join("invalid-address.txt"), session.screen()).unwrap();
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_stages_the_crop_in_the_original_chat() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU, VK_RETURN,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsWindow, SetForegroundWindow,
+    };
+
+    unsafe extern "system" fn find_fixture(hwnd: HWND, data: LPARAM) -> i32 {
+        let (title, result) = &mut *(data as *mut (String, HWND));
+        let mut name = [0u16; 512];
+        let len = GetWindowTextW(hwnd, name.as_mut_ptr(), name.len() as i32);
+        if String::from_utf16_lossy(&name[..len as usize]).contains(title.as_str()) {
+            *result = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let marker = format!("Pointing fixture {}", uuid::Uuid::new_v4());
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/element", listener.local_addr().unwrap());
+    let body = format!(
+        r#"<!doctype html><html lang="en"><title>Waiting for picker</title>
+        <style>
+        html {{background:#fff}}
+        #target {{box-sizing:border-box;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:240px;height:144px;background:#294b78;color:#fff;border:0}}
+        </style>
+        <button id="target" autofocus>Save [Grzegorz Brzęczyszczykiewicz-Szczebrzeszyńska]</button>
+        <button>Another element</button>
+        <script>new MutationObserver(() => {{
+            if ([...document.documentElement.children].some(node => node.tagName === 'DIV'))
+                document.title = {marker};
+        }}).observe(document.documentElement, {{childList:true}});</script>"#,
+        marker = serde_json::to_string(&marker).unwrap()
+    );
+    let _server = std::thread::spawn(move || {
+        for mut client in listener.incoming().flatten().take(12) {
+            client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+            let mut first = String::new();
+            if BufReader::new(&client).read_line(&mut first).is_ok() {
+                let _ = write!(
+                    client,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        }
+    });
+
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 33));
+    session.submit("Original tab");
+    session.until("original chat has a native session", |s| {
+        s.screen().contains("FAKE REPLY: Original tab")
+    });
+    let original = session.focused_tab();
+    session.submit(&format!("/point {url}"));
+    let mut browser: (String, HWND) = (marker, std::ptr::null_mut());
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        unsafe {
+            EnumWindows(
+                Some(find_fixture),
+                (&mut browser as *mut (String, HWND)) as LPARAM,
+            )
+        };
+        if !browser.1.is_null() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{}", session.screen());
+        std::thread::sleep(Duration::from_millis(75));
+    }
+
+    session.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    session.until("a different chat is active", |s| {
+        s.focused_tab() != original
+    });
+    session.paste("Other tab draft [keep me]");
+    session.until("other chat has its draft", |s| {
+        s.screen().contains("Other tab draft [keep me]")
+    });
+    if let Some(driver) = std::env::var_os("CONCORDIA_POINT_TEST_INPUT") {
+        assert!(Command::new(driver)
+            .args(["--pick", &url])
+            .status()
+            .unwrap()
+            .success());
+    } else {
+        unsafe {
+            SetForegroundWindow(browser.1);
+            assert_eq!(
+                GetForegroundWindow(),
+                browser.1,
+                "The fixture browser must be foreground"
+            );
+            let keys = [
+                (VK_MENU, 0),
+                (VK_RETURN, 0),
+                (VK_RETURN, KEYEVENTF_KEYUP),
+                (VK_MENU, KEYEVENTF_KEYUP),
+            ]
+            .map(|(key, flags)| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: key,
+                        dwFlags: flags,
+                        ..Default::default()
+                    },
+                },
+            });
+            assert_eq!(
+                SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32),
+                keys.len() as u32
+            );
+        }
+    }
+    session.until("browser closes after capturing", |_| unsafe {
+        IsWindow(browser.1) == 0
+    });
+    assert!(session.screen().contains("Other tab draft [keep me]"));
+    assert!(!session.screen().contains("browser-element.png"));
+    assert_eq!(session.prompts(), ["Original tab"]);
+
+    session.request(serde_json::json!({"op":"key","code":"1","modifiers":["CTRL"]}));
+    session.resize_to((58, 28));
+    session.until("browser draft is in the original chat", |s| {
+        let screen = s.screen();
+        s.focused_tab() == original
+            && screen.contains("browser-element.png")
+            && screen.contains(&url)
+            && screen.contains("Selector: \"#target\"")
+    });
+    session.paste("Move the save button");
+    let evidence = artifact_root().join("browser-pointing");
+    std::fs::create_dir_all(&evidence).unwrap();
+    for (size, label) in [((58, 28), "narrow-chat"), ((118, 33), "wide-chat")] {
+        session.resize_to(size);
+        std::fs::write(evidence.join(format!("{label}.txt")), session.screen()).unwrap();
+        let png = evidence.join(format!("{label}.png"));
+        let screenshot = session.request(serde_json::json!({"op":"pixels","png":png}));
+        assert_eq!(screenshot["saved"], true, "{label}: {screenshot}");
+    }
+
+    let crop = std::fs::read_dir(dir.path().join("attachments"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let pixels = image::open(&crop).unwrap().to_rgb8();
+    assert!(
+        pixels.width().abs_diff(240) <= 1 && pixels.height().abs_diff(144) <= 1,
+        "{:?}",
+        pixels.dimensions()
+    );
+    assert_eq!(pixels.get_pixel(10, 10).0, [41, 75, 120]);
+    std::fs::copy(crop, evidence.join("browser-element.png")).unwrap();
+    session.enter();
+    session.until("the image and note reached the provider", |s| {
+        s.journal().iter().any(|event| event["image_count"] == 1)
+            && s.screen().contains("Move the save button")
+    });
+    assert_eq!(session.prompts().len(), 2);
+    assert!(session.prompts()[1].contains("Note: Move the save button"));
+    session.exit();
+}
+
+#[test]
 #[ignore = "isolated Mermaid, native images and Cursor native permission journey; fake providers only"]
 fn mermaid_and_all_provider_image_inputs_work_in_the_installed_ui() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());

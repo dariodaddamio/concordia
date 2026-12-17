@@ -316,6 +316,8 @@ pub(crate) struct App {
     pub(in crate::tui) questions: questions::State,
     pub(in crate::tui) restored_attention: bool,
     pub(in crate::tui) images: images::State,
+    #[cfg(windows)]
+    pub(in crate::tui) browser_point: Option<browser_point::Pending>,
     pub(in crate::tui) raster: raster::State,
     pub(in crate::tui) history: Vec<String>,
     pub(in crate::tui) hist_pos: Option<usize>,
@@ -1407,6 +1409,10 @@ impl App {
     }
 
     pub(in crate::tui) fn restart_blocked_by_work(&self) -> bool {
+        #[cfg(windows)]
+        if self.browser_point.is_some() {
+            return true;
+        }
         self.busy
             || self.deleg.d.any_active()
             || self.deleg.has_pending_prompt()
@@ -1957,6 +1963,8 @@ impl App {
             managed_workspaces: managed_workspaces::State::default(),
             file_action_target: None,
             images: images::State::default(),
+            #[cfg(windows)]
+            browser_point: None,
             raster: raster::State::default(),
             history: Vec::new(),
             hist_pos: None,

@@ -1,5 +1,9 @@
 # Changelog
 
+### Added (2026-12-16c, local source)
+
+- On Windows, select a browser element with `/point URL` to add its screenshot, page URL and selector to the current chat draft. Add a note and send when ready.
+
 ### Fixed (2026-12-14f, local source)
 
 - Claude's interactive questions close after a native answer. Blocked and completed tool cards stay in the transcript and no longer create duplicate follow-up replies or pause the prompt queue. Full question session IDs are available in inbox details.

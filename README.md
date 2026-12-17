@@ -67,6 +67,7 @@ When the prompt queue is focused, its edit/selection acknowledgement stays visib
 | `/hooks` | `[list]` | inspect native hooks | advanced |
 | `/mcp` | `[add\|remove\|on\|off\|import] [NAME]` | manage Concordia-wide MCP servers | advanced |
 | `/open` | `[PATH]` | preview files mentioned in this chat | everyday |
+| `/point` | `URL\|cancel` | select an element on a local web page and attach it to this chat's draft on Windows | everyday |
 | `/copy` | `` | copy the last reply | everyday |
 | `/doctor` | `` | check your setup | everyday |
 | `/update` | `` | update Concordia | everyday |

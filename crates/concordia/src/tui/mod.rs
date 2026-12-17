@@ -56,6 +56,10 @@ mod run;
 pub use run::run_chat_window;
 pub use run::{run_chat_tui, run_file_editor};
 mod brand;
+#[cfg(windows)]
+mod browser_pipe;
+#[cfg(windows)]
+mod browser_point;
 mod chat_ownership;
 mod chatref;
 mod clipboard;
