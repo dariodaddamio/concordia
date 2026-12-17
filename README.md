@@ -134,6 +134,8 @@ has no Antigravity adapter.
 | Grok Bot | SpaceXSI Grok Bot | Routine webhook and optional MCP callback | User-owned eligible Bot plan and routine | Per-routine webhook key | The webhook sends task data. The callback needs its own access setup. | [Grok Bot](docs/provider-terms.md#grok-bot) |
 | Antigravity | Google | No Concordia adapter | Unavailable in Concordia | Unavailable in Concordia | Google authorizes specified uses of its installed runtime. | [Antigravity](docs/provider-terms.md#google-antigravity) |
 
+Codex Edit sessions and workers have network access by default. Set `sandbox_workspace_write.network_access = false` in Codex config to disable it.
+
 The app groups `cursor-agent` and `grok` under Grok Build. Their transports and account homes are
 distinct. See the [provider guide](site/src/content/docs/providers.md).
 
