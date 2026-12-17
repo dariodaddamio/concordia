@@ -312,6 +312,7 @@ fn inventory_rows(
         ProviderKind::GrokBuild if home.is_some_and(crate::provider::grok::uses_grok_home) => ".grok",
         ProviderKind::GrokBuild => ".cursor",
         ProviderKind::Opencode => ".opencode",
+        ProviderKind::Antigravity => ".gemini/antigravity-cli",
     };
     let mut rows = vec![
         row(
@@ -393,6 +394,7 @@ fn inventory_rows(
                 ProviderKind::GrokBuild => {
                     hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows)
                 }
+                ProviderKind::Antigravity => {}
                 _ => hook_row(&home.join("hooks.json"), "User", native.as_ref(), &mut rows),
             }
         } else {

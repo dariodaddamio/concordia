@@ -184,6 +184,7 @@ pub fn unavailable_reason(provider: ProviderKind) -> &'static str {
         ProviderKind::Claude => "requires native stdio on the qualified Claude CLI and a fresh exact-session/model get_context_usage response",
         ProviderKind::GrokBuild => "no negotiated current-context/window signal from the selected Grok Build transport; schema fields alone are not capability evidence",
         ProviderKind::Opencode => "opencode ACP does not currently expose a supported current-context/window usage signal",
+        ProviderKind::Antigravity => "Antigravity print mode reports turn tokens without a current context window",
     }
 }
 

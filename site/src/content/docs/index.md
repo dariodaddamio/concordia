@@ -1,6 +1,6 @@
 ---
 title: Concordia
-description: Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.
+description: Run Claude Code, Codex, Grok Build, opencode and Antigravity chats in one Windows app.
 ---
 
 Concordia is a local Windows application that runs official provider CLIs under your accounts and coordinates their chats, projects, approvals and agents.

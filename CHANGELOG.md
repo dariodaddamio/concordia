@@ -1,12 +1,16 @@
 # Changelog
 
-### Fixed (2026-12-17b, local source)
+### Fixed (2026-12-17c, local source)
 
 - Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
 
-### Fixed (2026-12-17a, local source)
+### Fixed (2026-12-17b, local source)
 
 - Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
+
+### Fixed (2026-12-17a, local source)
+
+- Startup opens Chat for a fresh profile with a connected account. The built-in Antigravity account now uses the configured profile root for chat discovery unless its own home is set.
 
 ### Fixed (2026-12-16b, local source)
 

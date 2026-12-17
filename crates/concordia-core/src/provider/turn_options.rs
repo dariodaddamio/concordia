@@ -81,9 +81,16 @@ pub fn cli_args(provider: ProviderKind, options: &TurnOptions<'_>) -> Result<Vec
                 argv.extend(["-c".into(), format!("service_tier=\"{CODEX_FAST_TIER}\"")]);
             }
         }
-        ProviderKind::GrokBuild => {
+        ProviderKind::GrokBuild | ProviderKind::Antigravity => {
             if let Some(model) = options.model() {
                 argv.extend(["--model".into(), model.to_owned()]);
+            }
+            if let Some(effort) = effort.filter(|_| provider == ProviderKind::Antigravity) {
+                anyhow::ensure!(
+                    super::antigravity::EFFORTS.contains(&effort),
+                    "unsupported Antigravity effort"
+                );
+                argv.extend(["--effort".into(), effort.to_owned()]);
             }
         }
         ProviderKind::Opencode => {}
@@ -108,11 +115,12 @@ pub fn codex_turn_params(options: &TurnOptions<'_>, params: &mut Value) -> Resul
 mod tests {
     use super::*;
 
-    const PROVIDERS: [ProviderKind; 4] = [
+    const PROVIDERS: [ProviderKind; 5] = [
         ProviderKind::Claude,
         ProviderKind::Codex,
         ProviderKind::GrokBuild,
         ProviderKind::Opencode,
+        ProviderKind::Antigravity,
     ];
 
     fn expected(
@@ -145,9 +153,12 @@ mod tests {
                     argv.extend(["-c", "service_tier=\"priority\""]);
                 }
             }
-            ProviderKind::GrokBuild => {
+            ProviderKind::GrokBuild | ProviderKind::Antigravity => {
                 if model {
                     argv.extend(["--model", "m1"]);
+                }
+                if effort && provider == ProviderKind::Antigravity {
+                    argv.extend(["--effort", "high"]);
                 }
             }
             ProviderKind::Opencode => {}

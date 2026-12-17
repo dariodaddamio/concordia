@@ -1,6 +1,7 @@
 use crate::accounts::list_all_accounts;
 use crate::store::ProviderKind;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ const MAX_DISCOVERY_ENTRIES: usize = 20_000;
 const MAX_DISCOVERED_FILES: usize = 5_000;
 const MAX_DISCOVERED_ACCOUNTS: usize = 32;
 const MAX_SUMMARY_BYTES: u64 = 1024 * 1024;
+const MAX_ANTIGRAVITY_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SUMMARY_LINE_BYTES: usize = 256 * 1024;
 const MAX_SUMMARY_LINES: usize = 200;
 const MAX_SUMMARIZED_RECORDS: usize = 1000;
@@ -38,6 +40,7 @@ impl DiscoveryCache {
             ProviderKind::Codex => discover_codex(home, file_limit, entry_limit),
             ProviderKind::Claude => discover_claude(home, file_limit, entry_limit),
             ProviderKind::GrokBuild => discover_cursor(home, file_limit, entry_limit),
+            ProviderKind::Antigravity => discover_antigravity(home, file_limit, entry_limit),
             ProviderKind::Opencode => Discovery {
                 files: Vec::new(),
                 truncated: false,
@@ -148,6 +151,7 @@ pub struct PickerRow {
 impl PickerRow {
     pub fn disabled(&self) -> bool {
         self.id.starts_with("continue-disabled:")
+            || self.id.starts_with("add-unavailable:")
             || self.id == "resume:loading"
             || self.id == "doctor:loading"
             || self.id == "files:hint"
@@ -214,9 +218,18 @@ pub fn diagnose_task(root: &Path, task: &crate::store::TaskRecord) -> ChatDiagno
 }
 
 pub fn diagnose_tasks(root: &Path, tasks: &[crate::store::TaskRecord]) -> Vec<ChatDiagnostic> {
+    diagnose_tasks_except(root, tasks, None)
+}
+
+pub fn diagnose_tasks_except(
+    root: &Path,
+    tasks: &[crate::store::TaskRecord],
+    current_task: Option<&str>,
+) -> Vec<ChatDiagnostic> {
     let mut cache = DiscoveryCache::default();
     tasks
         .iter()
+        .filter(|task| Some(task.id.as_str()) != current_task)
         .map(|task| diagnose_task_cached(root, task, &mut cache))
         .collect()
 }
@@ -268,6 +281,9 @@ fn diagnose_task_cached(
                     cache,
                 );
                 match found {
+                    Ok(Some(_)) if provider == ProviderKind::Antigravity => {
+                        ChatOpenability::Openable
+                    }
                     Ok(Some((_, path))) => match crate::native_history::probe_bound(
                         root,
                         &account,
@@ -623,6 +639,129 @@ fn discover_cursor(home: &Path, file_limit: usize, entry_limit: usize) -> Discov
     }
 }
 
+fn antigravity_conversations(home: &Path) -> Option<PathBuf> {
+    let home = home.canonicalize().ok()?;
+    let path = home.join(".gemini/antigravity-cli/conversations");
+    let directory = crate::fs_safe::resolved_directory(&path)?;
+    directory.starts_with(&home).then_some(directory)
+}
+
+fn antigravity_metadata(home: &Path) -> (HashMap<String, String>, bool) {
+    let Ok(home) = home.canonicalize() else {
+        return (HashMap::new(), false);
+    };
+    let mut truncated = false;
+    for cache in [".gemini/antigravity-cli/cache", ".gemini/cache"] {
+        let Some(directory) = crate::fs_safe::resolved_directory(&home.join(cache)) else {
+            continue;
+        };
+        let path = directory.join("conversation_metadata.json");
+        if !directory.starts_with(&home) || !crate::fs_safe::regular_owned_file(&path, &directory) {
+            continue;
+        }
+        let Ok(file) = File::open(&path) else {
+            continue;
+        };
+        if file
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() > MAX_ANTIGRAVITY_METADATA_BYTES)
+        {
+            truncated = true;
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if file
+            .take(MAX_ANTIGRAVITY_METADATA_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            continue;
+        }
+        if bytes.len() as u64 > MAX_ANTIGRAVITY_METADATA_BYTES {
+            truncated = true;
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if let Some(conversations) = value["conversations"].as_object() {
+            let titles = conversations
+                .iter()
+                .filter(|(id, _)| is_uuid(id))
+                .filter_map(|(id, row)| antigravity_title(id, row).map(|title| (id.clone(), title)))
+                .collect();
+            return (titles, false);
+        }
+    }
+    (HashMap::new(), truncated)
+}
+
+fn antigravity_title(session_id: &str, row: &Value) -> Option<String> {
+    let summary = &row["summary"];
+    if row["is_internal"] == true
+        || summary["Internal"] == true
+        || summary["ID"].as_str().is_some_and(|id| id != session_id)
+    {
+        return None;
+    }
+    ["Title", "Preview"].into_iter().find_map(|key| {
+        let text = crate::text_safe::terminal_safe(summary[key].as_str()?);
+        let text = text.trim();
+        (!text.is_empty()).then(|| bounded_text(text, 512))
+    })
+}
+
+fn summarize_antigravity(
+    account: &str,
+    path: &Path,
+    modified_ms: u128,
+    metadata: &HashMap<String, String>,
+) -> Option<SessionSummary> {
+    let session_id = path.file_stem()?.to_str()?;
+    Some(SessionSummary {
+        account: account.to_owned(),
+        provider: ProviderKind::Antigravity,
+        session_id: session_id.to_owned(),
+        cwd: None,
+        preview: metadata.get(session_id).cloned(),
+        modified_ms,
+        user_messages: 0,
+    })
+}
+
+fn discover_antigravity(home: &Path, file_limit: usize, entry_limit: usize) -> Discovery {
+    let mut discovery = Discovery {
+        files: Vec::new(),
+        truncated: false,
+        entries_scanned: 0,
+    };
+    let Some(directory) = antigravity_conversations(home) else {
+        return discovery;
+    };
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return discovery;
+    };
+    for entry in entries {
+        if discovery.entries_scanned >= entry_limit || discovery.files.len() >= file_limit {
+            discovery.truncated = true;
+            break;
+        }
+        discovery.entries_scanned += 1;
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "db")
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(is_uuid)
+            && crate::fs_safe::regular_owned_file(&path, &directory)
+        {
+            discovery.files.push((path.clone(), mtime_ms(&path)));
+        }
+    }
+    discovery
+}
+
 fn summarize_codex(account: &str, path: &Path, modified_ms: u128) -> Option<SessionSummary> {
     summarize_codex_with_child(account, path, modified_ms).map(|(summary, _)| summary)
 }
@@ -880,6 +1019,7 @@ fn summarize_cursor(account: &str, dir: &Path, modified_ms: u128) -> Option<Sess
 pub struct NativeRecordScan {
     pub records: Vec<(SessionSummary, PathBuf)>,
     pub truncated: bool,
+    pub antigravity_metadata_truncated: bool,
 }
 
 fn summarize_one(
@@ -892,7 +1032,7 @@ fn summarize_one(
         ProviderKind::Codex => summarize_codex(account, path, ms),
         ProviderKind::Claude => summarize_claude(account, path, ms),
         ProviderKind::GrokBuild => summarize_cursor(account, path, ms),
-        ProviderKind::Opencode => None,
+        ProviderKind::Antigravity | ProviderKind::Opencode => None,
     }?;
     Some((summary, path.to_path_buf()))
 }
@@ -937,6 +1077,7 @@ fn scan_native_records(
             ProviderKind::Codex => discover_codex(home, file_limit, entries_left),
             ProviderKind::Claude => discover_claude(home, file_limit, entries_left),
             ProviderKind::GrokBuild => discover_cursor(home, file_limit, entries_left),
+            ProviderKind::Antigravity => discover_antigravity(home, file_limit, entries_left),
             ProviderKind::Opencode => Discovery {
                 files: Vec::new(),
                 truncated: false,
@@ -957,6 +1098,8 @@ fn scan_native_records(
         );
     }
     candidates.sort_by_key(|(_, _, _, _, ms)| std::cmp::Reverse(*ms));
+    let mut agy_metadata = HashMap::new();
+    let mut antigravity_metadata_truncated = false;
     for (index, (account, provider, home, path, ms)) in candidates.iter().enumerate() {
         if records.len() >= limit {
             break;
@@ -969,6 +1112,17 @@ fn scan_native_records(
             summarize_codex_with_child(account, path, *ms)
                 .filter(|(_, child)| !*child)
                 .map(|(summary, _)| (summary, path.clone()))
+        } else if *provider == ProviderKind::Antigravity {
+            let (metadata, metadata_truncated) = agy_metadata.entry(home).or_insert_with(|| {
+                let result = antigravity_metadata(home);
+                if result.1 {
+                    crate::logging::warn("Antigravity chat metadata exceeded the 8 MiB read limit. Use the native terminal for the full chat list.");
+                }
+                result
+            });
+            antigravity_metadata_truncated |= *metadata_truncated;
+            summarize_antigravity(account, path, *ms, metadata)
+                .map(|summary| (summary, path.clone()))
         } else {
             summarize_one(account, *provider, path, *ms)
         };
@@ -994,13 +1148,23 @@ fn scan_native_records(
             ) {
                 record.0.preview = Some(title);
             }
-            if !include_child_agents && record.0.user_messages == 0 {
+            if *provider == ProviderKind::Antigravity && record.0.preview.is_none() {
+                continue;
+            }
+            if !include_child_agents
+                && *provider != ProviderKind::Antigravity
+                && record.0.user_messages == 0
+            {
                 continue;
             }
             records.push(record);
         }
     }
-    NativeRecordScan { records, truncated }
+    NativeRecordScan {
+        records,
+        truncated: truncated || antigravity_metadata_truncated,
+        antigravity_metadata_truncated,
+    }
 }
 
 pub fn list_empty_native_records(
@@ -1162,6 +1326,31 @@ fn find_native_record_cached(
     let Some(home) = account_def.home_path.as_ref() else {
         return Ok(None);
     };
+    if account_def.provider == ProviderKind::Antigravity {
+        let Some(directory) = antigravity_conversations(home).filter(|_| is_uuid(session_id))
+        else {
+            return Ok(None);
+        };
+        let path = directory.join(format!("{session_id}.db"));
+        if !crate::fs_safe::regular_owned_file(&path, &directory) {
+            return Ok(None);
+        }
+        let (metadata, _) = antigravity_metadata(home);
+        return Ok(
+            summarize_antigravity(account, &path, mtime_ms(&path), &metadata).map(|mut summary| {
+                if let Some(title) = crate::session_titles::get(
+                    state_root,
+                    account_def.provider,
+                    account,
+                    home,
+                    session_id,
+                ) {
+                    summary.preview = Some(title);
+                }
+                (summary, path)
+            }),
+        );
+    }
     let discovery = cache.discover(
         account_def.provider,
         home,
@@ -1183,7 +1372,7 @@ fn find_native_record_cached(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            ProviderKind::Opencode => String::new(),
+            ProviderKind::Opencode | ProviderKind::Antigravity => String::new(),
         };
         if uuid_id && filename_id != session_id {
             continue;
@@ -1229,11 +1418,14 @@ fn find_native_record_cached(
     Ok(matches.pop())
 }
 
-pub fn list_recent_sessions(state_root: &Path, limit: usize) -> Vec<SessionSummary> {
+pub fn scan_recent_sessions(state_root: &Path, limit: usize) -> NativeRecordScan {
     scan_native_records(state_root, limit.clamp(1, 100), None, None, false)
+}
+
+pub fn list_recent_sessions(state_root: &Path, limit: usize) -> Vec<SessionSummary> {
+    scan_recent_sessions(state_root, limit)
         .records
         .into_iter()
-        .filter(|(session, _)| session.user_messages > 0)
         .map(|(session, _)| session)
         .collect()
 }

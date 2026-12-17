@@ -16,7 +16,7 @@ export default defineConfig({
   base: '/concordia',
   integrations: [starlight({
     title: 'Concordia',
-    description: 'Run Claude Code, Codex, Grok Build and opencode chats in one Windows app.',
+    description: 'Run Claude Code, Codex, Grok Build, opencode and Antigravity chats in one Windows app.',
     plugins: [starlightThemeBlack({ docs: { showMarkdownActions: false } }), docsNavigation],
     components: { Search: './src/components/Search.astro' },
     customCss: ['./src/styles/docs.css'],

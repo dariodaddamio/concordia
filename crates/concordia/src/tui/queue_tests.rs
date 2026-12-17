@@ -522,10 +522,9 @@ fn a_failed_turn_pauses_and_returns_its_prompt() {
     assert_eq!(h.app.editor.text(), "one");
     assert!(h.row_with("queue paused · Ctrl+R resume").is_some());
     assert!(h
-        .app
-        .messages
-        .iter()
-        .any(|m| m.text.contains("Your draft is back")));
+        .row_with("Turn failed. The provider exited with code 3.")
+        .is_some());
+    assert!(h.row_with("message · restored for retry").is_some());
 }
 
 #[test]

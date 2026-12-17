@@ -581,13 +581,18 @@ pub fn read_codex_usage(codex_home: &Path) -> UsageSnapshot {
     )
 }
 
-pub fn cursor_usage(reason: &str) -> UsageSnapshot {
-    let detail = if reason == crate::cursor_usage::NOT_LOGGED_IN {
-        reason.to_string()
-    } else {
-        format!("could not read Grok Build limits ({reason}); /usage tries again. See cursor.com/dashboard/usage")
+fn grok_build_usage_detail(reason: &str) -> String {
+    let detail = match reason {
+        crate::cursor_usage::NOT_LOGGED_IN => "Sign in to see limits.",
+        "agent binary is overridden" => "Couldn't read Grok Build limits with this launcher.",
+        reason if reason.contains("timed out") => "The usage check took too long.",
+        _ => "Couldn't read Grok Build limits.",
     };
-    UsageSnapshot::no_data(NO_USAGE_DATA, detail)
+    format!("{detail} See grok.com.")
+}
+
+pub fn cursor_usage(reason: &str) -> UsageSnapshot {
+    UsageSnapshot::no_data(NO_USAGE_DATA, grok_build_usage_detail(reason))
 }
 
 fn waiting(provider: crate::store::ProviderKind) -> UsageSnapshot {
@@ -618,7 +623,7 @@ pub fn usage_rows_for_accounts(
     for (id, provider, home) in accounts {
         let snap = fetcher.snapshot(*provider, id, home);
         let mut identity = crate::identity::inspect_provider(*provider, home);
-        if !show_email {
+        if !show_email || id != current_account {
             identity.login = None;
         }
         let row = profiled_picker_row(id, *provider, &snap, &identity);
@@ -1237,6 +1242,12 @@ fn load_cache(state_root: &Path, identity: &UsageIdentity) -> Option<CachedUsage
     if identity.provider == crate::store::ProviderKind::GrokBuild {
         classify_cursor_billing(&mut cached.windows, &cached.note);
     }
+    for window in &mut cached.windows {
+        if window.label == "weekly" && !window.usage_based {
+            window.label = "Weekly limit".into();
+            window.bucket = None;
+        }
+    }
     (cached.identity == *identity
         && cached.fetched_at <= unix_now()
         && cached.windows.len() <= 16
@@ -1331,6 +1342,7 @@ pub struct UsageFetcher {
     runner: UsageRunner,
     cursor_runner: UsageRunner,
     codex_runner: UsageRunner,
+    antigravity_runner: UsageRunner,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
     entries: HashMap<UsageIdentity, Entry>,
@@ -1348,6 +1360,14 @@ impl UsageFetcher {
             runner,
             cursor_runner: default_cursor_runner(),
             codex_runner: Arc::new(crate::usage_codex::fetch),
+            antigravity_runner: Arc::new(|home| {
+                crate::provider::antigravity::command_output(
+                    home,
+                    "usage",
+                    &["--json"],
+                    FETCH_TIMEOUT,
+                )
+            }),
             tx,
             rx,
             entries: HashMap::new(),
@@ -1360,6 +1380,11 @@ impl UsageFetcher {
     }
     pub fn with_codex_runner(mut self, runner: UsageRunner) -> Self {
         self.codex_runner = runner;
+        self
+    }
+
+    pub fn with_antigravity_runner(mut self, runner: UsageRunner) -> Self {
+        self.antigravity_runner = runner;
         self
     }
 
@@ -1388,12 +1413,18 @@ impl UsageFetcher {
         home: &Path,
         force: bool,
     ) -> UsageSnapshot {
+        if provider == crate::store::ProviderKind::Opencode {
+            return UsageSnapshot::no_data(
+                NO_USAGE_DATA,
+                "opencode does not report limits here. See opencode.ai/docs/providers/.",
+            );
+        }
         if provider == crate::store::ProviderKind::GrokBuild
             && crate::provider::grok::uses_grok_home(home)
         {
             return UsageSnapshot::no_data(
                 NO_USAGE_DATA,
-                "The grok CLI has no supported account usage display",
+                "Grok CLI does not report limits here. See grok.com.",
             );
         }
         let cursor = provider == crate::store::ProviderKind::GrokBuild;
@@ -1457,6 +1488,8 @@ impl UsageFetcher {
                     Vec::new(),
                     &if codex {
                         format!("Codex live limits · {age_note}")
+                    } else if provider == crate::store::ProviderKind::Antigravity {
+                        format!("Antigravity quota · {age_note}")
                     } else {
                         cursor_source(&c.note, &age_note)
                     },
@@ -1482,9 +1515,14 @@ impl UsageFetcher {
                     );
                 }
                 if let Some(error) = refresh_error {
-                    snap.detail.push_str(&format!(
-                        "\nRefresh unavailable: {error}. /usage tries again."
-                    ));
+                    if cursor {
+                        snap.detail.push('\n');
+                        snap.detail.push_str(&grok_build_usage_detail(&error));
+                    } else {
+                        snap.detail.push_str(&format!(
+                            "\nRefresh unavailable: {error}. /usage tries again."
+                        ));
+                    }
                 }
                 snap
             }
@@ -1507,18 +1545,18 @@ impl UsageFetcher {
                 snap.summary.push_str(if reason.is_none() {
                     " · refreshing"
                 } else {
-                    " · recorded"
+                    " · from last chat"
                 });
                 snap
             }
             Err(None) => waiting(provider),
             Err(Some(err)) if cursor => cursor_usage(&err),
+            Err(Some(err)) if provider == crate::store::ProviderKind::Antigravity => {
+                UsageSnapshot::no_data("not available", err)
+            }
             Err(Some(err)) => UsageSnapshot::no_data(
                 NO_USAGE_DATA,
-                format!(
-                    "Couldn't read {} limits: {err}. /usage tries again.",
-                    crate::accounts::display_account_name(provider, provider.as_str())
-                ),
+                format!("Couldn't read Claude limits: {err}. /usage tries again. See claude.ai/settings/usage."),
             ),
         }
     }
@@ -1536,10 +1574,13 @@ impl UsageFetcher {
     fn spawn(&self, provider: crate::store::ProviderKind, identity: UsageIdentity, home: PathBuf) {
         let cursor = provider == crate::store::ProviderKind::GrokBuild;
         let codex = provider == crate::store::ProviderKind::Codex;
+        let antigravity = provider == crate::store::ProviderKind::Antigravity;
         let runner = Arc::clone(if cursor {
             &self.cursor_runner
         } else if codex {
             &self.codex_runner
+        } else if antigravity {
+            &self.antigravity_runner
         } else {
             &self.runner
         });
@@ -1556,11 +1597,15 @@ impl UsageFetcher {
                     })
                 } else if cursor {
                     parse_cursor_windows(&text)
+                } else if antigravity {
+                    parse_antigravity_windows(&text).map(|windows| (windows, String::new()))
                 } else {
                     parse_claude_usage(&text).map(|s| (s.windows, String::new()))
                 }
                 .ok_or_else(|| {
-                    if !codex && !cursor && text.contains("What's contributing") {
+                    if antigravity {
+                        "Antigravity reported no quota buckets with remaining percentages".to_string()
+                    } else if !codex && !cursor && text.contains("What's contributing") {
                         "Claude reported no plan limits for this login; sign in to this account again".to_string()
                     } else {
                         "its usage report had no limits Concordia recognises".to_string()
@@ -1603,6 +1648,46 @@ impl UsageFetcher {
         }
         changed
     }
+}
+
+fn parse_antigravity_windows(text: &str) -> Option<Vec<UsageWindow>> {
+    let report: serde_json::Value = serde_json::from_str(text).ok()?;
+    let groups = report.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = Vec::new();
+    for group in groups {
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        for bucket in buckets {
+            let (Some(name), Some(left)) = (
+                bucket["name"].as_str(),
+                bucket["remaining_fraction"].as_f64(),
+            ) else {
+                continue;
+            };
+            if bucket["disabled"] == true || !(0.0..=1.0).contains(&left) {
+                continue;
+            }
+            let label = match bucket["window"].as_str() {
+                Some("weekly") if groups.len() == 1 => "Weekly limit".into(),
+                Some("weekly") => match group["name"].as_str().filter(|name| !name.is_empty()) {
+                    Some(group) => format!("{group} weekly limit"),
+                    None => "Weekly limit".into(),
+                },
+                _ => name.into(),
+            };
+            windows.push(UsageWindow {
+                label: crate::text_safe::terminal_safe(&label),
+                used_pct: (1.0 - left) * 100.0,
+                resets: bucket["reset_time"]
+                    .as_str()
+                    .map(crate::text_safe::terminal_safe),
+                bucket: None,
+                usage_based: false,
+            });
+        }
+    }
+    (!windows.is_empty()).then_some(windows)
 }
 
 fn read_tmp_rate_limits(codex_home: &Path) -> Option<(UsageSnapshot, SystemTime)> {
@@ -2222,10 +2307,10 @@ mod tests {
     fn cursor_and_codex_no_data_wording() {
         let c = cursor_usage("timed out");
         assert_eq!(c.summary, NO_USAGE_DATA);
-        assert!(c.detail.contains("timed out"));
-        assert!(c.detail.contains("cursor.com/dashboard/usage"));
+        assert!(c.detail.contains("took too long"));
+        assert!(c.detail.contains("grok.com"));
         let logged_out = cursor_usage(crate::cursor_usage::NOT_LOGGED_IN);
-        assert_eq!(logged_out.detail, crate::cursor_usage::NOT_LOGGED_IN);
+        assert!(logged_out.detail.contains("Sign in to see limits"));
         assert_eq!(usage_tone(&c), UsageTone::Mute);
         let dir = tempfile::tempdir().unwrap();
         let x = read_codex_usage(dir.path());

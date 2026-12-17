@@ -384,7 +384,8 @@ impl App {
         }
     }
     pub(in crate::tui) fn commit_live_thinking(&mut self) {
-        let text = std::mem::take(&mut self.live_thinking);
+        let raw = std::mem::take(&mut self.live_thinking);
+        let text = visible_reasoning(&raw).to_owned();
         if !text.is_empty() {
             let meta = Some(self.reply_meta());
             self.messages.push(ChatLine {
@@ -527,7 +528,7 @@ impl App {
                 "Incomplete: provider stream ended before reporting tool completion.".to_string()
             };
             card.detail = Some(match card.detail.take() {
-                Some(detail) if !detail.is_empty() => format!("{detail}\n{reason}"),
+                Some(detail) if !detail.is_empty() => format!("{detail}\n\n{reason}"),
                 _ => reason,
             });
             card
@@ -588,8 +589,15 @@ impl App {
                 String::new()
             };
             let line = format!(
-                "Worked for {} · stopped {}{}",
+                "Worked for {} · {} {}{}",
                 crate::delegate::fmt_elapsed(elapsed.unwrap_or_default()),
+                if outcome.cancelled {
+                    "cancelled"
+                } else if failed {
+                    "failed"
+                } else {
+                    "finished"
+                },
                 crate::usage::local_time_label(),
                 if tokens.is_empty() {
                     String::new()
@@ -623,15 +631,11 @@ impl App {
             };
             let tail = outcome.stderr_tail.trim();
             let title = if tail.contains("already has an active writer") {
-                "Turn failed. This chat is open in another client or pane."
-            } else if workspace_warning.is_some() {
-                "Turn failed. Check the workspace before retrying."
+                "Turn failed. This chat is open in another client or pane.".into()
             } else if outcome.exit_code.is_none() {
-                "Could not start the turn."
-            } else if draft_restored {
-                "Turn failed. Your draft is back."
+                "Could not start the turn.".into()
             } else {
-                "Turn failed."
+                format!("Turn failed. The {reason}.")
             };
             let mut detail = format!("{reason}.\n{} session {session}", self.provider.as_str());
             if let Some(warning) = workspace_warning {
@@ -666,9 +670,12 @@ impl App {
                     detail.push_str(line);
                 }
             }
+            if draft_restored {
+                self.retry_draft_revision = Some(self.editor.revision());
+            }
             self.push_card(StreamCard {
                 id: format!("turn-failure:{}", self.messages.len()),
-                title: title.into(),
+                title,
                 detail: Some(detail),
                 status: CardStatus::Error,
             });

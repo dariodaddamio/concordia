@@ -12,6 +12,7 @@ pub const OBSERVED_INTERFACES: &[(ProviderKind, &[&str])] = &[
     (ProviderKind::Claude, &["2.1.319"]),
     (ProviderKind::Codex, &["0.166.0"]),
     (ProviderKind::GrokBuild, &["2026.11.05-86047df"]),
+    (ProviderKind::Antigravity, &["1.5.30"]),
 ];
 
 const PARSER_REV: u32 = 3;
@@ -178,6 +179,18 @@ pub fn parse_help(provider: ProviderKind, help: &str) -> Option<Caps> {
             effort: false,
             known: true,
         },
+        ProviderKind::Antigravity => Caps {
+            stream_json: has("--print")
+                && has("--input-format")
+                && has("--output-format")
+                && has("stream-json"),
+            permission_mode: has("--mode"),
+            plan_mode: has("--mode") && has("accept-edits, auto, plan"),
+            partial_messages: false,
+            sandbox: has("--sandbox"),
+            effort: has("--effort"),
+            known: true,
+        },
     };
     Some(caps)
 }
@@ -292,6 +305,7 @@ fn shim_target(provider: ProviderKind, bin: &Path) -> Option<String> {
             ))
         }
         ProviderKind::Opencode => Some("opencode".into()),
+        ProviderKind::Antigravity => None,
     }
 }
 
@@ -516,6 +530,7 @@ pub fn start_real_detection(state_root: PathBuf) -> Receiver<(ProviderKind, Comp
         ProviderKind::Codex,
         ProviderKind::Claude,
         ProviderKind::GrokBuild,
+        ProviderKind::Antigravity,
     ]
     .into_iter()
     .filter_map(|p| {
@@ -571,6 +586,7 @@ fn plan_enforcement_error(provider: ProviderKind) -> String {
         ProviderKind::GrokBuild => ("Grok Build", "--mode plan"),
         ProviderKind::Codex => ("Codex", "--sandbox read-only"),
         ProviderKind::Opencode => ("opencode", "ACP permission mode"),
+        ProviderKind::Antigravity => ("Antigravity", "--mode plan"),
     };
     format!(
         "{cli} {} can't enforce Plan mode (its help has no {flag}). Use a CLI that provides the current required interface.",

@@ -6,9 +6,12 @@ $repo = Split-Path -Parent $PSScriptRoot
 $output = if ($env:CONCORDIA_AUDIT_SHOTS) { $env:CONCORDIA_AUDIT_SHOTS } else { Join-Path $repo 'target\audit-shots' }
 $run = Join-Path $repo ('.ao\audit-shots\' + [guid]::NewGuid().ToString('N'))
 $scratch = Join-Path $run 'temp'
-$bin = Join-Path $repo 'target\debug'
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
+$buildTarget = if ($env:CARGO_BUILD_TARGET) { Join-Path $target $env:CARGO_BUILD_TARGET } else { $target }
+$bin = Join-Path $buildTarget 'debug'
 $exe = Join-Path $run 'concordia.exe'
 $fake = Join-Path $run 'concordia-fake-provider.exe'
+$git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $sizes = @(@(160, 45), @(120, 36), @(80, 24))
 $shots = [System.Collections.Generic.List[string]]::new()
@@ -32,7 +35,7 @@ try {
     if (-not $SkipBuild) {
         $savedTarget = $env:CARGO_TARGET_DIR
         try {
-            $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
+            $env:CARGO_TARGET_DIR = $target
             & cargo build --offline --locked --manifest-path (Join-Path $repo 'Cargo.toml') -p concordia --bin concordia --bin concordia-fake-provider
             if ($LASTEXITCODE -ne 0) { throw 'Offline build failed.' }
         } finally { $env:CARGO_TARGET_DIR = $savedTarget }
@@ -181,7 +184,6 @@ function Isolated-ProcessInfo($Program, $Fixture) {
     $start.WorkingDirectory = $Fixture.Workspace
     $start.EnvironmentVariables.Clear()
     $system = Join-Path $env:SystemRoot 'System32'
-    $git = (Get-Command git.exe -CommandType Application).Source
     $start.EnvironmentVariables['PATH'] = @((Split-Path -Parent $git), $system, "$system\WindowsPowerShell\v1.0") -join ';'
     foreach ($name in 'SystemRoot', 'WINDIR', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS') {
         $value = [Environment]::GetEnvironmentVariable($name)
@@ -196,6 +198,7 @@ function Isolated-ProcessInfo($Program, $Fixture) {
     $isolated = @{
         COMSPEC = "$system\cmd.exe"; TEMP = $scratch; TMP = $scratch
         GIT_CONFIG_NOSYSTEM = '1'; GIT_CONFIG_GLOBAL = 'NUL'; GIT_OPTIONAL_LOCKS = '0'
+        GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'safe.directory'; GIT_CONFIG_VALUE_0 = $repo.Replace('\', '/')
         GIT_CEILING_DIRECTORIES = $Fixture.Root
         CONCORDIA_TEST_GUARD = '1'; CONCORDIA_STATE_DIR = $Fixture.State
         CONCORDIA_INSTALL_DIR = $Fixture.Install; CONCORDIA_UPDATE_REPO = 'offline'
@@ -209,7 +212,6 @@ function Isolated-ProcessInfo($Program, $Fixture) {
 }
 
 function Initialize-WorkerRepo($Fixture) {
-    $git = (Get-Command git.exe -CommandType Application).Source
     foreach ($arguments in @('init --quiet', 'add -- parser.rs', '-c user.name=Audit -c user.email=audit@example.invalid -c commit.gpgSign=false commit --quiet -m fixture')) {
         $start = Isolated-ProcessInfo $git $Fixture
         $start.Arguments = $arguments
@@ -395,14 +397,21 @@ try {
 
     Start-AuditWindow (New-Fixture 'chat' 'codex')
     Capture 'home-chats-usage' 'Launch with the seeded account registry and chats. Press Left to focus Home.' '(?s)(?=.*5h)(?=.*Review parser edge cases)' { Press Left }
-    Capture 'home-hidden-chats' 'On Home, press H to show hidden chats, click the scratch group and press Enter to expand it.' 'Check a scratch example' {
+    Capture 'home-hidden-chats' 'On Home, press H to show hidden chats and click the scratch group to expand it.' 'Check a scratch example' {
         Press h
-        Click-Grid 'concordia-test-scratch'
-        Press Enter
-    }
-    Capture 'home-model-dropdown' 'On Home, click the GPT-5.6 Luna model chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: model)' { Click-Grid 'GPT-5\.6 Luna' } { Press Esc }
-    Capture 'home-effort-dropdown' 'On Home, click the Effort chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: .*Choose effort)' { Click-Grid 'Effort low' } { Press Esc }
-    Capture 'home-account-dropdown' 'On Home, click the Codex account chip.' '(?s)(?=.*\u2502\u2502)(?=.*Overlay: providers and accounts)' { Click-Grid '\bCodex\b' } { Press Esc }
+        if (((Snapshot).grid -join "`n") -notmatch 'Check a scratch example') {
+            Click-Grid 'concordia-test-scratch'
+        }
+    } { Press h }
+    Capture 'home-model-dropdown' 'Return from Chat to Home and enter /model.' '(?s)(?=.*\u2192 Chat +Concordia)(?=.*Esc)(?=.*Overlay: model)' {
+        Click-Grid '\u2192 Chat'
+        Wait-Grid '\u2190 Home' | Out-Null
+        Click-Grid '\u2190 Home'
+        Wait-Grid '\u2192 Chat +Concordia' | Out-Null
+        Submit '/model'
+    } { Press Esc }
+    Capture 'home-effort-dropdown' 'On Home, enter /effort.' '(?ms)(?=.*\u2192 Chat +Concordia)(?=.*^Overlay: .*Choose effort)' { Submit '/effort' } { Press Esc }
+    Capture 'home-account-dropdown' 'On Home, enter /use.' '(?ms)(?=.*\u2192 Chat +Concordia)(?=.*^Overlay: accounts)' { Submit '/use' } { Press Esc }
     Press Right
     Capture 'chat-transcript' 'Press Right from Home. Type `Audit the parser sample` and press Enter.' '(?s)(?=.*Audit the parser sample)(?=.*Checking empty input)(?=.*Ran command)(?=.*Edit File parser\.rs)(?=.*Parser review)(?=.*parser guide)(?=.*let tokens)' {
         Submit 'Audit the parser sample'
@@ -415,10 +424,16 @@ try {
     Capture 'header-effort' 'Click the Effort chip.' '(?m)^Overlay: .*Choose effort$' { Click-Grid 'Effort low' } { Press Esc }
     Capture 'footer-permissions' 'Click the permissions chip at the bottom right.' '(?m)^Overlay: permissions' { $frame = Snapshot; Click ($frame.columns - 4) ($frame.rows - 1) } { Press Esc }
 
-    Picker 'picker-use' '/use' '(?m)^Overlay: (accounts|/use)'
+    Capture 'picker-use' 'Type /use, then wait for account limits.' '(?m)^Overlay: (accounts|/use)' {
+        Submit '/use'
+        Wait-Grid 'claude\.ai/settings/usage' 25 | Out-Null
+    } { Press Esc }
     Picker 'picker-use-add' '/use add' '(?m)^Overlay: add account'
-    Picker 'picker-use-remove' '/use remove' '(?m)^Overlay: remove which account'
-    Picker 'picker-usage' '/usage' 'Chat input is paused'
+    Picker 'picker-use-remove' '/use remove' '(?m)^Overlay: remove account'
+    Capture 'picker-usage' 'Type /usage, then wait for account limits.' 'Chat input is paused' {
+        Submit '/usage'
+        Wait-Grid 'claude\.ai/settings/usage' 25 | Out-Null
+    } { Press Esc }
     Picker 'picker-resume' '/resume' 'native session|Review parser edge cases'
     Picker 'picker-model' '/model' 'Fixture model'
     Picker 'picker-mode' '/mode' '(?m)^Overlay: permissions'
@@ -458,8 +473,11 @@ try {
     Capture 'palette-slash' 'Type `/` in the composer.' '(?s)(?=.*commands)(?=.*> /[ ]*[^\S\n]*[^\w/])' { Press '/' }
     Capture 'palette-us' 'With the slash palette open, type `us`.' '(?s)(?=.*commands)(?=.*> /us\W)' { Press u; Press s } { Press a @('CTRL'); Press Backspace }
     Capture 'shortcuts' 'Press F1.' 'Shortcuts' { Press F1 } { Press Esc }
-    Capture 'paused-composer' 'Type `/usage` and press Enter.' 'message \(paused\)|Chat input is paused' { Submit '/usage' } { Press Esc }
-    Capture 'activity-search' 'Press Ctrl+E on the transcript, then type `parser` in activity detail.' 'Typing searches output' { Press e @('CTRL'); Type-Text 'parser' } { Press Esc }
+    Capture 'paused-composer' 'Type /usage and wait for the limits while the composer is paused.' 'message \(paused\)|Chat input is paused' {
+        Submit '/usage'
+        Wait-Grid 'claude\.ai/settings/usage' 25 | Out-Null
+    } { Press Esc }
+    Capture 'activity-search' 'Press Ctrl+E on the transcript, then type `parser` in activity detail.' 'Find: parser.*1 match' { Press e @('CTRL'); Type-Text 'parser' } { Press Esc }
     Capture 'file-pane' 'Type `/open parser.rs` and press Enter.' 'input\.split_whitespace' { Submit '/open parser.rs' } { Press Esc; Submit '/close 1' }
     Capture 'terminal-pane' 'Type `/terminal open` and press Enter. At the PowerShell prompt, type `Write-Output AUDIT_TERMINAL` and press Enter.' '(?m)^AUDIT_TERMINAL\s*$' {
         Submit '/terminal open'
@@ -473,21 +491,23 @@ try {
         Press g @('CTRL')
     } { Press Esc }
     Capture 'tabs' 'Press Ctrl+T twice to create two more tabs.' '(?m)^.*\b1\b.*\b2\b.*\b3\b' { Press t @('CTRL'); Press t @('CTRL') }
-    Capture 'tab-being-renamed' 'Type `/rename`, press Enter, choose Set a title, then type `Parser follow-up`.' 'Parser follow-up' {
+    Capture 'tab-being-renamed' 'Switch to the chat tab, start renaming it and type `Parser follow-up`.' 'Parser follow-up' {
+        Press '1' @('CTRL')
         Submit '/rename'
         Wait-Grid 'Set a title' | Out-Null
         Press Enter
         Type-Text 'Parser follow-up'
     } { Press Esc }
-    Capture 'tab-double-click-rename' 'Double-click the second tab label, then type `Parser notes`.' '(?s)(?=.*Enter save title)(?=.*Parser notes)' {
+    Capture 'tab-double-click-rename' 'Double-click the Home tab and keep its Home label.' '(?m)^.*2 .*Home' {
+        Press '2' @('CTRL')
         $hit = [regex]::Match((Snapshot).grid[0], '\b2 ')
         Click ($hit.Index + 5) 0
         Click ($hit.Index + 5) 0
-        Type-Text 'Parser notes'
-    } { Press Esc }
+        if ((Snapshot).grid -match 'Enter save title') { throw 'Home opened the title editor.' }
+    }
     Capture 'config-with-tabs' 'With three tabs open, type `/config` and press Enter.' 'Response usage line' { Submit '/config' } { Press Esc }
 
-    Capture 'window-restored' 'Minimize the Concordia window; verify it is minimized; restore it and capture its client area.' 'concordia' {
+    Capture 'window-restored' 'Minimize the Concordia window; verify it is minimized; restore it and capture its client area.' 'Concordia' {
         Window-State $true
         Window-State $false
     }
@@ -537,9 +557,9 @@ try {
         Wait-Grid 'No output from' 75 | Out-Null
         Press k @('CTRL')
     } { Press Esc }
-    Capture 'failed-turn' 'Release the fake provider gate to finish the active turn with exit code 3.' 'Turn failed\.' {
+    Capture 'failed-turn' 'Release the fake provider gate to finish the active turn with exit code 3.' 'Turn failed.*code 3' {
         Write-Utf8 (Join-Path $session.Fixture.Root 'gate') ''
-        Wait-Grid 'Turn failed\.' | Out-Null
+        Wait-Grid 'Turn failed.*code 3' | Out-Null
     }
     Capture 'paused-queue' 'Keep the queued items after the fake turn exits with code 3.' 'queue paused'
 } finally {
