@@ -26,6 +26,7 @@ struct Entry {
     index: usize,
     parent: Option<String>,
     kind: Kind,
+    coordinator: bool,
     started: Instant,
     finished: Option<Duration>,
 }
@@ -204,18 +205,28 @@ fn fixed_column(value: &str, width: usize) -> String {
     format!("{value:<width$}")
 }
 
-fn agent_label(depth: usize, status: Status, metadata: &Facts) -> String {
+fn agent_name(card: &StreamCard, metadata: &Facts) -> String {
+    if metadata.role == "Orchestrator" {
+        metadata.role.clone()
+    } else {
+        fact_value(card.detail.as_deref(), "Child")
+            .or_else(|| card.title.strip_prefix("agent ").map(str::to_owned))
+            .unwrap_or_else(|| metadata.role.clone())
+    }
+}
+
+fn agent_label(depth: usize, status: Status, name: &str, metadata: &Facts) -> String {
     format!(
-        "{}{} {role:<13} {}{} {}  {}",
+        "{}{} {} {}{} {}  {}",
         "  ".repeat(depth),
         status.icon(),
+        fixed_column(name, 13),
+        fixed_column(&metadata.effort, 7),
         fixed_column(&metadata.model, 20),
-        fixed_column(&metadata.effort, 6),
         context_bar(metadata.used, metadata.limit, 6),
         metadata
             .turns
             .map_or_else(|| "unknown".into(), |value| value.to_string()),
-        role = metadata.role,
     )
 }
 
@@ -722,6 +733,8 @@ impl State {
                 .find_map(|line| line.strip_prefix("Sender: ").map(str::to_owned))
         });
         let parent = if untracked { None } else { sender };
+        let coordinator =
+            fact_value(card.detail.as_deref(), "Role").as_deref() == Some("Orchestrator");
         let entry = self.entries.entry(id.clone()).or_insert_with(|| Entry {
             id: id.clone(),
             index,
@@ -731,16 +744,21 @@ impl State {
             } else {
                 Kind::Native
             },
+            coordinator,
             started: Instant::now(),
             finished: None,
         });
         entry.index = index;
+        entry.coordinator = coordinator;
         if card.status != CardStatus::Running && entry.finished.is_none() {
             entry.finished = Some(entry.started.elapsed());
         }
     }
     pub fn count(&self) -> usize {
-        self.entries.len()
+        self.cards
+            .iter()
+            .filter(|(id, _)| self.entries.get(id).is_some_and(|entry| !entry.coordinator))
+            .count()
     }
     fn set_open(&mut self, id: &str, open: Option<bool>) {
         if id == GROUP_ID {
@@ -851,7 +869,12 @@ impl State {
                     }
                 };
                 let metadata = facts(card.detail.as_deref());
-                let label = format!("{}{}", disclosure, agent_label(depth, status, &metadata));
+                let name = agent_name(card, &metadata);
+                let label = format!(
+                    "{}{}",
+                    disclosure,
+                    agent_label(depth, status, &name, &metadata)
+                );
                 let detail = format!(
                     "{} · {} · {}",
                     title,
@@ -885,6 +908,7 @@ impl State {
                 } else {
                     Status::Done
                 },
+                &format!("Worker {}", job.id),
                 &Facts {
                     role: "Worker".into(),
                     model: job.model.clone().unwrap_or_else(|| "unknown".into()),
@@ -912,6 +936,7 @@ impl State {
                 label: agent_label(
                     0,
                     status,
+                    &record.agent_id,
                     &Facts {
                         role: if record.role.is_empty() {
                             "Grok Bot".into()
@@ -1031,7 +1056,7 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &App, hits: &mut Hit
                     Status::Done => Color::Green,
                     Status::Error => Color::Red,
                 };
-                let header = format!("#{} {}", row_number, metadata.role);
+                let header = format!("#{} {}", row_number, agent_name(card, &metadata));
                 let header_gap = usize::from(columns[0].width.saturating_sub(2))
                     .saturating_sub(header.chars().count() + status_text.chars().count());
                 detail_lines.extend([
@@ -1056,20 +1081,17 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &App, hits: &mut Hit
                         usize::from(columns[0].width.saturating_sub(2)),
                     )),
                     Line::styled(
-                        format!("{percentage} of compaction reference"),
+                        format!("{percentage} toward auto-compact"),
                         Style::default().fg(Color::Gray),
                     ),
                     Line::styled(
                         format!(
                             "{} tokens remaining",
                             metadata
-                                .remaining
-                                .or_else(|| {
-                                    metadata
-                                        .limit
-                                        .zip(metadata.used)
-                                        .map(|(limit, used)| limit.saturating_sub(used))
-                                })
+                                .limit
+                                .zip(metadata.used)
+                                .map(|(limit, used)| limit.saturating_sub(used))
+                                .or(metadata.remaining)
                                 .map_or_else(|| "unknown".into(), group_digits)
                         ),
                         Style::default().fg(Color::Gray),
@@ -1186,15 +1208,33 @@ pub(super) fn draw(f: &mut ratatui::Frame, area: Rect, app: &App, hits: &mut Hit
         picker.state.selected(),
         hits.picker_offset,
     ));
+    let count = app.native_agents.count() + app.deleg.d.jobs.len();
+    let has_coordinator = app
+        .native_agents
+        .entries
+        .values()
+        .any(|entry| entry.coordinator);
+    let title = if has_coordinator {
+        format!(" Agents · {count} + orchestrator ")
+    } else {
+        format!(" Agents · {count} ")
+    };
     f.render_stateful_widget(
         List::new(items)
-            .block(Block::default().borders(Borders::ALL).title(" Agents "))
+            .block(Block::default().borders(Borders::ALL).title(title))
             .highlight_style(Style::default().bg(Color::Indexed(235)).fg(Color::Cyan))
             .highlight_symbol("\u{279c} "),
         columns[1],
         &mut state,
     );
     hits.picker_offset = state.offset();
+    super::draw::draw_more(
+        f,
+        columns[1],
+        state.offset(),
+        rows.len()
+            .saturating_sub(state.offset() + usize::from(columns[1].height.saturating_sub(2))),
+    );
 }
 
 fn format_elapsed(duration: Duration) -> String {
@@ -1313,7 +1353,7 @@ mod tests {
         let model = facts(Some(
             "Role: Impl\nModel: GPT-6.1 Terra Codex\nEffort: high\nTurns: 2",
         ));
-        assert!(agent_label(0, Status::Done, &model).contains("GPT-6.1 Terra Codex"));
+        assert!(agent_label(0, Status::Done, "impl", &model).contains("GPT-6.1 Terra Codex"));
 
         let mut first = chat(
             "native-agent:child",
@@ -1353,7 +1393,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let rows = state.rows(&[first, second], &[], root.path());
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].label.contains("Review"));
+        assert!(rows[0].label.contains("child"));
+        assert!(rows[0].detail.contains("Review"));
         assert!(rows[0].label.contains("GPT-6.1 Sol Fast"));
     }
 

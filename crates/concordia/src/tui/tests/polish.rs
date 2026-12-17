@@ -305,7 +305,8 @@ fn whats_new_shows_whole_bullets_or_marks_clipping() {
     assert!(
         narrow_screen
             .lines()
-            .any(|line| line.contains("  · ") && line.ends_with('…')),
+            .filter_map(|line| line.split_once("  · ").map(|(_, bullet)| bullet.trim_end()))
+            .all(|bullet| bullet.ends_with('.')),
         "{narrow_screen}"
     );
 }
@@ -326,6 +327,11 @@ fn hidden_accounts_are_omitted_from_switching_and_removal() {
         "{:?}",
         h.picker_ids()
     );
+    assert_eq!(
+        h.app.picker.as_ref().unwrap().state.selected(),
+        h.picker_ids().iter().position(|id| id == "rm:cancel")
+    );
+    h.key(KeyCode::Up, KeyModifiers::NONE);
     h.enter();
     h.click(account.x, account.y);
     assert!(!h.picker_ids().contains(&"provider:codex".into()));
@@ -425,14 +431,14 @@ fn home_token_totals_explain_the_time_period_and_incomplete_history() {
     while Instant::now() < deadline {
         h.app.on_tick(false);
         h.draw();
-        if h.screen().contains("8.3k in local history (incomplete)") {
+        if h.screen().contains("8.3k logged locally (partial)") {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     let screen = h.screen();
     assert!(
-        screen.contains("3.3k tokens logged in the last 24h · 8.3k in local history (incomplete)"),
+        screen.contains("3.3k tokens in last 24h · 8.3k logged locally (partial)"),
         "{screen}"
     );
 }

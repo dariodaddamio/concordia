@@ -45,24 +45,24 @@ pub fn display_account_name(provider: ProviderKind, account: &str) -> String {
     let cap = display_provider_name(provider);
     let id = normalize_account_id(account);
     if provider == ProviderKind::GrokBuild && id == "grok" {
-        return format!("{cap} (grok CLI)");
+        return "Grok CLI".into();
     }
     if id == provider.as_str() || (provider == ProviderKind::GrokBuild && id == "cursor") {
         return cap.to_string();
     }
     let numbered = id.strip_prefix(&format!("{}-", provider.as_str()));
-    let (number, suffix) = if provider == ProviderKind::GrokBuild {
+    let (number, cap) = if provider == ProviderKind::GrokBuild {
         if let Some(number) = id.strip_prefix("grok-").filter(|_| numbered.is_none()) {
-            (Some(number), " (grok CLI)")
+            (Some(number), "Grok CLI")
         } else {
-            (numbered.or_else(|| id.strip_prefix("cursor-")), "")
+            (numbered.or_else(|| id.strip_prefix("cursor-")), cap)
         }
     } else {
-        (numbered, "")
+        (numbered, cap)
     };
     if let Some(number) = number.filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
     {
-        return format!("{cap} {number}{suffix}");
+        return format!("{cap} {number}");
     }
     id
 }
@@ -78,7 +78,9 @@ pub fn format_account_heading(
         .filter(|name| !name.is_empty())
         .map(|name| name.to_string())
         .unwrap_or_else(|| display_account_name(provider, account));
-    if account_name.starts_with(provider_name) {
+    if account_name.starts_with(provider_name)
+        || (provider == ProviderKind::GrokBuild && account_name.starts_with("Grok CLI"))
+    {
         account_name
     } else {
         format!("{provider_name} · {account_name}")
@@ -228,7 +230,7 @@ pub fn builtin_accounts() -> Vec<AccountDef> {
                     .map(PathBuf::from)
                     .unwrap_or_else(|_| home.join(".grok")),
             ),
-            label: "Grok Build (grok CLI)".into(),
+            label: "Grok CLI".into(),
             custom: false,
         },
         AccountDef {

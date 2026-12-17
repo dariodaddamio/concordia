@@ -243,24 +243,50 @@ fn antigravity_login_script(plan: &LoginPlan, executable: &Path) -> String {
 }
 
 fn launch_login(plan: &LoginPlan) -> Result<(), String> {
-    let launcher = if plan.provider == ProviderKind::GrokBuild {
+    if plan.executable.is_some() {
+        return open_console(login_command(plan), "powershell.exe")
+            .map_err(|e| format!("could not open a login window: {e}"));
+    }
+    use base64::Engine;
+    let path = if plan.provider == ProviderKind::GrokBuild {
         let home = plan
             .env
             .iter()
             .find(|(key, _)| key == "GROK_HOME")
             .map(|(_, value)| Path::new(value));
-        let (located, _) = crate::provider::grok::locate_for_home(home)?;
-        let script = format!(
-            "& '{}' login",
-            located.path.display().to_string().replace('\'', "''")
-        );
-        let mut command = encoded_login_command(&script);
-        command.envs(plan.env.iter().map(|(key, value)| (key, value)));
-        command
+        crate::provider::grok::locate_for_home(home)?.0.path
     } else {
-        login_command(plan)
+        crate::doctor::resolve_provider_bin(plan.provider)
+            .map_err(|error| crate::doctor::format_not_found_turn_error(plan.provider, &error))?
+            .path
     };
-    open_console(launcher, "powershell.exe")
+    let args = if plan.provider == ProviderKind::Opencode {
+        "auth login"
+    } else {
+        "login"
+    };
+    let script = format!(
+        "& '{}' {args}",
+        path.display().to_string().replace('\'', "''")
+    );
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut command = crate::process_ui::command("cmd.exe");
+    command.args([
+        "/c",
+        "start",
+        "Concordia login",
+        "powershell.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NoExit",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-EncodedCommand",
+        &encoded,
+    ]);
+    command.envs(plan.env.iter().map(|(key, value)| (key, value)));
+    open_console(command, "powershell.exe")
         .map_err(|e| format!("could not open a login window: {e}"))
 }
 
@@ -411,6 +437,19 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
     }
 }
 
+pub const ACCOUNT_CLIS: [(&str, &str, &str); 6] = [
+    ("codex", "Codex", "codex"),
+    ("claude", "Claude Code", "claude"),
+    ("grok-build", "Cursor CLI", "cursor-agent"),
+    ("grok-cli", "Grok CLI", "grok"),
+    ("antigravity", "Antigravity", "agy"),
+    ("opencode", "opencode", "opencode"),
+];
+
+pub fn account_cli_status() -> [(&'static str, &'static str, bool); ACCOUNT_CLIS.len()] {
+    ACCOUNT_CLIS.map(|(id, label, bin)| (id, label, has_bin_on_path(bin)))
+}
+
 fn has_bin_on_path(name: &str) -> bool {
     match name {
         "cursor-agent" => crate::provider::cursor::find_agent_bin().is_ok(),
@@ -420,18 +459,34 @@ fn has_bin_on_path(name: &str) -> bool {
             Some(crate::provider::grok::Cli::Grok),
         )
         .is_ok(),
+        "codex" => !cli_missing(ProviderKind::Codex),
+        "claude" => !cli_missing(ProviderKind::Claude),
+        "opencode" => !cli_missing(ProviderKind::Opencode),
         _ => which::which(name).is_ok(),
     }
 }
 
 pub fn cli_missing(provider: ProviderKind) -> bool {
-    match provider {
-        ProviderKind::GrokBuild => crate::provider::locate_real(provider).is_err(),
-        ProviderKind::Codex => !has_bin_on_path("codex"),
-        ProviderKind::Claude => !has_bin_on_path("claude"),
-        ProviderKind::Opencode => !has_bin_on_path("opencode"),
-        ProviderKind::Antigravity => !has_bin_on_path("agy"),
-    }
+    crate::doctor::resolve_provider_bin(provider).is_err()
+}
+
+pub fn grok_cli_found(cli: crate::provider::grok::Cli) -> bool {
+    crate::provider::grok::locate_cli(
+        &crate::provider::LocateEnv::from_process(ProviderKind::GrokBuild),
+        Some(cli),
+    )
+    .is_ok()
+}
+
+pub fn add_grok_cli_account(state_root: &Path) -> Result<AddResult> {
+    add_account_with(
+        state_root,
+        ProviderKind::GrokBuild,
+        &Effects {
+            has_bin: &|name| name == "grok" && grok_cli_found(crate::provider::grok::Cli::Grok),
+            launch: &launch_login,
+        },
+    )
 }
 
 #[derive(Debug, Clone)]

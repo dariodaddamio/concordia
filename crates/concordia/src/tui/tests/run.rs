@@ -631,9 +631,9 @@ fn thinking_is_kept_dimmed_after_the_turn_and_never_sent_as_context() {
     let mut h = Harness::new(100, 36);
     h.app.push_user("why".into());
     h.app.busy = true;
-    let long = "x".repeat(600);
+    let reasoning = format!("first   idea\n\n\nsecond idea {}", "x".repeat(600));
     h.app.apply_progress(TurnProgress::Thinking(format!(
-        "first   idea\n\n\nsecond idea {long}"
+        "reasoning-start\n{reasoning}\nreasoning-end"
     )));
     h.app.apply_progress(TurnProgress::Text("Because.".into()));
     h.app.apply_progress(TurnProgress::Card(StreamCard {
@@ -666,10 +666,7 @@ fn thinking_is_kept_dimmed_after_the_turn_and_never_sent_as_context() {
         .iter()
         .find(|m| m.role == MsgRole::Thinking)
         .expect("a thinking line");
-    assert_eq!(
-        thought.text,
-        format!("first   idea\n\n\nsecond idea {long}\n")
-    );
+    assert_eq!(thought.text, reasoning);
     assert!(h
         .app
         .pack_messages()
@@ -721,10 +718,7 @@ fn thinking_is_kept_dimmed_after_the_turn_and_never_sent_as_context() {
     );
     assert!(h.screen().contains("Thinking · Collapse"));
     assert!(h.screen().contains("first") && h.screen().contains("second idea"));
-    assert_eq!(
-        h.app.messages[thought_index].text,
-        format!("first   idea\n\n\nsecond idea {long}\n")
-    );
+    assert_eq!(h.app.messages[thought_index].text, reasoning);
     h.click(x, y);
     h.draw();
     assert!(!h.app.activity.is_expanded(thought_index, false));
