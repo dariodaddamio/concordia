@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-17b, local source)
+
+- Use Tab and Alt+Enter to pick the focused browser element. Enter and Space alone keep the picker open without activating the page. Repeated picks keep one note and identify the screenshot for each element. Add `/point URL` on a new last line to keep the current draft.
+- The temporary picker asks Windows for focus and flashes its taskbar icon if Windows leaves it in the background. Local HTTPS certificate errors explain how to open the page, and the browser's DevTools pipes stay private to the picker process tree.
+
 ### Fixed (2026-12-17a, local source)
 
 - Browser selection crops the visible element on large, high-DPI and pinch-zoomed pages. Closing the picker while the local page loads cancels the selection and keeps the draft. Browser exit errors appear in the chat.

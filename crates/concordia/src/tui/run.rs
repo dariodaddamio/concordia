@@ -63,7 +63,7 @@ impl RunTab {
 
     fn shut_down(&mut self) {
         #[cfg(windows)]
-        self.app.browser_point.take();
+        super::browser_point::close_pending(&mut self.app);
         self.app.local_terminal.stop();
         self.app.persist_draft_now();
         self.handle_rx.close();

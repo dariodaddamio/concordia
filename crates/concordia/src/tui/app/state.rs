@@ -1569,6 +1569,19 @@ impl App {
         }
         let original_prompt = self.composer_value();
         let mut line = self.editor.text();
+        #[cfg(windows)]
+        if let Some((draft, command)) = line.trim_end().rsplit_once('\n') {
+            if let Some((crate::commands::SlashCommand::Point(argument), _)) =
+                crate::commands::parse_slash(command)
+            {
+                self.remember_prompt(command);
+                self.editor.set_text(draft);
+                self.clear_selections();
+                browser_point::command(self, &argument);
+                self.persist_draft_now();
+                return;
+            }
+        }
         if line.trim_start().starts_with('/') && !line.contains('\n') {
             line = line.trim().to_owned();
         }

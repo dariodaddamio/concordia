@@ -250,7 +250,9 @@ fn fake_appserver() {
     let mut approval_sent = false;
     let mut repeat_after_answer = None;
     let confirm_retransmissions = |thread: &str| {
-        emit(json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}));
+        emit(
+            json!({"id":102,"method":"fixture/retransmissionsProcessed","params":{"threadId":thread,"turnId":"native-turn"}}),
+        );
     };
     let large_tool = |thread: &str| {
         if let Some(bytes) = fixture["large_tool_bytes"].as_u64() {
@@ -688,9 +690,79 @@ fn fake_claude_control(args: &[String]) {
     }
 }
 
+#[cfg(windows)]
+fn browser_fixture(pipes: &str) {
+    use base64::Engine as _;
+    use serde_json::{json, Value};
+    use std::io::{BufRead, BufReader, Cursor, Write};
+    use std::os::windows::io::FromRawHandle;
+
+    let (read, write) = pipes.split_once(',').unwrap();
+    let handle = |number: &str| number.parse::<usize>().unwrap() as *mut std::ffi::c_void;
+    let mut input = BufReader::new(unsafe { std::fs::File::from_raw_handle(handle(read)) });
+    let mut output = unsafe { std::fs::File::from_raw_handle(handle(write)) };
+    let root = std::path::PathBuf::from(std::env::var_os("CONCORDIA_STATE_DIR").unwrap());
+    let mut url = String::new();
+    let mut bytes = Vec::new();
+    while input.read_until(0, &mut bytes).unwrap() != 0 {
+        let request: Value = serde_json::from_slice(&bytes[..bytes.len() - 1]).unwrap();
+        bytes.clear();
+        let result = match request["method"].as_str().unwrap() {
+            "Target.getTargets" => {
+                json!({"targetInfos":[{"type":"page","url":"about:blank","targetId":"fixture"}]})
+            }
+            "Target.attachToTarget" => json!({"sessionId":"fixture"}),
+            "Page.enable" | "Page.bringToFront" => json!({}),
+            "Page.navigate" => {
+                url = request["params"]["url"].as_str().unwrap().into();
+                if url.ends_with("/untrusted") {
+                    json!({"errorText":"net::ERR_CERT_AUTHORITY_INVALID"})
+                } else {
+                    json!({"loaderId":"loader"})
+                }
+            }
+            "Page.getFrameTree" => {
+                json!({"frameTree":{"frame":{"id":"fixture","loaderId":"loader","url":url}}})
+            }
+            "Page.createIsolatedWorld" => json!({"executionContextId":1}),
+            "Runtime.evaluate" => {
+                let value = if request["params"]["expression"] != "globalThis.concordiaPoint" {
+                    std::fs::write(root.join("picker-ready"), &url).unwrap();
+                    json!(true)
+                } else if let Ok(selector) = std::fs::read_to_string(root.join("picker-selection"))
+                {
+                    json!({"url":url,"selector":selector,"x":-1,"y":1,"width":96,"height":96,"pixel_ratio":1.25})
+                } else {
+                    Value::Null
+                };
+                json!({"result":{"value":value}})
+            }
+            "Page.captureScreenshot" => {
+                let red = if url.ends_with("/distinct") { 99 } else { 41 };
+                let mut png = Cursor::new(Vec::new());
+                image::RgbImage::from_pixel(80, 60, image::Rgb([red, 75, 120]))
+                    .write_to(&mut png, image::ImageFormat::Png)
+                    .unwrap();
+                json!({"data":base64::engine::general_purpose::STANDARD.encode(png.into_inner())})
+            }
+            method => panic!("Unexpected browser fixture request: {method}"),
+        };
+        serde_json::to_writer(&mut output, &json!({"id":request["id"],"result":result})).unwrap();
+        output.write_all(&[0]).unwrap();
+    }
+}
+
 fn main() {
     maybe_probe_grandchild();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let Some(pipes) = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--remote-debugging-io-pipes="))
+    {
+        browser_fixture(pipes);
+        return;
+    }
     if args.first().is_some_and(|arg| arg == "--version")
         && std::env::var("FAKE_PROVIDER_NATIVE_CLAUDE").as_deref() == Ok("1")
     {

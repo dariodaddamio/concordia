@@ -22,6 +22,10 @@ const REPLY_LIMIT: usize = 8 * 1024 * 1024;
 const SCREENSHOT_REPLY_LIMIT: usize = 64 * 1024 * 1024;
 const SCREENSHOT: &str = "Page.captureScreenshot";
 const PICKER: &str = include_str!("browser_point.js");
+const FEEDBACK_HEADER: &str = "Browser feedback\n";
+const NOTE_LABEL: &str = "\n\nNote: ";
+const CROP_NAME: &str = "browser-element.png";
+const OPEN_NOTICE: &str = "Opening the element picker for this chat";
 
 pub(super) struct Pending {
     conversation: String,
@@ -54,11 +58,11 @@ struct Selection {
 
 pub(super) fn command(app: &mut App, argument: &str) {
     if argument.is_empty() {
-        app.push_system("/point http://localhost:PORT/PATH opens the element picker for this chat. /point cancel closes it.");
+        app.push_system("/point http://localhost:PORT/PATH opens the element picker. Put /point on a new last line to keep the draft. /point cancel closes the picker.");
         return;
     }
-    if argument == "cancel" {
-        let message = if app.browser_point.take().is_some() {
+    if argument.eq_ignore_ascii_case("cancel") {
+        let message = if close_pending(app) {
             "Browser selection cancelled"
         } else {
             "There is no browser selection in this chat"
@@ -72,7 +76,7 @@ pub(super) fn command(app: &mut App, argument: &str) {
         );
         return;
     }
-    if app.images.count() >= attachments::MAX_IMAGES {
+    if app.composer_images().count() >= attachments::MAX_IMAGES {
         app.push_system("Remove an attachment before selecting a browser element");
         return;
     }
@@ -101,7 +105,20 @@ pub(super) fn command(app: &mut App, argument: &str) {
         let outcome = capture(&exe, &url, &worker_cancellation);
         let _ = send.send(outcome);
     });
-    app.flash("Opening the element picker for this chat");
+    app.flash(OPEN_NOTICE);
+}
+
+pub(super) fn close_pending(app: &mut App) -> bool {
+    let was_open = app.browser_point.take().is_some();
+    if was_open
+        && app
+            .flash
+            .as_ref()
+            .is_some_and(|(message, _)| message == OPEN_NOTICE)
+    {
+        app.flash = None;
+    }
+    was_open
 }
 
 pub(super) fn poll(app: &mut App) -> bool {
@@ -111,7 +128,7 @@ pub(super) fn poll(app: &mut App) -> bool {
     if pending.conversation != app.deleg.d.conversation_id()
         || (pending.native_session.is_some() && pending.native_session != app.native_session_id)
     {
-        app.browser_point = None;
+        close_pending(app);
         app.push_system("Browser selection closed because this chat changed sessions");
         return true;
     }
@@ -123,39 +140,71 @@ pub(super) fn poll(app: &mut App) -> bool {
         Err(mpsc::TryRecvError::Empty) => return false,
         Err(mpsc::TryRecvError::Disconnected) => Err(anyhow!("The browser picker stopped")),
     };
-    app.browser_point = None;
+    close_pending(app);
     match outcome {
-        Ok(Some(Feedback { selection, crop })) => {
-            let note = app.editor.text();
-            let result = if app.images.count() >= attachments::MAX_IMAGES {
-                Err("At most four attachments; original draft retained".into())
-            } else {
-                attachments::import(&app.state_root, &crop.path().join("browser-element.png"))
-                    .and_then(|image| app.add_draft_attachment(Attachment::Image(image)))
-            };
-            match result {
-                Ok(()) => {
-                    app.editor.set_text(&format!(
-                        "Browser feedback\nPage: {}\nSelector: {}\n\nNote: {}",
-                        selection.url,
-                        json!(selection.selector),
-                        note,
-                    ));
-                    app.clear_selections();
-                    app.persist_draft_now();
-                    app.flash("Browser element added. Write a note, then send.");
-                }
-                Err(error) => app.push_system(error),
-            }
-        }
+        Ok(Some(feedback)) => match add_feedback(app, feedback) {
+            Ok(()) => app.flash("Browser element added. Add a note or pick another element."),
+            Err(error) => app.push_system(error),
+        },
         Ok(None) => app.push_system("Browser selection cancelled"),
         Err(error) => app.push_system(format!("Browser selection failed. {error}")),
     }
     true
 }
 
+fn add_feedback(app: &mut App, feedback: Feedback) -> Result<(), String> {
+    if app.hist_pos.take().is_some() {
+        let draft = std::mem::take(&mut app.hist_draft);
+        app.restore_composer(&draft);
+    }
+    let draft = app.editor.text();
+    let (previous, note) = draft
+        .strip_prefix(FEEDBACK_HEADER)
+        .and_then(|text| text.split_once(NOTE_LABEL))
+        .map_or((None, draft.as_str()), |(previous, note)| {
+            (Some(previous), note)
+        });
+    if app.composer_images().count() >= attachments::MAX_IMAGES {
+        return Err("At most four attachments; original draft retained".into());
+    }
+    let mut image = attachments::import(&app.state_root, &feedback.crop.path().join(CROP_NAME))?;
+    let images = app.composer_images_mut();
+    let screenshot = if let Some(existing) = images.draft.iter().find(|a| a.hash() == image.sha256)
+    {
+        existing.name().to_owned()
+    } else {
+        let mut index = 1;
+        while images.draft.iter().any(|a| a.name() == image.name)
+            || previous.is_some_and(|text| {
+                text.lines()
+                    .any(|line| line.strip_prefix("Screenshot: ") == Some(&image.name))
+            })
+        {
+            index += 1;
+            image.name = format!("browser-element-{index}.png");
+        }
+        let name = image.name.clone();
+        images.add_attachment(Attachment::Image(image))?;
+        name
+    };
+    let mut text = String::from(FEEDBACK_HEADER);
+    if let Some(previous) = previous {
+        text.push_str(previous);
+        text.push_str("\n\n");
+    }
+    let Selection { url, selector, .. } = feedback.selection;
+    text.push_str(&format!(
+        "Page: {url}\nSelector: {}\nScreenshot: {screenshot}{NOTE_LABEL}{note}",
+        json!(selector)
+    ));
+    app.editor.set_text(&text);
+    app.clear_selections();
+    app.persist_draft_now();
+    Ok(())
+}
+
 fn local_page(text: &str) -> Result<Url> {
-    if text.len() > 2048 || text.chars().any(char::is_whitespace) {
+    if text.len() > 2048 || text.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         bail!("Invalid page URL");
     }
     let url = Url::parse(text)?;
@@ -412,7 +461,7 @@ fn capture(exe: &Path, url: &Url, cancelled: &AtomicBool) -> Result<Option<Feedb
     let crop = tempfile::Builder::new()
         .prefix("concordia-point-")
         .tempdir()?;
-    let file = crop.path().join("browser-element.png");
+    let file = crop.path().join(CROP_NAME);
     save_crop(&selection, &png, &file)?;
     Ok(Some(Feedback { selection, crop }))
 }
@@ -457,15 +506,26 @@ fn select_and_capture(
             .to_owned(),
     );
     browser.call("Page.enable", json!({}))?;
+    browser.call("Page.bringToFront", json!({}))?;
+    browser.pipe.request_attention();
     let navigation = browser.call("Page.navigate", json!({ "url": url.as_str() }))?;
-    if navigation["errorText"].is_string() || navigation["isDownload"] == true {
+    if let Some(error) = navigation["errorText"].as_str() {
+        if error.starts_with("net::ERR_CERT_") {
+            bail!("The browser could not verify this page's HTTPS certificate. Use a trusted local certificate or an HTTP loopback URL.");
+        }
         bail!("The page could not load. Check that the local server is running.");
+    }
+    if navigation["isDownload"] == true {
+        bail!("The URL started a download. Use the URL of the page to inspect.");
     }
     let Some((selection, loader)) = browser.pick(url)? else {
         return Ok(None);
     };
-    if local_page(&selection.url)?.origin() != url.origin() || selection.selector.len() > 2048 {
+    if local_page(&selection.url)?.origin() != url.origin() {
         bail!("The selected element belongs to a different page");
+    }
+    if selection.selector.is_empty() || selection.selector.len() > 2048 {
+        bail!("The selected element has an invalid selector");
     }
     let screenshot = browser.call(
         SCREENSHOT,
@@ -491,8 +551,11 @@ fn select_and_capture(
 }
 
 fn save_crop(selection: &Selection, png: &[u8], file: &Path) -> Result<()> {
-    let viewport = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
     let ratio = selection.pixel_ratio;
+    if !ratio.is_finite() || ratio <= 0.0 {
+        bail!("The browser returned an invalid pixel scale");
+    }
+    let viewport = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
     let x = (selection.x * ratio).floor() as u32;
     let y = (selection.y * ratio).floor() as u32;
     let right = (((selection.x + selection.width) * ratio).ceil() as u32).min(viewport.width());
@@ -510,4 +573,65 @@ fn save_crop(selection: &Selection, png: &[u8], file: &Path) -> Result<()> {
         crop.thumbnail(1024, 1024).to_rgb8().save(file)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_page_accepts_http_and_https_loopback_without_credentials() {
+        for url in [
+            "http://localhost:3000/a%20b#save",
+            "https://LOCALHOST/",
+            "http://127.0.0.2:8080/",
+            "https://[::1]:8443/",
+        ] {
+            assert!(local_page(url).is_ok(), "{url}");
+        }
+        for url in [
+            "http://localhost.example.invalid/",
+            "http://127.0.0.1.example.invalid/",
+            "http://[::ffff:127.0.0.1]/",
+            "file:///localhost/index.html",
+            "http://user:pass@localhost/",
+            "http://localhost@other.invalid/",
+            "http://localhost:70000/",
+            "http://localhost/a b",
+            "http://localhost/\0bad",
+        ] {
+            assert!(local_page(url).is_err(), "{url}");
+        }
+        assert!(local_page(&format!("http://localhost/{}", "a".repeat(2048))).is_err());
+    }
+
+    #[test]
+    fn crop_rounds_outward_at_scale_and_clamps_to_visible_pixels() {
+        let image = image::RgbImage::from_fn(8, 6, |x, y| image::Rgb([x as u8, y as u8, 128]));
+        let mut png = io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(CROP_NAME);
+        let mut selection = Selection {
+            url: "http://localhost/".into(),
+            selector: "#target".into(),
+            x: -0.75,
+            y: 1.25,
+            width: 12.0,
+            height: 12.0,
+            pixel_ratio: 2.0,
+        };
+        save_crop(&selection, png.get_ref(), &file).unwrap();
+        let cropped = image::open(&file).unwrap().to_rgb8();
+        assert_eq!(cropped.dimensions(), (8, 4));
+        assert_eq!(cropped.get_pixel(0, 0).0, [0, 2, 128]);
+        assert_eq!(cropped.get_pixel(7, 3).0, [7, 5, 128]);
+        selection.x = 4.0;
+        std::fs::remove_file(&file).unwrap();
+        assert!(save_crop(&selection, png.get_ref(), &file)
+            .unwrap_err()
+            .to_string()
+            .contains("outside the visible page"));
+        assert!(!file.exists());
+    }
 }

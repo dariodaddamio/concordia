@@ -152,7 +152,11 @@ fn setup(root: &Path, provider: ProviderKind) {
         "[threads]\nlogging = 'on'\n[ui]\ntips = false\n",
     )
     .unwrap();
-    let account = if provider == ProviderKind::GrokBuild { "cursor" } else { provider.as_str() };
+    let account = if provider == ProviderKind::GrokBuild {
+        "cursor"
+    } else {
+        provider.as_str()
+    };
     let store = OrchestratorStore {
         selection: Some(UseSelection {
             provider,
@@ -932,10 +936,7 @@ fn shared_setup_commands_are_discoverable_and_work_through_the_terminal_ui() {
 #[ignore = "ACP compaction wire journey; synthetic providers only"]
 fn acp_standing_context_is_sent_once_and_resent_once_after_compaction() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for provider in [
-        ProviderKind::GrokBuild,
-        ProviderKind::Opencode,
-    ] {
+    for provider in [ProviderKind::GrokBuild, ProviderKind::Opencode] {
         let dir = tempfile::tempdir().unwrap();
         setup(dir.path(), provider);
         if provider == ProviderKind::GrokBuild {
@@ -1122,7 +1123,7 @@ fn browser_pointing_explains_the_local_scope_and_empty_state() {
     session.until("command instructions", |s| {
         s.screen().contains("http://localhost:PORT/PATH")
     });
-    session.submit("/point cancel");
+    session.submit("/POINT CANCEL");
     session.until("no pending selection", |s| {
         s.screen().contains("There is no browser selection")
     });
@@ -1131,6 +1132,30 @@ fn browser_pointing_explains_the_local_scope_and_empty_state() {
     session.until("local origin requirement", |s| {
         s.screen().contains("Enter an HTTP or HTTPS loopback URL")
     });
+    for url in [
+        "file:///C:/fixture.html",
+        "http://localhost@fixture.invalid/",
+        "http://user@127.0.0.1:3000/",
+        "http://localhost:3000/contains space",
+    ] {
+        session.submit("/point cancel");
+        session.until("no earlier picker is open", |s| {
+            s.screen().contains("There is no browser selection")
+        });
+        let errors = session
+            .screen()
+            .matches("Enter an HTTP or HTTPS loopback URL")
+            .count();
+        session.paste(&format!("/point {url}"));
+        session.until("typed URL is visible", |s| s.screen().contains(url));
+        session.enter();
+        session.until("unsafe or malformed address is rejected", |s| {
+            s.screen()
+                .matches("Enter an HTTP or HTTPS loopback URL")
+                .count()
+                > errors
+        });
+    }
     session.submit("/point http://localhost:3000");
     session.until("the browser dependency error is visible", |s| {
         s.screen()
@@ -1482,7 +1507,18 @@ fn browser_pointing_keyboard_selects_the_second_of_multiple_targets() {
     session.submit(&format!("/point {url}"));
     let browser = fixture.ready(&session, "/many");
     let [ratio, ..] = browser_point::metrics(browser);
+    session.until(
+        "the picker moves to the foreground without input from the test",
+        |_| browser_point::foreground(browser),
+    );
     fixture.input(browser, "/many#targets", "--tab");
+    for key in ["--enter", "--space"] {
+        fixture.input(browser, "/many#targets", key);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!browser_point::closed(browser));
+        assert_eq!(fixture.ready(&session, "/many"), browser);
+        assert!(session.draft().is_empty());
+    }
     fixture.input(browser, "/many#targets", "--pick");
     session.until(
         "keyboard focus picks the second target and keeps its URL fragment",
@@ -1495,6 +1531,87 @@ fn browser_pointing_keyboard_selects_the_second_of_multiple_targets() {
         },
     );
     browser_point::crop(&session, ratio);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_selects_a_deep_target_with_long_and_duplicate_ids() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((58, 28));
+    let fixture = browser_point::Fixture::start();
+    let browser = fixture.open(&mut session, "/deep");
+    let [ratio, ..] = browser_point::metrics(browser);
+    fixture.input(browser, "/deep", "--pick");
+    session.until("the deep named element becomes a visible screenshot", |s| {
+        s.screen().contains("browser-element.png") && s.screen().contains('\u{2580}')
+    });
+    let expected = format!("#nearest > :nth-child(2){}", " > :nth-child(1)".repeat(50));
+    let draft = concordia::attachments::Message::decode(&session.draft());
+    assert!(draft.text.contains(&format!("Selector: {expected:?}")));
+    browser_point::crop(&session, ratio);
+    session.exit();
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and an installed browser; fake provider only"]
+fn browser_pointing_collects_multiple_picks_with_one_note() {
+    use concordia::attachments::Message;
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), ProviderKind::Codex);
+    let mut session = Session::launch(dir.path());
+    session.resize_to((118, 38));
+    let fixture = browser_point::Fixture::start();
+    session.paste("Keep [the note] `verbatim` *Żółć*.");
+    for (path, selector, images) in [
+        ("/slow", "#slow", 1),
+        ("/repeat", "#repeat", 1),
+        ("/element", browser_point::ODD_SELECTOR, 2),
+    ] {
+        let browser = if path == "/slow" {
+            fixture.submit(&mut session, path);
+            fixture.slow_window(&session);
+            fixture.finish_response();
+            fixture.ready(&session, path)
+        } else {
+            fixture.open(&mut session, path)
+        };
+        fixture.input(browser, path, "--pick");
+        session.until("new selector and the original note are staged", |s| {
+            let screen = s.screen();
+            let draft = Message::decode(&s.draft());
+            browser_point::closed(browser)
+                && draft
+                    .text
+                    .contains(&format!("Selector: {}", serde_json::json!(selector)))
+                && screen.contains("browser-element.png")
+                && screen.contains("Note: Keep [the note] `verbatim` *Żółć*.")
+        });
+        let draft = Message::decode(&session.draft());
+        assert_eq!(draft.attachments.len(), images);
+        assert_eq!(draft.text.matches("Browser feedback").count(), 1);
+        assert_eq!(draft.text.matches("\n\nNote: ").count(), 1);
+        assert!(draft
+            .text
+            .ends_with("Note: Keep [the note] `verbatim` *Żółć*."));
+    }
+    assert!(session.screen().contains("browser-element-2.png"));
+    assert!(session.prompts().is_empty());
+    session.enter();
+    session.until(
+        "two screenshots and all three selectors reach one turn",
+        |s| {
+            s.journal().iter().any(|event| event["image_count"] == 2)
+                && s.screen().contains("Keep [the note]")
+        },
+    );
+    assert_eq!(session.prompts().len(), 1);
+    assert_eq!(session.prompts()[0].matches("\nSelector: ").count(), 3);
     session.exit();
 }
 
@@ -1632,6 +1749,163 @@ fn browser_pointing_attachment_limit_keeps_the_existing_four_images() {
     assert!(session.screen().contains("fixture-4.png"));
     assert_eq!(Message::decode(&session.draft()).attachments.len(), 4);
     assert!(session.prompts().is_empty());
+    session.exit();
+}
+
+#[test]
+fn browser_pointing_stages_repeated_crops_in_the_composer_during_a_queued_edit() {
+    use concordia::attachments::Message;
+
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    setup(root, ProviderKind::Codex);
+    let mut session = Session::launch_env(
+        root,
+        &root.join("workspace"),
+        &[],
+        &[("CONCORDIA_BROWSER_BIN", FAKE)],
+    );
+    session.resize_to((118, 38));
+    session.submit("[wait] Keep this turn open");
+    session.until("the turn is running", |s| {
+        s.screen().contains("Run command")
+    });
+    session.paste("Queued item stays separate");
+    session.queue_current_draft("Queued item stays separate");
+
+    let ready = root.join("picker-ready");
+    let selection = root.join("picker-selection");
+    let pick = |selector: &str| {
+        let mut signal = tempfile::NamedTempFile::new_in(root).unwrap();
+        signal.write_all(selector.as_bytes()).unwrap();
+        signal.persist(&selection).unwrap();
+    };
+    let start = |session: &mut Session, url: &str| {
+        for path in [&ready, &selection] {
+            if path.exists() {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        session.paste(&format!("\n/point {url}"));
+        session.enter();
+        session.until("delayed selection is ready", |s| {
+            assert!(!s.screen().contains("Browser selection failed"));
+            std::fs::read_to_string(&ready).is_ok_and(|page| page == url)
+        });
+    };
+    session.paste("Keep [the note] `verbatim` *Żółć*.");
+    start(&mut session, "http://127.0.0.1:3000/first");
+    session.until("opening notice and preserved draft", |s| {
+        let screen = s.screen();
+        screen.contains("Opening the element picker") && screen.contains("Keep [the note]")
+    });
+    session.focus_queue();
+    session.enter_queue_editor();
+    pick(browser_point::ODD_SELECTOR);
+    session.until(
+        "capture is in the composer while the queued edit is intact",
+        |s| {
+            let screen = s.screen();
+            let draft = Message::decode(&s.draft());
+            screen.contains("edit 1:")
+                && screen.contains("Queued item stays separate")
+                && draft.attachments.len() == 1
+                && draft
+                    .text
+                    .contains(&serde_json::json!(browser_point::ODD_SELECTOR).to_string())
+        },
+    );
+    session.send("\x1b");
+    session.send("\x1b[1;5B");
+    session.until("composer regains focus with the browser attachment", |s| {
+        s.screen().contains("browser-element.png") && s.screen().contains("Note: Keep [the note]")
+    });
+    session.resize_to((58, 28));
+    let evidence = artifact_root().join("browser-pointing");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let png = evidence.join("fixture-narrow.png");
+    session.until("narrow composer renders the actual image", |s| {
+        s.screen().contains("browser-element.png")
+            && s.request(serde_json::json!({"op":"pixels","png":png}))["saved"] == true
+            && image::open(&png)
+                .unwrap()
+                .to_rgb8()
+                .pixels()
+                .any(|pixel| pixel.0 == [41, 75, 120])
+    });
+    let crop = Message::decode(&session.draft()).images().pop().unwrap();
+    assert_eq!(
+        image::open(crop.path).unwrap().to_rgb8().dimensions(),
+        (80, 59)
+    );
+
+    session.resize_to((118, 38));
+    for (path, selector, count) in [("same", "#same", 1), ("distinct", "#distinct", 2)] {
+        start(&mut session, &format!("http://127.0.0.1:3000/{path}"));
+        pick(selector);
+        session.until("the newly picked selector is saved", |s| {
+            let draft = Message::decode(&s.draft());
+            draft.attachments.len() == count
+                && draft.text.contains(&format!("Selector: \"{selector}\""))
+        });
+    }
+    let draft = Message::decode(&session.draft());
+    assert_eq!(draft.text.matches("Browser feedback").count(), 1);
+    assert_eq!(
+        draft
+            .text
+            .matches("Screenshot: browser-element.png")
+            .count(),
+        2
+    );
+    assert!(draft
+        .text
+        .ends_with("\n\nNote: Keep [the note] `verbatim` *Żółć*."));
+    session.until(
+        "both browser attachments and the single note are visible",
+        |s| {
+            let screen = s.screen();
+            screen.contains("browser-element-2.png") && screen.contains("Note: Keep [the note]")
+        },
+    );
+    assert_eq!(session.queue(), ["Queued item stays separate"]);
+
+    start(&mut session, "http://127.0.0.1:3000/cancel");
+    session.paste("\n/POINT CANCEL");
+    session.enter();
+    session.until("cancelling the waiting picker keeps the feedback", |s| {
+        let screen = s.screen();
+        screen.contains("Browser selection cancelled")
+            && !screen.contains("Opening the element picker")
+    });
+    assert_eq!(Message::decode(&session.draft()).text, draft.text);
+
+    session.paste("\n/point https://localhost:4443/untrusted");
+    session.enter();
+    session.until(
+        "certificate failure gives a specific local HTTPS explanation",
+        |s| {
+            let screen = s.screen();
+            screen.contains("could not verify this page's HTTPS certificate")
+                && !screen.contains("Opening the element picker")
+        },
+    );
+    assert_eq!(Message::decode(&session.draft()).text, draft.text);
+    assert_eq!(session.prompts(), ["[wait] Keep this turn open"]);
+    let png = evidence.join("fixture-wide.png");
+    session.until("wide composer draws both browser screenshots", |s| {
+        let captures = s.request(serde_json::json!({"op":"pixels","png":png}));
+        captures["saved"] == true
+            && captures["images"].as_array().is_some_and(|images| {
+                images
+                    .iter()
+                    .filter(|image| image["drawn"].is_array())
+                    .count()
+                    == 2
+            })
+    });
+    std::fs::write(evidence.join("fixture-wide.txt"), session.screen()).unwrap();
     session.exit();
 }
 
@@ -4957,11 +5231,15 @@ fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
     let journal = dir.path().join("file-launch.json");
     let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
     s.open_home();
-    s.until("documentation link on Home", |s| s.find("Documentation").is_some());
+    s.until("documentation link on Home", |s| {
+        s.find("Documentation").is_some()
+    });
     for size in [(160, 45), (120, 36)] {
         let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
-        s.until("documentation link after resize", |s| s.find("Documentation").is_some());
+        s.until("documentation link after resize", |s| {
+            s.find("Documentation").is_some()
+        });
         let link = s.locate("Documentation");
         s.mouse_at("move", (link.0 + 3, link.1));
         s.until("hand over Documentation", |s| s.pointer() == "pointer");

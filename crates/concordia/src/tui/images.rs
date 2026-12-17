@@ -80,6 +80,14 @@ impl App {
             .map_or(&self.images, |edit| &edit.composer_images)
     }
 
+    #[cfg(windows)]
+    pub(super) fn composer_images_mut(&mut self) -> &mut State {
+        self.queue
+            .edit
+            .as_mut()
+            .map_or(&mut self.images, |edit| &mut edit.composer_images)
+    }
+
     pub(super) fn offer_pasted_files(&mut self, text: &str) {
         if self.picker.is_some()
             || self.workspace.focused.is_some()
@@ -140,22 +148,19 @@ impl App {
         });
         true
     }
-    pub(super) fn add_draft_attachment(&mut self, attachment: Attachment) -> Result<(), String> {
-        self.images.pressed = None;
-        if self.images.count() >= crate::attachments::MAX_IMAGES {
+}
+
+impl State {
+    pub(super) fn add_attachment(&mut self, attachment: Attachment) -> Result<(), String> {
+        self.pressed = None;
+        if self.count() >= crate::attachments::MAX_IMAGES {
             return Err("At most four attachments; original draft retained".into());
         }
-        if self
-            .images
-            .draft
-            .iter()
-            .any(|old| old.hash() == attachment.hash())
-        {
+        if self.draft.iter().any(|old| old.hash() == attachment.hash()) {
             return Err("This attachment is already present".into());
         }
         if let Attachment::TextDocument(document) = &attachment {
             let bytes = self
-                .images
                 .draft
                 .iter()
                 .filter_map(|attachment| {
@@ -172,7 +177,6 @@ impl App {
         }
         if let Attachment::PdfDocument(document) = &attachment {
             let bytes = self
-                .images
                 .draft
                 .iter()
                 .filter_map(|attachment| match attachment {
@@ -186,12 +190,14 @@ impl App {
                 );
             }
         }
-        self.images.draft.push(attachment);
+        self.draft.push(attachment);
         Ok(())
     }
+}
 
+impl App {
     fn attach_imported(&mut self, attachment: Attachment, preview: bool) -> Result<(), String> {
-        self.add_draft_attachment(attachment)?;
+        self.images.add_attachment(attachment)?;
         let document = if let Some(Attachment::TextDocument(document)) = self.images.draft.last() {
             Some(document.clone())
         } else {

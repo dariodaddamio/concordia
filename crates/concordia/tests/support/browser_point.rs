@@ -7,7 +7,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_MENU, VK_RETURN, VK_TAB,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VK_MENU, VK_RETURN, VK_SPACE, VK_TAB,
 };
 use windows_sys::Win32::UI::Input::Pointer::{
     InitializeTouchInjection, InjectTouchInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
@@ -66,12 +66,14 @@ impl Fixture {
                     "/element" => {
                         r#"<button id='save"[ż]' autofocus>Save [Ŋaïve long fixture name, part two]</button><a href="/empty">Other target</a>"#
                     }
+                    "/deep" => r#"<main id="nearest"><span id="duplicate"></span></main>"#,
                     "/fixed" => "<main><button>Fixed button without an ID</button></main>",
                     "/many" => {
-                        r#"<span id="targets"></span><button id="other" style="top:15%" autofocus>First target</button><button id="second">Second [draft] `save` *Żółć* button</button>"#
+                        r#"<a id="corner" href="/unexpected" style="position:fixed;inset:0 auto auto 0">Top-left target</a><span id="targets"></span><button id="other" style="top:15%" autofocus>First target</button><button id="second" onclick="location.href='/unexpected'">Second [draft] `save` *Żółć* button</button>"#
                     }
                     "/zoom" => r#"<button id="zoom" autofocus>Zoomed button</button>"#,
                     "/slow" => r#"<button id="slow" autofocus>Loaded after a delay</button>"#,
+                    "/repeat" => r#"<button id="repeat" autofocus>Loaded after a delay</button>"#,
                     "/large" => {
                         r#"<canvas></canvas><button id="large" autofocus>Large viewport, small selection</button>"#
                     }
@@ -88,6 +90,20 @@ impl Fixture {
                     <body class="{class}">{elements}
                     <script>
                         if (location.pathname === "/fixed") scrollTo(0, 900);
+                        if (location.pathname === "/deep") {{
+                            let parent = document.querySelector("main");
+                            for (let i = 0; i < 50; i++) {{
+                                const child = document.createElement("div");
+                                if (i === 49) child.id = "duplicate";
+                                parent.append(child);
+                                parent = child;
+                            }}
+                            const button = document.createElement("button");
+                            button.id = "Grzegorz [Brzęczyszczykiewicz] `Szczebrzeszyńska` ".repeat(6);
+                            button.textContent = button.id;
+                            parent.append(button);
+                            button.focus();
+                        }}
                         const updateTitle = (pngBytes = 0) => {{
                             const v = visualViewport;
                             document.title = {title} + location.pathname + "|" +
@@ -158,8 +174,23 @@ impl Fixture {
     }
 
     pub(super) fn open(&self, session: &mut Session, path: &str) -> HWND {
-        session.submit(&format!("/point {}", self.url(path)));
+        self.submit(session, path);
         self.ready(session, path)
+    }
+
+    pub(super) fn submit(&self, session: &mut Session, path: &str) {
+        let draft = concordia::attachments::Message::decode(&session.draft()).text;
+        let command = format!("/point {}", self.url(path));
+        let input = if draft.is_empty() {
+            command
+        } else {
+            format!("\n{command}")
+        };
+        session.paste(&input);
+        session.until("picker command in the composer", |s| {
+            concordia::attachments::Message::decode(&s.draft()).text == format!("{draft}{input}")
+        });
+        session.enter();
     }
 
     pub(super) fn ready(&self, session: &Session, path: &str) -> HWND {
@@ -261,6 +292,8 @@ impl Fixture {
             let keys = match action {
                 "--escape" => vec![(VK_ESCAPE, 0), (VK_ESCAPE, KEYEVENTF_KEYUP)],
                 "--tab" => vec![(VK_TAB, 0), (VK_TAB, KEYEVENTF_KEYUP)],
+                "--enter" => vec![(VK_RETURN, 0), (VK_RETURN, KEYEVENTF_KEYUP)],
+                "--space" => vec![(VK_SPACE, 0), (VK_SPACE, KEYEVENTF_KEYUP)],
                 "--pick" => vec![
                     (VK_MENU, 0),
                     (VK_RETURN, 0),
@@ -365,6 +398,10 @@ unsafe extern "system" fn find_fixture(hwnd: HWND, data: LPARAM) -> i32 {
 
 pub(super) fn closed(hwnd: HWND) -> bool {
     unsafe { IsWindow(hwnd) == 0 }
+}
+
+pub(super) fn foreground(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd }
 }
 
 pub(super) fn metrics(hwnd: HWND) -> [f64; 4] {
