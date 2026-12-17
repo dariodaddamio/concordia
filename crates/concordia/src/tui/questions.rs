@@ -668,6 +668,7 @@ pub(super) fn native_decision<'a>(
             label: label.into(),
             text: Some(crate::redact::redact(&excerpt).into_owned()),
             path: None,
+            action: None,
         }
     };
     let mut previews: Vec<_> = fields

@@ -161,9 +161,10 @@ impl Delegates {
         let mut errors = Vec::new();
         for index in 0..self.jobs.len() {
             let job = &mut self.jobs[index];
-            job.inbox_receipts.retain(|id| {
-                crate::inbox::read(&root, id)
-                    .map_or(true, |item| item.status == crate::inbox::Status::Answered)
+            job.inbox_receipts.retain(|receipt| {
+                crate::inbox::read_receipt(&root, receipt).map_or(true, |item| {
+                    item.is_some_and(|item| item.status == crate::inbox::Status::Answered)
+                })
             });
             let answers = inbox
                 .answers(&job.conversation_id)
@@ -172,14 +173,15 @@ impl Delegates {
                 .map(|answer| answer.id.clone())
                 .collect::<Vec<_>>();
             for id in answers {
-                let Ok(answer) = crate::inbox::read(&root, &id) else {
+                let Ok(answer) = crate::inbox::read_current(&root, &id) else {
                     continue;
                 };
                 if answer.status != crate::inbox::Status::Answered {
                     continue;
                 }
+                let receipt = answer.delivery_receipt();
                 let job = &mut self.jobs[index];
-                if !job.inbox_receipts.contains(&answer.id) {
+                if !job.inbox_receipts.contains(&receipt) {
                     if let Some(reason) = job.inbox_wait_reason(&answer) {
                         if let Err(error) = crate::inbox::note_delivery(&root, &answer, reason) {
                             errors.push(error);
@@ -210,8 +212,8 @@ impl Delegates {
                         job.spec.home.clone(),
                         job.spec.model.clone(),
                     ));
-                    job.inbox_reply = Some(answer.id.clone());
-                    job.inbox_receipts.push(answer.id.clone());
+                    job.inbox_reply = Some(receipt.clone());
+                    job.inbox_receipts.push(receipt.clone());
                     job.state = WorkerState::Queued;
                     job.cancel_requested = false;
                     if let Err(error) = self.save_recovery() {
@@ -239,7 +241,7 @@ impl Delegates {
                     job.text.clear();
                     job.thinking.clear();
                 }
-                if let Err(error) = crate::inbox::mark_delivered(&root, &answer.id) {
+                if let Err(error) = crate::inbox::mark_delivered(&root, &receipt) {
                     errors.push(format!(
                         "Worker inbox answer queued but not marked: {error}"
                     ));

@@ -905,7 +905,106 @@ fn lane_a_inbox_keeps_cited_evidence_beside_the_durable_reply() {
         s.screen().contains("Inbox · 2 open")
     });
     let saved = concordia::inbox::read(dir.path(), &item.id).unwrap();
-    assert_eq!(saved.answer.unwrap().text, "Keep the reviewed route.");
+    assert_eq!(
+        saved.answer.as_ref().unwrap().text,
+        "Keep the reviewed route."
+    );
+    let old_receipt = saved.delivery_receipt();
+    let plan = workspace.join("export-plan.md");
+    let previews = |context, diff| {
+        serde_json::json!([
+            {"kind":"markdown","label":"Context","text":context},
+            {"kind":"diff","label":"Route diff","text":diff}
+        ])
+    };
+    concordia::inbox::update(
+        dir.path(),
+        &caller,
+        &item.id,
+        &serde_json::json!({
+            "body":"Reworded context.",
+            "previews":previews("Background changed.", "-route: legacy\n+route: reviewed")
+        }),
+    )
+    .unwrap();
+    s.enter();
+    s.until("context changes keep the answer in place", |s| {
+        let screen = s.screen();
+        screen.contains("Reworded context.")
+            && screen.contains("Keep the reviewed route.")
+            && !screen.contains("Review it and answer again.")
+    });
+    s.send("\x1b");
+    concordia::inbox::mark_delivered(dir.path(), &old_receipt).unwrap();
+    std::fs::write(&plan, "## Verify the revised export").unwrap();
+    let mut revised = previews("Background changed.", "-route: reviewed\n+route: revised");
+    revised.as_array_mut().unwrap().push(serde_json::json!({
+        "kind":"markdown","label":"Export plan","path":"export-plan.md","action":true
+    }));
+    concordia::inbox::update(
+        dir.path(),
+        &caller,
+        &item.id,
+        &serde_json::json!({"previews":revised}),
+    )
+    .unwrap();
+    s.until("a revised action goes back to Needs You", |s| {
+        let screen = s.screen();
+        screen.contains("Inbox · 3 open") && screen.contains("Grzegorz")
+    });
+    s.enter();
+    s.until("the new action and previous answer are visible", |s| {
+        let screen = s.screen();
+        screen.contains("Review it and answer again.")
+            && screen.contains("+route: revised")
+            && screen.contains("Keep the reviewed route.")
+    });
+    s.save_ui_batch("lane-a-action-reopened");
+    assert!(concordia::inbox::read_receipt(dir.path(), &old_receipt)
+        .unwrap()
+        .is_none());
+
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Verify the revised export."}));
+    std::fs::write(&plan, "## Verify the export checksum").unwrap();
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until(
+        "changed evidence refuses an answer from a stale detail",
+        |s| s.screen().contains("Action evidence changed"),
+    );
+    s.send("\x1b");
+    s.send("\x1b");
+    s.enter();
+    s.until("reopening shows the current plan", |s| {
+        s.screen().contains("Verify the export checksum")
+    });
+    s.send("r");
+    s.request(serde_json::json!({"op":"text","text":"Verify the checksum first."}));
+    s.request(serde_json::json!({"op":"key","code":"Enter","modifiers":["CTRL"]}));
+    s.until("a new answer closes the revised question", |s| {
+        s.screen().contains("Inbox · 2 open")
+    });
+    let saved = concordia::inbox::read(dir.path(), &item.id).unwrap();
+    assert_ne!(saved.delivery_receipt(), old_receipt);
+    assert_eq!(saved.answer.unwrap().text, "Verify the checksum first.");
+
+    std::fs::remove_file(plan).unwrap();
+    s.until(
+        "a missing action file returns the question to Needs You",
+        |s| s.screen().contains("Inbox · 3 open"),
+    );
+    s.resize_to((80, 24));
+    s.enter();
+    s.until(
+        "the narrow detail explains why the question returned",
+        |s| s.screen().contains("Review it and answer again."),
+    );
+    s.request(serde_json::json!({"op":"key","code":"End"}));
+    s.until("the narrow detail retains both earlier answers", |s| {
+        let screen = s.screen();
+        screen.contains("Verify the checksum first.") && screen.contains("Keep the reviewed route.")
+    });
+    s.save_ui_batch("lane-a-action-history-narrow");
     s.exit();
 }
 

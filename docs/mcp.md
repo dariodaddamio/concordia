@@ -63,6 +63,11 @@ image or GIF path inside the project, or a video path that opens in the owner's 
 conversation and run, never an argument; an agent sees only its own items. Items are redacted JSON
 files under `<state root>/inbox/`, written atomically and size-capped.
 
+Diff previews define the action by default. Set `"action": true` on a Markdown or text preview
+that contains the plan the owner is answering, or `"action": false` on a diff offered as context.
+An answered item reopens when action evidence changes, including edits to a cited action file.
+The previous answer moves to `answer_history`. Context-only updates keep the current answer.
+
 The server does not expose chat history, memory, usage or integrations.
 History remains available through the `concordia chat` CLI and handoff pointers. The per-turn
 `ask_user` bridge is separate and unchanged. MCP registration in Concordia-created provider homes

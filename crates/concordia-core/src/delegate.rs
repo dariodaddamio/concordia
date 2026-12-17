@@ -789,7 +789,9 @@ impl Delegates {
                     let root = state_root
                         .as_deref()
                         .ok_or("worker inbox storage unavailable")?;
-                    let item = crate::inbox::read(root, receipt)?;
+                    let Some(item) = crate::inbox::read_receipt(root, receipt)? else {
+                        return Ok(None);
+                    };
                     if item.run != job.run_id || item.conversation != job.conversation_id {
                         return Err("inbox answer belongs to another worker".into());
                     }
@@ -799,12 +801,32 @@ impl Delegates {
                         .to_string();
                     let prompt =
                         crate::inbox::delivery_text(&item).ok_or("worker answer unavailable")?;
-                    Ok::<_, String>((session, prompt))
+                    Ok::<_, String>(Some((session, prompt)))
                 })
             })
             .transpose();
         let inbox_resume = match inbox_resume {
-            Ok(resume) => resume,
+            Ok(Some(Some(resume))) => Some(resume),
+            Ok(None) => None,
+            Ok(Some(None)) => {
+                self.finish_workspace(id, true, false);
+                if let Some(job) = self.get_mut(id) {
+                    job.inbox_reply = None;
+                    job.state = WorkerState::Failed;
+                    job.finished = Some(now);
+                    job.error =
+                        Some("Action evidence changed. Waiting for a fresh inbox answer.".into());
+                    if job
+                        .attempt_records
+                        .last()
+                        .is_some_and(|attempt| attempt.started_at.is_none())
+                    {
+                        job.attempt_records.pop();
+                    }
+                }
+                self.persist_recovery();
+                return;
+            }
             Err(error) => {
                 self.finish_workspace(id, true, false);
                 self.pause_dependency_job(id, error, now);

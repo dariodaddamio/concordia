@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::SystemTime;
 
+const WATCH_BATCH: usize = 16;
+
 #[derive(Default)]
 pub struct Snapshot {
     ready: bool,
@@ -11,6 +13,7 @@ pub struct Snapshot {
     answered: HashMap<String, Vec<Item>>,
     closed: Vec<Item>,
     badge: usize,
+    watching: Vec<String>,
 }
 
 impl Snapshot {
@@ -20,11 +23,15 @@ impl Snapshot {
             ..Self::default()
         };
         scan(root, |mut item| {
+            if item.watches_evidence() {
+                snapshot.watching.push(item.id.clone());
+            }
             item.body = String::new();
             item.previews = Vec::new();
             item.links = Vec::new();
             item.options = Vec::new();
             item.answer = None;
+            item.answer_history = Vec::new();
             item.video_gifs = Vec::new();
             item.media_notes = Vec::new();
             match item.status {
@@ -50,6 +57,7 @@ impl Snapshot {
             items.sort_unstable_by(order);
         }
         trim(&mut snapshot.closed);
+        snapshot.watching.sort_unstable();
         snapshot
     }
 
@@ -104,6 +112,7 @@ struct State {
     modified: Option<Option<SystemTime>>,
     loading: bool,
     snapshot: Arc<Snapshot>,
+    watch_cursor: usize,
 }
 
 pub struct Index {
@@ -159,10 +168,28 @@ impl Index {
     }
 
     pub(crate) fn refresh_blocking(&self) {
+        let (snapshot, cursor) = {
+            let mut state = self.state.lock().unwrap();
+            let count = state.snapshot.watching.len();
+            let cursor = state.watch_cursor.checked_rem(count).unwrap_or(0);
+            state.watch_cursor = cursor + WATCH_BATCH;
+            (state.snapshot.clone(), cursor)
+        };
+        let mut reopened = false;
+        for id in snapshot
+            .watching
+            .iter()
+            .cycle()
+            .skip(cursor)
+            .take(WATCH_BATCH.min(snapshot.watching.len()))
+        {
+            reopened |=
+                super::read_current(&self.root, id).is_ok_and(|item| item.status == Status::Open);
+        }
         let modified = std::fs::metadata(dir(&self.root))
             .and_then(|meta| meta.modified())
             .ok();
-        let rebuild = self.state.lock().unwrap().modified != Some(modified);
+        let rebuild = reopened || self.state.lock().unwrap().modified != Some(modified);
         let snapshot = rebuild.then(|| Arc::new(Snapshot::load(&self.root)));
         let mut state = self.state.lock().unwrap();
         if let Some(snapshot) = snapshot {

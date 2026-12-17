@@ -427,6 +427,7 @@ fn stable_geometry_inbox_delivery_status_keeps_the_answer_anchored() {
             &json!({
                 "title":"Delivery status", "body":body, "severity":"blocking",
                 "options":[{"label":"Proceed"}],
+                "previews":[{"kind":"diff","label":"Export diff","text":"+mode: compact"}],
             }),
         )
         .unwrap();
@@ -465,6 +466,45 @@ fn stable_geometry_inbox_delivery_status_keeps_the_answer_anchored() {
         assert_eq!(shot.hits.inbox_detail.max_scroll, waiting.max_scroll);
         assert_eq!(shot.hits.inbox_detail.scroll, waiting.scroll);
         assert_eq!(shot.hits.inbox_detail.options, waiting.options);
+
+        crate::inbox::update(
+            &shot.app.state_root,
+            &asker,
+            &item.id,
+            &json!({"previews":[{"kind":"diff","label":"Export diff","text":"+mode: full"}]}),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            shot.app.on_tick(false);
+            shot.draw();
+            if shot
+                .hits
+                .inbox_detail
+                .lines
+                .iter()
+                .any(|line| line.contains("The action changed."))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "superseded item was not refreshed"
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(shot.hits.inbox_detail.area, waiting.area);
+        assert_eq!(shot.hits.inbox_detail.max_scroll, waiting.max_scroll);
+        assert_eq!(shot.hits.inbox_detail.scroll, waiting.scroll);
+        assert_eq!(shot.hits.inbox_detail.options, waiting.options);
+        assert!(shot.app.footer_left.contains("The action changed."));
+        for text in ["Ready", "+mode: compact"] {
+            let row = |lines: &[String]| lines.iter().position(|line| line.trim() == text);
+            assert_eq!(
+                row(&shot.hits.inbox_detail.lines),
+                Some(row(&waiting.lines).unwrap())
+            );
+        }
     }
 }
 
