@@ -499,8 +499,8 @@ pub(super) fn handle_key(
             }
             KeyCode::Enter => app.apply_picker_selection(Some(turn_tx), Some(hits)),
             KeyCode::Delete if picker.kind == PickerKind::Resume => app.prepare_resume_delete(),
-            KeyCode::Char('t') if picker.kind == PickerKind::Usage => tokens::open(app),
-            KeyCode::Char('r') if picker.kind == PickerKind::Usage => {
+            KeyCode::Char('t' | 'T') if picker.kind == PickerKind::Usage => tokens::open(app),
+            KeyCode::Char('r' | 'R') if picker.kind == PickerKind::Usage => {
                 for account in crate::accounts::accounts_with_auth(&app.state_root) {
                     app.usage_fetcher.invalidate(&account.account);
                 }
@@ -569,7 +569,7 @@ pub(super) fn handle_key(
                     picker.select_clamp();
                 }
                 if picker.kind == PickerKind::Usage {
-                    picker.usage_scroll = picker.usage_scroll.saturating_add(6);
+                    picker.usage_scroll = hits.usage_offset.saturating_add(6);
                 }
             }
             KeyCode::End => {
@@ -592,11 +592,14 @@ pub(super) fn handle_key(
                     picker.usage_scroll = 0;
                 }
             }
-            KeyCode::Backspace => {
+            KeyCode::Backspace if picker.kind != PickerKind::Usage => {
                 picker.filter.pop();
                 picker.select_clamp();
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char(c)
+                if picker.kind != PickerKind::Usage
+                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
                 picker.filter.push(c);
                 picker.select_clamp();
             }
@@ -612,7 +615,6 @@ pub(super) fn handle_key(
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     if key.code == KeyCode::F(2)
-        && !app.is_home_tab()
         && key.modifiers.is_empty()
         && app.rename_editor.is_none()
         && app.workspace.focused.is_none()
@@ -621,6 +623,10 @@ pub(super) fn handle_key(
         && !app.questions.focused
         && !landing::editing_goal(app)
     {
+        if app.is_home_tab() {
+            app.flash("Home tabs can't be renamed");
+            return false;
+        }
         let mut editor = Editor::default();
         editor.set_text(app.session_ui.title.as_deref().unwrap_or_default());
         editor.select_all();

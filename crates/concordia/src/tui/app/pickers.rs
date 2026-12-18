@@ -1,5 +1,9 @@
 use super::super::*;
 
+fn is_grok_cli(provider: ProviderKind, home: Option<&Path>) -> bool {
+    provider == ProviderKind::GrokBuild && home.is_some_and(crate::provider::grok::uses_grok_home)
+}
+
 impl App {
     pub(in crate::tui) fn open_guided_command(&mut self, command: &str, choices: Vec<PickerRow>) {
         let purpose = match command {
@@ -90,6 +94,7 @@ impl App {
             });
         self.picker_load = Some(PickerLoad {
             generation,
+            started: Instant::now(),
             kind,
             rx,
         });
@@ -102,11 +107,15 @@ impl App {
         let generation = load.generation;
         let expected = load.kind;
         let result = match load.rx.try_recv() {
-            Ok(payload) => payload,
+            Ok(payload) => Ok(payload),
+            Err(std_mpsc::TryRecvError::Empty)
+                if expected == PickerKind::Doctor && load.started.elapsed() >= Duration::from_secs(15) =>
+            {
+                Err("Checks took too long. Close this panel and run /doctor to try again.")
+            }
             Err(std_mpsc::TryRecvError::Empty) => return false,
             Err(std_mpsc::TryRecvError::Disconnected) => {
-                self.picker_load = None;
-                return false;
+                Err("Checks stopped before returning results. Close this panel and run /doctor to try again.")
             }
         };
         self.picker_load = None;
@@ -120,6 +129,20 @@ impl App {
         {
             return false;
         }
+        let result = match result {
+            Ok(payload) => payload,
+            Err(detail) if expected == PickerKind::Doctor => {
+                let picker = self.picker.as_mut().expect("matching picker");
+                picker.rows = vec![PickerRow {
+                    id: "doctor:error".into(),
+                    label: format!("Checks unavailable\n{detail}"),
+                    detail: String::new(),
+                }];
+                picker.select_clamp();
+                return true;
+            }
+            Err(_) => return false,
+        };
         match result {
             PickerLoadPayload::Customization(rows) => {
                 let Some(picker) = self.picker.as_mut() else {
@@ -407,60 +430,18 @@ impl App {
     }
     pub(in crate::tui) fn build_use_picker(&mut self) {
         self.refresh_store_warning();
-        let ready = accounts_with_auth(&self.state_root);
-        let duplicates = crate::accounts::duplicate_groups(&self.state_root);
-        let accounts: Vec<_> = ready
-            .iter()
-            .filter_map(|a| {
-                a.home_path
-                    .as_ref()
-                    .map(|home| (a.account.clone(), a.provider, home.clone()))
-            })
-            .collect();
-        let rows_data =
-            usage_rows_for_accounts(&mut self.usage_fetcher, &accounts, &self.account, false);
-        let mut rows = Vec::new();
-        for urow in rows_data {
-            let Some(a) = ready.iter().find(|a| a.account == urow.id) else {
-                continue;
-            };
-            let heading = crate::accounts::format_account_heading(
-                a.provider,
-                &a.account,
-                self.account_names.get(&a.account).map(|name| name.as_str()),
-            );
-            let default_name = display_account_name(a.provider, &a.account);
-            let label = urow.label.replacen(&default_name, &heading, 1);
-            if urow.tone != UsageTone::Mute {
-                self.picker_tones
-                    .insert(format!("use:{}", a.account), urow.tone);
-            } else {
-                self.picker_tones.remove(&format!("use:{}", a.account));
-            }
-            let mut detail = urow.detail;
-            if let Some(other) = duplicates
-                .iter()
-                .find(|g| g.iter().any(|x| x.account == a.account))
-                .and_then(|g| g.iter().find(|x| x.account != a.account))
-            {
-                detail.push_str(&format!(" · same login as {}", other.label));
-            }
-            rows.push(PickerRow {
-                id: format!("use:{}", a.account),
-                label,
-                detail,
-            });
-        }
+        let mut rows = self.account_picker_rows(PickerKind::Use);
+        let has_connected = rows.iter().any(|row| row.detail != "not connected");
         rows.push(PickerRow {
             id: "use-add".into(),
             label: "Add account".into(),
-            detail: if ready.is_empty() {
+            detail: if !has_connected {
                 "connect a provider account to start chatting".into()
             } else {
                 "connect another provider account".into()
             },
         });
-        if !ready.is_empty() {
+        if has_connected {
             rows.push(PickerRow {
                 id: "use-remove".into(),
                 label: "Remove account".into(),
@@ -469,7 +450,7 @@ impl App {
         }
         rows.push(PickerRow {
             id: "use-handoff".into(),
-            label: "Choose next provider".into(),
+            label: "When usage runs out".into(),
             detail: self.handoff_description(),
         });
         rows.extend(
@@ -487,8 +468,7 @@ impl App {
         rows.push(PickerRow {
             id: "use-grok-bot-setup".into(),
             label: "Set up Grok Bot routine".into(),
-            detail: "webhook key stays in Windows Credential Manager; see Grok Bot setup guide"
-                .into(),
+            detail: "Enter the webhook URL and key".into(),
         });
         self.show_picker(PickerKind::Use, "accounts".into(), rows, true);
     }
@@ -774,14 +754,13 @@ impl App {
     }
     pub(in crate::tui) fn open_remove_picker(&mut self, named: Option<String>) {
         let mut all = crate::connect::removable(&self.state_root);
-        let ready = accounts_with_auth(&self.state_root);
-        all.sort_by_key(|r| {
+        let accounts = crate::accounts::list_all_accounts(&self.state_root);
+        all.sort_by_key(|account| {
             (
-                r.id != self.account,
-                ready
+                account.id != self.account,
+                accounts
                     .iter()
-                    .position(|a| a.account == r.id)
-                    .unwrap_or(usize::MAX),
+                    .position(|entry| entry.account == account.id),
             )
         });
         if all.is_empty() {
@@ -820,15 +799,7 @@ impl App {
                     .unwrap_or_default();
                 PickerRow {
                     id: format!("rmpick:{}", r.id),
-                    label: format!(
-                        "{}{}",
-                        self.named_account(r.provider, &r.id),
-                        if r.id == self.account {
-                            " · current"
-                        } else {
-                            ""
-                        }
-                    ),
+                    label: self.account_picker_label(r.provider, &r.id),
                     detail: if what.is_empty() {
                         who
                     } else {
@@ -941,7 +912,28 @@ impl App {
         }
     }
     pub(in crate::tui) fn open_add_provider_picker(&mut self) {
-        let options = crate::connect::account_cli_status();
+        let ready = accounts_with_auth(&self.state_root);
+        let provider_for = |id| {
+            if id == "grok-cli" {
+                Some(ProviderKind::GrokBuild)
+            } else {
+                crate::commands::parse_provider(id)
+            }
+        };
+        let mut options = crate::connect::account_cli_status();
+        options.sort_by_key(|(id, _, _)| {
+            let provider = provider_for(id);
+            let grok_cli = *id == "grok-cli";
+            let current = provider == Some(self.provider)
+                && (self.provider != ProviderKind::GrokBuild
+                    || grok_cli == is_grok_cli(self.provider, self.home_path.as_deref()));
+            let base = match *id {
+                "grok-build" => "cursor",
+                "grok-cli" => "grok",
+                id => id,
+            };
+            (!current, provider.map(ProviderKind::as_str), base)
+        });
         let mut rows: Vec<_> = options
             .into_iter()
             .map(|(id, label, found)| PickerRow {
@@ -951,7 +943,22 @@ impl App {
                     format!("add-unavailable:{id}")
                 },
                 label: label.into(),
-                detail: if found { "CLI found" } else { "CLI not found" }.into(),
+                detail: {
+                    let provider = provider_for(id);
+                    let connected = ready.iter().any(|account| {
+                        Some(account.provider) == provider
+                            && (account.provider != ProviderKind::GrokBuild
+                                || (id == "grok-cli")
+                                    == is_grok_cli(account.provider, account.home_path.as_deref()))
+                    });
+                    match (connected, found) {
+                        (true, true) => "Connected · add another login",
+                        (true, false) => "Connected · CLI not found",
+                        (false, true) => "Not connected · sign in",
+                        (false, false) => "Not connected · CLI not found",
+                    }
+                    .into()
+                },
             })
             .collect();
         let selected = rows
@@ -968,7 +975,7 @@ impl App {
                 rows.push(PickerRow {
                     id: format!("add-install:{id}"),
                     label: format!("Install {label}"),
-                    detail: "Review the official installer".into(),
+                    detail: "Show the install command".into(),
                 });
             }
         }
@@ -1073,63 +1080,106 @@ impl App {
         }
     }
 
-    pub(in crate::tui) fn open_provider_picker(&mut self) {
-        let signed_in = crate::accounts::accounts_with_auth(&self.state_root);
-        let mut rows = Vec::new();
+    fn account_picker_rows(&mut self, kind: PickerKind) -> Vec<PickerRow> {
+        let ready = accounts_with_auth(&self.state_root);
+        let duplicates = crate::accounts::duplicate_groups(&self.state_root);
+        let accounts = ready
+            .iter()
+            .filter_map(|account| {
+                account
+                    .home_path
+                    .as_ref()
+                    .map(|home| (account.account.clone(), account.provider, home.clone()))
+            })
+            .collect::<Vec<_>>();
+        let mut usage =
+            usage_rows_for_accounts(&mut self.usage_fetcher, &accounts, &self.account, false)
+                .into_iter()
+                .map(|row| (row.id.clone(), row))
+                .collect::<HashMap<_, _>>();
         let mut offered = std::collections::HashSet::new();
-        for account in crate::accounts::list_all_accounts(&self.state_root) {
-            let Some(home) = account.home_path else {
-                continue;
-            };
-            let connected = signed_in.iter().any(|a| a.account == account.account);
-            let provider_has_login = signed_in.iter().any(|a| a.provider == account.provider);
-            if !connected
-                && !account.custom
-                && (provider_has_login || !offered.insert(account.provider))
-            {
-                continue;
-            }
-            let id = format!("provider:{}", account.account);
-            let (tone, detail) = if connected {
-                let snap = self
-                    .usage_fetcher
-                    .snapshot(account.provider, &account.account, &home);
-                let detail = snap.used_left_text();
-                let detail = if detail.is_empty() {
-                    crate::usage::NO_USAGE_DATA.into()
-                } else {
-                    detail
+        let mut all = crate::accounts::list_all_accounts(&self.state_root);
+        all.sort_by_key(|account| account.account != self.account);
+        let prefix = if kind == PickerKind::Use {
+            "use"
+        } else {
+            "provider"
+        };
+        all.into_iter()
+            .filter_map(|account| {
+                let current = account.account == self.account;
+                let mut name = self.account_picker_label(account.provider, &account.account);
+                let id = format!("{prefix}:{}", account.account);
+                let Some(row) = usage.remove(&account.account) else {
+                    let group = (
+                        account.provider,
+                        is_grok_cli(account.provider, account.home_path.as_deref()),
+                    );
+                    if account.home_path.is_none()
+                        || (!current
+                            && !account.custom
+                            && (ready.iter().any(|ready| {
+                                (
+                                    ready.provider,
+                                    is_grok_cli(ready.provider, ready.home_path.as_deref()),
+                                ) == group
+                            }) || !offered.insert(group)))
+                    {
+                        return None;
+                    }
+                    self.picker_tones.insert(id.clone(), UsageTone::Mute);
+                    return Some(PickerRow {
+                        id,
+                        label: name,
+                        detail: "not connected".into(),
+                    });
                 };
-                (crate::usage::usage_tone(&snap), detail)
-            } else {
-                (UsageTone::Mute, "not connected".into())
-            };
-            if !connected || tone != UsageTone::Mute {
-                self.picker_tones.insert(id.clone(), tone);
-            } else {
-                self.picker_tones.remove(&id);
-            }
-            let name = self.named_account(account.provider, &account.account);
-            let current = account.account == self.account;
-            rows.push(PickerRow {
-                id,
-                label: format!(
-                    "{} · {}{}",
-                    account.provider.as_str(),
-                    name,
-                    if current { " · current" } else { "" }
-                ),
-                detail,
-            });
+                let default_name = display_account_name(account.provider, &account.account);
+                name = row.label.replacen(&default_name, &name, 1);
+                if row.tone != UsageTone::Mute {
+                    self.picker_tones.insert(id.clone(), row.tone);
+                } else {
+                    self.picker_tones.remove(&id);
+                }
+                let mut detail = row.detail;
+                if let Some(other) = duplicates
+                    .iter()
+                    .find(|group| group.iter().any(|member| member.account == account.account))
+                    .and_then(|group| {
+                        group
+                            .iter()
+                            .find(|member| member.account != account.account)
+                    })
+                {
+                    if !detail.is_empty() {
+                        detail.push_str(" · ");
+                    }
+                    detail.push_str(&format!("Same login as {}", other.label));
+                }
+                Some(PickerRow {
+                    id,
+                    label: name,
+                    detail,
+                })
+            })
+            .collect()
+    }
+
+    fn account_picker_label(&self, provider: ProviderKind, account: &str) -> String {
+        let mut label = self.named_account(provider, account);
+        if account == self.account {
+            label.push_str(" · current");
         }
-        let current = format!("provider:{}", self.account);
-        let selected = rows.iter().position(|row| row.id == current).unwrap_or(0);
-        self.show_picker_at(
+        label
+    }
+
+    pub(in crate::tui) fn open_provider_picker(&mut self) {
+        let rows = self.account_picker_rows(PickerKind::Provider);
+        self.show_picker(
             PickerKind::Provider,
             "providers and accounts".into(),
             rows,
-            false,
-            selected,
+            true,
         );
     }
 
@@ -1616,7 +1666,7 @@ impl App {
             }
         } else {
             if kind == PickerKind::Usage {
-                "↑↓ move · Enter select · r refresh · Esc close".into()
+                super::usage_view::USAGE_FOOTER.into()
             } else {
                 "↑↓ move · Enter select · Esc close".into()
             }
@@ -1946,6 +1996,9 @@ impl App {
             self.set_agents_row_open(&id, None);
             return;
         }
+        if kind == PickerKind::Usage && id.strip_prefix("usage:") == Some(&self.account) {
+            return;
+        }
         let effort_model = self.effort_model.take();
         let role_editing = self.role_editing.clone();
         let header_anchor = hits
@@ -1960,6 +2013,7 @@ impl App {
                 kind,
                 PickerKind::Resume
                     | PickerKind::Use
+                    | PickerKind::Provider
                     | PickerKind::Model
                     | PickerKind::Effort
                     | PickerKind::Usage
@@ -2467,9 +2521,6 @@ impl App {
                 if id == "usage-add" {
                     self.open_add_provider_picker();
                 } else if let Some(account) = id.strip_prefix("usage:") {
-                    if account == self.account {
-                        return;
-                    }
                     if let Err(e) = select_account(&self.state_root, account) {
                         self.push_system(format!("usage switch failed — {e}"));
                         return;

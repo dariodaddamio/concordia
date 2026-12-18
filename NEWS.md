@@ -1,5 +1,13 @@
 # What's new in Concordia
 
+### Fixed (2026-12-18e)
+
+- Doctor shows progress and replaces it with check results.
+- The permissions menu stays within Settings at 80 columns.
+- The account menus agree on account names and order, and wrap usage details.
+- The Usage panel aligns its cards and shows the keys that work.
+- Home tabs have distinct labels and explain why they cannot be renamed.
+
 ### Fixed (2026-12-18d)
 
 - See Tab queue and Esc cancel alongside status messages.

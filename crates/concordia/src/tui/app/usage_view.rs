@@ -1,7 +1,7 @@
 use super::super::*;
 
 pub(in crate::tui) const USAGE_FOOTER: &str =
-    "←↑↓→ move · Enter select · PgUp/PgDn scroll · R refresh · T tokens · Esc close";
+    "Arrows move · PgUp/PgDn scroll · R refresh · T tokens · Esc close";
 
 impl App {
     pub(in crate::tui) fn refresh_usage(&mut self) {
@@ -173,8 +173,10 @@ impl App {
         let Some(old) = self.picker.take() else {
             return;
         };
+        let header_dropdown = self.header_dropdown;
         match old.kind {
             PickerKind::Use => self.build_use_picker(),
+            PickerKind::Provider => self.open_provider_picker(),
             PickerKind::Usage => self.build_usage_picker(),
             PickerKind::CreditDetails => self.show_credit_details(false),
             _ => {
@@ -182,6 +184,7 @@ impl App {
                 return;
             }
         }
+        self.header_dropdown = header_dropdown;
         if let Some(picker) = &mut self.picker {
             picker.filter = old.filter;
             picker.state = old.state;

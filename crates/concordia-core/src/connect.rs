@@ -439,8 +439,8 @@ pub fn remove_account(state_root: &Path, id: &str, mode: RemoveMode) -> Result<S
 
 pub const ACCOUNT_CLIS: [(&str, &str, &str); 6] = [
     ("codex", "Codex", "codex"),
-    ("claude", "Claude Code", "claude"),
-    ("grok-build", "Cursor CLI", "cursor-agent"),
+    ("claude", "Claude", "claude"),
+    ("grok-build", "Grok Build", "cursor-agent"),
     ("grok-cli", "Grok CLI", "grok"),
     ("antigravity", "Antigravity", "agy"),
     ("opencode", "opencode", "opencode"),

@@ -417,3 +417,117 @@ fn cursor_usage_based_api_has_no_quota_bar_or_exhausted_percent() {
     assert!(details.contains("API usage-based"));
     assert!(!details.contains("limit reached"));
 }
+
+#[test]
+fn walkthrough_doctor_replaces_checking_at_160_columns() {
+    let _iso = Isolated::new();
+    let mut h = Harness::new(160, 45);
+    h.send("/doctor");
+    assert!(h.screen().contains("Checking…"), "{}", h.screen());
+    assert!(!footer_row(&h).contains("move"), "{}", h.screen());
+    assert!(h.wait_for(|h| h.app.doctor.is_some()), "{}", h.screen());
+    h.draw();
+    let screen = h.screen();
+    let picker = h.app.picker.as_ref().unwrap();
+    let first = picker.rows[0].label.lines().next().unwrap();
+    assert!(screen.contains(first), "{screen}");
+    assert!(!screen.contains("Checking…"), "{screen}");
+
+    h.app.open_doctor();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let load = h.app.picker_load.as_mut().unwrap();
+    load.rx = receiver;
+    load.started -= Duration::from_secs(16);
+    h.tick(1);
+    h.draw();
+    assert!(
+        h.screen().contains("Checks took too long"),
+        "{}",
+        h.screen()
+    );
+    assert!(!h.screen().contains("Checking…"), "{}", h.screen());
+    drop(sender);
+}
+
+#[test]
+fn walkthrough_permissions_stays_inside_settings_at_80_columns() {
+    let mut h = Harness::new(80, 24);
+    settings::open(&mut h.app);
+    h.draw();
+    let anchor = h.hits.areas.trust_anchor.unwrap();
+    let original = h.screen();
+    let settings_rows = h.hits.settings_row_areas.clone();
+    h.key(KeyCode::Enter, KeyModifiers::NONE);
+    let popup = h.hits.areas.permissions_popup;
+    let screen = h.screen();
+    assert_eq!(popup.x, anchor.x);
+    assert_eq!(popup.y, anchor.bottom());
+    assert!(popup.right() < 80 && popup.bottom() < 23, "{popup:?}");
+    for y in popup.y..popup.bottom() {
+        let after = screen.lines().nth(y as usize).unwrap();
+        assert_eq!(after.chars().nth(79), Some('│'), "{screen}");
+        if settings_rows.iter().any(|(rect, _)| rect.y == y) {
+            let before = original.lines().nth(y as usize).unwrap();
+            assert!(
+                before
+                    .chars()
+                    .take(popup.x as usize)
+                    .eq(after.chars().take(popup.x as usize)),
+                "{screen}"
+            );
+        }
+    }
+    assert_eq!(h.hits.permission_rows.len(), 4);
+}
+
+#[test]
+fn walkthrough_account_pickers_share_rows_and_wrap_details_at_80_columns() {
+    let iso = Isolated::new();
+    sign_in_codex(iso.base.path());
+    let mut h = Harness::new(80, 24);
+    let account_rows = |h: &Harness, prefix| {
+        h.app
+            .picker
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .filter_map(|row| {
+                row.id
+                    .strip_prefix(prefix)
+                    .map(|id| (id.to_owned(), row.label.clone(), row.detail.clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    h.app.build_use_picker();
+    let expected = account_rows(&h, "use:");
+    assert_eq!(expected[0].0, "codex");
+    assert!(expected.iter().any(|(id, _, _)| id == "antigravity"));
+    let detail = "The provider returned a usage report without any account limits. Open the provider usage page for the full report.";
+    for header in [false, true] {
+        h.app.dismiss_picker();
+        h.draw();
+        if header {
+            let chip = h.hits.areas.header_provider.unwrap();
+            h.app
+                .toggle_header_dropdown(&mut h.hits, PickerKind::Provider, chip);
+            assert_eq!(account_rows(&h, "provider:"), expected);
+        } else {
+            h.app.build_use_picker();
+        }
+        h.app.picker.as_mut().unwrap().rows[0].detail = detail.into();
+        h.draw();
+        let screen = h.screen();
+        assert!(
+            screen.contains("The provider returned a usage report"),
+            "{screen}"
+        );
+        assert!(screen.contains("for the full report."), "{screen}");
+    }
+    h.app.open_add_provider_picker();
+    let add = h.app.picker.as_ref().unwrap();
+    assert_eq!(add.rows[0].label, "Codex");
+    assert!(add.rows[0].detail.starts_with("Connected"));
+    assert!(add.rows.iter().any(|row| row.label == "Grok Build"));
+    assert!(add.rows.iter().any(|row| row.label == "Grok CLI"));
+}

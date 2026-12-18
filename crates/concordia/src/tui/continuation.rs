@@ -240,7 +240,7 @@ impl App {
 
     pub(super) fn handoff_description(&self) -> String {
         if !self.continuation.automatic {
-            "pause and choose".into()
+            "Ask which account to use".into()
         } else if let Some(account) = &self.continuation.preferred_account {
             format!("try {account} first, then choose automatically")
         } else {

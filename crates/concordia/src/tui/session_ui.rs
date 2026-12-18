@@ -347,7 +347,7 @@ impl App {
 
     pub(super) fn rename_session(&mut self, raw: &str) -> bool {
         if self.is_home_tab() {
-            self.flash("Open a chat to rename it");
+            self.flash("Home tabs can't be renamed");
             return false;
         }
         let title = crate::session_titles::sanitize(raw);

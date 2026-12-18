@@ -229,6 +229,7 @@ pub(in crate::tui) enum PickerLoadPayload {
 
 pub(in crate::tui) struct PickerLoad {
     pub(in crate::tui) generation: u64,
+    pub(in crate::tui) started: Instant,
     pub(in crate::tui) kind: PickerKind,
     pub(in crate::tui) rx: std_mpsc::Receiver<PickerLoadPayload>,
 }
