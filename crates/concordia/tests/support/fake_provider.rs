@@ -211,6 +211,9 @@ fn fake_appserver() {
     let fixture: Value =
         serde_json::from_slice(&std::fs::read(root.join("appserver-fixture.json")).unwrap())
             .unwrap();
+    if fixture["unavailable"] == true {
+        return;
+    }
     let emit = |value: Value| {
         println!("{value}");
         std::io::stdout().flush().unwrap();
@@ -688,9 +691,80 @@ fn fake_claude_control(args: &[String]) {
     }
 }
 
+fn fake_claude_fork(args: &[String]) {
+    let argument = |name| args.windows(2).find(|pair| pair[0] == name).unwrap()[1].as_str();
+    let source = std::path::Path::new(argument("--resume"));
+    let parent = source.file_stem().unwrap().to_str().unwrap();
+    let child = argument("--session-id");
+    assert_ne!(parent, child);
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR").unwrap();
+    let folder = source.parent().unwrap();
+    assert!(source.is_file() && folder.starts_with(std::path::Path::new(&home).join("projects")));
+    println!("Native fork ready · {child}");
+    if let Some(name) = args.iter().find_map(|arg| arg.strip_prefix("--name=")) {
+        println!("Fork name: {name}");
+    }
+    std::io::stdout().flush().unwrap();
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input).unwrap();
+    let text = input.trim();
+    if text.is_empty() {
+        return;
+    }
+    let path = folder.join(format!("{child}.jsonl"));
+    if text != "mismatch" {
+        let mut output = std::fs::File::create(&path).unwrap();
+        let copied = serde_json::json!({
+            "type": "user", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+            "forkedFrom": {"sessionId": parent},
+            "message": {"role": "user", "content": "An inherited parent message"}
+        });
+        writeln!(output, "{copied}").unwrap();
+        println!("Writing child transcript");
+        std::io::stdout().flush().unwrap();
+        for tick in 0..5 {
+            let row = serde_json::json!({
+                "type": "system", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+                "tick": tick
+            });
+            writeln!(output, "{row}").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+        if text == "metadata-only" {
+            let setup = serde_json::json!({
+                "type": "user", "sessionId": child, "cwd": std::env::current_dir().unwrap(),
+                "message": {"role": "user", "content": "<system-reminder>startup only</system-reminder>"}
+            });
+            writeln!(output, "{setup}").unwrap();
+            return;
+        }
+    }
+    let id = if text == "mismatch" { parent } else { child };
+    let row = serde_json::json!({
+        "type": "user", "sessionId": id,
+        "cwd": std::env::current_dir().unwrap(),
+        "message": {"role": "user", "content": text}
+    });
+    let mut output = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(output, "{row}").unwrap();
+    drop(output);
+    if text != "mismatch" {
+        let mut close = String::new();
+        std::io::stdin().read_line(&mut close).unwrap();
+    }
+}
+
 fn main() {
     maybe_probe_grandchild();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--fork-session") {
+        fake_claude_fork(&args);
+        return;
+    }
     if std::env::var_os("FAKE_PROVIDER_AGY").is_some() {
         match args
             .iter()

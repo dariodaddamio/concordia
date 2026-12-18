@@ -2,6 +2,7 @@ use super::*;
 
 const CANDIDATES: usize = 8;
 const HITS: usize = 12;
+const OLDER_CHAT_MESSAGES: usize = 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Hit {
@@ -45,6 +46,134 @@ pub(super) fn contains_text(value: &Value, query: &str) -> Option<String> {
             .find_map(|(_, v)| contains_text(v, query)),
         _ => None,
     }
+}
+
+pub struct ChatContentMatch {
+    pub hit: Option<String>,
+    pub partial: bool,
+    pub has_older: bool,
+}
+
+pub enum ChatSearchScope {
+    Recent,
+    Older,
+    Extended,
+}
+
+pub struct ChatSearch<'a> {
+    root: &'a Path,
+    query: &'a str,
+    discovery: sessions::DiscoveryCache,
+}
+
+impl<'a> ChatSearch<'a> {
+    pub fn supports_content(provider: ProviderKind) -> bool {
+        matches!(
+            provider,
+            ProviderKind::Claude | ProviderKind::Codex | ProviderKind::GrokBuild
+        )
+    }
+
+    pub fn new(root: &'a Path, query: &'a str) -> Self {
+        Self {
+            root,
+            query,
+            discovery: sessions::DiscoveryCache::default(),
+        }
+    }
+
+    pub fn find(
+        &mut self,
+        binding: &Binding,
+        scope: ChatSearchScope,
+    ) -> Result<ChatContentMatch, String> {
+        let (mut file, mut index, recent) = recent_index(self.root, binding, &mut self.discovery)?;
+        let mut hit = if matches!(scope, ChatSearchScope::Older) {
+            None
+        } else {
+            match_chat_messages(&mut file, &index, self.query)?
+        };
+        let has_older = recent.before > 0;
+        let mut partial = recent.skipped;
+        if !matches!(scope, ChatSearchScope::Recent) && hit.is_none() && has_older {
+            let older = index_window(&mut file, &mut index, recent.before, OLDER_CHAT_MESSAGES)?;
+            hit = match_chat_messages(&mut file, &index, self.query)?;
+            partial |= older.skipped || older.before > 0;
+        }
+        if binding.provider != ProviderKind::GrokBuild {
+            let _ = open_index_source(self.root, &index)?;
+        }
+        Ok(ChatContentMatch {
+            hit,
+            partial,
+            has_older: matches!(scope, ChatSearchScope::Recent) && has_older,
+        })
+    }
+}
+
+fn match_chat_messages(
+    file: &mut Source,
+    index: &SourceIndex,
+    query: &str,
+) -> Result<Option<String>, String> {
+    for span in index.messages.iter().rev() {
+        if !matches!(span.role.as_str(), "user" | "assistant") {
+            continue;
+        }
+        let bytes = read_at(file, span.start, span.len)?;
+        if digest(&bytes) != span.sha256 {
+            return Err("native message changed while searching".into());
+        }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid native message")?;
+        let provider = index.binding.provider;
+        let text = if provider == ProviderKind::GrokBuild {
+            value
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        } else if provider == ProviderKind::Codex && value["type"] == "event_msg" {
+            value
+                .pointer("/payload/message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        } else {
+            let content = if provider == ProviderKind::Codex {
+                &value["payload"]["content"]
+            } else {
+                &value["message"]["content"]
+            };
+            content.as_str().map(str::to_owned).or_else(|| {
+                Some(
+                    content
+                        .as_array()?
+                        .iter()
+                        .filter_map(|block| {
+                            match block.get("type").and_then(Value::as_str).unwrap_or("text") {
+                                "text" | "input_text" | "output_text" => block["text"].as_str(),
+                                _ => None,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })
+        };
+        let Some(text) = text else { continue };
+        let text = if span.role == "user" {
+            if value["isMeta"] == true {
+                continue;
+            }
+            crate::text_safe::visible_user_history(&text)
+        } else {
+            &text
+        };
+        let text = crate::text_safe::terminal_safe(text);
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.to_lowercase().contains(query) {
+            return Ok(Some(line));
+        }
+    }
+    Ok(None)
 }
 
 fn search_page(root: &Path, id: &str, query: &str, report: &mut Report) -> Result<(), String> {
@@ -268,4 +397,18 @@ pub fn command(root: &Path, args: &[String]) -> Result<String, String> {
         _ => return Err(usage.into()),
     };
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod memory_retrieval_tests {
+    use super::*;
+
+    #[test]
+    fn chat_content_search_requires_a_supported_history_reader() {
+        assert!(!ChatSearch::supports_content(ProviderKind::Antigravity));
+        assert!(!ChatSearch::supports_content(ProviderKind::Opencode));
+        assert!(ChatSearch::supports_content(ProviderKind::Claude));
+        assert!(ChatSearch::supports_content(ProviderKind::Codex));
+        assert!(ChatSearch::supports_content(ProviderKind::GrokBuild));
+    }
 }

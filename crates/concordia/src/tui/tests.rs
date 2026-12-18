@@ -507,6 +507,19 @@ fn landing_harness() -> Harness {
     let here = h.app.cwd.clone();
     let lock = here.parent().unwrap().join("lock");
     std::fs::create_dir_all(&lock).unwrap();
+    let home = here.join("fixture-home");
+    std::fs::create_dir(&home).unwrap();
+    crate::store::upsert_stored_account(
+        &h.app.state_root,
+        crate::store::StoredAccount {
+            id: "acct-x".into(),
+            provider: ProviderKind::Codex,
+            home_path: Some(home.to_string_lossy().into_owned()),
+            label: "Fixture".into(),
+            created_at: "0".into(),
+        },
+    )
+    .unwrap();
     let sessions = vec![
         landing_session("acct-x", &here, "first", 3),
         landing_session("acct-x", &here, "second", 2),

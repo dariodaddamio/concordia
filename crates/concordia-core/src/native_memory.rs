@@ -1,3 +1,4 @@
+pub use crate::store::NativeSessionBinding as Binding;
 use crate::{accounts, sessions, store::ProviderKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -257,14 +258,6 @@ impl Source {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Binding {
-    pub provider: ProviderKind,
-    pub account: String,
-    pub home: PathBuf,
-    pub session_id: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Span {
     pub start: u64,
@@ -426,6 +419,76 @@ fn open_source(path: &Path, allowed: &Path) -> Result<File, String> {
         return Err("native source changed while opening".into());
     }
     Ok(file)
+}
+
+pub fn verified_claude_session(
+    root: &Path,
+    binding: &Binding,
+    workspace: &Path,
+    require_new_prompt: bool,
+) -> Result<(sessions::SessionSummary, PathBuf), String> {
+    if binding.provider != ProviderKind::Claude
+        || uuid::Uuid::parse_str(&binding.session_id).is_err()
+    {
+        return Err("Claude requires an exact native session UUID".into());
+    }
+    let allowed = binding.verify(root)?;
+    let (summary, path) = sessions::find_native_record(
+        root,
+        &binding.account,
+        Some(binding.provider),
+        &binding.session_id,
+    )?
+    .ok_or("Claude session is unavailable")?;
+    let source_workspace = summary
+        .cwd
+        .as_deref()
+        .and_then(|cwd| fs::canonicalize(cwd).ok())
+        .ok_or("Claude session workspace is unavailable")?;
+    if fs::canonicalize(workspace).ok().as_ref() != Some(&source_workspace) {
+        return Err("Claude session belongs to another workspace".into());
+    }
+    let path = fs::canonicalize(path).map_err(|_| "Claude session transcript is unavailable")?;
+    let mut header = Vec::new();
+    let mut source = open_source(&path, &allowed)?;
+    (&mut source)
+        .take(IDENTITY_BYTES)
+        .read_to_end(&mut header)
+        .map_err(|e| e.to_string())?;
+    if !sessions::identity_matches(binding.provider, &header, &binding.session_id)? {
+        return Err("Claude transcript does not confirm the session ID".into());
+    }
+    if require_new_prompt {
+        let len = source.metadata().map_err(|e| e.to_string())?.len();
+        let start = len.saturating_sub(TAIL_BYTES);
+        source
+            .seek(SeekFrom::Start(start))
+            .map_err(|e| e.to_string())?;
+        let mut tail = Vec::new();
+        source
+            .take(TAIL_BYTES)
+            .read_to_end(&mut tail)
+            .map_err(|e| e.to_string())?;
+        let has_prompt = tail
+            .split(|byte| *byte == b'\n')
+            .skip(usize::from(start > 0))
+            .filter(|line| line.len() <= LINE_BYTES)
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .any(|row| {
+                row["type"] == "user"
+                    && row["sessionId"] == binding.session_id
+                    && row["forkedFrom"].is_null()
+                    && row["isMeta"] != true
+                    && sessions::claude_user_text(&row).is_some_and(|text| {
+                        let text = crate::text_safe::visible_user_history(&text).trim();
+                        !text.is_empty() && !text.starts_with('/')
+                    })
+            });
+        if !has_prompt {
+            return Err("Claude did not record a user message in the child chat".into());
+        }
+    }
+    Ok((summary, path))
 }
 
 fn read_at(file: &mut Source, offset: u64, len: usize) -> Result<Vec<u8>, String> {
@@ -1150,11 +1213,36 @@ pub fn index_session(
 }
 
 pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
-    let (mut file, mut index) = open_bound(root, binding)?;
-    let source_len = index.source_len;
-    let start = source_len.saturating_sub(TAIL_BYTES);
-    let bytes = read_at(&mut file, start, (source_len - start) as usize)?;
-    let skip = if start > 0 && read_at(&mut file, start - 1, 1)? != b"\n" {
+    let (mut file, index, _) =
+        recent_index(root, binding, &mut sessions::DiscoveryCache::default())?;
+    save_index(root, &mut file, index)
+}
+
+struct WindowCoverage {
+    before: u64,
+    skipped: bool,
+}
+
+fn recent_index(
+    root: &Path,
+    binding: &Binding,
+    discovery: &mut sessions::DiscoveryCache,
+) -> Result<(Source, SourceIndex, WindowCoverage), String> {
+    let (mut file, mut index) = open_bound_cached(root, binding, discovery)?;
+    let end = index.source_len;
+    let coverage = index_window(&mut file, &mut index, end, MAX_MESSAGES)?;
+    Ok((file, index, coverage))
+}
+
+fn index_window(
+    file: &mut Source,
+    index: &mut SourceIndex,
+    end: u64,
+    message_limit: usize,
+) -> Result<WindowCoverage, String> {
+    let start = end.saturating_sub(TAIL_BYTES);
+    let bytes = read_at(file, start, (end - start) as usize)?;
+    let skip = if start > 0 && read_at(file, start - 1, 1)? != b"\n" {
         bytes
             .iter()
             .position(|b| *b == b'\n')
@@ -1165,16 +1253,19 @@ pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
     let mut offset = start + skip as u64;
     let mut messages = Vec::new();
     let mut event_messages = Vec::new();
-    let mut truncated = start > 0;
+    let mut coverage = WindowCoverage {
+        before: if skip == bytes.len() { start } else { offset },
+        skipped: false,
+    };
     for line in bytes[skip..].split_inclusive(|b| *b == b'\n') {
         if line.len() > LINE_BYTES {
-            truncated = true;
+            coverage.skipped = true;
             offset += line.len() as u64;
             continue;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(line) {
             if let Some((role, is_event_message)) =
-                message_role(&value, binding.provider, &binding.session_id)
+                message_role(&value, index.binding.provider, &index.binding.session_id)
             {
                 let span = Span {
                     start: offset,
@@ -1189,7 +1280,7 @@ pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
                 }
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
-            truncated = true;
+            coverage.skipped = true;
         }
         offset += line.len() as u64;
     }
@@ -1197,16 +1288,24 @@ pub fn index_bound(root: &Path, binding: &Binding) -> Result<Summary, String> {
         messages.extend(event_messages);
         messages.sort_by_key(|span| span.start);
     }
-    if messages.len() > MAX_MESSAGES {
-        truncated = true;
-        messages.drain(..messages.len() - MAX_MESSAGES);
+    if messages.len() > message_limit {
+        messages.drain(..messages.len() - message_limit);
+        coverage.before = messages[0].start;
     }
     index.messages = messages;
-    index.truncated = truncated;
-    save_index(root, &mut file, index)
+    index.truncated = coverage.before > 0 || coverage.skipped;
+    Ok(coverage)
 }
 
 fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), String> {
+    open_bound_cached(root, binding, &mut sessions::DiscoveryCache::default())
+}
+
+fn open_bound_cached(
+    root: &Path,
+    binding: &Binding,
+    discovery: &mut sessions::DiscoveryCache,
+) -> Result<(Source, SourceIndex), String> {
     if binding.provider == ProviderKind::GrokBuild {
         let home = binding.account_home(root)?;
         let mut source = cursor_history::open(root, binding)?;
@@ -1233,11 +1332,12 @@ fn open_bound(root: &Path, binding: &Binding) -> Result<(Source, SourceIndex), S
         ));
     }
     let allowed = binding.verify(root)?;
-    let (_, path) = sessions::find_native_record(
+    let (_, path) = sessions::find_native_record_cached(
         root,
         &binding.account,
         Some(binding.provider),
         &binding.session_id,
+        discovery,
     )?
     .ok_or("explicit native session was not found")?;
     let canonical = fs::canonicalize(&path).map_err(|_| "native source unavailable")?;

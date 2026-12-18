@@ -17,6 +17,29 @@ Grok session records retain their account, home and exact native session ID. The
 history replay still uses `cursor-agent` ACP. The `grok` fallback supports exact-session resume
 through ACP. Its history indexing remains outside the implemented slice.
 
+Build `2026-12-16b` adds local Home workspace placement and lifecycle metadata keyed to the
+native provider, account, home and session ID. Home search reads a bounded recent window of
+native messages on demand. A workspace-group move organizes Home and preserves the native
+working directory. Native app-server forks record the exact parent session ID for display.
+Home searches up to 40 recent chats first. Build `2026-12-16d` makes **Search older history**
+(`Ctrl+O`) continue in pages of up to 40 chats, including chats outside the recent list.
+Each page keeps previous matches and shows “Searched N of M chats” for the discovered inventory.
+Every discovered chat can be reached by paging. Home flags partial history while pages remain,
+when a chat is unreadable, or when native discovery or transcript reads reach their limits.
+In a saved Claude chat, `/fork` opens the native terminal on the exact parent and
+requests a new child ID. Home records the lineage once the verified child transcript contains a
+user message under the same account, native home and workspace. The fork terminal owns the
+child session until it exits or the user closes it.
+Build `2026-12-17a` passes the verified parent transcript path and reserved child ID to
+Claude Code. `/fork <name>` passes the name to the native CLI. Open Home tabs pick up
+saved lineage changes. For Claude transcripts without a working directory, Home checks
+existing directories against the native project key and requires a unique match.
+Build `2026-12-17b` opens Find while the Home list loads and searches visible
+message text. Editing cancels the current search, and refocusing Find keeps the
+query and completed results. Home keeps the selected row visible when its account
+or original workspace is unavailable.
+The content-derived groups and handoff behavior below describe the target design.
+
 ## The idea
 
 Concordia wraps the provider CLIs, so it can own what happens when a chat fills up. The

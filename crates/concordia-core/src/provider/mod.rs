@@ -86,6 +86,10 @@ const CODEX_COMMANDS: &[CommandSpec] = &[
 
 const CLAUDE_COMMANDS: &[CommandSpec] = &[
     CommandSpec {
+        name: "/fork",
+        description: "open a fork in Claude Code",
+    },
+    CommandSpec {
         name: "/model",
         description: "choose a Claude model",
     },

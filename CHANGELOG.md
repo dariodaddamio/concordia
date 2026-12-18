@@ -1,5 +1,34 @@
 # Changelog
 
+### Fixed (2026-12-17j, local source)
+
+- Saved chats opened from another workspace use the display path for the new tab and provider launch on Windows.
+- Home Find reports Antigravity and opencode chats as searched by title only.
+
+### Fixed (2026-12-17i, local source)
+
+- Home keeps your selection when a saved chat's account or workspace becomes unavailable.
+- Find opens while Home loads. Refocusing keeps the query and results, and editing cancels a search in progress. Message search uses the text shown in chat history.
+- A chat's native terminal and provider commands wait until its saved history finishes loading.
+
+### Fixed (2026-12-17h, local source)
+
+- `concordia chat list --json` and `--limit` return the requested number of chats when more are saved.
+- Home Find keeps the visible caret in the query and accepts `Ctrl+V` and `Shift+Insert`. Search shows the inventory limit alongside unreadable chats.
+- An open Home tab picks up new fork links. Claude opens exact transcripts, supports `/fork <name>`, and shows `F11 Back to chat` after the fork terminal exits. Codex accepts uppercase and mixed-case `/fork`.
+- Home can open older Claude chats without a stored working directory when their native project folder identifies one existing workspace, including hyphenated paths.
+
+### Fixed (2026-12-17g, local source)
+
+- Home shows recent search results first. Choose Search older history or press `Ctrl+O` to work through every page of saved chats found by native discovery. Home displays “Searched N of M chats” and flags partial coverage.
+- In a saved Claude chat, `/fork` opens Claude Code's native fork. After Claude records a user message in the verified child transcript, Home shows the child and its source. Close the fork terminal before reopening the child as a regular chat.
+- Home keeps search and chat-action keys inside the active panel. Narrow Home panes show the search hit, chat actions and the complete parent session ID.
+
+### Added (2026-12-17f, local source)
+
+- Home can search recent chat titles and messages. Use `Ctrl+F` to search, `Ctrl+L` to switch between active, snoozed and archived chats, and `F7` on a chat to pin, snooze, archive, restore or move it to a workspace group. Home moves keep the native session's working directory.
+- `/fork` shows the source session ID and saves that link for the new chat in Home when the native app server supports forking.
+
 ### Fixed (2026-12-17e, local source)
 
 - Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.

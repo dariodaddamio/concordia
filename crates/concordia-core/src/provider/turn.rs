@@ -252,6 +252,10 @@ pub enum TurnProgress {
     Interaction(Box<NativeRequest>),
     Question(DeferredQuestion),
     Session(String),
+    Forked {
+        parent: String,
+        child: String,
+    },
     Commands {
         owner: InteractionOwner,
         session_id: String,
@@ -705,6 +709,10 @@ fn pdf_message(req: &ProviderTurnRequest<'_>) -> Result<Option<crate::attachment
     Ok(Some(message))
 }
 
+pub fn is_fork_command(prompt: &str) -> bool {
+    prompt.trim().eq_ignore_ascii_case("/fork")
+}
+
 async fn run_provider_turn_inner(
     req: &ProviderTurnRequest<'_>,
     owner: Option<InteractionOwner>,
@@ -715,6 +723,17 @@ async fn run_provider_turn_inner(
     ask_server_executable: Option<PathBuf>,
 ) -> Result<TurnOutcome> {
     let timing = Instant::now();
+    let codex_fork = req.provider == ProviderKind::Codex && is_fork_command(req.prompt);
+    if codex_fork {
+        anyhow::ensure!(
+            req.native_session_id.is_some(),
+            "Open an existing chat before forking"
+        );
+        anyhow::ensure!(
+            owner.is_some() && req.images.is_empty(),
+            "Fork requires an owned chat with no attachments"
+        );
+    }
     let idle_timeout = idle_timeout.min(Duration::from_secs(365 * 24 * 60 * 60));
     let source_started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -913,7 +932,8 @@ async fn run_provider_turn_inner(
             return Ok(out);
         }
     }
-    if mode == crate::native_input::Mode::CodexAppServer
+    if codex_fork
+        || mode == crate::native_input::Mode::CodexAppServer
         || (req.provider == ProviderKind::Codex
             && mode == crate::native_input::Mode::Standard
             && owner.is_some()
@@ -941,6 +961,9 @@ async fn run_provider_turn_inner(
             Err(error) => return Err(error),
         };
         if !(out.failed && out.stderr_tail.starts_with(appserver::UNAVAILABLE)) {
+            return Ok(out);
+        }
+        if codex_fork {
             return Ok(out);
         }
         if out.stderr_tail.contains(appserver::INCOMPATIBLE)

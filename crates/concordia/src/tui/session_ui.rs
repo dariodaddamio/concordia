@@ -100,6 +100,7 @@ pub(super) struct ResumeRequest {
     pub session: String,
     pub task: Option<String>,
     pub key: super::chat_ownership::Key,
+    pub workspace: Option<PathBuf>,
 }
 
 struct Load {
@@ -109,7 +110,10 @@ struct Load {
     home: PathBuf,
     expected_session: Option<String>,
     restoring: bool,
-    rx: std::sync::mpsc::Receiver<Result<crate::chat_cli::History, String>>,
+    verify_workspace: bool,
+    rx: std::sync::mpsc::Receiver<
+        Result<crate::chat_cli::History, crate::chat_cli::HistoryOpenError>,
+    >,
 }
 
 struct OlderJob {
@@ -140,6 +144,28 @@ impl State {
 }
 
 impl App {
+    pub(super) fn show_fork_parent(&mut self) {
+        let (Some(id), Some(home)) = (self.native_session_id.as_deref(), self.home_path.as_deref())
+        else {
+            return;
+        };
+        let Ok(binding) =
+            crate::native_memory::Binding::new(self.provider, &self.account, home, id)
+        else {
+            return;
+        };
+        if let Some(parent) = crate::chat_library::fork_parent(&self.state_root, &binding) {
+            let notice = format!("Forked from {parent}");
+            if !self
+                .messages
+                .iter()
+                .any(|message| message.role == MsgRole::System && message.text == notice)
+            {
+                self.push_system(notice);
+            }
+        }
+    }
+
     pub(super) fn older_history_source_available(&self) -> bool {
         self.messages.iter().any(|message| {
             message.role == MsgRole::System
@@ -210,11 +236,12 @@ impl App {
         if let Err(error) = std::thread::Builder::new()
             .name("concordia-restored-history".into())
             .spawn(move || {
-                let _ = tx.send(crate::chat_cli::read_history(
+                let _ = tx.send(crate::chat_cli::read_history_in_workspace(
                     &root,
                     &worker_account,
                     provider,
                     &worker_session,
+                    None,
                 ));
             })
         {
@@ -233,6 +260,7 @@ impl App {
             home,
             expected_session: self.native_session_id.clone(),
             restoring: true,
+            verify_workspace: false,
             rx,
         });
     }
@@ -342,10 +370,21 @@ impl App {
     }
 
     pub(super) fn request_resume_session(&mut self, account: &str, id: &str) -> bool {
+        self.request_resume_session_in_workspace(account, id, None)
+    }
+
+    pub(super) fn request_resume_session_in_workspace(
+        &mut self,
+        account: &str,
+        id: &str,
+        workspace: Option<&Path>,
+    ) -> bool {
         let key = match super::chat_ownership::Key::for_resume(&self.state_root, account, id) {
             Ok(key) => key,
             Err(error) => {
-                self.push_system(format!("resume unavailable: {error}"));
+                if !super::landing::show_status(self, &error) {
+                    self.push_system(format!("resume unavailable: {error}"));
+                }
                 return false;
             }
         };
@@ -354,11 +393,23 @@ impl App {
             session: id.into(),
             task: None,
             key,
+            workspace: workspace.map(Path::to_path_buf),
         });
         true
     }
 
+    #[cfg(test)]
     pub(super) fn resume_session(&mut self, account: &str, id: &str) -> bool {
+        self.resume_session_in_workspace(account, id, None)
+    }
+
+    pub(super) fn resume_session_in_workspace(
+        &mut self,
+        account: &str,
+        id: &str,
+        workspace: Option<PathBuf>,
+    ) -> bool {
+        let verify_workspace = workspace.is_some();
         if self.busy {
             self.flash("finish or cancel the active turn before resuming");
             return false;
@@ -394,11 +445,12 @@ impl App {
         if let Err(error) = std::thread::Builder::new()
             .name("concordia-resume-history".into())
             .spawn(move || {
-                let _ = tx.send(crate::chat_cli::read_history(
+                let _ = tx.send(crate::chat_cli::read_history_in_workspace(
                     &root,
                     &worker_account,
                     provider,
                     &worker_id,
+                    workspace.as_deref(),
                 ));
             })
         {
@@ -470,6 +522,7 @@ impl App {
             home,
             expected_session: Some(id.into()),
             restoring: false,
+            verify_workspace,
             rx,
         });
         true
@@ -585,7 +638,10 @@ impl App {
                     continue;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Err("history reader stopped unexpectedly".into())
+                    Err(crate::chat_cli::HistoryOpenError {
+                        message: "history reader stopped unexpectedly".into(),
+                        workspace_unverified: self.session_ui.jobs[i].verify_workspace,
+                    })
                 }
             };
             let job = self.session_ui.jobs.swap_remove(i);
@@ -617,11 +673,12 @@ impl App {
                 .flatten();
             if job.restoring {
                 if let Err(error) = &result {
-                    if error == crate::native_memory::PRINT_MODE_HISTORY {
-                        self.push_system(error.clone());
+                    if error.message == crate::native_memory::PRINT_MODE_HISTORY {
+                        self.push_system(error.message.clone());
                     } else {
                         self.push_system(format!(
-                            "Saved conversation kept; native history unavailable: {error}"
+                            "Saved conversation kept; native history unavailable: {}",
+                            error.message
                         ));
                     }
                     continue;
@@ -750,11 +807,25 @@ impl App {
                             "No readable messages were found in the selected native session.",
                         );
                     }
+                    self.show_fork_parent();
                 }
                 Err(error) => {
-                    self.push_system(format!(
-                        "Session selected; previous messages unavailable: {error}"
-                    ));
+                    if error.workspace_unverified {
+                        self.native_session_id = None;
+                        self.native_usage_session = None;
+                        self.native_sources.clear();
+                        self.session_ui.title = None;
+                        self.session_chip = None;
+                        self.push_system(format!(
+                            "Could not resume the selected chat ({})",
+                            error.message
+                        ));
+                    } else {
+                        self.push_system(format!(
+                            "Session selected; previous messages unavailable: {}",
+                            error.message
+                        ));
+                    }
                 }
             }
             if let Some(prompt) = unfinished_prompt {

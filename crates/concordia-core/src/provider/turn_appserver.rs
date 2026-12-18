@@ -753,7 +753,7 @@ pub(super) async fn run(
             conn.emit(TurnProgress::Notice("Codex compaction requested".into())).await;
             return Ok::<(), anyhow::Error>(());
         }
-        if command == "/fork" && req.prompt.split_whitespace().count() == 1 {
+        if super::is_fork_command(req.prompt) {
             prompt_sent = true;
             let fork = tokio::time::timeout(Duration::from_secs(12), conn.rpc(4, "thread/fork", json!({"threadId": id, "cwd": plan.cwd, "sandbox": sandbox, "approvalPolicy": approval, "approvalsReviewer": "user", "excludeTurns": true}))).await??;
             let forked = fork["thread"]["id"].as_str().filter(|forked| !forked.is_empty() && forked.len() <= 4096).context("Codex fork returned no thread ID")?;
@@ -762,8 +762,7 @@ pub(super) async fn run(
             anyhow::ensure!(fork["approvalPolicy"] == approval && fork["approvalsReviewer"] == "user", "Codex fork did not honor the approval policy; the chat stays on the original thread");
             conn.thread = Some(forked.into());
             conn.out.session_id = Some(forked.into());
-            conn.emit(TurnProgress::Session(forked.into())).await;
-            conn.emit(TurnProgress::Notice("Forked into a new Codex thread; this chat continues there and the original thread is unchanged.".into())).await;
+            conn.emit(TurnProgress::Forked { parent: id.into(), child: forked.into() }).await;
             return Ok::<(), anyhow::Error>(());
         }
         if command == "/review" && req.prompt.split_whitespace().count() == 1 {

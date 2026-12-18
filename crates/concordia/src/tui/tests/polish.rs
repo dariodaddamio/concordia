@@ -229,7 +229,12 @@ fn home_omits_doctor_failures_and_reports_a_stale_chat_on_open() {
     crate::store::hide_account(&h.app.state_root, "fixture").unwrap();
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.enter();
-    assert!(h.screen().contains("resume unavailable"), "{}", h.screen());
+    assert!(
+        h.screen().contains("chat account is no longer registered"),
+        "{}",
+        h.screen()
+    );
+    assert!(h.screen().contains("Healthy session"), "{}", h.screen());
     assert!(h.app.session_ui.resume_request.is_none());
 }
 
