@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn busy_footer_keeps_flash_and_cancel() {
+    let mut h = Harness::new(80, 28);
+    h.app.push_user("Run the tests".into());
+    h.app.busy = true;
+    h.app.flash("Saved the draft");
+    h.draw();
+    assert!(footer_row(&h).contains("Esc cancel · Saved the draft"));
+}
+
+#[test]
+fn busy_footer_keeps_installed_update_and_cancel() {
+    let mut h = Harness::new(80, 28);
+    h.app.push_user("Run the tests".into());
+    h.app.busy = true;
+    h.app.ready_update_path = Some(h._dir.path().join("updated.exe"));
+    h.draw();
+    let footer = footer_row(&h);
+    assert!(
+        footer.contains("Esc cancel · Update installed · loads when current work finishes"),
+        "{footer}"
+    );
+}
+
+#[test]
+fn busy_footer_shows_answer_keys_for_waiting_question() {
+    let mut h = Harness::new(100, 28);
+    h.app.push_user("Run the tests".into());
+    h.app.busy = true;
+    h.app.flash("Saved the draft");
+    h.app.ready_update_path = Some(h._dir.path().join("updated.exe"));
+    h.app.questions.offer("Which route?\n1. Direct\n2. Review");
+    h.app.questions.focused = true;
+    h.draw();
+    let footer = footer_row(&h);
+    assert!(
+        footer.contains("↑↓ select · Enter send · Esc close · F8 focus"),
+        "{footer}"
+    );
+    assert!(!footer.contains("Saved the draft"));
+    assert!(!footer.contains("Update installed"));
+}
+
+#[test]
 fn attention_badge_opens_and_selects_the_paused_queue() {
     let mut h = Harness::new(180, 30);
     landing::open_home_tab(&mut h.app);

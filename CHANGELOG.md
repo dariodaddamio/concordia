@@ -1,5 +1,11 @@
 # Changelog
 
+### Fixed (2026-12-18c, local source)
+
+- Release notes include the build's NEWS section, and the update panel summarizes older release notes.
+- The footer keeps status messages and hints visible during running turns alongside Esc cancel. A waiting question shows its answer keys.
+- Home and /resume share active project counts. Unavailable chats stay in their project, and /resume counts archived and snoozed chats separately.
+
 ### Fixed (2026-12-18b, local source)
 
 - The footer shows how to answer a provider or cancel a running turn. The composer indicates when it is paused or accepting a follow-up draft.

@@ -141,14 +141,23 @@ fn hidden_workspace(path: &Path, temp_root: Option<&Path>) -> bool {
         })
 }
 
-fn hidden_session(session: &SessionSummary, cwd: &Path, temp_root: Option<&Path>) -> bool {
-    session.cwd.as_deref().is_some_and(|session_cwd| {
-        let path = Path::new(session_cwd);
-        hidden_workspace(path, temp_root) || {
-            let folder = crate::workspace_paths::display_path(&project_root(path));
-            folder != crate::workspace_paths::display_path(&project_root(cwd)) && !folder.exists()
-        }
-    })
+fn hidden_chat(library: &Library, session: &SessionSummary, temp_root: Option<&Path>) -> bool {
+    library.entry(session).is_none()
+        && session
+            .cwd
+            .as_deref()
+            .is_some_and(|cwd| hidden_workspace(Path::new(cwd), temp_root))
+}
+
+fn default_hidden_temp_root() -> Option<PathBuf> {
+    (!cfg!(test)).then(std::env::temp_dir)
+}
+
+pub(super) fn workspace_unavailable(session: &SessionSummary) -> bool {
+    session.cwd.as_deref().is_some_and(|cwd| {
+        let path = Path::new(cwd);
+        !path.is_absolute() || !path.is_dir()
+    }) || (session.provider == crate::store::ProviderKind::Claude && session.cwd.is_none())
 }
 
 fn display_library_groups(
@@ -387,8 +396,7 @@ impl Landing {
                     return false;
                 }
                 let hide = self.library.view == View::Active
-                    && self.library.entry(chat).is_none()
-                    && hidden_session(chat, cwd, self.hidden_temp_root.as_deref());
+                    && hidden_chat(&self.library, chat, self.hidden_temp_root.as_deref());
                 hidden += usize::from(hide);
                 !hide || self.show_all
             })
@@ -734,41 +742,61 @@ fn home_load_scan_should_panic(state_root: &Path) -> bool {
     false
 }
 
-fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
-    let (mut sessions, _) = scan_recent_chats(state_root);
-    let candidates: HashSet<_> = sessions
-        .iter()
-        .map(|s| (s.provider, s.account.as_str(), s.session_id.as_str()))
-        .collect();
-    let mut tasks = crate::store::list_tasks(state_root);
-    tasks.retain(|task| {
-        task.sessions.last().is_some_and(|s| {
-            candidates.contains(&(s.provider, s.account.as_str(), s.native_session_id.as_str()))
-        })
-    });
+pub(super) fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
+    let tasks = crate::store::list_tasks(state_root);
     let diagnostics = crate::sessions::diagnose_tasks(state_root, &tasks);
-    let unavailable: HashSet<_> = diagnostics
-        .iter()
-        .filter(|chat| chat.cause().is_some())
-        .map(|chat| {
-            (
-                chat.provider,
-                chat.account.as_str(),
-                chat.native_session_id.as_str(),
-            )
-        })
-        .collect();
-    sessions.retain(|s| {
-        !unavailable.contains(&(s.provider, s.account.as_str(), s.session_id.as_str()))
-    });
-    sessions
+    scan_recent_chats(state_root, &tasks, &diagnostics).0
 }
 
-pub(super) fn scan_recent_chats(state_root: &Path) -> (Vec<SessionSummary>, bool) {
+pub(super) fn scan_recent_chats(
+    state_root: &Path,
+    tasks: &[crate::store::TaskRecord],
+    diagnostics: &[crate::sessions::ChatDiagnostic],
+) -> (Vec<SessionSummary>, bool) {
     let scan = crate::sessions::scan_recent_sessions(state_root, RECENT_CHATS);
-    (
-        scan.records.into_iter().map(|(session, _)| session).collect(),
-        scan.truncated,
+    let mut sessions: Vec<_> = scan.records.into_iter().map(|(session, _)| session).collect();
+    let entries = crate::chat_library::entries(state_root);
+    let mut ids: HashSet<_> = sessions
+        .iter()
+        .chain(entries.iter().map(|entry| &entry.summary))
+        .map(|chat| (chat.provider, chat.account.clone(), chat.session_id.clone()))
+        .collect();
+    for (task, diagnostic) in tasks.iter().zip(diagnostics) {
+        if diagnostic.cause().is_none() {
+            continue;
+        }
+        let Some(session) = task.sessions.last() else {
+            continue;
+        };
+        if ids.insert((
+            session.provider,
+            session.account.clone(),
+            session.native_session_id.clone(),
+        )) {
+            let (seconds, millis) = task
+                .updated_at
+                .trim_end_matches('Z')
+                .split_once('.')
+                .unwrap_or((&task.updated_at, "0"));
+            sessions.push(SessionSummary {
+                provider: session.provider,
+                account: session.account.clone(),
+                session_id: session.native_session_id.clone(),
+                cwd: Some(session.workspace.clone()).filter(|cwd| !cwd.is_empty()),
+                preview: Some(task.title.clone()),
+                modified_ms: seconds.parse::<u64>().unwrap_or_default() as u128 * 1000
+                    + millis.parse::<u64>().unwrap_or_default() as u128,
+                user_messages: 0,
+            });
+        }
+    }
+    (sessions, scan.truncated)
+}
+
+pub(super) fn resume_visibility(app: &App) -> (bool, Option<PathBuf>) {
+    app.landing.as_ref().map_or_else(
+        || (false, default_hidden_temp_root()),
+        |landing| (landing.show_all, landing.hidden_temp_root.clone()),
     )
 }
 
@@ -776,16 +804,22 @@ pub(super) fn resume_groups(
     state_root: &Path,
     cwd: &Path,
     recent: &[SessionSummary],
-) -> Vec<ChatGroup> {
+    show_all: bool,
+    hidden_temp_root: Option<&Path>,
+) -> (Vec<ChatGroup>, Vec<SessionSummary>) {
     let mut library = Library::default();
     library.refresh_entries(state_root);
     let now = library::now_ms();
-    let sessions = library
+    let (active, mut archived): (Vec<_>, Vec<_>) = library
         .inventory(recent)
         .into_iter()
-        .filter(|chat| library.view_of(chat, now) == View::Active)
+        .partition(|chat| library.view_of(chat, now) == View::Active);
+    let active = active
+        .into_iter()
+        .filter(|chat| show_all || !hidden_chat(&library, chat, hidden_temp_root))
         .collect();
-    group_library_sessions(sessions, cwd, &library)
+    archived.sort_by_key(|chat| std::cmp::Reverse(chat.modified_ms));
+    (group_library_sessions(active, cwd, &library), archived)
 }
 
 fn cached_recent_chats(state_root: &Path) -> Option<(Vec<SessionSummary>, u64)> {
@@ -1152,11 +1186,7 @@ fn open_with_mode(
     from_chat: bool,
 ) {
     let welcome = false;
-    let hidden_temp_root = if cfg!(test) {
-        None
-    } else {
-        Some(std::env::temp_dir())
-    };
+    let hidden_temp_root = default_hidden_temp_root();
     let mut landing = Landing {
         welcome,
         chats_ready: !sessions.is_empty(),
@@ -1543,12 +1573,7 @@ fn activate_chat(app: &mut App) {
         }
         Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
             let session = landing.selected_chat().expect("selected chat row").clone();
-            if session.cwd.as_deref().is_some_and(|cwd| {
-                let path = Path::new(cwd);
-                !path.is_absolute() || !path.is_dir()
-            }) || (session.provider == crate::store::ProviderKind::Claude
-                && session.cwd.is_none())
-            {
+            if workspace_unavailable(&session) {
                 landing.library.status = "Original workspace unavailable.".into();
                 return;
             }
@@ -2287,7 +2312,11 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                                 let group = &landing.groups[g];
                                 let mark = if group.expanded { "▾" } else { "▸" };
                                 (
-                                    format!("{mark} {} ({})", group.folder, group.sessions.len()),
+                                    format!(
+                                        "{mark} {} ({})",
+                                        group.folder,
+                                        group.sessions.len() + group.quick_sessions.len()
+                                    ),
                                     format_relative_time(
                                         group
                                             .sessions

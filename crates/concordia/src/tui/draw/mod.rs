@@ -3403,7 +3403,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             ..area
         },
     ];
-    let turn_controls = app.picker.is_none()
+    let chat_controls = app.picker.is_none()
         && !app.key_sheet
         && app.inbox_view.is_none()
         && app.settings_view.is_none()
@@ -3411,11 +3411,13 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         && app.activity.detail.is_none()
         && app.workspace.focused.is_none()
         && !app.queue.focused
-        && (app.questions.waiting() || app.busy);
+        && hits.areas.palette.width == 0;
+    let waiting_question = chat_controls && app.questions.waiting();
+    let busy_turn = chat_controls && app.busy && !waiting_question;
     let flash = app
         .flash
         .as_ref()
-        .filter(|(_, at)| at.elapsed() < FLASH_FOR && !turn_controls)
+        .filter(|(_, at)| at.elapsed() < FLASH_FOR && !waiting_question)
         .map(|(m, _)| m.as_str());
     let job_line;
     let update_hint;
@@ -3430,7 +3432,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     } else {
         hits.footer_left.as_str()
     };
-    let (left, left_style) = if app.key_sheet && flash.is_none() {
+    let (left, left_style) = if waiting_question {
+        (
+            app.questions.footer_hint(),
+            Style::default().fg(Color::DarkGray),
+        )
+    } else if app.key_sheet && flash.is_none() {
         (
             "↑↓ or PgUp/PgDn scroll \u{b7} Esc / ? / F1 close",
             Style::default().fg(theme::muted()),
@@ -3442,7 +3449,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         )
     } else if app.settings_view.is_some() && app.picker.is_none() && flash.is_none() {
         (settings::FOOTER, Style::default().fg(theme::muted()))
-    } else if app.ready_update_path.is_some() && !turn_controls {
+    } else if app.ready_update_path.is_some() {
         (
             "Update installed · loads when current work finishes",
             Style::default()
@@ -3533,7 +3540,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             },
             Style::default().fg(theme::muted()),
         )
-    } else if let Some(job) = app.job.as_ref().filter(|_| !turn_controls) {
+    } else if let Some(job) = app.job.as_ref() {
         let what = match job.kind {
             JobKind::Update => "updating",
             JobKind::Check => "checking",
@@ -3541,11 +3548,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         let line = job.status();
         let shown: String = line.chars().take(60).collect();
         job_line = format!(
-            "{} {what} \u{b7} {}{}{} \u{b7} Esc cancels",
+            "{} {what} \u{b7} {}{}{}{}",
             spinner(app.tick_count),
             crate::delegate::fmt_elapsed(job.started.elapsed()),
             if shown.is_empty() { "" } else { " \u{b7} " },
-            shown
+            shown,
+            if busy_turn { "" } else { " \u{b7} Esc cancels" }
         );
         (job_line.as_str(), Style::default().fg(Color::Cyan))
     } else if let Some(preview) = app.update_preview.as_ref().filter(|_| {
@@ -3591,19 +3599,14 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             "\u{2191}\u{2193} select \u{b7} Tab complete \u{b7} Enter run \u{b7} Esc close",
             Style::default().fg(Color::DarkGray),
         )
-    } else if !turn_controls && app.has_selection() && app.picker.is_none() {
+    } else if app.has_selection() && app.picker.is_none() {
         (
             "right-click or Ctrl+C to copy \u{b7} click to clear",
             Style::default().fg(Color::Indexed(179)),
         )
-    } else if !turn_controls && app.view.scroll > 0 && app.picker.is_none() {
+    } else if app.view.scroll > 0 && app.picker.is_none() {
         (scrolled.as_str(), Style::default().fg(Color::Indexed(179)))
-    } else if app.questions.waiting() && app.picker.is_none() {
-        (
-            app.questions.footer_hint(),
-            Style::default().fg(Color::DarkGray),
-        )
-    } else if app.busy && app.picker.is_none() {
+    } else if busy_turn {
         (
             if app.pending_steer.is_some() {
                 "Esc cancel · Waiting for steering confirmation"
@@ -3651,9 +3654,15 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let focus_hint = queue_focus::focus_hint(app).map(|hint| format!("{hint} · {left}"));
     let left = focus_hint.as_deref().unwrap_or(left);
+    let cancel = "Esc cancel · ";
+    let extra_width = if busy_turn && !left.starts_with(cancel) {
+        cancel.chars().count()
+    } else {
+        0
+    };
     let (cols, rw) = if flash.is_some_and(|m| m == left)
         && rw > 0
-        && left.chars().count() + 2 > usize::from(cols[0].width)
+        && left.chars().count() + extra_width + 2 > usize::from(cols[0].width)
     {
         (
             [
@@ -3677,7 +3686,9 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .map(|s| s.chars().count() + 3)
         .unwrap_or(0);
     let avail = (cols[0].width as usize).saturating_sub(2 + stats_reserve);
-    let shown = if left == FOOTER_HINT || left == idle_footer_hint {
+    let shown = if extra_width > 0 && avail >= extra_width + 2 {
+        format!("{cancel}{}", fit_segments(left, avail - extra_width))
+    } else if left == FOOTER_HINT || left == idle_footer_hint {
         fit_hints(avail)
     } else {
         fit_segments(left, avail)

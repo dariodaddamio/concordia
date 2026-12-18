@@ -47,6 +47,7 @@ impl App {
 
     pub(in crate::tui) fn open_resume_picker(&mut self) {
         self.refresh_store_warning();
+        let (show_all, hidden_temp_root) = landing::resume_visibility(self);
         self.show_picker(
             PickerKind::Resume,
             "all chats".into(),
@@ -62,8 +63,13 @@ impl App {
         let cwd = self.cwd.clone();
         let current_task = self.task_id.clone();
         self.start_picker_load(PickerKind::Resume, "concordia-resume-list", move || {
-            let (title, rows) =
-                build_resume_picker_payload(&state_root, &cwd, current_task.as_deref());
+            let (title, rows) = build_resume_picker_payload(
+                &state_root,
+                &cwd,
+                current_task.as_deref(),
+                show_all,
+                hidden_temp_root.as_deref(),
+            );
             PickerLoadPayload::Resume { title, rows }
         });
     }
@@ -2518,12 +2524,15 @@ fn build_resume_picker_payload(
     state_root: &Path,
     cwd: &Path,
     current_task: Option<&str>,
+    show_all: bool,
+    hidden_temp_root: Option<&Path>,
 ) -> (String, Vec<PickerRow>) {
-    let (sessions, truncated) = landing::scan_recent_chats(state_root);
     let tasks = crate::store::list_tasks(state_root);
-    let diagnostics = crate::sessions::diagnose_tasks_except(state_root, &tasks, current_task);
+    let diagnostics = crate::sessions::diagnose_tasks(state_root, &tasks);
+    let (sessions, truncated) = landing::scan_recent_chats(state_root, &tasks, &diagnostics);
     let task_by_session: HashMap<_, _> = tasks
         .iter()
+        .rev()
         .filter_map(|task| {
             let session = task.sessions.last()?;
             Some((
@@ -2532,39 +2541,23 @@ fn build_resume_picker_payload(
             ))
         })
         .collect();
-    let unavailable: std::collections::HashSet<_> = diagnostics
-        .iter()
-        .filter(|chat| chat.cause().is_some())
-        .map(|chat| (chat.provider, &chat.account, &chat.native_session_id))
-        .collect();
     let mut task_rows: HashMap<_, _> = tasks_to_picker_rows(&tasks)
         .into_iter()
         .map(|row| (row.id.clone(), row))
         .collect();
-    for row in task_rows.values_mut() {
-        let Some(task_id) = row.id.strip_prefix("task:") else {
+    for diagnostic in &diagnostics {
+        let Some(row) = task_rows.get_mut(&format!("task:{}", diagnostic.task_id)) else {
             continue;
         };
-        if current_task == Some(task_id) {
+        if current_task == Some(diagnostic.task_id.as_str()) {
             row.detail = "current chat".into();
-        } else if let Some(diagnostic) = diagnostics.iter().find(|d| d.task_id == task_id) {
-            if let Some(cause) = diagnostic.cause() {
-                row.detail = format!("Enter repair · {}", cause.label());
-            }
+        } else if let Some(cause) = diagnostic.cause() {
+            row.detail = format!("Unavailable · Enter repair · {}", cause.label());
         }
     }
-    let mut rows = Vec::new();
-    let mut total = 0;
-    for (index, group) in landing::resume_groups(state_root, cwd, &sessions)
-        .into_iter()
-        .enumerate()
-    {
-        let mut sessions = group.sessions;
-        sessions.retain(|session| {
-            !unavailable.contains(&(session.provider, &session.account, &session.session_id))
-        });
-        let mut chats = native_session_picker_rows(&sessions);
-        for (row, session) in chats.iter_mut().zip(&sessions) {
+    let mut chat_rows = |sessions: &[crate::store::SessionSummary]| {
+        let mut chats = native_session_picker_rows(sessions);
+        for (row, session) in chats.iter_mut().zip(sessions) {
             let key = (session.provider, &session.account, &session.session_id);
             if let Some(task_row) = task_by_session
                 .get(&key)
@@ -2572,31 +2565,34 @@ fn build_resume_picker_payload(
             {
                 *row = task_row;
             }
-            row.detail = format!("{} · {}", group.folder, row.detail);
+            if landing::workspace_unavailable(session) && !row.detail.starts_with("Unavailable") {
+                row.detail = format!("Unavailable · original workspace · {}", row.detail);
+            }
         }
-        if chats.is_empty() {
-            continue;
-        }
-        total += chats.len();
+        chats
+    };
+    let (groups, archived) =
+        landing::resume_groups(state_root, cwd, &sessions, show_all, hidden_temp_root);
+    let mut rows = Vec::new();
+    let total: usize = groups.iter().map(|group| group.sessions.len()).sum();
+    for (index, group) in groups.into_iter().enumerate() {
         rows.push(PickerRow {
             id: format!("resume:group:{index}"),
-            label: format!("{} ({})", group.folder, chats.len()),
+            label: format!("{} ({})", group.folder, group.sessions.len()),
             detail: String::new(),
         });
-        rows.extend(chats);
+        rows.extend(chat_rows(&group.sessions));
     }
-    let remaining = tasks.iter().filter_map(|task| task_rows.remove(&format!("task:{}", task.id)));
-    let remaining: Vec<_> = remaining.collect();
-    if !remaining.is_empty() {
-        total += remaining.len();
+    let mut title = format!("{total} chats");
+    if !archived.is_empty() {
         rows.push(PickerRow {
-            id: "resume:group:saved".into(),
-            label: "More saved chats".into(),
+            id: "resume:group:archived".into(),
+            label: format!("Archived ({})", archived.len()),
             detail: String::new(),
         });
-        rows.extend(remaining);
+        rows.extend(chat_rows(&archived));
+        title.push_str(&format!(" · {} archived", archived.len()));
     }
-    let mut title = format!("all chats · {total} total");
     if truncated {
         title.push_str(" · scan limit reached");
     }

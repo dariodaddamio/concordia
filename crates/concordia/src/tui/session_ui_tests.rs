@@ -253,7 +253,7 @@ fn resume_of_session_without_task_record_works() {
     let picker = app.picker.as_ref().expect("resume picker");
     let group = &picker.rows[0];
     assert!(group.disabled() && group.label.ends_with("(1)"));
-    assert_eq!(picker.title, "all chats · 2 total");
+    assert_eq!(picker.title, "2 chats");
     assert_eq!(picker.rows.len(), 4);
     assert!(home_screen.contains(&group.label));
     assert!(home_screen.contains("other-project (1)"));
@@ -303,6 +303,108 @@ fn resume_of_session_without_task_record_works() {
             "resumed history must replace Home"
         );
     });
+}
+
+#[test]
+fn resume_project_counts_match_home_with_archived_snoozed_and_unavailable_chats() {
+    use crate::chat_library::{self, Change};
+
+    let (mut app, _dir, home, _env_guard) = setup();
+    let project = app.cwd.join("fixture-project");
+    std::fs::create_dir(&project).unwrap();
+    for id in ["active", "archived", "snoozed"] {
+        std::fs::write(
+            home.join("sessions").join(format!("{id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":project}}),
+                serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":id}]}}),
+            ),
+        )
+        .unwrap();
+    }
+    let recent = crate::sessions::list_recent_sessions(&app.state_root, 40);
+    for (id, change) in [
+        ("archived", Change::Archive),
+        ("snoozed", Change::SnoozeUntil(landing::library::now_ms() + 3_600_000)),
+    ] {
+        let chat = recent.iter().find(|chat| chat.session_id == id).unwrap();
+        let binding = chat_library::binding(&app.state_root, chat).unwrap();
+        chat_library::change(&app.state_root, &binding, chat, change).unwrap();
+        crate::store::record_task_session(
+            &app.state_root,
+            &format!("{id}-task"),
+            id,
+            project.to_str().unwrap(),
+            ProviderKind::Codex,
+            "synthetic",
+            id,
+            None,
+        )
+        .unwrap();
+    }
+    crate::store::record_task_session(
+        &app.state_root,
+        "unavailable-task",
+        "Unavailable chat",
+        project.to_str().unwrap(),
+        ProviderKind::Codex,
+        "synthetic",
+        "missing-session",
+        None,
+    )
+    .unwrap();
+    crate::store::modify_store(&app.state_root, |store| {
+        let mut task = store.tasks[0].clone();
+        task.id = "no-session-task".into();
+        task.sessions.clear();
+        store.tasks.push(task);
+        Ok(())
+    })
+    .unwrap();
+
+    let sessions = landing::scan_home_sessions(&app.state_root);
+    landing::open_with(&mut app, sessions, None);
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut Hits::default());
+    let home_screen: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+
+    app.open_resume_picker();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.poll_picker_load() {
+        assert!(Instant::now() < deadline, "resume picker failed to load");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let picker = app.picker.as_ref().unwrap();
+    assert_eq!(picker.title, "3 chats · 2 archived");
+    let groups: Vec<_> = picker
+        .rows
+        .iter()
+        .filter(|row| row.disabled())
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(groups.len(), 3);
+    assert_eq!(&groups[1..], ["fixture-project (2)", "Archived (2)"]);
+    for group in &groups[..2] {
+        assert!(home_screen.contains(group), "{group}\n{home_screen}");
+    }
+    let project_rows = &picker.rows[3..5];
+    assert!(project_rows.iter().any(|row| row.id == "resume:synthetic:active"));
+    assert!(project_rows.iter().any(|row| row.id == "task:unavailable-task"
+        && row.detail.starts_with("Unavailable · Enter repair")));
+    assert!(project_rows.iter().all(|row| !row.detail.contains("fixture-project")));
+    let archived_ids: std::collections::HashSet<_> =
+        picker.rows[6..].iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        archived_ids,
+        std::collections::HashSet::from(["task:archived-task", "task:snoozed-task"])
+    );
 }
 
 #[test]
