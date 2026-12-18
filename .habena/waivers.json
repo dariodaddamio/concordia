@@ -4,5 +4,35 @@
     "gate": "rust-tests",
     "reason": "Failed once at 9a83578 while three other Rust builds loaded the machine; its 8 s wait in eventually() timed out. The wait is now 30 s. Passed in the next full run (1,346 tests). Remove once three clean full runs follow this change.",
     "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "install::a_fresh_install_lands_at_concordia_exe_and_the_pointer_follows_it",
+    "gate": "rust-tests",
+    "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "install::an_update_replaces_concordia_exe_even_while_an_older_concordia_is_running_from_it",
+    "gate": "rust-tests",
+    "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "install::install_repairs_a_stale_start_shortcut_and_leaves_a_current_one_untouched",
+    "gate": "rust-tests",
+    "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "install::removed_start_shortcut_is_not_recreated_by_an_update_sync",
+    "gate": "rust-tests",
+    "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "install::restart_failure_keeps_the_successful_install_notice",
+    "gate": "rust-tests",
+    "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
   }
 ]
