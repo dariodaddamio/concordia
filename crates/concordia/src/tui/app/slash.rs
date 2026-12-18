@@ -107,6 +107,15 @@ impl App {
 
     pub(in crate::tui) fn handle_slash(&mut self, line: &str) -> bool {
         let trimmed = line.trim();
+        if self.provider == ProviderKind::Claude {
+            let (command, name) = trimmed
+                .split_once(char::is_whitespace)
+                .unwrap_or((trimmed, ""));
+            if command.eq_ignore_ascii_case("/fork") {
+                local_terminal::fork_claude(self, name.trim());
+                return true;
+            }
+        }
         if self
             .provider_command
             .as_deref()

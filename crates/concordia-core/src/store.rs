@@ -69,6 +69,36 @@ pub struct ChatLaunchRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NativeSessionBinding {
+    pub provider: ProviderKind,
+    pub account: String,
+    pub home: PathBuf,
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub account: String,
+    pub provider: ProviderKind,
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub preview: Option<String>,
+    pub modified_ms: u128,
+    pub user_messages: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatLibraryEntry {
+    pub binding: NativeSessionBinding,
+    pub summary: SessionSummary,
+    pub pinned: bool,
+    pub archived: bool,
+    pub snoozed_until_ms: u128,
+    pub group: Option<PathBuf>,
+    pub forked_from: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskSession {
     pub provider: ProviderKind,
@@ -267,6 +297,8 @@ pub struct OrchestratorStore {
     pub selection: Option<UseSelection>,
     #[serde(default)]
     pub chats: Vec<ChatLaunchRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_library: Vec<ChatLibraryEntry>,
     #[serde(default)]
     pub tasks: Vec<TaskRecord>,
     #[serde(default)]
@@ -285,6 +317,7 @@ impl Default for OrchestratorStore {
             version: 1,
             selection: None,
             chats: Vec::new(),
+            chat_library: Vec::new(),
             tasks: Vec::new(),
             accounts: Vec::new(),
             hidden_accounts: Vec::new(),

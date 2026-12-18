@@ -3362,6 +3362,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         && app.activity.detail.is_none()
         && !app.queue.focused
         && app.workspace.focused.is_none()
+        && !landing::library_has_focus(app)
         && cur_row >= hits.input_scroll
         && cur_row < hits.input_scroll + h
     {

@@ -244,12 +244,12 @@ fn enter_on_a_chat_resumes_exactly_that_chat() {
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.enter();
-    assert!(
-        h.screen()
-            .contains("resume unavailable: chat account is no longer registered"),
-        "{}",
-        h.screen()
+    let request = h.app.session_ui.resume_request.take().unwrap();
+    assert_eq!(
+        (request.account.as_str(), request.session.as_str()),
+        ("acct-x", "second")
     );
+    assert_eq!(request.workspace.as_deref(), Some(h.app.cwd.as_path()));
 }
 
 #[test]
@@ -262,9 +262,11 @@ fn enter_on_a_folder_expands_it_and_the_selection_wraps() {
     assert!(h.screen().contains("▾ lock (1)") && h.screen().contains("chat third"));
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.enter();
-    assert!(
-        h.screen().contains("resume unavailable"),
-        "the selected row is the lock chat"
+    let request = h.app.session_ui.resume_request.take().unwrap();
+    assert_eq!(request.session, "third");
+    assert_eq!(
+        request.workspace.as_deref(),
+        Some(h.app.cwd.parent().unwrap().join("lock").as_path())
     );
 }
 
@@ -554,10 +556,11 @@ fn a_double_click_opens_a_chat_and_a_single_click_selects_it() {
         .unwrap() as u16;
     h.click(10, y);
     assert!(h.app.landing.is_some());
+    assert!(h.app.session_ui.resume_request.is_none());
     assert!(h.screen().lines().nth(y as usize).unwrap().contains("> "));
     h.click(10, y);
     assert!(h.app.landing.is_none(), "second click opens it");
-    assert!(h.screen().contains("resume unavailable"));
+    assert_eq!(h.app.session_ui.resume_request.unwrap().session, "second");
 }
 
 #[test]

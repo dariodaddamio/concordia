@@ -969,7 +969,6 @@ fn landing_chats_wrap_up_and_down() {
         h.screen().contains("chat third"),
         "Up wraps to the last folder"
     );
-    h.key(KeyCode::Up, KeyModifiers::NONE);
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.key(KeyCode::Down, KeyModifiers::NONE);
     h.enter();

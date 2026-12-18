@@ -10,12 +10,18 @@ use std::{
 const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode|antigravity] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider PROVIDER] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider PROVIDER] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
 const MAX_CHAT_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
 
-pub(crate) use crate::native_history::visible_user_history;
 #[cfg(test)]
 use crate::native_history::{
     read_history_file, HistoryBuffer, HISTORY_MESSAGES, HISTORY_NATIVE_BYTES, HISTORY_TEXT_BYTES,
 };
 pub use crate::native_history::{History, HistoryMessage};
+use crate::text_safe::visible_user_history;
+
+#[derive(Debug)]
+pub struct HistoryOpenError {
+    pub message: String,
+    pub workspace_unverified: bool,
+}
 
 pub fn read_history(
     root: &Path,
@@ -23,13 +29,48 @@ pub fn read_history(
     provider: ProviderKind,
     session_id: &str,
 ) -> Result<History, String> {
-    let (session, path) = sessions::find_native_record(root, account, Some(provider), session_id)?
-        .ok_or_else(|| "session not found in that registered account and provider".to_string())?;
-    if provider == ProviderKind::Antigravity {
-        return Err("View Antigravity's earlier messages with /terminal native".into());
+    read_history_in_workspace(root, account, provider, session_id, None)
+        .map_err(|error| error.message)
+}
+
+pub fn read_history_in_workspace(
+    root: &Path,
+    account: &str,
+    provider: ProviderKind,
+    session_id: &str,
+    workspace: Option<&Path>,
+) -> Result<History, HistoryOpenError> {
+    let source_error = |message| HistoryOpenError {
+        message,
+        workspace_unverified: workspace.is_some(),
+    };
+    let (session, path) = sessions::find_native_record(root, account, Some(provider), session_id)
+        .map_err(source_error)?
+        .ok_or_else(|| {
+            source_error("session not found in that registered account and provider".into())
+        })?;
+    if let Some(workspace) = workspace {
+        let found = session
+            .cwd
+            .as_deref()
+            .and_then(|cwd| Path::new(cwd).canonicalize().ok());
+        if found.as_deref() != Some(workspace) {
+            return Err(source_error(
+                "the native chat workspace changed since selection".into(),
+            ));
+        }
     }
-    let mut history =
-        crate::native_history::read_bound(root, account, provider, session_id, &path)?;
+    if provider == ProviderKind::Antigravity {
+        return Err(HistoryOpenError {
+            message: "View Antigravity's earlier messages with /terminal native".into(),
+            workspace_unverified: false,
+        });
+    }
+    let mut history = crate::native_history::read_bound(root, account, provider, session_id, &path)
+        .map_err(|message| HistoryOpenError {
+            message,
+            workspace_unverified: false,
+        })?;
     history.title = session
         .preview
         .as_deref()

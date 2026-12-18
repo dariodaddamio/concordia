@@ -537,10 +537,15 @@ fn every_home_footer_hint_performs_its_action() {
                         } else {
                             "chat visible"
                         };
-                        let before = h.screen().contains(chat);
+                        let chat_visible = |screen: &str| {
+                            screen
+                                .lines()
+                                .any(|row| row.starts_with('│') && row.contains(chat))
+                        };
+                        let before = chat_visible(&h.screen());
                         h.enter();
                         let screenshot = h.screen();
-                        assert_ne!(screenshot.contains(chat), before, "{hint}\n{screenshot}");
+                        assert_ne!(chat_visible(&screenshot), before, "{hint}\n{screenshot}");
                     }
                     "Esc chat" => {
                         h.key(KeyCode::Esc, KeyModifiers::NONE);
@@ -548,6 +553,12 @@ fn every_home_footer_hint_performs_its_action() {
                             h.app.tab_request,
                             Some(tabs::TabAction::BackToChat)
                         ));
+                    }
+                    "Ctrl+L views" => {
+                        for title in ["chats · Snoozed", "chats · Archived", " chats "] {
+                            h.key(KeyCode::Char('l'), KeyModifiers::CONTROL);
+                            assert!(h.screen().contains(title), "{title}\n{}", h.screen());
+                        }
                     }
                     "h show 1 hidden" | "h hide" => {
                         h.key(KeyCode::Char('h'), KeyModifiers::NONE);
