@@ -612,10 +612,10 @@ fn the_busy_footer_offers_tab_queue() {
     h.send("go");
     h.app.flash("Welcome to Concordia. Use /help to get started.");
     h.draw();
-    assert!(h.row_with("Tab queue").is_some());
-    assert!(h.row_with("Esc cancel").is_some());
+    let footer = h.row_with("Tab queue").expect("busy queue shortcut");
+    assert_eq!(h.row_with("Esc cancel"), Some(footer));
     assert!(h.row_with("message · queueing").is_some());
-    assert!(h.row_with("Welcome to Concordia").is_none());
+    assert_eq!(h.row_with("Welcome to Concordia"), Some(footer));
     h.finish_ok();
     assert!(h.row_with("Tab queue").is_none());
 }

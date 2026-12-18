@@ -274,14 +274,33 @@ fn home_and_account_usage_show_the_same_resets() {
 
 #[test]
 fn whats_new_shows_complete_concordia_notes() {
+    let sections = crate::update::changelog_sections(include_str!("../../../../../NEWS.md"));
+    let bullets = &sections.first().expect("newest NEWS section").bullets;
+    assert!(!bullets.is_empty());
     for width in [80, 220] {
         let mut h = Harness::new(width, 40);
         landing::open_with(&mut h.app, Vec::new(), None);
         h.draw();
         let screen = h.screen();
-        let intro: String = screen.lines().take(9).collect::<Vec<_>>().join(" ");
-        assert!(intro.contains("See the keys to answer a question or cancel a turn."));
-        assert!(intro.contains("Open worker details only when you need them."));
+        let intro_rows: Vec<_> = screen.lines().take(9).collect();
+        let title = "What's new";
+        let notes_column = intro_rows
+            .iter()
+            .find_map(|row| row.find(title).map(|index| row[..index].chars().count()))
+            .expect("What's new heading");
+        let notes = intro_rows
+            .iter()
+            .map(|row| row.chars().skip(notes_column).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let notes = notes.split_whitespace().collect::<Vec<_>>().join(" ");
+        for bullet in bullets.iter().take(3) {
+            assert!(
+                notes.contains(bullet),
+                "Missing NEWS bullet {bullet:?} in {notes}"
+            );
+        }
+        let intro = intro_rows.join(" ");
         assert!(!intro.contains('…'), "{intro}");
         assert!(!intro.contains("Documentation"), "{intro}");
         assert!(!intro.contains("F1  Shortcuts"), "{intro}");

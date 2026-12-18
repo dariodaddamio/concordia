@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-18d, local source)
+
+- The busy footer keeps Tab queue and Esc cancel visible alongside status messages.
+- Home omits chats with missing or unreadable handoff maps. Their repair entries remain available in /resume.
+
 ### Fixed (2026-12-18c, local source)
 
 - Release notes include the build's NEWS section, and the update panel summarizes older release notes.

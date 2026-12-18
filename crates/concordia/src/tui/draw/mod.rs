@@ -3655,12 +3655,18 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let focus_hint = queue_focus::focus_hint(app).map(|hint| format!("{hint} · {left}"));
     let left = focus_hint.as_deref().unwrap_or(left);
     let cancel = "Esc cancel · ";
-    let extra_width = if busy_turn && !left.starts_with(cancel) {
-        cancel.chars().count()
+    let busy_notice = busy_turn && !left.starts_with(cancel);
+    let queue = if busy_notice && app.pending_steer.is_none() {
+        " · Tab queue"
+    } else {
+        ""
+    };
+    let extra_width = if busy_notice {
+        cancel.chars().count() + queue.chars().count()
     } else {
         0
     };
-    let (cols, rw) = if flash.is_some_and(|m| m == left)
+    let (cols, rw) = if (busy_notice || flash.is_some_and(|m| m == left))
         && rw > 0
         && left.chars().count() + extra_width + 2 > usize::from(cols[0].width)
     {
@@ -3687,7 +3693,9 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .unwrap_or(0);
     let avail = (cols[0].width as usize).saturating_sub(2 + stats_reserve);
     let shown = if extra_width > 0 && avail >= extra_width + 2 {
-        format!("{cancel}{}", fit_segments(left, avail - extra_width))
+        format!("{cancel}{}{queue}", fit_segments(left, avail - extra_width))
+    } else if busy_notice {
+        fit_segments(&format!("Esc cancel{queue}"), avail)
     } else if left == FOOTER_HINT || left == idle_footer_hint {
         fit_hints(avail)
     } else {

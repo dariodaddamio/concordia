@@ -451,7 +451,7 @@ pub(super) fn choose(app: &mut App) {
     let (label, change) = menu.choices[menu.selected].clone();
     let Some(change) = change else {
         let mut folders = BTreeMap::new();
-        let chats = landing.library.inventory(&landing.all_sessions);
+        let chats = landing.chat_inventory();
         for group in group_sessions(chats, &app.cwd) {
             if let Some(root) = group.root.filter(|root| root.is_dir()) {
                 folders.insert(root, group.folder);

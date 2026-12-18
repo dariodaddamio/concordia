@@ -1,5 +1,10 @@
 # What's new in Concordia
 
+### Fixed (2026-12-18d)
+
+- See Tab queue and Esc cancel alongside status messages.
+- Home skips chats with missing or unreadable handoff maps.
+
 ### Fixed (2026-12-18c)
 
 - See release notes in the update panel.
