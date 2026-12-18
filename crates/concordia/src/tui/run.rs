@@ -206,7 +206,12 @@ fn tab_labels(tabs: &tabs::TabSet<RunTab>) -> Vec<TabChip> {
 }
 
 fn new_tab_app(state_root: &Path, cwd: &Path, use_window: bool) -> App {
-    let mut app = App::new(state_root.to_path_buf(), cwd.to_path_buf());
+    let cwd = if cfg!(windows) {
+        crate::workspace_paths::display_path(cwd)
+    } else {
+        cwd.to_path_buf()
+    };
+    let mut app = App::new(state_root.to_path_buf(), cwd);
     app.refresh_binding();
     app.background_update_checks = true;
     app.install_update_on_launch = crate::config::for_root(state_root)
@@ -336,18 +341,22 @@ fn resume_in_tabs(
         return;
     }
 
-    let workspace = match request.workspace.as_deref() {
-        Some(path) if path.is_absolute() => path.canonicalize().ok().filter(|path| path.is_dir()),
-        Some(_) => None,
-        None => Some(tabs.active().app.cwd.clone()),
+    let expected_workspace = if let Some(path) = request.workspace.as_deref() {
+        let canonical = if path.is_absolute() {
+            path.canonicalize().ok().filter(|path| path.is_dir())
+        } else {
+            None
+        };
+        let Some(canonical) = canonical else {
+            tabs.active_mut()
+                .app
+                .push_system("Cannot open this chat: its original workspace is unavailable.");
+            return;
+        };
+        Some(canonical)
+    } else {
+        None
     };
-    let Some(workspace) = workspace else {
-        tabs.active_mut()
-            .app
-            .push_system("Cannot open this chat: its original workspace is unavailable.");
-        return;
-    };
-    let expected_workspace = request.workspace.as_ref().map(|_| workspace.clone());
 
     let native_lease = match chat_ownership::Lease::acquire(state_root, &request.key) {
         Ok(lease) => lease,
@@ -371,8 +380,13 @@ fn resume_in_tabs(
             )
         });
     let current_workspace = app.cwd.canonicalize().unwrap_or_else(|_| app.cwd.clone());
-    if has_work || (expected_workspace.is_some() && workspace != current_workspace) {
-        let mut app = new_tab_app(state_root, &workspace, native);
+    if has_work
+        || expected_workspace
+            .as_ref()
+            .is_some_and(|workspace| *workspace != current_workspace)
+    {
+        let cwd = request.workspace.as_deref().unwrap_or(&app.cwd);
+        let mut app = new_tab_app(state_root, cwd, native);
         if app.resume_session_in_workspace(&request.account, &request.session, expected_workspace) {
             app.task_id = request.task;
             let mut tab = RunTab::new(app);
@@ -2351,6 +2365,55 @@ mod redraw_tests {
 
 #[cfg(test)]
 mod panic_log_tests {
+    #[test]
+    fn opening_a_saved_chat_in_another_workspace_uses_a_display_cwd() {
+        use super::*;
+
+        for (name, prefixed_request) in
+            [("other-workspace", true), ("workspace with spaces 日本語", false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let cwd = root.join(name);
+            let home = root.join("fixture-home");
+            std::fs::create_dir(&cwd).unwrap();
+            std::fs::create_dir_all(home.join("sessions")).unwrap();
+            let canonical = cwd.canonicalize().unwrap();
+            #[cfg(windows)]
+            assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+
+            let session = "8facabf0-7af5-4701-85bd-76ac30604475";
+            let meta = serde_json::json!({
+                "type": "session_meta", "payload": {"id": session, "cwd": cwd}
+            });
+            std::fs::write(home.join("sessions/fixture.jsonl"), format!("{meta}\n")).unwrap();
+            crate::store::upsert_stored_account(
+                root,
+                crate::store::StoredAccount {
+                    id: "fixture".into(),
+                    provider: ProviderKind::Codex,
+                    home_path: Some(home.to_string_lossy().into_owned()),
+                    label: "Fixture".into(),
+                    created_at: "0".into(),
+                },
+            )
+            .unwrap();
+
+            let mut origin = new_tab_app(root, root, false);
+            let requested = if prefixed_request { &canonical } else { &cwd };
+            assert!(origin.request_resume_session_in_workspace("fixture", session, Some(requested)));
+            let request = origin.session_ui.resume_request.take().unwrap();
+            let mut tabs = tabs::TabSet::new(RunTab::new(origin));
+            resume_in_tabs(&mut tabs, request, root, false);
+            assert_eq!(tabs.tabs.len(), 2);
+            assert_eq!(
+                tabs.active().app.cwd,
+                crate::workspace_paths::display_path(requested)
+            );
+            assert_eq!(tabs.active().app.cwd.canonicalize().unwrap(), canonical);
+        }
+    }
+
     #[test]
     fn resuming_an_open_chat_focuses_its_busy_owner_and_keeps_both_drafts() {
         use super::*;

@@ -67,6 +67,13 @@ pub struct ChatSearch<'a> {
 }
 
 impl<'a> ChatSearch<'a> {
+    pub fn supports_content(provider: ProviderKind) -> bool {
+        matches!(
+            provider,
+            ProviderKind::Claude | ProviderKind::Codex | ProviderKind::GrokBuild
+        )
+    }
+
     pub fn new(root: &'a Path, query: &'a str) -> Self {
         Self {
             root,
@@ -390,4 +397,18 @@ pub fn command(root: &Path, args: &[String]) -> Result<String, String> {
         _ => return Err(usage.into()),
     };
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod memory_retrieval_tests {
+    use super::*;
+
+    #[test]
+    fn chat_content_search_requires_a_supported_history_reader() {
+        assert!(!ChatSearch::supports_content(ProviderKind::Antigravity));
+        assert!(!ChatSearch::supports_content(ProviderKind::Opencode));
+        assert!(ChatSearch::supports_content(ProviderKind::Claude));
+        assert!(ChatSearch::supports_content(ProviderKind::Codex));
+        assert!(ChatSearch::supports_content(ProviderKind::GrokBuild));
+    }
 }

@@ -58,9 +58,10 @@ pub(super) struct Library {
     older: VecDeque<SearchCandidate>,
     pub(super) searched_chats: usize,
     pub(super) total_chats: usize,
-    pub(super) unavailable: usize,
+    unavailable: usize,
+    title_only: usize,
     pub(super) older_matches: Option<usize>,
-    pub(super) inventory_limited: bool,
+    inventory_limited: bool,
     history_limited: bool,
     submitted: bool,
     pub(super) expires: Option<u128>,
@@ -84,6 +85,7 @@ struct SearchResult {
     inventory: Option<(usize, bool)>,
     searched_chats: usize,
     unavailable: usize,
+    title_only: usize,
     history_limited: bool,
 }
 
@@ -175,6 +177,7 @@ impl Library {
         self.searched_chats = 0;
         self.total_chats = 0;
         self.unavailable = 0;
+        self.title_only = 0;
         self.older_matches = None;
         self.inventory_limited = false;
         self.history_limited = false;
@@ -190,11 +193,28 @@ impl Library {
         !self.older.is_empty() && !self.busy()
     }
 
-    pub(super) fn partial_history(&self) -> bool {
+    fn partial_history(&self) -> bool {
         self.history_limited
             || self.inventory_limited
             || self.unavailable > 0
             || !self.older.is_empty()
+    }
+
+    pub(super) fn coverage(&self) -> String {
+        let mut coverage = Vec::new();
+        if self.partial_history() && !(self.unavailable > 0 && self.inventory_limited) {
+            coverage.push("Partial history".to_owned());
+        }
+        if self.unavailable > 0 {
+            coverage.push(format!("{} unreadable", self.unavailable));
+        }
+        if self.title_only > 0 {
+            coverage.push(format!("{} searched by title only", self.title_only));
+        }
+        if self.inventory_limited {
+            coverage.push("Inventory limit".to_owned());
+        }
+        coverage.join(" · ")
     }
 
     pub(super) fn cancel_search(&mut self) {
@@ -251,6 +271,8 @@ impl Library {
                         return;
                     }
                     report.searched_chats += usize::from(binding.is_none());
+                    let title_only = !ChatSearch::supports_content(chat.provider);
+                    report.title_only += usize::from(title_only);
                     if binding.is_none()
                         && chat
                             .preview
@@ -258,6 +280,9 @@ impl Library {
                             .is_some_and(|title| Self::search_term(title).contains(&query))
                     {
                         report.matches.push((chat, None));
+                        continue;
+                    }
+                    if title_only {
                         continue;
                     }
                     let scope = match (older, binding.is_some()) {
@@ -320,6 +345,7 @@ impl Library {
                 self.history_limited |= report.history_limited;
                 self.searched_chats += report.searched_chats;
                 self.unavailable += report.unavailable;
+                self.title_only += report.title_only;
                 self.status.clear();
             }
             Err(mpsc::TryRecvError::Empty) => return false,
@@ -472,5 +498,165 @@ pub(super) fn choose(app: &mut App) {
             refresh_groups(app);
         }
         Err(error) => landing.library.status = format!("Chat change failed: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::ProviderKind;
+
+    fn fixture_root() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::modify_store(dir.path(), |store| {
+            store.hidden_accounts = crate::accounts::builtin_accounts()
+                .into_iter()
+                .map(|account| account.account)
+                .collect();
+            Ok(())
+        })
+        .unwrap();
+        dir
+    }
+
+    fn fixture_account(root: &Path, provider: ProviderKind, id: &str) -> PathBuf {
+        let home = root.join(id);
+        std::fs::create_dir(&home).unwrap();
+        crate::store::upsert_stored_account(
+            root,
+            crate::store::StoredAccount {
+                id: id.into(),
+                provider,
+                home_path: Some(home.to_string_lossy().into_owned()),
+                label: id.into(),
+                created_at: "0".into(),
+            },
+        )
+        .unwrap();
+        home
+    }
+
+    fn seed_title_only_chats(root: &Path, count: usize, provider: ProviderKind) {
+        let account = format!("{}-fixture", provider.as_str());
+        let home = fixture_account(root, provider, &account);
+        crate::store::modify_store(root, |store| {
+            for index in 0..count {
+                let id = format!("00000000-0000-4000-8000-{index:012}");
+                store.chat_library.push(Entry {
+                    binding: Binding::new(provider, &account, &home, &id).unwrap(),
+                    summary: SessionSummary {
+                        account: account.clone(),
+                        provider,
+                        session_id: id,
+                        cwd: None,
+                        preview: Some(
+                            if index == 0 { "Needle title" } else { "Other title" }.into(),
+                        ),
+                        modified_ms: 0,
+                        user_messages: 0,
+                    },
+                    pinned: false,
+                    archived: false,
+                    snoozed_until_ms: 0,
+                    group: None,
+                    forked_from: None,
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn search_page(library: &mut Library, root: &Path, older: bool) {
+        library.launch_search(root.to_path_buf(), older);
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while !library.poll_search() {
+            assert!(Instant::now() < deadline, "search did not complete");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(library.status.is_empty(), "{}", library.status);
+    }
+
+    #[test]
+    fn mixed_inventory_searches_claude_content_and_antigravity_titles() {
+        let dir = fixture_root();
+        let root = dir.path();
+        seed_title_only_chats(root, 2, ProviderKind::Antigravity);
+        let home = fixture_account(root, ProviderKind::Claude, "claude-fixture");
+        let folder = home.join("projects/fixture");
+        std::fs::create_dir_all(&folder).unwrap();
+        let id = "b79de3a1-9974-4a8b-b9cf-032b80f61d7f";
+        let title = serde_json::json!({
+            "type": "user", "sessionId": id, "cwd": root,
+            "message": {"role": "user", "content": "A question"}
+        });
+        let answer = serde_json::json!({
+            "type": "assistant", "sessionId": id, "cwd": root,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Needle message"}]}
+        });
+        std::fs::write(
+            folder.join(format!("{id}.jsonl")),
+            format!("{title}\n{answer}\n"),
+        )
+        .unwrap();
+
+        let mut library = Library::default();
+        library.insert_query("needle");
+        search_page(&mut library, root, false);
+        assert_eq!((library.searched_chats, library.total_chats), (3, 3));
+        assert_eq!(library.coverage(), "2 searched by title only");
+        assert_eq!(library.results.len(), 2);
+        assert!(library.results.iter().any(|(chat, preview)| {
+            chat.provider == ProviderKind::Claude && preview.as_deref() == Some("Needle message")
+        }));
+        assert!(library
+            .results
+            .iter()
+            .any(|(chat, preview)| chat.provider == ProviderKind::Antigravity && preview.is_none()));
+    }
+
+    #[test]
+    fn antigravity_only_inventory_reports_title_only_coverage() {
+        let dir = fixture_root();
+        seed_title_only_chats(dir.path(), 3, ProviderKind::Antigravity);
+        let mut library = Library::default();
+        library.insert_query("needle");
+        search_page(&mut library, dir.path(), false);
+        assert_eq!((library.searched_chats, library.total_chats), (3, 3));
+        assert_eq!(library.coverage(), "3 searched by title only");
+        assert_eq!(library.results.len(), 1);
+        assert!(library.results[0].1.is_none());
+        assert!(!library.can_search_older());
+    }
+
+    #[test]
+    fn empty_inventory_has_no_coverage_notice() {
+        let dir = fixture_root();
+        let mut library = Library::default();
+        library.insert_query("needle");
+        search_page(&mut library, dir.path(), false);
+        assert_eq!((library.searched_chats, library.total_chats), (0, 0));
+        assert!(library.coverage().is_empty());
+        assert!(library.results.is_empty());
+    }
+
+    #[test]
+    fn title_only_coverage_accumulates_across_five_thousand_chats() {
+        let dir = fixture_root();
+        seed_title_only_chats(dir.path(), 5_000, ProviderKind::Opencode);
+        let mut library = Library::default();
+        library.insert_query("needle");
+        search_page(&mut library, dir.path(), false);
+        assert_eq!(
+            (library.searched_chats, library.total_chats),
+            (SEARCH_PAGE, 5_000)
+        );
+        for _ in 1..5_000usize.div_ceil(SEARCH_PAGE) {
+            search_page(&mut library, dir.path(), true);
+        }
+        assert_eq!(library.searched_chats, 5_000);
+        assert_eq!(library.coverage(), "5000 searched by title only");
+        assert_eq!(library.results.len(), 1);
+        assert!(!library.can_search_older());
     }
 }

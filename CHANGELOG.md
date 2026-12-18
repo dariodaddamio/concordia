@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-17j, local source)
+
+- Saved chats opened from another workspace use the display path for the new tab and provider launch on Windows.
+- Home Find reports Antigravity and opencode chats as searched by title only.
+
 ### Fixed (2026-12-17i, local source)
 
 - Home keeps your selection when a saved chat's account or workspace becomes unavailable.

@@ -2668,17 +2668,7 @@ fn draw_library_bar(
                 String::new()
             },
         ));
-        let mut coverage = Vec::new();
-        if library.partial_history() && !(library.unavailable > 0 && library.inventory_limited) {
-            coverage.push("Partial history".to_owned());
-        }
-        if library.unavailable > 0 {
-            coverage.push(format!("{} unreadable", library.unavailable));
-        }
-        if library.inventory_limited {
-            coverage.push("Inventory limit".to_owned());
-        }
-        lines.push(Line::from(coverage.join(" · ")));
+        lines.push(Line::from(library.coverage()));
         let source = landing
             .selected_chat()
             .map(|chat| {
