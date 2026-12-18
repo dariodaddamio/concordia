@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-18e, local source)
+
+- Provider homes and working folders reach provider CLIs without the Windows `\\?\` prefix.
+- A turn that exits with an error writes its last five provider stderr lines to `concordia.log`.
+
 ### Fixed (2026-12-18d, local source)
 
 - The busy footer keeps Tab queue and Esc cancel visible alongside status messages.

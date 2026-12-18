@@ -304,7 +304,18 @@ pub fn plan_provider_turn(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
         trust,
         ..req.clone()
     };
-    let plan = plan_provider_turn_raw(req)?;
+    let mut plan = plan_provider_turn_raw(req)?;
+    let plain = |value: &str| {
+        crate::workspace_paths::display_path(Path::new(value))
+            .to_string_lossy()
+            .into_owned()
+    };
+    plan.cwd = plain(&plan.cwd);
+    for (_, value) in &mut plan.env {
+        if value.starts_with(r"\\?\") {
+            *value = plain(value);
+        }
+    }
     if !super::grok::uses_stdio(&plan.argv) || plan.provider != ProviderKind::GrokBuild {
         crate::provider::compat::validate_planned(&plan, req.trust)?;
     }

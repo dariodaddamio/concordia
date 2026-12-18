@@ -17,6 +17,8 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
   The default policy asks before handoff and role-configured fallback models are tried first.
 - Keep provider authentication, native sessions, tools, approvals and model catalogs owned by
   each provider.
+- Pass provider homes and working folders to providers as plain Windows paths, without the
+  `\\?\` prefix. A failed turn writes its last five provider error lines to `concordia.log`.
 - Discover ACP slash commands from the selected session,
   including updates before the first prompt. Empty lists remove provider suggestions, and
   stale shared-command choices cannot invoke a removed command.
