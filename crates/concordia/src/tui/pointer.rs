@@ -135,14 +135,6 @@ pub(super) fn shape(app: &App, hits: &Hits, x: u16, y: u16) -> &'static str {
     if app.picker.is_some() || app.activity.detail.is_some() || workers::overlay_open(app) {
         return "default";
     }
-    if landing::visible(app)
-        && hits
-            .areas
-            .home_documentation
-            .is_some_and(|rect| contains(rect, x, y))
-    {
-        return "pointer";
-    }
     if chatref::clickable(hits, x, y) {
         return "pointer";
     }

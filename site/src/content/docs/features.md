@@ -11,7 +11,8 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
 - Run Antigravity text turns by native conversation ID and query its CLI for model and quota data.
 - Configure explicit provider, account, model and effort defaults for delegation roles.
 - Delegate work through the `agents` MCP tool and inspect provider-native and delegated runs in
-  the Agents view.
+  the Agents view with `Ctrl+G`. Choose **Expand** on a worker receipt to see run and worktree
+  details.
 - Continue a task on another configured account after a structured provider usage-limit signal.
   The default policy asks before handoff and role-configured fallback models are tried first.
 - Keep provider authentication, native sessions, tools, approvals and model catalogs owned by
@@ -32,14 +33,19 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
 
 - Open the provider picker directly from Home during onboarding. Home's footer changes with the
   selected row, including when Enter expands a folder or opens a chat.
-- Show Concordia and provider update notices.
+- Read short Concordia release notes on Home, in `/whats-new`, and when reviewing an update.
+  Longer notes wrap, and the update and release-notes panels scroll.
 - Keep projects in the Projects panel and show delegated and provider runs in the Agents panel.
 - Keep multiple chats in tabs with background, close and resume behavior.
+- Home and `/resume` group recent active chats by the same project, including chats moved
+  with the Home chat actions. The resume picker shows each project's chat count.
 - Home skips recent chats that Doctor reports as
   unopenable, and the header account picker respects hidden accounts.
 - Show provider questions and approvals in Needs attention without replaying uncertain actions.
 - Start question cards with the prompt, show a short session ID alongside it, and keep the full
   ID below in secondary text. While a question is open, the turn status says it is waiting for your answer.
+- The footer shows the keys for answering the active question or cancelling the turn.
+  The composer shows when it is paused for an answer or ready for a follow-up draft.
 - Offer steering or queueing text during a Codex app-server
   turn. Confirm against the exact thread/turn before clearing the draft; never retry uncertain input.
 - Read usage from the `cursor-agent` account's local usage screen without sending a model prompt.
@@ -51,7 +57,10 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
 - Queue completed clarification replies after successful recovery storage, even when another
   question bundle remains open. Keep input editable and show an explicit error if saving fails.
 - Run a per-chat PowerShell terminal, preview files with `/open`, and edit through the built-in
-  editor.
+  editor. The Open picker shows the project or folder name. Use `F4` on a file for actions
+  such as copying its full path.
+- Use `/doctor` to check the same signed-in accounts shown in `/use` and get a next step for
+  each problem.
 - Render Markdown, Mermaid diagrams, images and attachment previews.
 - Keep failure details expandable under the turn's provider header.
 - Open the permissions menu above the chat footer chip, clearing the covered transcript rows and

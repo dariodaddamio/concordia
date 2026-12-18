@@ -610,7 +610,12 @@ fn the_busy_footer_offers_tab_queue() {
     let mut h = H::new(100, 24);
     assert!(h.row_with("Tab queue").is_none());
     h.send("go");
-    assert!(h.row_with("Tab queue").is_some());
+    h.app.flash("Welcome to Concordia. Use /help to get started.");
+    h.draw();
+    let footer = h.row_with("Tab queue").expect("busy queue shortcut");
+    assert_eq!(h.row_with("Esc cancel"), Some(footer));
+    assert!(h.row_with("message · queueing").is_some());
+    assert_eq!(h.row_with("Welcome to Concordia"), Some(footer));
     h.finish_ok();
     assert!(h.row_with("Tab queue").is_none());
 }

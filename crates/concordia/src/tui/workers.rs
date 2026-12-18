@@ -5,7 +5,7 @@ use crate::delegate::{
     build_worker_context, fmt_elapsed, result_block, worker_trust, Delegates, Job, JobSpec, Origin,
     Submit, WorkerState, MAX_PENDING_CONFIRMS,
 };
-use crate::provider::stream_cards::format_card_line;
+use crate::provider::stream_cards::{format_card_line, CardStatus, StreamCard};
 use crate::store::{get_settings, ChildTrust, TrustMode};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -716,7 +716,9 @@ impl App {
             &[],
             (Some(workspace), None, None, None),
         );
-        self.push_system(result.unwrap_or_else(|error| format!("delegate failed - {error}")));
+        if let Err(error) = result {
+            self.push_system(format!("delegate failed - {error}"));
+        }
     }
 
     fn dependency_delivery_command(&mut self, arguments: &str) {
@@ -852,13 +854,38 @@ impl App {
         let args: Vec<_> = argument.split_whitespace().collect();
         let result: Result<String,String> = match args.as_slice() {
             ["fallback", mode @ ("on" | "off")] => crate::store::modify_store(&self.state_root, |s| { s.settings.delegate_quota_failover = *mode == "on"; Ok(()) }).map(|_| format!("Worker quota failover {mode}. Only confirmed quota failures before tools or partial output can move to the next configured worker; at most four attempts. Uncertain/crash recovery stays paused.")).map_err(|e| e.to_string()),
-            ["retry", id, "reconciled"] => id.parse::<u32>().map_err(|_| "invalid run id".to_string()).and_then(|id| {
-                let (account, task) = self.deleg.d.recovered_task(id)?;
-                let job = self.deleg.d.get(id).ok_or("unknown worker run")?;
-                let declarations: Vec<_> = job.workspace.as_ref().map(|request| request.claims.iter().map(|claim| crate::workspaces::Declaration { path: claim.relative.clone(), access: claim.access }).collect()).unwrap_or_default();
-                let managed = job.workspace.as_ref().and_then(|request| request.binding.managed.as_ref()).map(|managed| managed.id.clone());
-                self.start_delegate_workspace(&account, &task, Origin::User, &[], &declarations, (managed.as_deref(), None, None, None))
-            }),
+            ["retry", id, "reconciled"] => {
+                let result = (|| {
+                    let id = id.parse::<u32>().map_err(|_| "invalid run id")?;
+                    let (account, task) = self.deleg.d.recovered_task(id)?;
+                    let job = self.deleg.d.get(id).ok_or("unknown worker run")?;
+                    let declarations: Vec<_> = job
+                        .workspace
+                        .as_ref()
+                        .map(|request| request.claims.iter().map(|claim| crate::workspaces::Declaration {
+                            path: claim.relative.clone(),
+                            access: claim.access,
+                        }).collect())
+                        .unwrap_or_default();
+                    let managed = job
+                        .workspace
+                        .as_ref()
+                        .and_then(|request| request.binding.managed.as_ref())
+                        .map(|managed| managed.id.clone());
+                    self.start_delegate_workspace(
+                        &account,
+                        &task,
+                        Origin::User,
+                        &[],
+                        &declarations,
+                        (managed.as_deref(), None, None, None),
+                    )
+                })();
+                if let Err(error) = result {
+                    self.push_system(format!("worker recovery: {error}"));
+                }
+                return;
+            }
             ["recover", id] => {
                 let request = id.parse::<u32>().map_err(|_| "invalid run id".to_string()).and_then(|id| self.deleg.d.recovery_source(id).map(|(root,source)| (id,root,source)));
                 request.and_then(|(id,root,source)| {
@@ -1120,7 +1147,7 @@ impl App {
             changed = true;
             let result = self.start_delegate_proposal(&proposal);
             match result {
-                Ok(message) => self.push_system(message),
+                Ok(()) => {}
                 Err(error) => {
                     let saved = crate::agent_records::update_agent_exact(
                         &self.state_root,
@@ -1154,7 +1181,7 @@ impl App {
             return;
         }
         match self.start_delegate(&c.to, &c.task, Origin::Protocol) {
-            Ok(m) => self.push_system(m),
+            Ok(()) => {}
             Err(e) => self.push_system(format!("delegate failed - {e}")),
         }
     }
@@ -1164,7 +1191,7 @@ impl App {
         target: &str,
         task: &str,
         origin: Origin,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         self.start_delegate_with_model(target, task, origin, None)
     }
 
@@ -1174,14 +1201,14 @@ impl App {
         task: &str,
         origin: Origin,
         model: Option<&str>,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         self.start_delegate_scoped_model_effort(target, task, origin, &[], &[], (model, None))
     }
 
     fn start_delegate_proposal(
         &mut self,
         proposal: &crate::mcp::Proposal,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let parent_run = proposal
             .parent_run_id
             .as_deref()
@@ -1209,7 +1236,7 @@ impl App {
         after: &[u32],
         declarations: &[crate::workspaces::Declaration],
         model_effort: (Option<&str>, Option<&str>),
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         self.start_delegate_workspace(
             target,
             task,
@@ -1228,7 +1255,7 @@ impl App {
         after: &[u32],
         declarations: &[crate::workspaces::Declaration],
         options: DelegateOptions<'_>,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let (managed, model, effort, mcp_binding) = options;
         #[cfg(not(test))]
         if !self.deleg.d.recovery_ready() {
@@ -1344,29 +1371,37 @@ impl App {
             trust.as_str(),
             task.chars().count()
         ));
-        let workspace_note = managed
-            .map(|workspace| {
-                format!(" · managed worktree {workspace}; native filesystem confinement unverified")
-            })
-            .unwrap_or_default();
-        Ok(format!(
-            "delegated #{id} to {} ({}) \u{b7} {} \u{b7} trust {}{} \u{b7} {note} \u{b7} Ctrl+G selects this worker for cancellation{workspace_note}",
-            crate::accounts::display_account_name(acct.provider, &account),
+        let (verb, state) = match queued_behind {
+            Some(worker) => ("Queued", format!("Waiting for worker #{worker}")),
+            None if !after.is_empty() => ("Queued", format!("Waiting for workers {after:?}")),
+            None => ("Started", "Running in the background".into()),
+        };
+        let location = if managed.is_some() {
+            " in an isolated copy of your project"
+        } else {
+            ""
+        };
+        let mut detail = format!(
+            "Worker #{id} · {}\n{state}\nPermissions: {trust} (requested {requested_trust})\n{note}",
             acct.provider.as_str(),
-            match queued_behind {
-                Some(b) => format!("queued behind #{b}"),
-                None if !after.is_empty() => format!("approved after {after:?}; Ctrl+G shows readiness"),
-                None => "running in the background".into(),
-            },
-            trust.as_str(),
-            if trust != requested_trust {
-                format!(" (your mode is {})", self.trust.as_str())
-            } else if trust == TrustMode::Full {
-                " (your current mode)".to_string()
-            } else {
-                String::new()
-            },
-        ))
+            trust = trust.as_str(),
+            requested_trust = requested_trust.as_str(),
+        );
+        if let Some(workspace) = managed {
+            if let Some(request) = self.deleg.d.get(id).and_then(|job| job.workspace.as_ref()) {
+                detail.push_str(&format!("\nWorktree: {}", request.binding.execution.display()));
+            }
+            detail.push_str(&format!(
+                "\nManaged workspace: {workspace}\nInspect with /worktree inspect {workspace}. Native filesystem confinement is unverified."
+            ));
+        }
+        self.push_card(StreamCard {
+            id: format!("worker-receipt:{id}"),
+            title: format!("{verb} worker \"{account}\"{location}. Ctrl+G to manage."),
+            detail: Some(detail),
+            status: CardStatus::Done,
+        });
+        Ok(())
     }
 
     fn collect_results(&mut self, report_empty: bool) {

@@ -990,6 +990,12 @@ pub struct CardSummary {
 }
 
 pub fn compact_card_summary(card: &StreamCard) -> CardSummary {
+    if card.id.starts_with("worker-receipt:") {
+        return CardSummary {
+            text: card.title.clone(),
+            files: Vec::new(),
+        };
+    }
     let mark = match card.status {
         CardStatus::Running => "◉",
         CardStatus::Error => "✗",

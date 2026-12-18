@@ -797,6 +797,10 @@ fn changes_between(sections: &[ChangelogSection], previous: &str, current: &str)
     })
 }
 
+pub fn build_news() -> Vec<ChangelogSection> {
+    changelog_sections(include_str!("../../../NEWS.md"))
+}
+
 fn grouped(sections: &[ChangelogSection], pick: impl Fn(&str) -> bool) -> Vec<PreviewLine> {
     let mut lines = Vec::new();
     for kind in [
@@ -846,7 +850,7 @@ fn source_preview_for(
         1 => "1 uncommitted file".to_string(),
         n => format!("{n} uncommitted files"),
     };
-    let sections = fs::read_to_string(root.join("CHANGELOG.md"))
+    let sections = fs::read_to_string(root.join("NEWS.md"))
         .map(|s| changelog_sections(&s))
         .unwrap_or_default();
     let from = PreviewLine::Field("From", format!("source checkout · {branch} · {state}"));
@@ -987,18 +991,7 @@ fn check_for_update_ctl(cwd: &Path, ctl: &JobControl) -> Result<UpdatePreview> {
                     PreviewLine::Text(INSTALL_RELEASE.into()),
                     PreviewLine::Blank,
                 ];
-                let notes = crate::release::clean_notes(&rel.notes);
-                if !notes.is_empty() {
-                    lines.push(PreviewLine::Title("What's new".into()));
-                    for line in notes.lines() {
-                        lines.push(match line.trim_start().strip_prefix(['-', '*']) {
-                            Some(b) => PreviewLine::Bullet(b.trim().to_string()),
-                            None if line.trim().is_empty() => PreviewLine::Blank,
-                            None => PreviewLine::Text(line.trim().to_string()),
-                        });
-                    }
-                    lines.push(PreviewLine::Blank);
-                }
+                lines.extend(release_note_lines(&rel.notes));
                 UpdatePreview {
                     history: Vec::new(),
                     history_expanded: false,
@@ -1009,6 +1002,46 @@ fn check_for_update_ctl(cwd: &Path, ctl: &JobControl) -> Result<UpdatePreview> {
             }
         },
     )
+}
+
+fn release_note_lines(body: &str) -> Vec<PreviewLine> {
+    let section = body
+        .lines()
+        .skip_while(|line| line.trim() != "## What's new")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with("## "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut notes = crate::release::clean_notes(&section);
+    if notes.is_empty() {
+        let paragraph = body
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| {
+                line.is_empty() || line.starts_with('#') || line.starts_with("**Full Changelog**:")
+            })
+            .take_while(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        notes = crate::release::clean_notes(&paragraph);
+        if let Some((end, _)) = notes.char_indices().nth(280) {
+            notes.truncate(end);
+            notes.push('…');
+        }
+    }
+    if notes.is_empty() {
+        notes = "No release notes were provided.".into();
+    }
+    let mut lines = vec![PreviewLine::Title("What's new".into())];
+    lines.extend(notes.lines().map(|line| {
+        match line.trim_start().strip_prefix(['-', '*']) {
+            Some(bullet) => PreviewLine::Bullet(bullet.trim().to_string()),
+            None if line.trim().is_empty() => PreviewLine::Blank,
+            None => PreviewLine::Text(line.trim().to_string()),
+        }
+    }));
+    lines.push(PreviewLine::Blank);
+    lines
 }
 
 pub fn perform_update_ctl(cwd: &Path, ctl: &JobControl) -> Result<UpdateResult> {
@@ -2323,7 +2356,7 @@ mod tests {
         )
         .unwrap();
         fs::write(
-            dir.path().join("CHANGELOG.md"),
+            dir.path().join("NEWS.md"),
             "## [Unreleased]\n\n### Fixed (`2026-10-30b`)\n- Text before a tool shows once.\n\n\
              ### Changed (`2026-10-30b`)\n- The list has 12 `commands`,\n  each opening one screen.\n\n\
              ### Added (next build)\n- Not built yet.\n\n### Fixed (`2026-10-30a`)\n- Cursor tool names.\n",
@@ -2431,3 +2464,38 @@ mod tests {
         );
     }
 }
+    #[test]
+    fn release_notes_with_heading_use_its_section() {
+        assert_eq!(
+            release_note_lines("Intro\n\n## What's new\n\n- Resume chats\n\n## Changelog\nAll changes"),
+            [
+                PreviewLine::Title("What's new".into()),
+                PreviewLine::Bullet("Resume chats".into()),
+                PreviewLine::Blank,
+            ]
+        );
+    }
+
+    #[test]
+    fn release_notes_without_heading_use_first_paragraph() {
+        assert_eq!(
+            release_note_lines("### Fixed\r\n\r\nResume chats by project.\r\n  \r\nAnother paragraph."),
+            [
+                PreviewLine::Title("What's new".into()),
+                PreviewLine::Text("Resume chats by project.".into()),
+                PreviewLine::Blank,
+            ]
+        );
+    }
+
+    #[test]
+    fn release_notes_with_empty_body_show_a_message() {
+        assert_eq!(
+            release_note_lines(" \n"),
+            [
+                PreviewLine::Title("What's new".into()),
+                PreviewLine::Text("No release notes were provided.".into()),
+                PreviewLine::Blank,
+            ]
+        );
+    }

@@ -42,14 +42,16 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rec
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
     )));
-    lines.extend(home_highlights().iter().map(|bullet| {
-        Line::styled(
-            super::draw::ellipsis(bullet, usize::from(text.width)),
-            Style::default().fg(Color::Gray),
-        )
-    }));
-    hits.areas.home_documentation = push_documentation(&mut lines, text);
-    lines.push(Line::from("F1  Shortcuts"));
+    for bullet in home_highlights() {
+        let rows = super::draw::update_rows(
+            &crate::update::PreviewLine::Bullet(bullet.clone()),
+            usize::from(text.width),
+        );
+        if lines.len() + rows.len() > usize::from(text.height) {
+            break;
+        }
+        lines.extend(rows);
+    }
     f.render_widget(Paragraph::new(lines), text);
     Rect::new(
         area.x,
@@ -62,24 +64,10 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) -> Rec
 fn home_highlights() -> &'static [String] {
     static HIGHLIGHTS: OnceLock<Vec<String>> = OnceLock::new();
     HIGHLIGHTS.get_or_init(|| {
-        crate::update::changelog_sections(include_str!("../../../../CHANGELOG.md"))
+        crate::update::build_news()
             .into_iter()
-            .filter_map(|section| section.bullets.into_iter().next())
+            .flat_map(|section| section.bullets)
             .take(3)
-            .map(|bullet| format!("· {bullet}"))
             .collect()
     })
-}
-
-pub(super) fn push_documentation(lines: &mut Vec<Line<'_>>, area: Rect) -> Option<Rect> {
-    const LABEL: &str = "Documentation";
-    let row = lines.len();
-    lines.push(Line::from(Span::styled(
-        LABEL,
-        Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::UNDERLINED),
-    )));
-    (row < usize::from(area.height) && usize::from(area.width) >= LABEL.len())
-        .then(|| Rect::new(area.x, area.y + row as u16, LABEL.len() as u16, 1))
 }

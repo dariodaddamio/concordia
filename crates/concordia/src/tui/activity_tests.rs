@@ -246,10 +246,32 @@ fn activity_modal_handles_older_and_newer_cards_through_main_key_handler() {
     pending.set_text("pending queue edit");
     app.begin_queue_edit(pending);
     app.messages.push(card("one", "older", "one full result"));
-    app.messages.push(card("two", "newer", "two full result"));
+    let worker = "Started worker \"claude\" in an isolated copy of your project. Ctrl+G to manage.";
+    let details = "Git common directory: C:/fixture/.git";
+    app.push_card(StreamCard {
+        id: "worker-receipt:2".into(),
+        title: worker.into(),
+        detail: Some(details.into()),
+        status: CardStatus::Done,
+    });
     let newest = app.messages.len() - 1;
-    app.activity.open(newest);
     let mut hits = crate::tui::Hits::default();
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    draw_test_frame(&mut term, &mut app, &mut hits);
+    let contents = |term: &Terminal<TestBackend>| -> String {
+        term.backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    assert!(contents(&term).contains(worker));
+    assert!(!contents(&term).contains(details));
+    app.activity.toggle_card(newest, false);
+    draw_test_frame(&mut term, &mut app, &mut hits);
+    assert!(contents(&term).contains(details));
+    app.activity.open(newest);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     handle_key(
         &mut app,
@@ -278,8 +300,8 @@ fn activity_modal_handles_older_and_newer_cards_through_main_key_handler() {
     );
     assert_eq!(app.editor.text(), "preserve draft");
     assert_eq!(
-        full_output("newer", Some("two full result")),
-        "newer\ntwo full result"
+        full_output(worker, Some(details)),
+        format!("{worker}\n{details}")
     );
 }
 

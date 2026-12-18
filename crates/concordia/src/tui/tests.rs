@@ -85,9 +85,9 @@ fn doctor_fixture(fixable: bool) -> (Vec<crate::doctor::Check>, Vec<crate::docto
     };
     let fixes = fixable
         .then(|| crate::doctor::Fix {
-            id: "fixture-fix",
+            id: "path-provider",
             finding: check.detail.clone(),
-            before: "old PATH folder".into(),
+            before: "New terminals cannot find the provider.".into(),
             after: "PATH folder to append: C:\\fixture\\bin".into(),
             impact: "synthetic impact",
         })

@@ -1032,6 +1032,9 @@ fn draw_key_sheet(f: &mut Frame, area: Rect, app: &App) {
 
 fn draw_palette(f: &mut Frame, above: Rect, input: Rect, app: &App, hits: &mut Hits) {
     hits.areas.palette = Rect::default();
+    if app.questions.focused {
+        return;
+    }
     let entries = app.palette_entries();
     if entries.is_empty() {
         return;
@@ -1260,7 +1263,6 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     hits.areas.header_effort = None;
     hits.areas.header_credits = None;
     hits.areas.header_attention = None;
-    hits.areas.home_documentation = None;
     let bar = Style::default().bg(BAR_BG).fg(Color::Indexed(252));
     let welcome = landing::welcome_visible(app);
     let model = app.model_label();
@@ -2319,7 +2321,7 @@ fn centered_rect(width_pct: u16, height_pct: u16, area: Rect) -> Rect {
     }
 }
 
-fn update_rows(line: &crate::update::PreviewLine, width: usize) -> Vec<Line<'static>> {
+pub(super) fn update_rows(line: &crate::update::PreviewLine, width: usize) -> Vec<Line<'static>> {
     use crate::update::PreviewLine as P;
     let dim = Style::default().add_modifier(Modifier::DIM);
     let bold = Style::default().add_modifier(Modifier::BOLD);
@@ -3021,19 +3023,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         modal::draw_close(f, popup, app, hits, modal::Target::Picker);
         return;
     }
-    let heading = if picker.kind == PickerKind::Files {
-        let filter_width = if picker.filter.is_empty() {
-            0
-        } else {
-            picker.filter.chars().map(text::char_width).sum::<usize>() + 11
-        };
-        related_files::heading(
-            app.related_files.base.as_deref().unwrap_or(&app.cwd),
-            (width as usize).saturating_sub(7 + filter_width),
-        )
-    } else {
-        picker.title.clone()
-    };
+    let heading = &picker.title;
     let title = fit_panel_title(
         &if dropdown.is_some() {
             if picker.filter.is_empty() {
@@ -3042,7 +3032,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 format!("filter: {}", picker.filter)
             }
         } else if picker.filter.is_empty() {
-            heading
+            heading.clone()
         } else {
             format!("{} · filter: {}", heading, picker.filter)
         },
@@ -3214,6 +3204,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
 }
 
 fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
+    let answering = app.questions.waiting() && app.questions.focused;
     let permissions_open = app
         .picker
         .as_ref()
@@ -3248,8 +3239,10 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let title = {
         Line::from(Span::styled(
-            if permissions_open || updating.is_some() {
+            if permissions_open || updating.is_some() || answering {
                 " message · paused "
+            } else if app.busy {
+                " message · queueing "
             } else if app.retry_draft_revision == Some(app.editor.revision())
                 && !app.editor.chars().is_empty()
             {
@@ -3299,7 +3292,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             Color::Cyan
         })
         .add_modifier(Modifier::BOLD);
-    let empty = chars.is_empty() && !app.busy;
+    let empty = chars.is_empty();
     let lines: Vec<Line> = rows
         .iter()
         .enumerate()
@@ -3307,7 +3300,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .take(h)
         .map(|(i, r)| {
             let seg = |a: usize, b: usize| -> String { chars[a..b].iter().collect() };
-            let mut spans = vec![if i == 0 && !renaming {
+            let mut spans = vec![if i == 0 && !renaming && !answering {
                 Span::styled("> ", prompt)
             } else {
                 Span::raw("  ")
@@ -3316,8 +3309,10 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 spans.push(Span::styled(
                     if updating.is_some() {
                         "Messages are paused until Concordia restarts on the new build"
-                    } else if permissions_open {
+                    } else if permissions_open || answering {
                         "Chat input is paused."
+                    } else if app.busy {
+                        "Draft a follow-up · Tab to queue"
                     } else if app.workspace.focused.is_some() {
                         "The file pane has focus."
                     } else {
@@ -3340,7 +3335,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             Line::from(spans)
         })
         .collect();
-    let style = if renaming || permissions_open {
+    let style = if renaming || permissions_open || answering {
         Style::default().add_modifier(Modifier::DIM)
     } else {
         Style::default()
@@ -3359,6 +3354,7 @@ fn draw_input(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
 
     if app.picker.is_none()
         && !renaming
+        && !answering
         && app.activity.detail.is_none()
         && !app.queue.focused
         && app.workspace.focused.is_none()
@@ -3407,10 +3403,21 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             ..area
         },
     ];
+    let chat_controls = app.picker.is_none()
+        && !app.key_sheet
+        && app.inbox_view.is_none()
+        && app.settings_view.is_none()
+        && app.rename_editor.is_none()
+        && app.activity.detail.is_none()
+        && app.workspace.focused.is_none()
+        && !app.queue.focused
+        && hits.areas.palette.width == 0;
+    let waiting_question = chat_controls && app.questions.waiting();
+    let busy_turn = chat_controls && app.busy && !waiting_question;
     let flash = app
         .flash
         .as_ref()
-        .filter(|(_, at)| at.elapsed() < FLASH_FOR)
+        .filter(|(_, at)| at.elapsed() < FLASH_FOR && !waiting_question)
         .map(|(m, _)| m.as_str());
     let job_line;
     let update_hint;
@@ -3425,7 +3432,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     } else {
         hits.footer_left.as_str()
     };
-    let (left, left_style) = if app.key_sheet && flash.is_none() {
+    let (left, left_style) = if waiting_question {
+        (
+            app.questions.footer_hint(),
+            Style::default().fg(Color::DarkGray),
+        )
+    } else if app.key_sheet && flash.is_none() {
         (
             "↑↓ or PgUp/PgDn scroll \u{b7} Esc / ? / F1 close",
             Style::default().fg(theme::muted()),
@@ -3528,7 +3540,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             },
             Style::default().fg(theme::muted()),
         )
-    } else if let Some(job) = &app.job {
+    } else if let Some(job) = app.job.as_ref() {
         let what = match job.kind {
             JobKind::Update => "updating",
             JobKind::Check => "checking",
@@ -3536,11 +3548,12 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         let line = job.status();
         let shown: String = line.chars().take(60).collect();
         job_line = format!(
-            "{} {what} \u{b7} {}{}{} \u{b7} Esc cancels",
+            "{} {what} \u{b7} {}{}{}{}",
             spinner(app.tick_count),
             crate::delegate::fmt_elapsed(job.started.elapsed()),
             if shown.is_empty() { "" } else { " \u{b7} " },
-            shown
+            shown,
+            if busy_turn { "" } else { " \u{b7} Esc cancels" }
         );
         (job_line.as_str(), Style::default().fg(Color::Cyan))
     } else if let Some(preview) = app.update_preview.as_ref().filter(|_| {
@@ -3581,7 +3594,7 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         };
         update_hint = format!("{action}{history}{release}{scroll}{close}");
         (update_hint.as_str(), style)
-    } else if !app.palette_entries().is_empty() {
+    } else if hits.areas.palette.width > 0 {
         (
             "\u{2191}\u{2193} select \u{b7} Tab complete \u{b7} Enter run \u{b7} Esc close",
             Style::default().fg(Color::DarkGray),
@@ -3593,15 +3606,10 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         )
     } else if app.view.scroll > 0 && app.picker.is_none() {
         (scrolled.as_str(), Style::default().fg(Color::Indexed(179)))
-    } else if app.questions.waiting() && app.picker.is_none() {
-        (
-            app.questions.footer_hint(),
-            Style::default().fg(Color::DarkGray),
-        )
-    } else if app.busy && app.picker.is_none() {
+    } else if busy_turn {
         (
             if app.pending_steer.is_some() {
-                "Waiting for steering confirmation · Esc cancel"
+                "Esc cancel · Waiting for steering confirmation"
             } else if app.can_steer_draft() {
                 if app.busy_send_confirmation.as_ref().is_some_and(|armed| {
                     armed.prompt == app.composer_value()
@@ -3609,9 +3617,9 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                         && armed.conversation == app.deleg.d.conversation_id()
                         && armed.armed.elapsed() <= Duration::from_secs(5)
                 }) {
-                    "Enter again steer · Tab queue · Esc cancel"
+                    "Esc cancel · Enter again steer · Tab queue"
                 } else {
-                    "Enter choose steer · Tab queue · Esc cancel"
+                    "Esc cancel · Enter choose steer · Tab queue"
                 }
             } else if app.busy_send_confirmation.as_ref().is_some_and(|armed| {
                 armed.prompt == app.composer_value()
@@ -3619,11 +3627,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                     && armed.conversation == app.deleg.d.conversation_id()
                     && armed.armed.elapsed() <= Duration::from_secs(5)
             }) {
-                "Enter again interrupt + send · Tab queue · Esc cancel"
+                "Esc cancel · Enter again interrupt + send · Tab queue"
             } else if app.idle_notice.is_some() {
-                "Tab queue \u{b7} Ctrl+O expand \u{b7} Esc cancel \u{b7} Ctrl+K options"
+                "Esc cancel · Tab queue · Ctrl+O expand · Ctrl+K options"
             } else {
-                "Tab queue \u{b7} Ctrl+O expand \u{b7} Esc cancel"
+                "Esc cancel · Tab queue · Ctrl+O expand"
             },
             Style::default().fg(Color::DarkGray),
         )
@@ -3646,9 +3654,21 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let focus_hint = queue_focus::focus_hint(app).map(|hint| format!("{hint} · {left}"));
     let left = focus_hint.as_deref().unwrap_or(left);
-    let (cols, rw) = if flash.is_some_and(|m| m == left)
+    let cancel = "Esc cancel · ";
+    let busy_notice = busy_turn && !left.starts_with(cancel);
+    let queue = if busy_notice && app.pending_steer.is_none() {
+        " · Tab queue"
+    } else {
+        ""
+    };
+    let extra_width = if busy_notice {
+        cancel.chars().count() + queue.chars().count()
+    } else {
+        0
+    };
+    let (cols, rw) = if (busy_notice || flash.is_some_and(|m| m == left))
         && rw > 0
-        && left.chars().count() + 2 > usize::from(cols[0].width)
+        && left.chars().count() + extra_width + 2 > usize::from(cols[0].width)
     {
         (
             [
@@ -3672,7 +3692,11 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
         .map(|s| s.chars().count() + 3)
         .unwrap_or(0);
     let avail = (cols[0].width as usize).saturating_sub(2 + stats_reserve);
-    let shown = if left == FOOTER_HINT || left == idle_footer_hint {
+    let shown = if extra_width > 0 && avail >= extra_width + 2 {
+        format!("{cancel}{}{queue}", fit_segments(left, avail - extra_width))
+    } else if busy_notice {
+        fit_segments(&format!("Esc cancel{queue}"), avail)
+    } else if left == FOOTER_HINT || left == idle_footer_hint {
         fit_hints(avail)
     } else {
         fit_segments(left, avail)

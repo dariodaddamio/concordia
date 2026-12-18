@@ -8,26 +8,22 @@ const MAX_CANDIDATES: usize = 512;
 const MAX_FILES: usize = 4096;
 const TTL: Duration = Duration::from_secs(5);
 
-pub(super) fn heading(path: &Path, width: usize) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
-    let budget = width.saturating_sub(7);
-    if path.chars().map(text::char_width).sum::<usize>() <= budget {
-        return format!("Open \u{b7} {path}");
-    }
-    let mut suffix = Vec::new();
-    let mut used = 1;
-    for c in path.chars().rev() {
-        let size = text::char_width(c);
-        if used + size > budget {
-            break;
-        }
-        suffix.push(c);
-        used += size;
-    }
-    format!(
-        "Open \u{b7} \u{2026}{}",
-        suffix.into_iter().rev().collect::<String>()
+fn heading(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || "Open".into(),
+        |name| format!("Open · {}", name.to_string_lossy()),
     )
+}
+
+fn file_label(path: &Path, cwd: &Path) -> String {
+    path.strip_prefix(cwd)
+        .ok()
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .or_else(|| path.file_name().map(Path::new))
+        .map_or_else(
+            || "Folder".into(),
+            |path| path.to_string_lossy().replace('\\', "/"),
+        )
 }
 
 #[derive(Clone)]
@@ -203,12 +199,7 @@ fn discover(cwd: &Path, sources: &[String]) -> Vec<RelatedFile> {
             if !seen.insert(key) {
                 continue;
             }
-            let label = file
-                .path
-                .strip_prefix(&cwd)
-                .unwrap_or(&file.path)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let label = file_label(&file.path, &cwd);
             let mut candidate = candidate;
             let target = file.path.to_string_lossy();
             candidate.target = target.strip_prefix(r"\\?\").unwrap_or(&target).to_owned();
@@ -247,12 +238,7 @@ fn discover_workspace(
         if !seen.insert(target.to_lowercase()) {
             return;
         }
-        let label = path
-            .strip_prefix(&cwd)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('\\', "/");
+        let label = file_label(&path, &cwd);
         entries.push(RelatedFile {
             candidate: Candidate {
                 display: label.clone(),
@@ -419,7 +405,7 @@ impl App {
                 label: if self.related_files.loading() {
                     "Finding files mentioned in this chat…"
                 } else {
-                    "No matches. Type a relative path (src/main.rs) or an absolute path (C:/project/file.md)."
+                    "No files found. Type a file name or path."
                 }
                 .into(),
                 detail: String::new(),
@@ -433,14 +419,7 @@ impl App {
         let select = rows.iter().position(|row| !row.disabled()).unwrap_or(0);
         self.show_picker_at(
             PickerKind::Files,
-            format!(
-                "Open · {} · files in this chat + recent + workspace",
-                self.related_files
-                    .base
-                    .as_deref()
-                    .unwrap_or(&self.cwd)
-                    .display()
-            ),
+            heading(self.related_files.base.as_deref().unwrap_or(&self.cwd)),
             rows,
             true,
             select,
@@ -466,13 +445,9 @@ mod tests {
     use super::*;
     #[test]
     fn narrow_browser_headings_keep_the_current_folder_visible() {
-        let title = heading(Path::new("C:/long/workspace/root/current-project"), 26);
-        assert!(title.ends_with("current-project"));
-        assert!(title.contains('\u{2026}'));
-        assert!(title.chars().map(text::char_width).sum::<usize>() <= 26);
         assert_eq!(
-            heading(Path::new("C:/project"), 60),
-            "Open \u{b7} C:/project"
+            heading(Path::new("C:/long/workspace/root/current-project")),
+            "Open · current-project"
         );
     }
     #[test]

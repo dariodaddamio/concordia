@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 type Pending = (
     String,
+    bool,
     Arc<AtomicBool>,
     std::sync::mpsc::Receiver<Result<String, String>>,
 );
@@ -117,14 +118,14 @@ pub(super) struct State {
 }
 impl Drop for State {
     fn drop(&mut self) {
-        if let Some((_, cancel, _)) = &self.pending {
+        if let Some((_, _, cancel, _)) = &self.pending {
             cancel.store(true, Ordering::SeqCst);
         }
     }
 }
 
 fn describe(record: &managed::Record) -> String {
-    let mut description=format!("Managed workspace {} revision {}: {:?}\nOwner: {}\nExecution: {}\nGit common directory: {}\nBase: {}\nBranch: {}\n{}\nWorktrees organize edits; native filesystem confinement is unverified. No integration or retirement is automatic.", record.id, record.revision, record.phase, record.owner.display(), record.execution.display(), record.common_git.display(), record.base, record.branch, record.note);
+    let mut description=format!("Managed workspace {} revision {}: {:?}\nOwner: {}\nExecution: {}\nGit common directory: {}\nBase: {}\nBranch: {}\n{}\nNo integration or retirement is automatic.", record.id, record.revision, record.phase, record.owner.display(), record.execution.display(), record.common_git.display(), record.base, record.branch, record.note);
     if let Some(operation) = &record.operation {
         description.push_str(&format!(
             "\nLifecycle reservation runs: {}\nConversation: {}\nAttempt: {}",
@@ -139,7 +140,7 @@ fn describe(record: &managed::Record) -> String {
 impl App {
     pub(super) fn managed_workspace_command(&mut self, argument: &str) {
         if argument == "cancel" {
-            if let Some((_, cancel, _)) = &self.managed_workspaces.pending {
+            if let Some((_, _, cancel, _)) = &self.managed_workspaces.pending {
                 cancel.store(true, Ordering::SeqCst);
                 self.push_system("Cancelling the owned Git operation; any reserved creation remains inspectable and is never replayed automatically");
             } else {
@@ -175,7 +176,12 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.managed_workspaces.pending = Some((self.deleg.d.conversation_id().into(), cancel, rx));
+        self.managed_workspaces.pending = Some((
+            self.deleg.d.conversation_id().into(),
+            matches!(parts.as_slice(), ["create", _]),
+            cancel,
+            rx,
+        ));
         std::thread::spawn(move || {
             let parts: Vec<_> = command.split_whitespace().collect();
             let result = match parts.as_slice() {
@@ -215,7 +221,7 @@ impl App {
     }
 
     pub(super) fn poll_managed_workspaces(&mut self) -> bool {
-        let Some((conversation, cancel, rx)) = &self.managed_workspaces.pending else {
+        let Some((conversation, creating, cancel, rx)) = &self.managed_workspaces.pending else {
             return false;
         };
         let current = conversation == self.deleg.d.conversation_id();
@@ -227,9 +233,18 @@ impl App {
             Err(std::sync::mpsc::TryRecvError::Empty) => return false,
             Err(_) => Err("managed workspace operation stopped; inspect any reserved creation before reconciliation".into()),
         };
+        let creating = *creating;
         self.managed_workspaces.pending = None;
         if current {
-            self.push_system(result.unwrap_or_else(|error| error));
+            match result {
+                Ok(detail) if creating => self.push_card(StreamCard {
+                    id: format!("worker-receipt:{}", uuid::Uuid::new_v4()),
+                    title: "Created an isolated copy of your project.".into(),
+                    detail: Some(detail),
+                    status: CardStatus::Done,
+                }),
+                result => self.push_system(result.unwrap_or_else(|error| error)),
+            }
         }
         current
     }

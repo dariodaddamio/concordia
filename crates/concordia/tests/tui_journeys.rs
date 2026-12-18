@@ -711,7 +711,13 @@ fn needs_attention_question_journey_uses_the_codex_app_server_fixture() {
     s.until("notification click opens the waiting item", |s| {
         s.screen().contains("Choose the route") && s.screen().contains("Direct")
     });
+    s.resize_to((80, 24));
+    let question = s.screen();
+    assert!(question.contains("↑↓ choose · Enter answer · Esc cancel"), "{question}");
+    assert!(question.contains("message · paused"), "{question}");
+    assert!(!question.contains("Welcome to Concordia"), "{question}");
     s.save_check(3);
+    s.resize_to((180, 30));
 
     s.request(serde_json::json!({"op":"deactivate"}));
     s.request(serde_json::json!({"op":"activate"}));
@@ -4298,16 +4304,22 @@ fn mcp_panel_and_doctor_show_provider_delivery_status_without_secret_values() {
     if s.overlays().contains("choose who runs it") {
         s.enter();
     }
-    s.until("doctor MCP status", |s| {
+    s.until("doctor shows the sign-in issue and action", |s| {
         let screen = s.screen();
         screen.contains("needs-login · Grok Build: needs sign-in")
-            && screen.contains("synthetic · Grok Build: delivered")
+            && screen.contains("Sign in to the integration.")
     });
-    let screen = s.screen();
-    std::fs::write(out.join("check-5.txt"), &screen).unwrap();
-    assert_eq!(screen.matches("· Grok Build:").count(), 2);
-    assert!(!screen.contains("· Cursor:"));
-    assert!(!screen.contains("SECRET_CANARY"));
+    let warning = s.screen();
+    s.request(serde_json::json!({"op":"key","code":"PageDown"}));
+    s.request(serde_json::json!({"op":"key","code":"PageDown"}));
+    s.until("doctor shows the delivered integration", |s| {
+        s.screen().contains("synthetic · Grok Build: delivered")
+    });
+    let evidence = format!("{warning}\n\n{}", s.screen());
+    std::fs::write(out.join("check-5.txt"), &evidence).unwrap();
+    assert!(!evidence.contains("· Cursor:"));
+    assert!(!evidence.contains("SECRET_CANARY"));
+    assert!(!evidence.contains("Y5_MISSING"));
     std::fs::write(out.join("check-4.txt"), "Synthetic stdio and HTTP proxy coverage is exercised by the MCP unit journey; live OAuth and provider delivery remain pending.").unwrap();
     s.exit();
 }
@@ -5262,10 +5274,11 @@ fn after_update_shows_changes_once_and_reopens_them() {
     s.resize_to((80, 24));
     let screen = s.screen();
     assert!(screen.contains(&title), "{screen}");
-    assert!(screen.contains("Home can search recent chat titles and messages"), "{screen}");
-    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    let note = newest_news_bullet();
+    assert!(screen.contains(note), "{screen}");
+    assert!(screen.contains("Esc close"), "{screen}");
     assert!(!screen.contains("/whats-new for changes"), "{screen}");
-    assert!(!screen.contains("Ctrl+N shows waiting"), "{screen}");
+    assert!(!screen.contains("The documentation menu"), "{screen}");
     let evidence = artifact_root().join("preview/after-update");
     std::fs::create_dir_all(&evidence).unwrap();
     std::fs::write(evidence.join("first-start.txt"), screen).unwrap();
@@ -5277,13 +5290,12 @@ fn after_update_shows_changes_once_and_reopens_them() {
     assert!(!s.screen().contains("Updated to"));
     s.submit("/whats-new");
     s.resize_to((80, 24));
-    s.send("\x1b[F");
     let screen = s.screen();
-    assert!(screen.contains("Ctrl+N shows waiting"), "{screen}");
-    assert!(!screen.contains("Agents can put an item"), "{screen}");
-    assert!(screen.contains("↑↓ scroll · Esc close"), "{screen}");
+    assert!(screen.contains(note), "{screen}");
+    assert!(!screen.contains("Updated to"), "{screen}");
+    assert!(screen.contains("Esc close"), "{screen}");
     assert!(!screen.contains("/whats-new for changes"), "{screen}");
-    std::fs::write(evidence.join("reopened-and-scrolled.txt"), screen).unwrap();
+    std::fs::write(evidence.join("reopened.txt"), screen).unwrap();
     s.send("\x1b");
     s.exit();
 }
@@ -5714,39 +5726,29 @@ fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connecti
     s.exit();
 }
 
+fn newest_news_bullet() -> &'static str {
+    include_str!("../../../NEWS.md")
+        .lines()
+        .skip_while(|line| !line.starts_with("### "))
+        .find_map(|line| line.strip_prefix("- "))
+        .expect("a bullet in the newest NEWS.md section")
+}
+
 #[test]
-fn home_documentation_link_launches_the_opener_and_shows_a_hand() {
+fn home_whats_new_shows_concordia_notes_at_each_size() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
-    let journal = dir.path().join("file-launch.json");
-    let mut s = ui_batch_session(dir.path(), &[("CONCORDIA_OPENER", FAKE)]);
+    let mut s = ui_batch_session(dir.path(), &[]);
     s.open_home();
-    s.until("documentation link on Home", |s| {
-        s.find("Documentation").is_some()
-    });
     for size in [(160, 45), (120, 36)] {
-        let _ = std::fs::remove_file(&journal);
         s.resize_to(size);
-        s.until("documentation link after resize", |s| {
-            s.find("Documentation").is_some()
+        s.until("Concordia release notes on Home", |s| {
+            s.find(newest_news_bullet()).is_some()
         });
-        let link = s.locate("Documentation");
-        s.mouse_at("move", (link.0 + 3, link.1));
-        s.until("hand over Documentation", |s| s.pointer() == "pointer");
-        s.click_at((link.0 + 3, link.1));
-        s.until("opener launched with the documentation URL", |_| {
-            std::fs::read_to_string(&journal).is_ok_and(|text| {
-                serde_json::from_str::<Vec<String>>(&text).is_ok_and(|args| {
-                    args == [
-                        "start",
-                        "link",
-                        "https://dariodaddamio.github.io/concordia/",
-                    ]
-                })
-            })
-        });
-        assert_eq!(s.pointer(), "pointer", "{size:?}: pointer after the click");
-        s.save_ui_batch(&format!("5-documentation-{}x{}", size.0, size.1));
+        let screen = s.screen();
+        assert!(!screen.contains("Documentation"), "{screen}");
+        assert!(!screen.contains("F1  Shortcuts"), "{screen}");
+        s.save_ui_batch(&format!("5-whats-new-{}x{}", size.0, size.1));
     }
     s.exit();
 }

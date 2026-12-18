@@ -1,5 +1,5 @@
 use super::{App, Area, Hits, MsgRole, PickerKind, FOOTER_HINT};
-use crate::sessions::{format_relative_time, list_recent_sessions, SessionSummary};
+use crate::sessions::{format_relative_time, SessionSummary};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -20,7 +20,6 @@ const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const LIBRARY_BAR_ROWS: u16 = 2;
 const SEARCH_BAR_ROWS: u16 = 7;
-const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
 type ProviderHealth = [(&'static str, &'static str, bool); crate::connect::ACCOUNT_CLIS.len()];
 
 #[derive(Debug, Clone)]
@@ -142,14 +141,23 @@ fn hidden_workspace(path: &Path, temp_root: Option<&Path>) -> bool {
         })
 }
 
-fn hidden_session(session: &SessionSummary, cwd: &Path, temp_root: Option<&Path>) -> bool {
-    session.cwd.as_deref().is_some_and(|session_cwd| {
-        let path = Path::new(session_cwd);
-        hidden_workspace(path, temp_root) || {
-            let folder = crate::workspace_paths::display_path(&project_root(path));
-            folder != crate::workspace_paths::display_path(&project_root(cwd)) && !folder.exists()
-        }
-    })
+fn hidden_chat(library: &Library, session: &SessionSummary, temp_root: Option<&Path>) -> bool {
+    library.entry(session).is_none()
+        && session
+            .cwd
+            .as_deref()
+            .is_some_and(|cwd| hidden_workspace(Path::new(cwd), temp_root))
+}
+
+fn default_hidden_temp_root() -> Option<PathBuf> {
+    (!cfg!(test)).then(std::env::temp_dir)
+}
+
+pub(super) fn workspace_unavailable(session: &SessionSummary) -> bool {
+    session.cwd.as_deref().is_some_and(|cwd| {
+        let path = Path::new(cwd);
+        !path.is_absolute() || !path.is_dir()
+    }) || (session.provider == crate::store::ProviderKind::Claude && session.cwd.is_none())
 }
 
 fn display_library_groups(
@@ -284,7 +292,7 @@ pub struct Landing {
     provider_health: ProviderHealth,
     provider_health_ready: bool,
     from_chat: bool,
-    all_sessions: Vec<SessionSummary>,
+    chats: HomeChats,
     library: Library,
     hidden_total: usize,
     show_all: bool,
@@ -319,7 +327,7 @@ struct HomeLoadRun {
 
 #[derive(Clone)]
 struct HomeChatData {
-    sessions: Vec<SessionSummary>,
+    chats: HomeChats,
     generation: u64,
     program: Option<String>,
     store_warning: Option<String>,
@@ -372,7 +380,7 @@ impl Landing {
 
     fn regroup(&mut self, cwd: &Path) {
         let now = library::now_ms();
-        let inventory = self.library.inventory(&self.all_sessions);
+        let inventory = self.chat_inventory();
         self.library.expires = self
             .library
             .entries
@@ -388,8 +396,7 @@ impl Landing {
                     return false;
                 }
                 let hide = self.library.view == View::Active
-                    && self.library.entry(chat).is_none()
-                    && hidden_session(chat, cwd, self.hidden_temp_root.as_deref());
+                    && hidden_chat(&self.library, chat, self.hidden_temp_root.as_deref());
                 hidden += usize::from(hide);
                 !hide || self.show_all
             })
@@ -399,6 +406,12 @@ impl Landing {
         self.chat_top = 0;
         self.chat_sel = self.chat_sel.min(self.rows().len().saturating_sub(1));
         self.last_click = None;
+    }
+
+    fn chat_inventory(&self) -> Vec<SessionSummary> {
+        let mut chats = self.library.inventory(&self.chats.sessions);
+        chats.retain(|chat| !self.chats.broken_handoffs.contains(&chat_key(chat)));
+        chats
     }
 
     fn hint(&self, welcome: bool, has_draft: bool) -> String {
@@ -458,50 +471,53 @@ impl Landing {
 pub(super) fn open(app: &mut App) {
     let accounts = crate::accounts::accounts_with_auth(&app.state_root);
     let cached = cached_recent_chats(&app.state_root);
-    let (sessions, generation) = cached.clone().unwrap_or_default();
-    if cached.is_some()
-        && sessions.is_empty()
+    let chats_ready = cached.is_some();
+    let (chats, generation) = cached.unwrap_or_default();
+    let empty = chats.sessions.is_empty();
+    if chats_ready
+        && empty
         && !accounts.is_empty()
         && crate::store::store_read_error(&app.state_root).is_none()
     {
         start_home_refresh(&app.state_root);
         return;
     }
-    open_with_mode(app, sessions.clone(), None, false);
+    open_with_mode(app, chats, None, false);
     if let Some(landing) = app.landing.as_mut() {
         landing.accounts = accounts;
         landing.accounts_ready = true;
-        landing.chats_ready = cached.is_some();
-        landing.welcome = sessions.is_empty() && landing.accounts.is_empty();
-        landing.sessions_generation = cached.map(|_| generation);
+        landing.chats_ready = chats_ready;
+        landing.welcome = empty && landing.accounts.is_empty();
+        landing.sessions_generation = chats_ready.then_some(generation);
     }
     refresh_meters(app);
     start_home_load(app);
 }
 
 #[cfg(test)]
-pub(super) fn open_with(app: &mut App, sessions: Vec<SessionSummary>, program: Option<String>) {
-    if sessions.is_empty() {
+pub(super) fn open_with(app: &mut App, chats: impl Into<HomeChats>, program: Option<String>) {
+    let chats = chats.into();
+    if chats.sessions.is_empty() {
         let store = crate::store::load_store(&app.state_root);
         if !store.accounts.is_empty() {
             app.landing = None;
             return;
         }
     }
-    open_with_mode(app, sessions, program, false);
+    open_with_mode(app, chats, program, false);
     if let Some(landing) = app.landing.as_mut() {
         landing.chats_ready = true;
         landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
         landing.accounts_ready = true;
         landing.provider_health = crate::connect::account_cli_status();
         landing.provider_health_ready = true;
-        landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
+        landing.welcome = landing.chats.sessions.is_empty() && landing.accounts.is_empty();
     }
 }
 
 #[cfg(test)]
 pub(crate) fn open_loading_for_test(app: &mut App) {
-    open_with_mode(app, Vec::new(), None, false);
+    open_with_mode(app, HomeChats::default(), None, false);
 }
 
 #[cfg(test)]
@@ -509,7 +525,7 @@ pub(crate) fn apply_home_data_for_test(app: &mut App, sessions: Vec<SessionSumma
     apply_home_chat(
         app,
         HomeChatData {
-            sessions,
+            chats: sessions.into(),
             generation: 1,
             program: None,
             store_warning: None,
@@ -526,7 +542,7 @@ pub(crate) fn apply_home_chat_for_test(app: &mut App, sessions: Vec<SessionSumma
     apply_home_chat(
         app,
         HomeChatData {
-            sessions,
+            chats: sessions.into(),
             generation: 1,
             program: None,
             store_warning: None,
@@ -553,12 +569,12 @@ pub(crate) fn set_hidden_temp_root(app: &mut App, root: PathBuf) {
 
 #[cfg(test)]
 pub(crate) fn seed_home_cache_for_test(state_root: &Path, sessions: &[SessionSummary]) {
-    write_home_cache(state_root, sessions);
+    write_home_cache(state_root, &sessions.to_vec().into());
 }
 
 #[cfg(test)]
 pub(crate) fn home_cache_sessions_for_test(state_root: &Path) -> usize {
-    read_home_cache(state_root).map_or(0, |sessions| sessions.len())
+    read_home_cache(state_root).map_or(0, |chats| chats.sessions.len())
 }
 
 #[cfg(test)]
@@ -625,9 +641,31 @@ pub(super) fn can_host_home(app: &App) -> bool {
             .any(|message| matches!(message.role, MsgRole::User | MsgRole::Assistant))
 }
 
+type ChatKey = (crate::store::ProviderKind, String, String);
+
+fn chat_key(chat: &SessionSummary) -> ChatKey {
+    (chat.provider, chat.account.clone(), chat.session_id.clone())
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct HomeChats {
+    sessions: Vec<SessionSummary>,
+    broken_handoffs: HashSet<ChatKey>,
+}
+
+#[cfg(test)]
+impl From<Vec<SessionSummary>> for HomeChats {
+    fn from(sessions: Vec<SessionSummary>) -> Self {
+        Self {
+            sessions,
+            ..Self::default()
+        }
+    }
+}
+
 struct RecentChats {
     state_root: PathBuf,
-    sessions: Vec<SessionSummary>,
+    chats: HomeChats,
     generation: u64,
     epoch: u64,
 }
@@ -657,7 +695,7 @@ fn ensure_recent_chat_cache(
         let epoch = next_recent_chat_generation();
         *cache = Some(RecentChats {
             state_root: state_root.to_path_buf(),
-            sessions: Vec::new(),
+            chats: HomeChats::default(),
             generation: epoch,
             epoch,
         });
@@ -670,7 +708,7 @@ fn begin_recent_chat_scan(state_root: &Path) -> u64 {
     next_recent_chat_generation()
 }
 
-fn publish_recent_chats(state_root: &Path, generation: u64, sessions: Vec<SessionSummary>) -> bool {
+fn publish_recent_chats(state_root: &Path, generation: u64, chats: HomeChats) -> bool {
     let mut cache = recent_chat_cache();
     let Some(entry) = cache
         .as_mut()
@@ -681,27 +719,27 @@ fn publish_recent_chats(state_root: &Path, generation: u64, sessions: Vec<Sessio
     if generation <= entry.generation {
         return false;
     }
-    entry.sessions = sessions;
+    entry.chats = chats;
     entry.generation = generation;
     true
 }
 
-fn scan_recent_chats_for_run(state_root: &Path, run: u64) -> Option<(Vec<SessionSummary>, u64)> {
+fn scan_recent_chats_for_run(state_root: &Path, run: u64) -> Option<(HomeChats, u64)> {
     #[cfg(test)]
     if home_load_scan_should_panic(state_root) {
         panic!("injected home scan panic");
     }
     let generation = begin_recent_chat_scan(state_root);
-    let sessions = scan_home_sessions(state_root);
+    let chats = scan_home_sessions(state_root);
     let run_guard = HOME_LOAD_RUN.lock().unwrap_or_else(|e| e.into_inner());
     let current = run_guard
         .get(state_root)
         .is_some_and(|state| state.run == run);
-    if !current || !publish_recent_chats(state_root, generation, sessions.clone()) {
+    if !current || !publish_recent_chats(state_root, generation, chats.clone()) {
         return None;
     }
-    write_home_cache(state_root, &sessions);
-    Some((sessions, generation))
+    write_home_cache(state_root, &chats);
+    Some((chats, generation))
 }
 
 fn chat_scan_rejection_is_failure(state_root: &Path, run: u64) -> bool {
@@ -735,86 +773,137 @@ fn home_load_scan_should_panic(state_root: &Path) -> bool {
     false
 }
 
-fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
-    let mut sessions = list_recent_sessions(state_root, RECENT_CHATS);
-    let candidates: HashSet<_> = sessions
-        .iter()
-        .map(|s| (s.provider, s.account.as_str(), s.session_id.as_str()))
-        .collect();
-    let mut tasks = crate::store::list_tasks(state_root);
-    tasks.retain(|task| {
-        task.sessions.last().is_some_and(|s| {
-            candidates.contains(&(s.provider, s.account.as_str(), s.native_session_id.as_str()))
-        })
-    });
+pub(super) fn scan_home_sessions(state_root: &Path) -> HomeChats {
+    let tasks = crate::store::list_tasks(state_root);
     let diagnostics = crate::sessions::diagnose_tasks(state_root, &tasks);
-    let unavailable: HashSet<_> = diagnostics
+    let broken_handoffs = diagnostics
         .iter()
-        .filter(|chat| chat.cause().is_some())
+        .filter(|chat| chat.handoff_map_id.is_some() && chat.handoff_map.is_none())
         .map(|chat| {
             (
                 chat.provider,
-                chat.account.as_str(),
-                chat.native_session_id.as_str(),
+                chat.account.clone(),
+                chat.native_session_id.clone(),
             )
         })
-        .collect();
-    sessions.retain(|s| {
-        !unavailable.contains(&(s.provider, s.account.as_str(), s.session_id.as_str()))
-    });
-    sessions
+        .collect::<HashSet<_>>();
+    let (mut sessions, _) = scan_recent_chats(state_root, &tasks, &diagnostics);
+    sessions.retain(|chat| !broken_handoffs.contains(&chat_key(chat)));
+    HomeChats {
+        sessions,
+        broken_handoffs,
+    }
 }
 
-fn cached_recent_chats(state_root: &Path) -> Option<(Vec<SessionSummary>, u64)> {
+pub(super) fn scan_recent_chats(
+    state_root: &Path,
+    tasks: &[crate::store::TaskRecord],
+    diagnostics: &[crate::sessions::ChatDiagnostic],
+) -> (Vec<SessionSummary>, bool) {
+    let scan = crate::sessions::scan_recent_sessions(state_root, RECENT_CHATS);
+    let mut sessions: Vec<_> = scan.records.into_iter().map(|(session, _)| session).collect();
+    let entries = crate::chat_library::entries(state_root);
+    let mut ids: HashSet<_> = sessions
+        .iter()
+        .chain(entries.iter().map(|entry| &entry.summary))
+        .map(|chat| (chat.provider, chat.account.clone(), chat.session_id.clone()))
+        .collect();
+    for (task, diagnostic) in tasks.iter().zip(diagnostics) {
+        if diagnostic.cause().is_none() {
+            continue;
+        }
+        let Some(session) = task.sessions.last() else {
+            continue;
+        };
+        if ids.insert((
+            session.provider,
+            session.account.clone(),
+            session.native_session_id.clone(),
+        )) {
+            let (seconds, millis) = task
+                .updated_at
+                .trim_end_matches('Z')
+                .split_once('.')
+                .unwrap_or((&task.updated_at, "0"));
+            sessions.push(SessionSummary {
+                provider: session.provider,
+                account: session.account.clone(),
+                session_id: session.native_session_id.clone(),
+                cwd: Some(session.workspace.clone()).filter(|cwd| !cwd.is_empty()),
+                preview: Some(task.title.clone()),
+                modified_ms: seconds.parse::<u64>().unwrap_or_default() as u128 * 1000
+                    + millis.parse::<u64>().unwrap_or_default() as u128,
+                user_messages: 0,
+            });
+        }
+    }
+    (sessions, scan.truncated)
+}
+
+pub(super) fn resume_visibility(app: &App) -> (bool, Option<PathBuf>) {
+    app.landing.as_ref().map_or_else(
+        || (false, default_hidden_temp_root()),
+        |landing| (landing.show_all, landing.hidden_temp_root.clone()),
+    )
+}
+
+pub(super) fn resume_groups(
+    state_root: &Path,
+    cwd: &Path,
+    recent: &[SessionSummary],
+    show_all: bool,
+    hidden_temp_root: Option<&Path>,
+) -> (Vec<ChatGroup>, Vec<SessionSummary>) {
+    let mut library = Library::default();
+    library.refresh_entries(state_root);
+    let now = library::now_ms();
+    let (active, mut archived): (Vec<_>, Vec<_>) = library
+        .inventory(recent)
+        .into_iter()
+        .partition(|chat| library.view_of(chat, now) == View::Active);
+    let active = active
+        .into_iter()
+        .filter(|chat| show_all || !hidden_chat(&library, chat, hidden_temp_root))
+        .collect();
+    archived.sort_by_key(|chat| std::cmp::Reverse(chat.modified_ms));
+    (group_library_sessions(active, cwd, &library), archived)
+}
+
+fn cached_recent_chats(state_root: &Path) -> Option<(HomeChats, u64)> {
     if let Some(cached) = recent_chat_cache()
         .as_ref()
         .filter(|cache| cache.state_root == state_root && cache.generation > cache.epoch)
     {
-        return Some((cached.sessions.clone(), cached.generation));
+        return Some((cached.chats.clone(), cached.generation));
     }
-    let sessions = read_home_cache(state_root)?;
+    let chats = read_home_cache(state_root)?;
     let mut cache = ensure_recent_chat_cache(state_root);
     let generation = cache.as_ref().unwrap().epoch + 1;
-    cache.as_mut().unwrap().sessions = sessions.clone();
+    cache.as_mut().unwrap().chats = chats.clone();
     cache.as_mut().unwrap().generation = generation;
-    Some((sessions, generation))
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct HomeCacheFile {
-    completed_at_ms: u128,
-    sessions: Vec<SessionSummary>,
+    Some((chats, generation))
 }
 
 fn home_cache_path(state_root: &Path) -> PathBuf {
     state_root.join("cache").join("home-chats.json")
 }
 
-fn read_home_cache(state_root: &Path) -> Option<Vec<SessionSummary>> {
+fn read_home_cache(state_root: &Path) -> Option<HomeChats> {
     let path = home_cache_path(state_root);
     let metadata = std::fs::metadata(&path).ok()?;
     (metadata.len() <= 1024 * 1024).then_some(())?;
     let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice::<HomeCacheFile>(&bytes)
-        .ok()
-        .map(|cache| cache.sessions)
+    serde_json::from_slice(&bytes).ok()
 }
 
-fn write_home_cache(state_root: &Path, sessions: &[SessionSummary]) {
+fn write_home_cache(state_root: &Path, chats: &HomeChats) {
     let dir = state_root.join("cache");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
     let path = home_cache_path(state_root);
     let temp = path.with_extension("json.tmp");
-    let cache = HomeCacheFile {
-        completed_at_ms: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0),
-        sessions: sessions.to_vec(),
-    };
-    let Ok(bytes) = serde_json::to_vec(&cache) else {
+    let Ok(bytes) = serde_json::to_vec(chats) else {
         return;
     };
     if std::fs::write(&temp, bytes).is_ok() {
@@ -825,14 +914,16 @@ fn write_home_cache(state_root: &Path, sessions: &[SessionSummary]) {
 pub(super) fn open_home_tab(app: &mut App) {
     let accounts = crate::accounts::accounts_with_auth(&app.state_root);
     let cached = cached_recent_chats(&app.state_root);
-    let (sessions, generation) = cached.clone().unwrap_or_default();
-    open_with_mode(app, sessions.clone(), None, true);
+    let chats_ready = cached.is_some();
+    let (chats, generation) = cached.unwrap_or_default();
+    let empty = chats.sessions.is_empty();
+    open_with_mode(app, chats, None, true);
     if let Some(landing) = app.landing.as_mut() {
         landing.accounts = accounts;
         landing.accounts_ready = true;
-        landing.chats_ready = cached.is_some();
-        landing.welcome = sessions.is_empty() && landing.accounts.is_empty();
-        landing.sessions_generation = cached.map(|_| generation);
+        landing.chats_ready = chats_ready;
+        landing.welcome = empty && landing.accounts.is_empty();
+        landing.sessions_generation = chats_ready.then_some(generation);
     }
     refresh_meters(app);
     start_home_load(app);
@@ -913,13 +1004,13 @@ fn start_home_refresh(state_root: &Path) {
 
 fn run_home_load(root: PathBuf, run: u64) {
     let chat_scan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let (sessions, generation) = scan_recent_chats_for_run(&root, run)?;
+        let (chats, generation) = scan_recent_chats_for_run(&root, run)?;
         let store_warning = crate::store::store_read_error(&root).map(|error| {
             format!("Account and chat index unavailable: {error}. Original state kept; run concordia doctor.")
         });
         let program = harness_program(&root);
         Some(HomeChatData {
-            sessions,
+            chats,
             generation,
             program,
             store_warning,
@@ -968,33 +1059,27 @@ fn poll_recent_chats(app: &mut App) -> bool {
     let Some(shown) = landing.sessions_generation else {
         return false;
     };
-    let Some((sessions, generation)) =
+    let Some((chats, generation)) =
         cached_recent_chats(&app.state_root).filter(|(_, generation)| *generation > shown)
     else {
         return false;
     };
-    apply_session_list(app, sessions, generation);
+    apply_session_list(app, chats, generation);
     true
 }
 
 #[derive(Clone)]
 enum SelectedRow {
-    Session((crate::store::ProviderKind, String, String)),
+    Session(ChatKey),
     Group(String),
     Quick(String),
 }
 
-fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: u64) {
+fn apply_session_list(app: &mut App, chats: HomeChats, generation: u64) {
     let Some(landing) = app.landing.as_mut() else {
         return;
     };
-    let key = |session: &SessionSummary| {
-        (
-            session.provider,
-            session.account.clone(),
-            session.session_id.clone(),
-        )
-    };
+    let key = chat_key;
     let old_sel = landing.chat_sel;
     let selected = match landing.rows().get(old_sel).copied() {
         Some(ChatRow::Chat(g, s)) => landing.groups[g]
@@ -1031,7 +1116,7 @@ fn apply_session_list(app: &mut App, sessions: Vec<SessionSummary>, generation: 
         })
         .collect();
     let old_top = landing.chat_top;
-    landing.all_sessions = sessions;
+    landing.chats = chats;
     landing.regroup(&app.cwd);
     for group in &mut landing.groups {
         if let Some((expanded, quick)) = state.get(&group.folder) {
@@ -1072,7 +1157,7 @@ pub(crate) fn apply_session_list_for_test(
     sessions: Vec<SessionSummary>,
     generation: u64,
 ) {
-    apply_session_list(app, sessions, generation);
+    apply_session_list(app, sessions.into(), generation);
 }
 
 fn begin_work_load(program: String, groups: &[ChatGroup]) -> Option<mpsc::Receiver<ProjectWork>> {
@@ -1122,21 +1207,12 @@ fn begin_work_load(program: String, groups: &[ChatGroup]) -> Option<mpsc::Receiv
     Some(rx)
 }
 
-fn open_with_mode(
-    app: &mut App,
-    sessions: Vec<SessionSummary>,
-    program: Option<String>,
-    from_chat: bool,
-) {
+fn open_with_mode(app: &mut App, chats: HomeChats, program: Option<String>, from_chat: bool) {
     let welcome = false;
-    let hidden_temp_root = if cfg!(test) {
-        None
-    } else {
-        Some(std::env::temp_dir())
-    };
+    let hidden_temp_root = default_hidden_temp_root();
     let mut landing = Landing {
         welcome,
-        chats_ready: !sessions.is_empty(),
+        chats_ready: !chats.sessions.is_empty(),
         accounts_ready: false,
         agy_status_revision: 0,
         accounts: Vec::new(),
@@ -1150,7 +1226,7 @@ fn open_with_mode(
         provider_health_ready: false,
         from_chat,
         hidden_total: 0,
-        all_sessions: sessions,
+        chats,
         library: Library::default(),
         show_all: false,
         hidden_temp_root,
@@ -1394,7 +1470,7 @@ pub(super) fn poll(app: &mut App) -> bool {
         if landing.agy_status_revision != revision {
             landing.agy_status_revision = revision;
             landing.accounts = crate::accounts::accounts_with_auth(&app.state_root);
-            landing.welcome = landing.all_sessions.is_empty() && landing.accounts.is_empty();
+            landing.welcome = landing.chats.sessions.is_empty() && landing.accounts.is_empty();
             applied = true;
         }
     }
@@ -1426,8 +1502,8 @@ fn refresh_groups(app: &mut App) {
         return;
     };
     let generation = landing.sessions_generation.unwrap_or_default();
-    let sessions = landing.all_sessions.clone();
-    apply_session_list(app, sessions, generation);
+    let chats = landing.chats.clone();
+    apply_session_list(app, chats, generation);
 }
 
 pub(super) fn poll_library(app: &mut App) -> bool {
@@ -1449,7 +1525,7 @@ pub(super) fn poll_library(app: &mut App) -> bool {
 
 fn apply_home_chat(app: &mut App, data: HomeChatData) {
     let HomeChatData {
-        sessions,
+        chats,
         generation,
         program,
         store_warning,
@@ -1458,13 +1534,13 @@ fn apply_home_chat(app: &mut App, data: HomeChatData) {
         let Some(landing) = app.landing.as_mut() else {
             return;
         };
-        landing.welcome = sessions.is_empty()
+        landing.welcome = chats.sessions.is_empty()
             && landing.library.entries.is_empty()
             && landing.accounts.is_empty()
             && store_warning.is_none();
         landing.chats_ready = true;
     }
-    let skip_home = sessions.is_empty()
+    let skip_home = chats.sessions.is_empty()
         && store_warning.is_none()
         && app.landing.as_ref().is_some_and(|landing| {
             !landing.from_chat
@@ -1485,7 +1561,7 @@ fn apply_home_chat(app: &mut App, data: HomeChatData) {
         .and_then(|landing| landing.sessions_generation)
         .is_some_and(|shown| generation < shown);
     if !stale {
-        apply_session_list(app, sessions, generation);
+        apply_session_list(app, chats, generation);
     }
     if let Some(program) = program {
         let Some(landing) = app.landing.as_mut() else {
@@ -1520,12 +1596,7 @@ fn activate_chat(app: &mut App) {
         }
         Some(ChatRow::Chat(..) | ChatRow::QuickChat(..) | ChatRow::Found(..)) => {
             let session = landing.selected_chat().expect("selected chat row").clone();
-            if session.cwd.as_deref().is_some_and(|cwd| {
-                let path = Path::new(cwd);
-                !path.is_absolute() || !path.is_dir()
-            }) || (session.provider == crate::store::ProviderKind::Claude
-                && session.cwd.is_none())
-            {
+            if workspace_unavailable(&session) {
                 landing.library.status = "Original workspace unavailable.".into();
                 return;
             }
@@ -1820,24 +1891,6 @@ pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
 }
 
 pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> bool {
-    let documentation_hit = hits
-        .areas
-        .home_documentation
-        .is_some_and(|rect| super::contains(rect, m.column, m.row));
-    if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        hits.home_documentation_pressed = documentation_hit;
-        if documentation_hit {
-            return true;
-        }
-    }
-    if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut hits.home_documentation_pressed)
-    {
-        if documentation_hit {
-            app.open_web_link(DOCUMENTATION_URL.into());
-        }
-        return true;
-    }
     let welcome = welcome_visible(app);
     let Some(landing) = app.landing.as_mut() else {
         return false;
@@ -2282,7 +2335,11 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                                 let group = &landing.groups[g];
                                 let mark = if group.expanded { "▾" } else { "▸" };
                                 (
-                                    format!("{mark} {} ({})", group.folder, group.sessions.len()),
+                                    format!(
+                                        "{mark} {} ({})",
+                                        group.folder,
+                                        group.sessions.len() + group.quick_sessions.len()
+                                    ),
                                     format_relative_time(
                                         group
                                             .sessions
@@ -2392,7 +2449,7 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                     {
                         ""
                     } else if landing.library.view == View::Active
-                        && landing.all_sessions.is_empty()
+                        && landing.chats.sessions.is_empty()
                     {
                         "No chats yet."
                     } else {

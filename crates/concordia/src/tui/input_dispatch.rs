@@ -533,20 +533,21 @@ pub(super) fn handle_key(
                     }
                 }
             }
-            KeyCode::Up => {
-                let n = picker.filtered().len();
+            KeyCode::Up | KeyCode::Down => {
+                let rows = picker.filtered();
+                let n = rows.len();
                 if n > 0 {
                     let i = picker.state.selected().unwrap_or(0);
-                    picker
-                        .state
-                        .select(Some(if i == 0 { n - 1 } else { i - 1 }));
-                }
-            }
-            KeyCode::Down => {
-                let n = picker.filtered().len();
-                if n > 0 {
-                    let i = picker.state.selected().unwrap_or(0);
-                    picker.state.select(Some((i + 1) % n));
+                    let next = (1..=n)
+                        .map(|step| {
+                            if key.code == KeyCode::Up {
+                                (i + n - step) % n
+                            } else {
+                                (i + step) % n
+                            }
+                        })
+                        .find(|&index| picker.kind != PickerKind::Resume || !rows[index].disabled());
+                    picker.state.select(next);
                 }
             }
             KeyCode::PageUp => {
@@ -554,6 +555,7 @@ pub(super) fn handle_key(
                 if n > 0 && picker.kind != PickerKind::Usage {
                     let i = picker.state.selected().unwrap_or(0);
                     picker.state.select(Some(i.saturating_sub(8)));
+                    picker.select_clamp();
                 }
                 if picker.kind == PickerKind::Usage {
                     picker.usage_scroll = hits.usage_offset.saturating_sub(8);
@@ -564,6 +566,7 @@ pub(super) fn handle_key(
                 if n > 0 && picker.kind != PickerKind::Usage {
                     let i = picker.state.selected().unwrap_or(0);
                     picker.state.select(Some((i + 8).min(n - 1)));
+                    picker.select_clamp();
                 }
                 if picker.kind == PickerKind::Usage {
                     picker.usage_scroll = picker.usage_scroll.saturating_add(6);
@@ -582,6 +585,7 @@ pub(super) fn handle_key(
             KeyCode::Home => {
                 if !picker.filtered().is_empty() && picker.kind != PickerKind::Usage {
                     picker.state.select(Some(0));
+                    picker.select_clamp();
                 }
                 if picker.kind == PickerKind::Usage {
                     picker.state.select(Some(0));

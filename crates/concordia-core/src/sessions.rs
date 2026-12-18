@@ -143,6 +143,7 @@ impl PickerRow {
         self.id.starts_with("continue-disabled:")
             || self.id.starts_with("add-unavailable:")
             || self.id == "resume:loading"
+            || self.id.starts_with("resume:group:")
             || self.id == "doctor:loading"
             || self.id == "files:hint"
             || self.id == "model:unavailable"

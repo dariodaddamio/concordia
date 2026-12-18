@@ -1,4 +1,4 @@
-use crate::accounts::{display_account_name, is_logged_in, list_all_accounts};
+use crate::accounts::{display_account_name, list_all_accounts};
 use crate::provider::compat;
 use crate::provider::launch::is_batch_shim;
 use crate::store::{store_path, ProviderKind};
@@ -285,7 +285,7 @@ pub fn proposed_fixes(state_root: &Path, checks: &[Check]) -> Vec<Fix> {
                 fixes.push(Fix {
                     id: "path-provider",
                     finding: row.detail.clone(),
-                    before: "User PATH without provider folder".into(),
+                    before: "New terminals cannot find the provider.".into(),
                     after: format!("User PATH + {dir}"),
                     impact: "new terminals resolve the provider CLI",
                 });
@@ -305,75 +305,119 @@ pub fn proposed_fixes(state_root: &Path, checks: &[Check]) -> Vec<Fix> {
     fixes
 }
 
+impl Fix {
+    pub fn user_after(&self) -> &str {
+        if self.id == "path-provider" {
+            "New terminals can find the provider."
+        } else {
+            &self.after
+        }
+    }
+}
+
+pub fn user_detail(row: &Check) -> String {
+    let detail = row.detail.as_str();
+    let ok = row.level == Level::Ok;
+    let text = match row.name {
+        "codex" | "claude" | "grok-build" | "antigravity" => {
+            let name = provider_label(row.name);
+            let status = if detail.contains("not found") {
+                "was not found"
+            } else if detail.contains("not on PATH") {
+                "is installed, but new terminals cannot find it"
+            } else if ok {
+                "is available"
+            } else {
+                "reported a version or capability Concordia has not verified"
+            };
+            return format!("{name} {status}.");
+        }
+        "binary" if ok => "Concordia is running the active build.",
+        "binary" if detail.starts_with("this process is") => "Concordia is running a different build from the one its shortcuts open.",
+        "binary" => "Concordia could not identify the running build.",
+        "install" if ok => "The installed build is available.",
+        "install" => "The installed build is missing.",
+        "path" if ok => "Terminals can launch the active Concordia build.",
+        "path" if detail.contains("not on PATH") => "Terminals cannot find Concordia.",
+        "path" => "Terminals launch a different Concordia build.",
+        "shortcut" | "shortcut-desktop" if ok => "The shortcut opens the active build.",
+        "shortcut" | "shortcut-desktop" => "The shortcut points to a different build.",
+        "state" if ok => "Concordia can save its local data.",
+        "state" if detail.contains("not owner-only") => "Other Windows accounts may be able to read Concordia's data folder.",
+        "state" if row.level == Level::Fail => "Concordia cannot write to its data folder.",
+        "state" => "Concordia could not verify that its data folder is private.",
+        "log" if detail.contains("nothing logged yet") => "Concordia has not recorded any logs yet.",
+        "log" => "Concordia has a local log.",
+        "config" if ok => "Concordia settings are ready.",
+        "config" => "Concordia found a problem in its settings.",
+        "store" if !ok => "Concordia's saved settings and chats are unreadable. The original data is kept.",
+        "providers" => "Concordia could not find a provider CLI.",
+        "clipboard" if ok => "Copy and paste are available.",
+        "clipboard" => "Copy and paste need Windows PowerShell.",
+        "update" if ok => "Concordia can check for updates.",
+        "update" => "Concordia has no update source.",
+        "mcp" if detail == "no Concordia MCP servers configured" => "No MCP servers are configured.",
+        "mcp" => {
+            if let Some((status, _)) = detail.split_once(" · next: ") {
+                return status.to_owned();
+            }
+            if ok {
+                "Concordia checked the MCP integration."
+            } else {
+                "Concordia could not read an MCP integration."
+            }
+        }
+        "commands" if !ok => "Some custom commands conflict with existing commands or could not be loaded.",
+        "build" | "store" | "memory" | "account" | "accounts" | "duplicate" | "chat" | "commands" => {
+            return row.detail.clone();
+        }
+        _ => "Concordia checked this setting.",
+    };
+    text.into()
+}
+
+fn provider_label(name: &str) -> &str {
+    match name {
+        "codex" => "Codex",
+        "claude" => "Claude Code",
+        "grok-build" => "Grok Build",
+        "antigravity" => "Antigravity",
+        _ => name,
+    }
+}
+
 pub fn next_action(row: &Check) -> Option<String> {
     if row.level == Level::Ok {
         return None;
     }
     let action = match row.name {
-        "codex" if row.detail.contains("not found") => "npm install -g @openai/codex".into(),
-        "claude" if row.detail.contains("not found") => {
-            "irm https://claude.ai/install.ps1 | iex".into()
+        "codex" | "claude" | "grok-build" | "antigravity" if row.detail.contains("not found") => {
+            return Some(format!("Install {} using /use add.", provider_label(row.name)));
         }
-        "grok-build" if row.detail.contains("not found") => {
-            "irm 'https://cursor.com/install?win32=true' | iex".into()
+        "codex" | "claude" | "grok-build" if row.detail.contains("not on PATH") => {
+            "Review the provider launch fix in /doctor."
         }
-        "antigravity" if row.detail.contains("not found") => {
-            "winget install Google.AntigravityCLI".into()
-        }
-        "codex" | "claude" | "grok-build" if row.detail.contains("not on PATH") => row
-            .detail
-            .split_once("append with ")
-            .map(|(_, action)| action.to_string())
-            .unwrap_or_else(|| "append the provider CLI directory to PATH".into()),
-        "account" if row.detail.contains("not signed in") || row.detail.contains("missing") => {
-            "/use to sign in again (or choose + add account)".into()
-        }
-        "accounts" => "/use to add an account".into(),
-        "chat" if row.chat_task.is_some() => "concordia chat repair --dry-run".into(),
-        "path" => "concordia install".into(),
-        "clipboard" => "install or restore powershell.exe on PATH".into(),
-        "install" => "re-run scripts\\install-dev.ps1".into(),
-        "store" => "move the corrupt store aside, then restart Concordia".into(),
-        "state" if row.detail.contains("not owner-only") => icacls_state_action(&row.detail),
-        "state" => "choose a writable Concordia state directory".into(),
-        "config" => "/config to review the setting".into(),
-        "commands" => "rename or remove the conflicting custom command".into(),
-        "providers" => "install at least one provider CLI, then retry the operation".into(),
-        name if matches!(name, "codex" | "claude" | "grok-build")
-            && row.detail.contains("(interface baseline: ") =>
-        {
-            let tested = compat::OBSERVED_INTERFACES
-                .iter()
-                .find(|(provider, _)| provider.as_str() == name)
-                .and_then(|(_, versions)| versions.first())
-                .copied()
-                .unwrap_or("the verified release");
-            format!(
-                "works; read-only interface baseline {tested}; model-turn parity is separately qualified"
-            )
-        }
-        "binary" if row.detail.contains("this process is") => {
-            "close this terminal and open a new one".into()
-        }
+        "codex" | "claude" | "grok-build" | "antigravity" => "Update the provider CLI.",
+        "account" => "Sign in again with /use add.",
+        "accounts" => "Connect an account with /use add.",
+        "duplicate" => return None,
+        "chat" if row.chat_task.is_some() => "Open /doctor to review chat recovery.",
+        "path" | "install" | "shortcut" | "shortcut-desktop" => "Reinstall Concordia.",
+        "clipboard" => "Restore Windows PowerShell.",
+        "store" => "Restore your Concordia data from a backup.",
+        "state" if row.detail.contains("not owner-only") => "Review the data privacy fix in /doctor.",
+        "state" => "Check permissions on Concordia's data folder.",
+        "config" => "Review your settings in /config.",
+        "mcp" if row.detail.contains(": needs sign-in ·") => "Sign in to the integration.",
+        "mcp" => "Review integrations in /harness.",
+        "commands" => "Rename the conflicting custom command.",
+        "providers" => "Install a provider using /use add.",
+        "binary" => "Close this terminal and open a new one.",
+        "update" => "Reinstall Concordia from an official release.",
         _ => return None,
     };
-    Some(action)
+    Some(action.into())
 }
-
-fn icacls_state_action(detail: &str) -> String {
-    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
-        (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => {
-            format!("{domain}\\{name}")
-        }
-        (Ok(name), _) | (_, Ok(name)) if !name.is_empty() => name,
-        _ => "$env:USERNAME".to_string(),
-    };
-    let path = detail
-        .split_once(" is writable")
-        .map_or(detail, |(path, _)| path);
-    format!("icacls \"{path}\" /inheritance:r /grant:r \"{user}:(OI)(CI)F\" \"SYSTEM:(OI)(CI)F\"")
-}
-
 fn check(level: Level, name: &'static str, detail: impl Into<String>) -> Check {
     Check {
         level,
@@ -488,14 +532,16 @@ fn check_mcp(root: &Path) -> Vec<Check> {
             "no Concordia MCP servers configured",
         )]
     } else {
-        let level = if lines.iter().any(|line| line.contains("needs sign-in")) {
-            Level::Warn
-        } else {
-            Level::Ok
-        };
         lines
             .into_iter()
-            .map(|line| check(level, "mcp", line))
+            .map(|line| {
+                let level = if line.contains(": needs sign-in ·") || line.contains(": unsupported ·") {
+                    Level::Warn
+                } else {
+                    Level::Ok
+                };
+                check(level, "mcp", line)
+            })
             .collect()
     }
 }
@@ -504,18 +550,17 @@ fn check_unopenable_chats(root: &Path, current_task: Option<&str>) -> Vec<Check>
     let tasks = crate::store::list_tasks(root);
     crate::sessions::diagnose_tasks_except(root, &tasks, current_task)
         .into_iter()
-        .filter(|chat| chat.cause().is_some())
-        .map(|chat| Check {
+        .filter_map(|chat| Some(Check {
             level: Level::Fail,
             name: "chat",
             detail: format!(
                 "{} ({}) cannot reopen: {}. Your draft is kept.",
                 chat.title,
                 display_account_name(chat.provider, &chat.account),
-                chat.failure_detail()
+                chat.cause()?.label()
             ),
             chat_task: Some(chat.task_id),
-        })
+        }))
         .collect()
 }
 
@@ -776,10 +821,9 @@ fn check_store(root: &Path) -> Check {
             Level::Ok,
             "store",
             format!(
-                "{} of {} signed in · permissions: {}{}",
-                crate::accounts::accounts_with_auth(root).len(),
+                "{} signed in · permissions: {}{}",
                 count(
-                    crate::accounts::list_all_accounts(root).len(),
+                    crate::accounts::accounts_with_auth(root).len(),
                     "account",
                     "accounts"
                 ),
@@ -909,26 +953,27 @@ fn check_memory() -> Check {
 fn check_accounts(root: &Path) -> Vec<Check> {
     let mut rows = Vec::new();
     let mut ready = 0;
+    let signed_in = crate::accounts::accounts_with_auth(root);
     for a in list_all_accounts(root) {
         let Some(home) = &a.home_path else { continue };
-        let ok = is_logged_in(a.provider, home);
+        let ok = signed_in.iter().any(|account| account.account == a.account);
         if ok {
             ready += 1;
             rows.push(check(
                 Level::Ok,
                 "account",
-                format!("{} ({}) logged in · {}", a.label, a.account, home.display()),
+                format!("{} signed in.", a.label),
             ));
         } else if a.custom {
             let why = if home.is_dir() {
                 "not signed in yet"
             } else {
-                "home folder is missing"
+                "account folder is missing"
             };
             rows.push(check(
                 Level::Warn,
                 "account",
-                format!("{} ({}) {why} · {}", a.label, a.account, home.display()),
+                format!("{} {why}.", a.label),
             ));
         }
     }
@@ -947,7 +992,7 @@ fn check_accounts(root: &Path) -> Vec<Check> {
         rows.push(check(
             Level::Warn,
             "accounts",
-            "no logged-in accounts; type /use add to connect one",
+            "No accounts are signed in.",
         ));
     }
     rows
@@ -956,7 +1001,7 @@ fn check_accounts(root: &Path) -> Vec<Check> {
 pub fn format_report(checks: &[Check]) -> String {
     let mut lines = vec![format!("concordia doctor · {}", version_line())];
     for c in checks {
-        lines.push(format!("{:<4}  {:<9} {}", c.level.tag(), c.name, c.detail));
+        lines.push(format!("{:<4}  {:<9} {}", c.level.tag(), c.name, user_detail(c)));
         if let Some(action) = next_action(c) {
             lines.push(format!("          next: {action}"));
         }
@@ -985,8 +1030,8 @@ pub fn format_report_with_fixes(state_root: &Path, checks: &[Check]) -> String {
     out.push_str("\n\nproposed fixes (each requires confirmation):");
     for f in fixes {
         out.push_str(&format!(
-            "\n  [{}] {}\n      before: {}\n      after: {}\n      impact: {}",
-            f.id, f.finding, f.before, f.after, f.impact
+            "\n      before: {}\n      after: {}\n      impact: {}",
+            f.before, f.user_after(), f.impact
         ));
     }
     out
@@ -1315,7 +1360,7 @@ mod tests {
         assert_eq!(find(&checks, "claude")[0].level, Level::Warn);
         assert!(find(&checks, "account")
             .iter()
-            .any(|c| c.detail.contains("logged in")));
+            .any(|c| c.detail.ends_with("signed in.")));
     }
 
     #[test]
@@ -1423,7 +1468,7 @@ mod tests {
         let c = run(&env(&fx, &pb, &which));
         assert!(find(&c, "account")
             .iter()
-            .any(|c| c.detail.contains("home folder is missing")));
+            .any(|c| c.detail.contains("account folder is missing")));
     }
 
     #[test]
@@ -1651,13 +1696,12 @@ mod tests {
             assert!(!action.contains("concordia doctor"), "{action}");
             assert!(!action.contains('%'), "{action}");
             if row.name == "state" {
-                assert!(action.starts_with("icacls \"C:\\fixture\\concordia\""));
-                assert!(action.contains("/inheritance:r"));
-                assert!(action.contains("(OI)(CI)F"));
-                assert!(action.contains("SYSTEM:(OI)(CI)F"));
+                assert_eq!(action, "Review the data privacy fix in /doctor.");
             }
             let rendered = format_report(std::slice::from_ref(&row));
             assert_eq!(rendered.matches("next: ").count(), 1, "{rendered}");
+            assert!(!rendered.contains("C:\\fixture"), "{rendered}");
+            assert!(!rendered.contains("install-dev"), "{rendered}");
         }
         assert!(next_action(&check(Level::Ok, "build", "fine")).is_none());
     }
