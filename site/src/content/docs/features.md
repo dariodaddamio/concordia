@@ -53,6 +53,9 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
 - Read usage from the `cursor-agent` account's local usage screen without sending a model prompt.
 - Default Claude to its question-capable stdio adapter,
   preserving explicit off. Declare owned host/question capability for Habena context.
+- Keep each Claude chat on one live process, so background Bash, Monitor and agent work outlives
+  the turn. When that work finishes, Claude's own follow-up appears as a new turn, and the header
+  shows how many background jobs are still running.
 - Expose `ask_user` in default Cursor sessions through a
   session-local plugin. Preserve pending clarifications and partial replies across restart and
   chosen agent handoff; keep the original source visible and native approvals bound to their run.

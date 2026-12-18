@@ -1,5 +1,10 @@
 # What's new in Concordia
 
+### Added (2026-12-18f)
+
+- Claude keeps working on background jobs after its turn ends and replies on its own when they finish.
+- See how many background jobs a Claude chat is running in the header.
+
 ### Fixed (2026-12-18e)
 
 - See the provider's last error lines in the Concordia log when a turn fails.

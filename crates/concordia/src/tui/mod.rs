@@ -5,7 +5,7 @@ use crate::context::{plan_continuity, ContinuityRequest, PackMessage, PackRole};
 use crate::identity::{format_identity_label, inspect_provider};
 use crate::provider::stream_cards::{format_card_line, upsert_card, CardStatus, StreamCard};
 use crate::provider::turn::{
-    plan_provider_turn, run_provider_turn_with_transport, ProviderTurnRequest, RunningTurn,
+    plan_provider_turn, run_provider_turn_with_live_transport, ProviderTurnRequest, RunningTurn,
     TurnOutcome, TurnProgress,
 };
 use crate::sessions::{native_session_picker_rows, tasks_to_picker_rows, trust_picker_rows, PickerRow};
