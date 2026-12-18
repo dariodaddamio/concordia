@@ -30,7 +30,6 @@ fn build_revision(manifest: &Path) -> String {
             if branch.is_file() {
                 println!("cargo:rerun-if-changed={}", branch.display());
             } else {
-                // A packed or unborn branch gets a loose ref when it next advances.
                 if let Some(heads) = git_path("refs/heads").filter(|path| path.is_dir()) {
                     println!("cargo:rerun-if-changed={}", heads.display());
                 }
