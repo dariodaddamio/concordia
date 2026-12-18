@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider codex|claude|grok-build|opencode] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider codex|claude|grok-build|opencode] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
+const HELP: &str = "usage: concordia chat list [--account ID] [--provider codex|claude|grok-build|opencode|antigravity] [--json] [--limit N]\n       concordia chat read SESSION --account ID [--provider PROVIDER] [--tail N] [--grep TEXT] [--max-chars N]\n       concordia chat search TEXT [--account ID] [--provider PROVIDER] [--json] [--limit N] (session IDs and previews/titles only)\n       concordia chat repair [--dry-run]\n       concordia chat thread list [--json] | map ID | read ID [--cursor TOKEN] [--tail N] [--grep TEXT] [--range A-B] [--max-chars N]";
 const MAX_CHAT_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
 
 #[cfg(test)]
@@ -59,6 +59,12 @@ pub fn read_history_in_workspace(
                 "the native chat workspace changed since selection".into(),
             ));
         }
+    }
+    if provider == ProviderKind::Antigravity {
+        return Err(HistoryOpenError {
+            message: "View Antigravity's earlier messages with /terminal native".into(),
+            workspace_unverified: false,
+        });
     }
     let mut history = crate::native_history::read_bound(root, account, provider, session_id, &path)
         .map_err(|message| HistoryOpenError {
@@ -257,10 +263,15 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
     }
     let scan_limit = if operation == "search" { 1000 } else { limit };
     let scan = sessions::list_native_records_bounded(root, scan_limit, account, provider);
+    let metadata_notice = scan.antigravity_metadata_truncated.then_some(
+        "Antigravity chat metadata exceeded 8 MiB. Run agy conversations list in the selected profile for the full history.",
+    );
     if scan.truncated && as_json {
-        return Err(
-            "native chat scan bound reached; narrow the query with --account or --provider".into(),
-        );
+        return Err(metadata_notice
+            .unwrap_or(
+                "native chat scan bound reached; narrow the query with --account or --provider",
+            )
+            .into());
     }
     let mut records = scan.records;
     if operation == "search" {
@@ -303,7 +314,9 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
         return Ok(output);
     }
     if records.is_empty() && !as_json {
-        return Ok(if scan.truncated {
+        return Ok(if let Some(notice) = metadata_notice {
+            format!("no matching native chats in the bounded scan\n[{notice}]\n")
+        } else if scan.truncated {
             "no matching native chats in the bounded scan; narrow with --account or --provider\n"
                 .into()
         } else {
@@ -325,7 +338,9 @@ fn run_inner(root: &Path, args: &[String]) -> Result<String, String> {
         .join("\n")
         + "\n";
     if scan.truncated {
-        output.push_str("[native chat scan bound reached; narrow with --account or --provider]\n");
+        let notice = metadata_notice
+            .unwrap_or("native chat scan bound reached; narrow with --account or --provider");
+        output.push_str(&format!("[{notice}]\n"));
     }
     Ok(output)
 }

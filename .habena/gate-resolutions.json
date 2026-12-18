@@ -1,0 +1,48 @@
+[
+  {
+    "gate": "rust-tests",
+    "test": "install::update_rebuilds_and_installs_from_any_directory_once_the_checkout_is_recorded",
+    "fixedBy": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+    "passes": [
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "4baf50b0-2a28-4a3a-ac29-78b92b998eec",
+        "finished": "2026-12-17T00:57:11.567Z"
+      },
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "869ec94d-20cf-43cf-b67a-55e5ce0c3ea5",
+        "finished": "2026-12-17T01:04:53.225Z"
+      },
+      {
+        "commit": "8bc1917641dd3d540fa07d1c4b3f65019f95d6f1",
+        "runId": "4993c3d3-f247-4fc8-812a-6d460c8f436e",
+        "finished": "2026-12-17T01:21:32.725Z"
+      }
+    ],
+    "date": "2026-12-17T01:21:41.424Z"
+  },
+  {
+    "gate": "rust-tests",
+    "test": "concordia_core::grok_bot::tests::listener_is_loopback_only_and_absent_without_routines",
+    "fixedBy": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+    "passes": [
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "8451f059-dbf6-4116-a598-98c8a45c2090",
+        "finished": "2026-12-17T17:33:24.708Z"
+      },
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "9c4a823e-6eee-4fc0-8812-07a07f029a2d",
+        "finished": "2026-12-17T17:49:55.315Z"
+      },
+      {
+        "commit": "a7d4a7d1109e958618a4ec37e9c0bfa4f7adc028",
+        "runId": "db042aee-966e-4c44-a80a-93e1eb64e071",
+        "finished": "2026-12-17T17:58:26.469Z"
+      }
+    ],
+    "date": "2026-12-17T17:58:28.059Z"
+  }
+]

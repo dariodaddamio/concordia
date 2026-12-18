@@ -707,19 +707,30 @@ fn open_native(app: &mut App, initial_input: Option<&str>, fork: Option<ClaudeFo
         app.local_terminal.stop();
     }
     let launch = || -> anyhow::Result<Session> {
-        let (located, grok_cli) = if app.provider == ProviderKind::GrokBuild {
+        let (mut program, grok_cli) = if app.provider == ProviderKind::GrokBuild {
             let (located, cli) = crate::provider::grok::locate_for_home(app.home_path.as_deref())
                 .map_err(anyhow::Error::msg)?;
-            (located, Some(cli))
+            (located.path, Some(cli))
+        } else if app.provider == ProviderKind::Antigravity {
+            (crate::provider::antigravity::binary()?, None)
         } else {
             (
-                crate::provider::locate_real(app.provider).map_err(|e| anyhow::anyhow!("{e:?}"))?,
+                crate::provider::locate_real(app.provider)
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?
+                    .path,
                 None,
             )
         };
-        let mut program = located.path;
         let mut args: Vec<std::ffi::OsString> = Vec::new();
         let mut env = Vec::new();
+        if app.provider == ProviderKind::Antigravity {
+            args.extend(
+                crate::provider::antigravity::conversation_args(app.native_session_id.as_deref())?
+                    .into_iter()
+                    .map(std::ffi::OsString::from),
+            );
+            env = crate::provider::antigravity::account_env(app.home_path.as_deref());
+        }
         if app.provider == ProviderKind::Codex {
             if let Some(native) = crate::provider::npm::codex(&program.to_string_lossy()) {
                 program = native.program;
@@ -791,6 +802,13 @@ fn open_native(app: &mut App, initial_input: Option<&str>, fork: Option<ClaudeFo
         let mut command = CommandBuilder::new(program);
         command.args(args);
         match app.provider {
+            ProviderKind::Antigravity => {
+                for key in
+                    crate::provider::antigravity::account_env_remove(app.home_path.as_deref())
+                {
+                    command.env_remove(key);
+                }
+            }
             ProviderKind::Codex | ProviderKind::Claude => {
                 if let Some(home) = &app.home_path {
                     let key = match app.provider {

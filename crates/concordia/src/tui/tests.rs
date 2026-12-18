@@ -74,6 +74,7 @@ impl crate::doctor::FixApplier for DoctorFake {
 
 fn doctor_fixture(fixable: bool) -> (Vec<crate::doctor::Check>, Vec<crate::doctor::Fix>) {
     let check = crate::doctor::Check {
+        chat_task: None,
         level: if fixable {
             crate::doctor::Level::Warn
         } else {
@@ -213,6 +214,7 @@ use std::rc::Rc;
 struct Isolated {
     _guard: std::sync::MutexGuard<'static, ()>,
     base: tempfile::TempDir,
+    antigravity_home: Option<std::ffi::OsString>,
 }
 
 impl Isolated {
@@ -222,6 +224,8 @@ impl Isolated {
             .unwrap_or_else(|e| e.into_inner());
         let base = tempfile::tempdir().unwrap();
         std::env::set_var("CONCORDIA_CODEX_HOME_BASE", base.path());
+        let antigravity_home = std::env::var_os("AO_ANTIGRAVITY_HOME");
+        std::env::set_var("AO_ANTIGRAVITY_HOME", base.path().join("antigravity"));
         for k in [
             "AO_CODEX_HOME",
             "AO_CODEX_HOME_A",
@@ -235,6 +239,7 @@ impl Isolated {
         Isolated {
             _guard: guard,
             base,
+            antigravity_home,
         }
     }
 }
@@ -242,6 +247,10 @@ impl Isolated {
 impl Drop for Isolated {
     fn drop(&mut self) {
         std::env::remove_var("CONCORDIA_CODEX_HOME_BASE");
+        match &self.antigravity_home {
+            Some(home) => std::env::set_var("AO_ANTIGRAVITY_HOME", home),
+            None => std::env::remove_var("AO_ANTIGRAVITY_HOME"),
+        }
     }
 }
 

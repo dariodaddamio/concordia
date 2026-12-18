@@ -1232,20 +1232,8 @@ impl State {
             q.prompt.clone()
         };
         if let Some(origin) = &self.origin {
-            let session = origin.session.as_deref().unwrap_or("unreported");
-            let shortened = origin
-                .session
-                .as_ref()
-                .and_then(|id| id.char_indices().nth(8));
-            let summary = shortened.map_or_else(
-                || session.to_owned(),
-                |(end, _)| format!("{}…", &session[..end]),
-            );
-            title.push_str(&format!(
-                " · {} / {} · session {summary}",
-                origin.provider.as_str(),
-                origin.account,
-            ));
+            let account = crate::accounts::display_account_name(origin.provider, &origin.account);
+            title.push_str(&format!(" · from {account}"));
         }
         let more_waiting = self.pending.len()
             + self
@@ -2303,6 +2291,9 @@ mod tests {
                         }),
                     )
                 }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
+                }
             };
             let (request, _rx) = connection
                 .request(session, serde_json::json!(1), method.into(), params)
@@ -2330,7 +2321,7 @@ mod tests {
                 first_row.trim_start().starts_with("Choose the route"),
                 "{first_row}"
             );
-            assert!(first_row.contains("session syntheti…"), "{first_row}");
+            assert!(first_row.contains(" · from "), "{first_row}");
             let prompt_style = &buffer[(1, first_content_row)];
             assert!(prompt_style.modifier.contains(Modifier::BOLD));
             let screen: String = terminal
@@ -2419,6 +2410,9 @@ mod tests {
                         "cursor/ask_question",
                         serde_json::json!({"sessionId":session,"toolCallId":"ask","questions":[{"id":"route","prompt":"Route?","options":[{"id":"Direct","label":"Direct"},{"id":"Review","label":"Review"}]}]}),
                     )
+                }
+                ProviderKind::Antigravity => {
+                    unreachable!("Antigravity print mode has no native question transport")
                 }
             };
             let (request, mut rx) = connection

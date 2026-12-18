@@ -61,15 +61,20 @@ $publicIdentifiers = @{
     'crates/concordia/Cargo.toml' = @('dariodaddamio/concordia')
     'crates/concordia-core/src/release.rs' = @('dariodaddamio/concordia')
     'crates/concordia/src/tui/landing.rs' = @('https://dariodaddamio.github.io/concordia/')
+    'crates/concordia/tests/tui_journeys.rs' = @('https://dariodaddamio.github.io/concordia/')
+    'site/astro.config.mjs' = @('https://dariodaddamio.github.io', 'dariodaddamio/concordia')
+    'site/src/content/docs/commands.md' = @('dariodaddamio/concordia')
+    'site/src/content/docs/install.md' = @('dariodaddamio/concordia')
     'docs/install.md' = @('dariodaddamio/concordia')
     'crates/concordia-core/src/harness/adapter.rs' = @('@dariodaddamio/habena')
     'scripts/install.ps1' = @('dariodaddamio/concordia')
     'scripts/test-install.ps1' = @('dariodaddamio/concordia')
-    'scripts/verify-oss-gates.ps1' = @('dariodaddamio/concordia', '@dariodaddamio/habena', 'https://dariodaddamio.github.io/concordia/')
+    'scripts/verify-oss-gates.ps1' = @('dariodaddamio/concordia', '@dariodaddamio/habena', 'https://dariodaddamio.github.io')
 }
 
 # Owner-requested public brand name, including its shared CLI documentation. Permit this exact
 # token only in its implementing files/docs; personal paths and all other private tokens remain checked.
+$themeToken = ('op' + 'ifex')
 $publicThemeFiles = @(
     'CHANGELOG.md', 'PLAN.md', 'crates/concordia-core/src/config.rs',
     'crates/concordia/src/tui/appearance.rs', 'crates/concordia/src/tui/brand.rs',
@@ -77,15 +82,10 @@ $publicThemeFiles = @(
     'docs/config.md', 'docs/archive/brand-direction.md', 'docs/chat-rendering.md',
     'docs/e2e-status.md', 'docs/architecture.md', 'crates/concordia-core/src/theme_library.rs',
     'docs/preferences/ui-core.md',
-    ('crates/concordia-core/src/themes/' + ('op' + 'ifex') + '.toml'), 'crates/concordia/src/tui/raster.rs',
+    "crates/concordia-core/src/themes/$themeToken.toml", 'crates/concordia/src/tui/raster.rs',
     'crates/concordia/src/tui/tests/draw.rs', 'crates/concordia/src/tui/tests/input_dispatch.rs',
-    'crates/concordia/src/tui/ux_tests.rs', 'site/astro.config.mjs', 'site/package.json',
-    'site/scripts/sync-opifex.mjs', 'site/src/styles/opifex/base.css',
-    'site/src/styles/opifex/studio-page.css', 'site/src/styles/opifex/studio-shell.css',
-    'site/src/styles/opifex/theme.css', 'site/src/styles/opifex/tokens.css',
-    'scripts/verify-oss-gates.ps1'
+    'crates/concordia/src/tui/ux_tests.rs', "site/src/styles/$themeToken/studio-shell.css"
 )
-$themeToken = ('op' + 'ifex')
 $binaryExt = '\.(png|jpg|jpeg|gif|ico|mesh|exe|dll|zip|gz|7z|pdf|woff2?)$'
 $tracked = git ls-files --cached --others --exclude-standard | Sort-Object -Unique | Where-Object { $_ -notmatch $binaryExt -and $_ -ne "Cargo.lock" }
 if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate distributable candidates; privacy coverage is unknown.' }

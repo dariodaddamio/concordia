@@ -58,7 +58,7 @@ pub fn list_model_details(provider: ProviderKind, home: &Path) -> Vec<NativeMode
         ProviderKind::Claude => Vec::new(),
         ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => Vec::new(),
         ProviderKind::GrokBuild => list_cursor_models(home),
-        ProviderKind::Opencode => {
+        ProviderKind::Opencode | ProviderKind::Antigravity => {
             let _ = home;
             Vec::new()
         }

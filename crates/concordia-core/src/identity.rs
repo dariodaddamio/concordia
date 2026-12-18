@@ -276,8 +276,20 @@ pub fn inspect_provider(provider: ProviderKind, home: &Path) -> ProviderIdentity
     match provider {
         ProviderKind::Codex => inspect_codex_home(home),
         ProviderKind::Claude => inspect_claude_home(home),
-        ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => inspect_grok_home(home),
+        ProviderKind::GrokBuild if crate::provider::grok::uses_grok_home(home) => {
+            inspect_grok_home(home)
+        }
         ProviderKind::GrokBuild => inspect_cursor_home(home),
+        ProviderKind::Antigravity => ProviderIdentity {
+            provider,
+            home_path: home.to_path_buf(),
+            login: None,
+            account_id: None,
+            team: None,
+            plan: None,
+            model: None,
+            logged_in: crate::provider::antigravity::home_ready(home),
+        },
         ProviderKind::Opencode => ProviderIdentity {
             provider,
             home_path: home.to_path_buf(),

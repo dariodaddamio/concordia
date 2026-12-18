@@ -351,7 +351,7 @@ pub fn is_read_only_argv(provider: ProviderKind, argv: &[String]) -> bool {
     };
     match provider {
         ProviderKind::Claude => pair(&["--permission-mode"], "plan"),
-        ProviderKind::GrokBuild => pair(&["--mode"], "plan"),
+        ProviderKind::GrokBuild | ProviderKind::Antigravity => pair(&["--mode"], "plan"),
         ProviderKind::Codex => pair(&["-s", "--sandbox"], "read-only"),
         ProviderKind::Opencode => pair(&[], "ACP permission mode"),
     }

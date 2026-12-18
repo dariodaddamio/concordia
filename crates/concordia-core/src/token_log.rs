@@ -53,7 +53,8 @@ pub fn split(provider: ProviderKind, usage: &TurnUsage) -> (u64, u64, u64) {
         ProviderKind::Codex => input.saturating_sub(cached),
         ProviderKind::Claude
         | ProviderKind::GrokBuild
-        | ProviderKind::Opencode => input,
+        | ProviderKind::Opencode
+        | ProviderKind::Antigravity => input,
     };
     (new_input, cached, usage.output.unwrap_or(0))
 }

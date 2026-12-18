@@ -45,6 +45,7 @@ impl SegmentFingerprint {
 pub enum Flavor {
     Claude,
     Cursor,
+    Antigravity,
 }
 
 pub struct StreamParser {
@@ -58,6 +59,7 @@ pub struct StreamParser {
     segment: SegmentFingerprint,
     cwd: Option<PathBuf>,
     invalid_output: bool,
+    agy: Option<super::antigravity::Stream>,
 }
 
 fn remember_tool<K, V>(map: &mut HashMap<K, V>, key: K, value: V) -> bool
@@ -85,12 +87,34 @@ impl StreamParser {
             segment: SegmentFingerprint::default(),
             cwd: None,
             invalid_output: false,
+            agy: (flavor == Flavor::Antigravity).then(Default::default),
         }
     }
 
     pub fn with_cwd(mut self, cwd: &Path) -> Self {
         self.cwd = Some(cwd.to_path_buf());
         self
+    }
+
+    pub(super) fn with_expected_session(mut self, session: Option<&str>) -> Self {
+        if let Some(agy) = &mut self.agy {
+            agy.expected = session
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_owned);
+        }
+        self
+    }
+
+    pub(super) fn terminal_failed(&self) -> Option<bool> {
+        self.agy.as_ref().and_then(|agy| agy.failed)
+    }
+
+    pub(super) fn missing_terminal_result(&self) -> bool {
+        self.agy.as_ref().is_some_and(|agy| agy.failed.is_none())
+    }
+
+    pub(super) fn lost_binding(&self) -> bool {
+        self.agy.is_some() && self.invalid_output
     }
 
     pub fn parse_line(&mut self, line: &str) -> Vec<StreamPart> {
@@ -108,6 +132,17 @@ impl StreamParser {
                 "Provider returned a non-object JSON event; current structured output is required."
                     .into(),
             )];
+        }
+        if let Some(agy) = &mut self.agy {
+            return match agy.parse(&ev, t) {
+                Ok(parts) => parts,
+                Err(error) => {
+                    self.invalid_output = true;
+                    vec![StreamPart::Error(format!(
+                        "Invalid Antigravity stream: {error}"
+                    ))]
+                }
+            };
         }
         let typ = ev.get("type").and_then(Value::as_str).unwrap_or("");
         let mut out = Vec::new();

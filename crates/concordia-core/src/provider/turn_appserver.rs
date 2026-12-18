@@ -552,27 +552,31 @@ pub(super) async fn run(
         .any(|(flag, value)| matches!(flag, "-s" | "--sandbox") && value == Some("read-only"));
     let full = planned_options(&plan.argv)
         .any(|(flag, _)| flag == "--dangerously-bypass-approvals-and-sandbox");
-    let (sandbox, approval, policy) = if read_only {
+    let (sandbox, approval, policy, workspace_network) = if read_only {
         (
             "read-only",
             "never",
             json!({"type":"readOnly","networkAccess":false}),
+            None,
         )
     } else if full {
         (
             "danger-full-access",
             "never",
             json!({"type":"dangerFullAccess"}),
+            None,
         )
     } else {
         anyhow::ensure!(
             planned_options(&plan.argv).any(|(flag, _)| flag == "--approve-for-me"),
             "Final Codex plan has no verified sandbox policy; prompt withheld"
         );
+        let network_access = super::codex::workspace_network_enabled(req.cwd, Some(&home));
         (
             "workspace-write",
             "on-request",
-            json!({"type":"workspaceWrite","writableRoots":[plan.cwd],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}),
+            json!({"type":"workspaceWrite","writableRoots":[plan.cwd],"networkAccess":network_access,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}),
+            Some(network_access),
         )
     };
     let mut content = vec![json!({"type":"text","text":plan.prompt})];
@@ -596,6 +600,9 @@ pub(super) async fn run(
         command.arg(script);
     }
     command.arg("app-server");
+    if let Some(enabled) = workspace_network {
+        command.args(["-c", &super::codex::workspace_network_override(enabled)]);
+    }
     for (flag, value) in planned_options(&plan.argv).filter(|(flag, _)| *flag == "-c") {
         if let Some(value) = value {
             command.args([flag, value]);

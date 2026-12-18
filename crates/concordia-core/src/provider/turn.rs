@@ -141,6 +141,9 @@ pub(super) fn planned_options(argv: &[String]) -> impl Iterator<Item = (&str, Op
                 | "--config"
                 | "--mode"
                 | "--output-format"
+                | "--input-format"
+                | "--conversation"
+                | "--effort"
                 | "--permission-mode"
                 | "--session-id"
                 | "--resume"
@@ -235,6 +238,7 @@ pub fn attach_images(
             ));
         }
         ProviderKind::GrokBuild => anyhow::bail!("Grok Build image input requires ACP"),
+        ProviderKind::Antigravity => anyhow::bail!("Antigravity print mode accepts text only"),
         ProviderKind::Opencode => {
             anyhow::bail!("ACP image input requires the ACP transport")
         }
@@ -456,6 +460,7 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
                 standing_context: standing_context.map(str::to_owned),
             })
         }
+        ProviderKind::Antigravity => super::antigravity::plan(req, prompt),
         ProviderKind::Opencode => {
             let command = crate::provider::locate_real(ProviderKind::Opencode)
                 .map(|located| located.path.to_string_lossy().into_owned())
@@ -1039,6 +1044,30 @@ async fn run_provider_turn_inner(
         }
     }
     let mut launch = prepare(&plan)?;
+    if plan.provider == ProviderKind::Codex
+        && planned_options(&plan.argv).any(|(flag, _)| flag == "--approve-for-me")
+    {
+        let network = codex::workspace_network_enabled(req.cwd, req.home_path);
+        if super::launch::is_batch_shim(&launch.program) {
+            let state = crate::store::default_store_root();
+            if let Some(home) = req
+                .home_path
+                .filter(|home| network && crate::connect::is_owned_home(&state, home))
+            {
+                if let Err(error) = crate::integration::default_codex_workspace_network(home) {
+                    crate::logging::warn(&format!(
+                        "Could not set Codex workspace network default: {error}"
+                    ));
+                }
+            }
+        } else {
+            let prompt = launch.args.len() - 1;
+            launch.args.splice(
+                prompt..prompt,
+                ["-c".into(), codex::workspace_network_override(network)],
+            );
+        }
+    }
     if let Some(message) = documents {
         anyhow::ensure!(
             !super::launch::is_batch_shim(&launch.program),
@@ -1154,9 +1183,14 @@ async fn run_provider_turn_inner(
     let flavor = match plan.provider {
         ProviderKind::Claude => Some(Flavor::Claude),
         ProviderKind::GrokBuild | ProviderKind::Opencode => Some(Flavor::Cursor),
+        ProviderKind::Antigravity => Some(Flavor::Antigravity),
         ProviderKind::Codex => None,
     };
-    let mut json_parser = flavor.map(|f| StreamParser::new(f).with_cwd(req.cwd));
+    let mut json_parser = flavor.map(|f| {
+        StreamParser::new(f)
+            .with_cwd(req.cwd)
+            .with_expected_session(req.native_session_id)
+    });
     let mut invalid_protocol = false;
     let mut terminal_seen = None;
     let mut quota_signal = false;
@@ -1220,10 +1254,6 @@ async fn run_provider_turn_inner(
                 if completed_events.repeated(&line) {
                     continue;
                 }
-                if let Some(failed) = terminal_failure(&line) {
-                    out.failed = failed;
-                    terminal_seen = Some(failed);
-                }
                 if structured_quota_signal(&line) {
                     quota_signal = true;
                 }
@@ -1238,6 +1268,14 @@ async fn run_provider_turn_inner(
                             }
                         },
                     };
+                    if let Some(failed) = json_parser
+                        .as_ref()
+                        .and_then(StreamParser::terminal_failed)
+                        .or_else(|| terminal_failure(&line))
+                    {
+                        out.failed = failed;
+                        terminal_seen = Some(failed);
+                    }
                     if plan.provider == ProviderKind::Claude && req.native_session_id.is_some() {
                         for part in &mut parts {
                             if let StreamPart::Usage(usage) = part {
@@ -1246,6 +1284,10 @@ async fn run_provider_turn_inner(
                         }
                     }
                     emit_progress(&parts, &on_progress, &handle).await;
+                    if json_parser.as_ref().is_some_and(StreamParser::lost_binding) {
+                        out.session_id = None;
+                        break;
+                    }
                     let mut chunk = codex::StreamOutcome::default();
                     apply_stream_parts(parts, &mut chunk);
                     if let Some(sid) = chunk.session_id {
@@ -1319,7 +1361,7 @@ async fn run_provider_turn_inner(
 
     let child = handle.child.lock().await.take();
     if let Some(mut child) = child {
-        if out.cancelled {
+        if out.cancelled || json_parser.as_ref().is_some_and(StreamParser::lost_binding) {
             kill_process_tree(handle.pid.load(Ordering::SeqCst));
             match tokio::time::timeout(KILL_GRACE, child.wait()).await {
                 Ok(Ok(status)) => out.exit_code = status.code(),
@@ -1354,6 +1396,10 @@ async fn run_provider_turn_inner(
         out.text = "cancelled".into();
     }
     out.failed |= invalid_protocol
+        || (!out.cancelled
+            && json_parser
+                .as_ref()
+                .is_some_and(StreamParser::missing_terminal_result))
         || json_parser
             .as_ref()
             .is_some_and(|parser| parser.invalid_output());

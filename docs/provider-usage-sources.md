@@ -9,6 +9,7 @@ Concordia displays fields only when the selected provider reports them for the s
 | Cursor | Every named row printed by the local interactive `/usage` screen, including Included, Auto, API and any other provider row, with the screen's reset time. | Not reported by the command. | Cursor's native `/usage` screen read through the bounded pseudo-console. |
 | Grok Build | No bucket is invented. The current ACP path does not expose usage windows. | Not reported. | No provider usage endpoint is exposed by the current Grok Build integration. |
 | opencode | No bucket is invented. The current ACP path does not expose usage windows. | Not reported. | No provider usage endpoint is exposed by the current opencode integration. |
+| Antigravity | Shared weekly limit with the percentage remaining and the reset time. | Omitted. | `agy usage --json` for the selected profile. |
 
 The Home meters and `/usage` picker use the same `UsageSnapshot`. A missing or expired value is
 shown as unavailable, not estimated.
@@ -23,6 +24,8 @@ the single effort token from the ID and maps each displayed effort back to the e
 Grok Build and opencode currently expose no provider model-list operation, so neither shows a
 configured default as if it were an account model. Concordia does not add a built-in promotion or
 model alias.
+
+Antigravity refreshes its catalog with `agy models` under the selected profile. Availability can vary by Google account.
 
 ## Structured usage-limit signals
 

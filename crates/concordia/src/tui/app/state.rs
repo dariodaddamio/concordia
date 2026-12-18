@@ -127,6 +127,7 @@ pub(in crate::tui) enum PickerKind {
     HandoffSettings,
     ResumeDeleteConfirm,
     Update,
+    WhatsNew,
 }
 
 #[derive(Default)]
@@ -144,7 +145,6 @@ pub(in crate::tui) struct Picker {
     pub(in crate::tui) title: String,
     pub(in crate::tui) rows: Vec<PickerRow>,
     pub(in crate::tui) filter: String,
-    pub(in crate::tui) filterable: bool,
     pub(in crate::tui) state: PickerState,
     pub(in crate::tui) usage_scroll: usize,
     pub(in crate::tui) usage_cols: usize,
@@ -244,6 +244,7 @@ impl Picker {
             .filter(|r| {
                 r.label.to_ascii_lowercase().contains(&q)
                     || r.detail.to_ascii_lowercase().contains(&q)
+                    || (self.kind == PickerKind::Model && r.id.to_ascii_lowercase().contains(&q))
             })
             .collect()
     }
@@ -439,6 +440,7 @@ pub(crate) struct App {
     pub(in crate::tui) user_cmds: Vec<crate::user_commands::UserCommand>,
     pub(in crate::tui) queue: queue::Queue,
     pub(in crate::tui) last_sent: Option<String>,
+    pub(in crate::tui) retry_draft_revision: Option<u64>,
     pub(in crate::tui) keep: persist::Keep,
     pub(in crate::tui) signed_out_confirmation: Option<(String, String)>,
     pub(in crate::tui) signed_out_overrides: HashSet<String>,
@@ -616,6 +618,13 @@ impl App {
             self.header_email_revealed = false;
         }
         self.account_email = email;
+    }
+
+    pub(in crate::tui) fn is_home_tab(&self) -> bool {
+        self.landing.is_some()
+            && self.task_id.is_none()
+            && self.native_session_id.is_none()
+            && self.session_ui.title.is_none()
     }
 
     pub(in crate::tui) fn tab_label(&self) -> String {
@@ -1274,6 +1283,7 @@ impl App {
             ProviderKind::Claude => "Claude Code",
             ProviderKind::GrokBuild => "Grok Build",
             ProviderKind::Opencode => "opencode",
+            ProviderKind::Antigravity => "Antigravity",
         }
     }
 
@@ -1396,7 +1406,7 @@ impl App {
         crate::logging::info(&format!("job-start {kind:?}"));
         self.update_details = false;
         self.job = Some(match kind {
-            JobKind::Update => start_update(self.cwd.clone()),
+            JobKind::Update => start_update(self.cwd.clone(), self.state_root.clone()),
             JobKind::Check => start_check(self.cwd.clone()),
         });
     }
@@ -1429,6 +1439,11 @@ impl App {
         self.update_preview = None;
         self.show_picker(PickerKind::Update, "update".into(), Vec::new(), false);
         self.start_job(JobKind::Check);
+    }
+
+    pub(in crate::tui) fn open_whats_new(&mut self, lines: Vec<crate::update::PreviewLine>) {
+        self.show_picker(PickerKind::WhatsNew, "What's new".into(), Vec::new(), false);
+        self.update_preview = Some(update_ui::page(lines));
     }
 
     pub(in crate::tui) fn poll_job(&mut self) -> bool {
@@ -1488,7 +1503,12 @@ impl App {
                 self.background_update = false;
                 self.push_system(msg);
             }
-            JobResult::Update(Err(e)) if cancelled || e.to_string() == "cancelled" => {
+            JobResult::Update(Err(e))
+                if matches!(
+                    crate::update::notice::Problem::from_error(&e, cancelled),
+                    crate::update::notice::Problem::Cancelled
+                ) =>
+            {
                 self.background_update = false;
                 crate::logging::info("update-cancelled");
                 self.push_system("update cancelled");
@@ -1527,24 +1547,16 @@ impl App {
                         "\u{2191}\u{2193} scroll \u{b7} Esc close"
                     }
                     .into();
+                    self.update_preview = Some(preview);
                 }
-                self.update_preview = Some(preview);
             }
             JobResult::Check(Err(e)) => {
                 let message = format!("update check failed · {e:#}");
                 crate::logging::error(&format!("update-check-failed {e:#}"));
-                self.update_preview = Some(UpdatePreview {
-                    history: Vec::new(),
-                    history_expanded: false,
-                    lines: vec![crate::update::PreviewLine::Text(message)],
-                    install_available: false,
-                    release_url: None,
-                });
-                if self
-                    .picker
-                    .as_ref()
-                    .is_some_and(|p| p.kind == PickerKind::Update)
-                {
+                if showing_update {
+                    self.update_preview = Some(update_ui::page(vec![
+                        crate::update::PreviewLine::Text(message),
+                    ]));
                     self.footer_left = "Esc close".into();
                 }
             }
@@ -1709,7 +1721,17 @@ impl App {
         self.editor.clear();
         self.clear_selections();
         let was_busy = self.busy;
-        if line != "/config" && !line.starts_with("/config ") {
+        let home_picker = self.landing.is_some()
+            && user_prompt.is_none()
+            && crate::commands::parse_slash(&line).is_some_and(|(command, _)| {
+                matches!(
+                    command,
+                    crate::commands::SlashCommand::Model
+                        | crate::commands::SlashCommand::Effort(None)
+                        | crate::commands::SlashCommand::Use
+                )
+            });
+        if !home_picker && line != "/config" && !line.starts_with("/config ") {
             landing::close(self);
         }
         self.run_line(dispatch, turn_tx);
@@ -1836,6 +1858,7 @@ impl App {
             self.submitted_prompt = None;
             return;
         }
+        self.retry_draft_revision = None;
         self.last_sent = Some(request.clone());
         self.ensure_session_title(&line);
         if !line.starts_with('/') && self.task_id.is_none() {
@@ -2085,6 +2108,7 @@ impl App {
             user_cmds: crate::user_commands::scan(&state_root_for_cmds).commands,
             queue: queue::Queue::default(),
             last_sent: None,
+            retry_draft_revision: None,
             keep: persist::Keep::new(&state_root_for_cmds),
             signed_out_confirmation: None,
             signed_out_overrides: HashSet::new(),
@@ -2148,10 +2172,10 @@ pub(in crate::tui) fn model_picker_rows(
                         model.display_name
                     }
                 },
-                detail: if model.efforts.is_empty() {
-                    model.id
+                detail: if efforts.is_empty() {
+                    String::new()
                 } else {
-                    format!("{} · Effort: {efforts}", model.id)
+                    format!("Effort: {efforts}")
                 },
             }
         })

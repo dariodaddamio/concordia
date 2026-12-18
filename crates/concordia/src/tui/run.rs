@@ -460,13 +460,6 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
             }
         });
     crate::logging::init(&state_root);
-    crate::logging::info(&format!(
-        "start {} exe={}",
-        crate::version::version_line(),
-        std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-    ));
     ensure_default_selection(&state_root)?;
     crate::config::loaded();
     let cwd = std::env::current_dir()?;
@@ -482,13 +475,6 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
     tabs.active_mut().app.compat_rx = Some(crate::provider::compat::start_real_detection(
         state_root.clone(),
     ));
-    if install_update_on_launch {
-        tabs.active_mut().app.background_update = true;
-        tabs.active_mut().app.start_job(JobKind::Update);
-    } else {
-        tabs.active_mut().app.start_job(JobKind::Check);
-    }
-
     let terminal_restore = (!use_window).then(TerminalRestoreGuard::new);
     let (backend, mut terminal_input) = if use_window {
         #[cfg(windows)]
@@ -545,6 +531,20 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
     }));
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
+    let app = &mut tabs.active_mut().app;
+    update_ui::show_startup(app);
+    crate::logging::info(&format!(
+        "start {} exe={}",
+        crate::version::version_line(),
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    ));
+    if install_update_on_launch {
+        app.start_background_update();
+    } else {
+        app.start_job(JobKind::Check);
+    }
     #[cfg(windows)]
     let wake_handle = terminal_input.wake_handle();
     #[cfg(windows)]
@@ -1875,12 +1875,9 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
     input_result?;
     crate::logging::info("quit");
     if let Some(path) = reexec {
-        if use_window {
-            crate::logging::info("relaunch after update");
-            return crate::update::relaunch_window(&path, &cwd);
+        if let Some(code) = crate::update::restart_after_install(&path, &cwd, use_window)? {
+            std::process::exit(code);
         }
-        let code = crate::update::reexec_into(&path, &cwd)?;
-        std::process::exit(code);
     }
     Ok(())
 }

@@ -1,28 +1,56 @@
 # Changelog
 
-### Fixed (2026-12-17b, local source)
+### Fixed (2026-12-17i, local source)
 
 - Home keeps your selection when a saved chat's account or workspace becomes unavailable.
 - Find opens while Home loads. Refocusing keeps the query and results, and editing cancels a search in progress. Message search uses the text shown in chat history.
 - A chat's native terminal and provider commands wait until its saved history finishes loading.
 
-### Fixed (2026-12-17a, local source)
+### Fixed (2026-12-17h, local source)
 
 - `concordia chat list --json` and `--limit` return the requested number of chats when more are saved.
 - Home Find keeps the visible caret in the query and accepts `Ctrl+V` and `Shift+Insert`. Search shows the inventory limit alongside unreadable chats.
 - An open Home tab picks up new fork links. Claude opens exact transcripts, supports `/fork <name>`, and shows `F11 Back to chat` after the fork terminal exits. Codex accepts uppercase and mixed-case `/fork`.
 - Home can open older Claude chats without a stored working directory when their native project folder identifies one existing workspace, including hyphenated paths.
 
-### Fixed (2026-12-16d, local source)
+### Fixed (2026-12-17g, local source)
 
 - Home shows recent search results first. Choose Search older history or press `Ctrl+O` to work through every page of saved chats found by native discovery. Home displays “Searched N of M chats” and flags partial coverage.
 - In a saved Claude chat, `/fork` opens Claude Code's native fork. After Claude records a user message in the verified child transcript, Home shows the child and its source. Close the fork terminal before reopening the child as a regular chat.
 - Home keeps search and chat-action keys inside the active panel. Narrow Home panes show the search hit, chat actions and the complete parent session ID.
 
-### Added (2026-12-16b, local source)
+### Added (2026-12-17f, local source)
 
 - Home can search recent chat titles and messages. Use `Ctrl+F` to search, `Ctrl+L` to switch between active, snoozed and archived chats, and `F7` on a chat to pin, snooze, archive, restore or move it to a workspace group. Home moves keep the native session's working directory.
 - `/fork` shows the source session ID and saves that link for the new chat in Home when the native app server supports forking.
+
+### Fixed (2026-12-17e, local source)
+
+- Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
+
+### Fixed (2026-12-17d, local source)
+
+- Check the documentation site on pull requests. Restore keyboard navigation and show feedback when search is slow or unavailable. Link missing pages back to the documentation home.
+
+### Fixed (2026-12-17c, local source)
+
+- Grok Bot retries publishing its local callback address and warns if publication still fails.
+
+### Fixed (2026-12-17b, local source)
+
+- Grok Bot publishes its loopback callback address atomically, so readers cannot see an empty address during startup.
+
+### Fixed (2026-12-17a, local source)
+
+- Startup opens Chat for a fresh profile with a connected account. The built-in Antigravity account now uses the configured profile root for chat discovery unless its own home is set.
+
+### Fixed (2026-12-16b, local source)
+
+- Correct documentation commands and trust modes, restore the site icon, and remove unsolicited page actions.
+
+### Fixed (2026-12-16a, local source)
+
+- The documentation site uses the correct GitHub Pages address and a readable Starlight theme.
 
 ### Fixed (2026-12-14f, local source)
 

@@ -1149,6 +1149,9 @@ pub fn assistant_text(root: &Path, id: &str) -> Result<String, String> {
         }
         let value: Value = serde_json::from_slice(&raw).map_err(|_| "invalid worker source")?;
         let payload = match index.binding.provider {
+            ProviderKind::Antigravity => {
+                return Err("Antigravity native history is unavailable in Concordia".into())
+            }
             ProviderKind::Codex => &value["payload"],
             ProviderKind::Claude => &value["message"],
             ProviderKind::GrokBuild | ProviderKind::Opencode => {
