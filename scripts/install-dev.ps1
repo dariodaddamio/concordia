@@ -226,7 +226,12 @@ function Invoke-InstallDev {
     }
     Set-Location $script:InstallRoot
     if ((Invoke-Native 'cargo.exe' @('build', '-p', 'concordia', '--release')) -ne 0) { return $LASTEXITCODE }
-    $binary = Join-Path $script:InstallRoot 'target\release\concordia.exe'
+    $targetDir = if ($env:CARGO_TARGET_DIR) {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR)
+    } else {
+        Join-Path $script:InstallRoot 'target'
+    }
+    $binary = Join-Path $targetDir 'release\concordia.exe'
     if ((Invoke-Native $binary @('install')) -ne 0) { return $LASTEXITCODE }
     $help = & $binary --help 2>$null | Out-String
     if ($help -match '\bshortcut\b') { Invoke-Native $binary @('shortcut', 'install') | Out-Null }
