@@ -1,5 +1,5 @@
 use super::{App, Area, Hits, MsgRole, PickerKind, FOOTER_HINT};
-use crate::sessions::{format_relative_time, list_recent_sessions, SessionSummary};
+use crate::sessions::{format_relative_time, SessionSummary};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -20,7 +20,6 @@ const WORK_PROJECTS: usize = 6;
 const TWO_PANES_MIN: u16 = 70;
 const LIBRARY_BAR_ROWS: u16 = 2;
 const SEARCH_BAR_ROWS: u16 = 7;
-const DOCUMENTATION_URL: &str = "https://dariodaddamio.github.io/concordia/";
 type ProviderHealth = [(&'static str, &'static str, bool); crate::connect::ACCOUNT_CLIS.len()];
 
 #[derive(Debug, Clone)]
@@ -736,7 +735,7 @@ fn home_load_scan_should_panic(state_root: &Path) -> bool {
 }
 
 fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
-    let mut sessions = list_recent_sessions(state_root, RECENT_CHATS);
+    let (mut sessions, _) = scan_recent_chats(state_root);
     let candidates: HashSet<_> = sessions
         .iter()
         .map(|s| (s.provider, s.account.as_str(), s.session_id.as_str()))
@@ -763,6 +762,30 @@ fn scan_home_sessions(state_root: &Path) -> Vec<SessionSummary> {
         !unavailable.contains(&(s.provider, s.account.as_str(), s.session_id.as_str()))
     });
     sessions
+}
+
+pub(super) fn scan_recent_chats(state_root: &Path) -> (Vec<SessionSummary>, bool) {
+    let scan = crate::sessions::scan_recent_sessions(state_root, RECENT_CHATS);
+    (
+        scan.records.into_iter().map(|(session, _)| session).collect(),
+        scan.truncated,
+    )
+}
+
+pub(super) fn resume_groups(
+    state_root: &Path,
+    cwd: &Path,
+    recent: &[SessionSummary],
+) -> Vec<ChatGroup> {
+    let mut library = Library::default();
+    library.refresh_entries(state_root);
+    let now = library::now_ms();
+    let sessions = library
+        .inventory(recent)
+        .into_iter()
+        .filter(|chat| library.view_of(chat, now) == View::Active)
+        .collect();
+    group_library_sessions(sessions, cwd, &library)
 }
 
 fn cached_recent_chats(state_root: &Path) -> Option<(Vec<SessionSummary>, u64)> {
@@ -1820,24 +1843,6 @@ pub(super) fn clickable(app: &App, hits: &Hits, x: u16, y: u16) -> bool {
 }
 
 pub(super) fn handle_mouse(app: &mut App, hits: &mut Hits, m: MouseEvent) -> bool {
-    let documentation_hit = hits
-        .areas
-        .home_documentation
-        .is_some_and(|rect| super::contains(rect, m.column, m.row));
-    if m.kind == MouseEventKind::Down(MouseButton::Left) {
-        hits.home_documentation_pressed = documentation_hit;
-        if documentation_hit {
-            return true;
-        }
-    }
-    if m.kind == MouseEventKind::Up(MouseButton::Left)
-        && std::mem::take(&mut hits.home_documentation_pressed)
-    {
-        if documentation_hit {
-            app.open_web_link(DOCUMENTATION_URL.into());
-        }
-        return true;
-    }
     let welcome = welcome_visible(app);
     let Some(landing) = app.landing.as_mut() else {
         return false;

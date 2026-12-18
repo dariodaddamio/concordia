@@ -1,5 +1,13 @@
 # Changelog
 
+### Fixed (2026-12-18b, local source)
+
+- The footer shows how to answer a provider or cancel a running turn. The composer indicates when it is paused or accepting a follow-up draft.
+- Home and the resume picker use the same project groups for saved chats.
+- What's new shows short Concordia release notes.
+- Worker starts show a short receipt with expandable details. Ctrl+G opens Agents.
+- Doctor shows plain causes and next actions, and Open shows the project name.
+
 ### Fixed (2026-12-17j, local source)
 
 - Saved chats opened from another workspace use the display path for the new tab and provider launch on Windows.

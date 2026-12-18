@@ -1473,7 +1473,7 @@ impl State {
                 "↑↓ select · Space toggle · Enter confirm · Esc cancel request · F8 focus"
             }
             (true, true, false) => "F8 focus · or click · Space toggle · Enter confirm",
-            (true, false, true) => "↑↓ select · Enter choose · Esc cancel request · F8 focus",
+            (true, false, true) => "↑↓ choose · Enter answer · Esc cancel · F8 focus",
             (true, false, false) => "F8 focus, or click an option to answer",
             (false, true, true) => {
                 "↑↓ select · Space toggle · Enter confirm · Esc close · F8 focus"

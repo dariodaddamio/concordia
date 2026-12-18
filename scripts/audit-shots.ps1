@@ -528,8 +528,11 @@ try {
         Capture 'worker-side-panel' 'Run `/native claude off`, `/worktree create HEAD`, then `/worktree delegate ID claude [wait] Review the parser` with the new workspace ID.' 'live workers' {
             Submit '/native claude off'
             Submit '/worktree create HEAD'
+            Wait-Grid 'Created an isolated copy of your project' 10 | Out-Null
+            Click-Grid 'Created an isolated copy of your project'
             $frame = Wait-Grid 'Managed workspace \S+ revision \d+: Ready' 10
             $id = [regex]::Match(($frame.grid -join "`n"), 'Managed workspace (\S+) revision').Groups[1].Value
+            Click-Grid 'Created an isolated copy of your project'
             Submit "/worktree delegate $id claude [wait] Review the parser"
             Wait-Grid 'live workers' 10 | Out-Null
         }

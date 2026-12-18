@@ -510,7 +510,9 @@ fn doctor_enter_on_fixable_row_asks_confirmation() {
         h.app.picker.as_ref().map(|p| p.kind),
         Some(PickerKind::DoctorConfirm)
     );
-    assert!(h.screen().contains("old PATH folder") && h.screen().contains("PATH folder to append"));
+    assert!(h.screen().contains("New terminals cannot find the provider."));
+    assert!(h.screen().contains("New terminals can find the provider."));
+    assert!(!h.screen().contains("C:\\fixture\\bin"));
     assert!(h.screen().contains("y apply / n cancel"));
 }
 
@@ -525,7 +527,7 @@ fn doctor_y_applies_then_rechecks() {
         .app
         .flash
         .as_ref()
-        .is_some_and(|(text, _)| text.contains("fixed (backup:")));
+        .is_some_and(|(text, _)| text == "Fix applied. A local backup was saved."));
 }
 
 #[test]
@@ -1522,10 +1524,10 @@ fn doctor_rows_show_their_whole_detail_at_80_columns() {
     let screen: String = h.screen().split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(screen.contains("warn install"), "{screen}");
     assert!(
-        screen.contains("so every shortcut opens the same build"),
+        screen.contains("The installed build is missing. Reinstall Concordia."),
         "{screen}"
     );
-    assert!(!screen.contains('…'), "{screen}");
+    assert!(!screen.contains("install-dev.ps1"), "{screen}");
 }
 
 #[test]

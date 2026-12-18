@@ -581,9 +581,18 @@ fn inside_a_source_checkout_check_describes_the_rebuild_and_never_touches_the_ne
 #[test]
 fn check_reports_an_available_update_without_installing_it() {
     let sb = Sandbox::new();
-    let tag: &'static str = Box::leak(next_patch_tag().into_boxed_str());
-    let tags: &'static [&'static str] = Box::leak(Box::new([tag]));
-    let server = feed_server(tags);
+    let tag = next_patch_tag();
+    let server = Server::start_with("application/json", |port| {
+        let mut feed: serde_json::Value =
+            serde_json::from_slice(&feed_json(port, &[&tag])).unwrap();
+        feed[0]["body"] = serde_json::json!(
+            "## What's new\n\n- Saved chats open in their project.\n\n## Internal changes\n- Rebuilt the documentation site."
+        );
+        HashMap::from([(
+            "/repos/o/n/releases".into(),
+            (200, serde_json::to_vec(&feed).unwrap()),
+        )])
+    });
     let _feed = FeedEnv::point_at(server.port);
     let msg = check_for_update(outside_checkout().path()).unwrap();
     assert!(
@@ -592,6 +601,9 @@ fn check_reports_an_available_update_without_installing_it() {
             .any(|line| line.plain().contains(&tag[1..])),
         "{msg:?}"
     );
+    let notes = msg.plain_lines().join("\n");
+    assert!(notes.contains("Saved chats open in their project."));
+    assert!(!notes.contains("Rebuilt the documentation site."));
     sb.assert_nothing_installed();
 }
 

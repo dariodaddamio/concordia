@@ -38,7 +38,7 @@ fn remove_picker_uses_doctors_login_check() {
 }
 
 #[test]
-fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
+fn doctor_keeps_severity_color_and_hides_provider_paths() {
     use crate::doctor::{Check, Level};
     let mut h = Harness::new(120, 36);
     h.app.doctor = Some(DoctorUi {
@@ -85,7 +85,7 @@ fn doctor_keeps_severity_color_and_fills_detail_space_inside_a_path() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        detail.contains("C:/fixture/") && detail.matches('路').count() >= 15,
+        detail.contains("Codex is available.") && !detail.contains("C:/fixture/"),
         "{detail}"
     );
 }
@@ -476,12 +476,10 @@ fn home_keeps_chat_rows_clear_of_the_intro() {
             .lines()
             .position(|row| row.contains("┌ chats "))
             .unwrap();
-        for label in ["What's new", "Documentation", "F1  Shortcuts"] {
-            assert!(
-                screen.lines().take(chats).any(|row| row.contains(label))
-                    || !screen.contains(label)
-            );
-        }
+        let intro: String = screen.lines().take(chats).collect();
+        assert_eq!(intro.contains("What's new"), height > 24);
+        assert!(!intro.contains("Documentation"));
+        assert!(!intro.contains("F1  Shortcuts"));
         assert!(screen.contains("Parser review"));
     }
 }

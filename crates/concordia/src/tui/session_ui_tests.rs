@@ -221,7 +221,28 @@ fn resumed_history_page_up_renders_earlier_messages_without_dispatching() {
 #[test]
 fn resume_of_session_without_task_record_works() {
     let (mut app, _dir, home, _env_guard) = setup();
-    crate::tui::landing::open_home_tab(&mut app);
+    let other = app.cwd.join("other-project");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(
+        home.join("sessions/other.jsonl"),
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type":"session_meta","payload":{"id":"other-session","cwd":other}}),
+            serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review another project"}]}})
+        ),
+    )
+    .unwrap();
+    let recent = crate::sessions::list_recent_sessions(&app.state_root, 40);
+    crate::tui::landing::open_with(&mut app, recent, None);
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    draw_test_frame(&mut terminal, &mut app, &mut Hits::default());
+    let home_screen: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
     select_account(&app.state_root, "synthetic").unwrap();
     set_model(&app.state_root, "chosen-small-model").unwrap();
     app.open_resume_picker();
@@ -230,8 +251,16 @@ fn resume_of_session_without_task_record_works() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let picker = app.picker.as_ref().expect("resume picker");
-    assert_eq!(picker.rows.len(), 1);
-    assert_eq!(picker.rows[0].id, "resume:synthetic:target-session");
+    let group = &picker.rows[0];
+    assert!(group.disabled() && group.label.ends_with("(1)"));
+    assert_eq!(picker.title, "all chats · 2 total");
+    assert_eq!(picker.rows.len(), 4);
+    assert!(home_screen.contains(&group.label));
+    assert!(home_screen.contains("other-project (1)"));
+    assert_eq!(picker.rows[2].label, "other-project (1)");
+    assert_eq!(picker.rows[3].id, "resume:synthetic:other-session");
+    assert_eq!(picker.state.selected(), Some(1));
+    assert_eq!(picker.rows[1].id, "resume:synthetic:target-session");
     assert!(crate::store::list_tasks(&app.state_root).is_empty());
 
     let (tx, mut rx) = mpsc::unbounded_channel();

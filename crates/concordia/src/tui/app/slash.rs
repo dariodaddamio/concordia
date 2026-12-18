@@ -364,11 +364,6 @@ impl App {
         }
         if line.trim() == "/open" {
             self.open_related_files();
-            self.guide_open_picker(
-                "/open",
-                "preview files mentioned in this chat",
-                "Esc closes without editing",
-            );
             return true;
         }
         if let Some(reference) = line.trim().strip_prefix("/open ") {
@@ -471,7 +466,7 @@ impl App {
             .map(str::trim)
             .filter(|arguments| !arguments.is_empty())
         {
-            self.push_command(line);
+            self.push_command("/worktree delegate");
             self.delegate_managed_command(arguments);
             return true;
         }

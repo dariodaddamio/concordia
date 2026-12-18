@@ -1,5 +1,5 @@
 use super::{
-    changelog_sections, changes_between, compare_stamps, grouped, valid_stamp, PreviewLine,
+    build_news, changes_between, compare_stamps, grouped, valid_stamp, PreviewLine,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -173,14 +173,14 @@ pub fn whats_new(root: &Path) -> io::Result<Vec<PreviewLine>> {
 }
 
 fn changes(previous: Option<&str>, stamp: &str) -> Vec<PreviewLine> {
-    let sections = changelog_sections(include_str!("../../../../CHANGELOG.md"));
+    let sections = build_news();
     let mut lines = match previous {
         Some(previous) => changes_between(&sections, previous, stamp),
         None => grouped(&sections, |section| section == stamp),
     };
     if lines.is_empty() {
         lines.push(PreviewLine::Text(
-            "No changelog entries for this build.".into(),
+            "No release notes for this build.".into(),
         ));
     }
     lines

@@ -56,17 +56,12 @@ fn stable_geometry_open_picker_keeps_rest_geometry_at_fixed_size() {
     h.app.push_user("keep the transcript anchored".into());
     h.draw();
     let idle = h.hits.areas;
-    h.app.show_picker(
-        PickerKind::Model,
-        "model".into(),
-        vec![PickerRow {
-            id: "fixture-model".into(),
-            label: "Fixture model".into(),
-            detail: String::new(),
-        }],
-        false,
-    );
+    h.app.handle_slash("/open");
     h.draw();
+    let name = h.app.cwd.file_name().unwrap().to_string_lossy();
+    let screen = h.screen();
+    assert!(screen.contains(&format!("Open · {name}")));
+    assert!(!screen.contains(h.app.cwd.to_string_lossy().as_ref()));
     assert_eq!(
         (
             h.hits.areas.transcript.x,

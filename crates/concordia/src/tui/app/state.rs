@@ -250,12 +250,21 @@ impl Picker {
     }
 
     pub(in crate::tui) fn select_clamp(&mut self) {
-        let n = self.filtered().len();
+        let rows = self.filtered();
+        let n = rows.len();
         if n == 0 {
             self.state.select(None);
             return;
         }
-        let i = self.state.selected().unwrap_or(0).min(n - 1);
+        let mut i = self.state.selected().unwrap_or(0).min(n - 1);
+        if self.kind == PickerKind::Resume && rows[i].disabled() {
+            let next = (i..n).chain(0..i).find(|&index| !rows[index].disabled());
+            let Some(next) = next else {
+                self.state.select(None);
+                return;
+            };
+            i = next;
+        }
         self.state.select(Some(i));
     }
 }

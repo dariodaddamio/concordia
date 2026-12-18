@@ -49,7 +49,7 @@ impl App {
         self.refresh_store_warning();
         self.show_picker(
             PickerKind::Resume,
-            "chats".into(),
+            "all chats".into(),
             vec![PickerRow {
                 id: "resume:loading".into(),
                 label: "Loading chats…".into(),
@@ -1488,11 +1488,11 @@ impl App {
                     .fixes
                     .iter()
                     .position(|fix| fix.finding == check.detail);
-                let suffix = doctor
-                    .fixed
-                    .get(&index)
-                    .map(|s| format!(" · fixed ({s})"))
-                    .unwrap_or_default();
+                let suffix = if doctor.fixed.contains_key(&index) {
+                    " · fixed"
+                } else {
+                    ""
+                };
                 let id = if let Some(task_id) = &check.chat_task {
                     format!("doctor:chat:{task_id}")
                 } else {
@@ -1504,21 +1504,15 @@ impl App {
                     crate::doctor::Level::Fail => UsageTone::Bad,
                 };
                 self.picker_tones.insert(id.clone(), tone);
-                let detail = fix_index.map_or_else(
-                    || {
-                        if merge_install && check.name == "path" {
-                            "From this checkout, run `.\\scripts\\install-dev.ps1 -Install`, then open a new terminal.".into()
-                        } else {
-                            check.detail.clone()
-                        }
-                    },
-                    |i| {
-                        format!(
-                            "Now: {} · After: {}",
-                            doctor.fixes[i].before, doctor.fixes[i].after
-                        )
-                    },
-                );
+                let cause = crate::doctor::user_detail(check);
+                let action = if fix_index.is_some() {
+                    Some("Enter to review the fix.".into())
+                } else if check.chat_task.is_some() {
+                    Some("Enter to review chat recovery.".into())
+                } else {
+                    crate::doctor::next_action(check)
+                };
+                let detail = action.map_or(cause.clone(), |action| format!("{cause} {action}"));
                 PickerRow {
                     id,
                     label: format!("{tag:4}  {}{suffix}\n{detail}", check.name),
@@ -1536,8 +1530,8 @@ impl App {
         let row = PickerRow {
             id: format!("doctor-confirm:{fix_index}"),
             label: format!(
-                "Apply {}?\nbefore: {}\nafter: {}",
-                fix.finding, fix.before, fix.after
+                "Apply this fix?\nbefore: {}\nafter: {}",
+                fix.before, fix.user_after()
             ),
             detail: format!("impact: {} · y apply / n cancel", fix.impact),
         };
@@ -1577,11 +1571,12 @@ impl App {
                     }
                 }
                 self.refresh_doctor_picker();
-                self.flash(format!("fixed (backup: {backup})"));
+                self.flash("Fix applied. A local backup was saved.");
             }
             Err(error) => {
                 self.dismiss_picker();
-                self.push_system(format!("doctor fix failed · {error}"));
+                crate::logging::warn(&format!("doctor fix failed: {error}"));
+                self.push_system("Concordia could not apply the fix. Check your permissions and try again.");
             }
         }
     }
@@ -2524,39 +2519,29 @@ fn build_resume_picker_payload(
     cwd: &Path,
     current_task: Option<&str>,
 ) -> (String, Vec<PickerRow>) {
-    let scan = crate::sessions::scan_recent_sessions(state_root, 40);
-    let sessions: Vec<_> = scan
-        .records
-        .into_iter()
-        .map(|(session, _)| session)
-        .collect();
+    let (sessions, truncated) = landing::scan_recent_chats(state_root);
     let tasks = crate::store::list_tasks(state_root);
-    let persisted_ids: std::collections::HashSet<_> = tasks
+    let diagnostics = crate::sessions::diagnose_tasks_except(state_root, &tasks, current_task);
+    let task_by_session: HashMap<_, _> = tasks
         .iter()
-        .flat_map(|task| {
-            task.sessions.iter().map(|session| {
-                (
-                    session.provider,
-                    session.account.clone(),
-                    session.native_session_id.clone(),
-                )
-            })
-        })
-        .collect();
-    let native: Vec<_> = sessions
-        .iter()
-        .filter(|session| {
-            !persisted_ids.contains(&(
-                session.provider,
-                session.account.clone(),
-                session.session_id.clone(),
+        .filter_map(|task| {
+            let session = task.sessions.last()?;
+            Some((
+                (session.provider, &session.account, &session.native_session_id),
+                &task.id,
             ))
         })
-        .cloned()
         .collect();
-    let mut rows = tasks_to_picker_rows(&tasks);
-    let diagnostics = crate::sessions::diagnose_tasks_except(state_root, &tasks, current_task);
-    for row in &mut rows {
+    let unavailable: std::collections::HashSet<_> = diagnostics
+        .iter()
+        .filter(|chat| chat.cause().is_some())
+        .map(|chat| (chat.provider, &chat.account, &chat.native_session_id))
+        .collect();
+    let mut task_rows: HashMap<_, _> = tasks_to_picker_rows(&tasks)
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
+    for row in task_rows.values_mut() {
         let Some(task_id) = row.id.strip_prefix("task:") else {
             continue;
         };
@@ -2568,24 +2553,62 @@ fn build_resume_picker_payload(
             }
         }
     }
-    rows.extend(native_session_picker_rows(&native));
-    let folder = cwd
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cwd".into());
-    let mut title = format!("chats · {folder} · {} total", rows.len());
-    if scan.truncated {
+    let mut rows = Vec::new();
+    let mut total = 0;
+    for (index, group) in landing::resume_groups(state_root, cwd, &sessions)
+        .into_iter()
+        .enumerate()
+    {
+        let mut sessions = group.sessions;
+        sessions.retain(|session| {
+            !unavailable.contains(&(session.provider, &session.account, &session.session_id))
+        });
+        let mut chats = native_session_picker_rows(&sessions);
+        for (row, session) in chats.iter_mut().zip(&sessions) {
+            let key = (session.provider, &session.account, &session.session_id);
+            if let Some(task_row) = task_by_session
+                .get(&key)
+                .and_then(|id| task_rows.remove(&format!("task:{id}")))
+            {
+                *row = task_row;
+            }
+            row.detail = format!("{} · {}", group.folder, row.detail);
+        }
+        if chats.is_empty() {
+            continue;
+        }
+        total += chats.len();
+        rows.push(PickerRow {
+            id: format!("resume:group:{index}"),
+            label: format!("{} ({})", group.folder, chats.len()),
+            detail: String::new(),
+        });
+        rows.extend(chats);
+    }
+    let remaining = tasks.iter().filter_map(|task| task_rows.remove(&format!("task:{}", task.id)));
+    let remaining: Vec<_> = remaining.collect();
+    if !remaining.is_empty() {
+        total += remaining.len();
+        rows.push(PickerRow {
+            id: "resume:group:saved".into(),
+            label: "More saved chats".into(),
+            detail: String::new(),
+        });
+        rows.extend(remaining);
+    }
+    let mut title = format!("all chats · {total} total");
+    if truncated {
         title.push_str(" · scan limit reached");
     }
     if rows.is_empty() {
         rows.push(PickerRow {
             id: "none".into(),
-            label: if scan.truncated {
+            label: if truncated {
                 "no chats found in the scan".into()
             } else {
                 "no chats yet".into()
             },
-            detail: if scan.truncated {
+            detail: if truncated {
                 "The scan reached its limit. Check provider history with /terminal native.".into()
             } else {
                 "send a message first — then switch here".into()

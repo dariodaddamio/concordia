@@ -142,22 +142,6 @@ fn settings_permissions_opens_under_its_row_not_in_the_footer() {
 }
 
 #[test]
-fn the_documentation_link_shows_a_hand_pointer() {
-    let mut h = Harness::new(140, 40);
-    landing::open_with(&mut h.app, Vec::new(), None);
-    h.draw();
-    let link = h
-        .hits
-        .areas
-        .home_documentation
-        .expect("Home shows the Documentation link");
-    assert_eq!(
-        super::super::pointer::shape(&h.app, &h.hits, link.x, link.y),
-        "pointer"
-    );
-}
-
-#[test]
 fn home_omits_doctor_failures_and_reports_a_stale_chat_on_open() {
     let _iso = Isolated::new();
     let mut h = Harness::new(140, 40);
@@ -289,30 +273,19 @@ fn home_and_account_usage_show_the_same_resets() {
 }
 
 #[test]
-fn whats_new_shows_whole_bullets_or_marks_clipping() {
-    let mut wide = Harness::new(220, 40);
-    landing::open_with(&mut wide.app, Vec::new(), None);
-    wide.draw();
-    let wide_screen = wide.screen();
-    let bullets: Vec<_> = wide_screen
-        .lines()
-        .filter_map(|line| line.split_once("  · ").map(|(_, bullet)| bullet.trim_end()))
-        .collect();
-    assert_eq!(bullets.len(), 3, "{wide_screen}");
-    assert!(
-        bullets.iter().all(|line| line.ends_with(['.', '…'])),
-        "{wide_screen}"
-    );
-    let mut narrow = Harness::new(80, 40);
-    landing::open_with(&mut narrow.app, Vec::new(), None);
-    narrow.draw();
-    let narrow_screen = narrow.screen();
-    assert!(
-        narrow_screen
-            .lines()
-            .any(|line| line.contains("  · ") && line.ends_with('…')),
-        "{narrow_screen}"
-    );
+fn whats_new_shows_complete_concordia_notes() {
+    for width in [80, 220] {
+        let mut h = Harness::new(width, 40);
+        landing::open_with(&mut h.app, Vec::new(), None);
+        h.draw();
+        let screen = h.screen();
+        let intro: String = screen.lines().take(9).collect::<Vec<_>>().join(" ");
+        assert!(intro.contains("See the keys to answer a question or cancel a turn."));
+        assert!(intro.contains("Open worker details only when you need them."));
+        assert!(!intro.contains('…'), "{intro}");
+        assert!(!intro.contains("Documentation"), "{intro}");
+        assert!(!intro.contains("F1  Shortcuts"), "{intro}");
+    }
 }
 
 #[test]
@@ -342,48 +315,6 @@ fn hidden_accounts_are_omitted_from_switching_and_removal() {
     assert!(!crate::connect::removable(&h.app.state_root)
         .iter()
         .any(|account| account.id == "codex"));
-}
-
-#[test]
-fn documentation_hit_area_matches_the_rendered_label() {
-    for (width, height, welcome) in [
-        (140, 40, true),
-        (95, 22, false),
-        (68, 40, true),
-        (68, 10, true),
-    ] {
-        let mut h = Harness::new(width, height);
-        let cwd = h.app.cwd.clone();
-        let chats = (!welcome).then(|| landing_session("fixture", &cwd, "hello", 1));
-        landing::open_with(&mut h.app, chats.into_iter().collect(), None);
-        h.draw();
-        let buffer = h.term.backend().buffer();
-        let hits: Vec<_> = (0..height)
-            .filter_map(|y| {
-                let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
-                row.find("Documentation")
-                    .map(|byte| Rect::new(row[..byte].chars().count() as u16, y, 13, 1))
-            })
-            .collect();
-        assert_eq!(
-            hits,
-            h.hits
-                .areas
-                .home_documentation
-                .into_iter()
-                .collect::<Vec<_>>(),
-            "{}",
-            h.screen()
-        );
-        if let Some(link) = hits.first() {
-            assert_eq!(
-                pointer::shape(&h.app, &h.hits, link.right() - 1, link.y),
-                "pointer"
-            );
-            h.click(link.x, link.y);
-            assert!(h.screen().contains("opened link"), "{}", h.screen());
-        }
-    }
 }
 
 #[test]
