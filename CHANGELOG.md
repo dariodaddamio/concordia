@@ -1,5 +1,9 @@
 # Changelog
 
+### Fixed (2026-12-18a, local source)
+
+- Local `/update` rebuilds after a one-file change take about 30 seconds, down from about 8 minutes on the benchmark machine.
+
 ### Fixed (2026-12-17e, local source)
 
 - Search results open the matching section and move keyboard focus there. The documentation menu stays usable on tablets and hands navigation back to the sidebar when the window grows.
