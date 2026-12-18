@@ -2,7 +2,7 @@
 
 ### Added (2026-12-18f)
 
-- Claude keeps working on background jobs after its turn ends and replies on its own when they finish.
+- Claude replies on its own when background jobs finish.
 - See how many background jobs a Claude chat is running in the header.
 
 ### Fixed (2026-12-18e)
