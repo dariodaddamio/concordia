@@ -5274,7 +5274,7 @@ fn after_update_shows_changes_once_and_reopens_them() {
     s.resize_to((80, 24));
     let screen = s.screen();
     assert!(screen.contains(&title), "{screen}");
-    let note = "See the keys to answer a question or cancel a turn.";
+    let note = newest_news_bullet();
     assert!(screen.contains(note), "{screen}");
     assert!(screen.contains("Esc close"), "{screen}");
     assert!(!screen.contains("/whats-new for changes"), "{screen}");
@@ -5726,6 +5726,14 @@ fn a_request_the_window_answers_slowly_still_gets_its_reply_on_the_same_connecti
     s.exit();
 }
 
+fn newest_news_bullet() -> &'static str {
+    include_str!("../../../NEWS.md")
+        .lines()
+        .skip_while(|line| !line.starts_with("### "))
+        .find_map(|line| line.strip_prefix("- "))
+        .expect("a bullet in the newest NEWS.md section")
+}
+
 #[test]
 fn home_whats_new_shows_concordia_notes_at_each_size() {
     let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -5735,7 +5743,7 @@ fn home_whats_new_shows_concordia_notes_at_each_size() {
     for size in [(160, 45), (120, 36)] {
         s.resize_to(size);
         s.until("Concordia release notes on Home", |s| {
-            s.find("See the keys to answer a question or cancel a turn.").is_some()
+            s.find(newest_news_bullet()).is_some()
         });
         let screen = s.screen();
         assert!(!screen.contains("Documentation"), "{screen}");
