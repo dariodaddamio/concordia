@@ -803,10 +803,7 @@ impl App {
             .collect()
     }
     pub(in crate::tui) fn on_tick(&mut self, card_header_pressed: bool) -> bool {
-        let doctor_checking = self
-            .picker_load
-            .as_ref()
-            .is_some_and(|load| load.kind == PickerKind::Doctor)
+        let doctor_checking = self.doctor_load.is_some()
             && self
                 .picker
                 .as_ref()
@@ -883,6 +880,7 @@ impl App {
         visible_change |= self.poll_pending_login();
         visible_change |= self.poll_model_refresh();
         visible_change |= self.poll_picker_load();
+        visible_change |= self.poll_doctor_checks();
         visible_change |= self.poll_job();
         visible_change |= landing::poll(self);
         visible_change |= landing::poll_library(self);

@@ -30,6 +30,64 @@ fn the_account_chip_opens_a_dropdown_under_the_header_not_the_bottom_panel() {
 }
 
 #[test]
+fn header_provider_picker_switches_accounts_after_the_running_turn() {
+    let iso = Isolated::new();
+    sign_in_codex(iso.base.path());
+    let mut h = Harness::new(140, 30);
+    select_account(&h.app.state_root, "codex").unwrap();
+    h.app.refresh_binding();
+    h.send("first turn");
+    assert!(h.app.busy);
+    h.app.native_session_id = Some("running-codex-session".into());
+    let chip = h.hits.areas.header_provider.unwrap();
+    h.click(chip.x, chip.y);
+    assert!(
+        footer_row(&h).contains("switches after this turn"),
+        "{}",
+        h.screen()
+    );
+    let target = h
+        .picker_ids()
+        .iter()
+        .position(|id| id == "provider:claude")
+        .unwrap();
+    for _ in 0..target {
+        h.key_down();
+    }
+    h.enter();
+    assert!(h.app.busy);
+    assert_eq!(h.app.account, "codex");
+    assert_eq!(
+        h.app.native_session_id.as_deref(),
+        Some("running-codex-session")
+    );
+    assert!(
+        footer_row(&h).contains("switches after this turn"),
+        "{}",
+        h.screen()
+    );
+
+    let (tx, _) = mpsc::unbounded_channel();
+    h.app.on_turn_done(
+        TurnOutcome {
+            text: "first reply".into(),
+            exit_code: Some(0),
+            session_id: Some("finished-codex-session".into()),
+            ..Default::default()
+        },
+        &tx,
+    );
+    assert_eq!(h.app.account, "claude");
+    assert_eq!(h.app.provider, ProviderKind::Claude);
+    assert!(h.app.native_session_id.is_none());
+    assert_eq!(
+        get_use_selection(&h.app.state_root).unwrap().account,
+        "claude"
+    );
+    assert!(h.transcript_text().contains("first reply"));
+}
+
+#[test]
 fn an_empty_extra_slot_is_not_listed_once_the_provider_has_an_account() {
     let iso = Isolated::new();
     sign_in_codex(iso.base.path());
@@ -419,34 +477,90 @@ fn cursor_usage_based_api_has_no_quota_bar_or_exhausted_percent() {
 }
 
 #[test]
-fn walkthrough_doctor_replaces_checking_at_160_columns() {
+fn walkthrough_doctor_shows_checks_as_they_finish_at_160_columns() {
     let _iso = Isolated::new();
     let mut h = Harness::new(160, 45);
     h.send("/doctor");
     assert!(h.screen().contains("Checking…"), "{}", h.screen());
-    assert!(!footer_row(&h).contains("move"), "{}", h.screen());
-    assert!(h.wait_for(|h| h.app.doctor.is_some()), "{}", h.screen());
-    h.draw();
-    let screen = h.screen();
-    let picker = h.app.picker.as_ref().unwrap();
-    let first = picker.rows[0].label.lines().next().unwrap();
-    assert!(screen.contains(first), "{screen}");
-    assert!(!screen.contains("Checking…"), "{screen}");
-
-    h.app.open_doctor();
+    assert!(footer_row(&h).contains("Esc close"), "{}", h.screen());
     let (sender, receiver) = std::sync::mpsc::channel();
-    let load = h.app.picker_load.as_mut().unwrap();
+    let load = h.app.doctor_load.as_mut().unwrap();
+    load.pending = vec!["Memory", "Provider CLIs"];
     load.rx = receiver;
-    load.started -= Duration::from_secs(16);
     h.tick(1);
     h.draw();
     assert!(
-        h.screen().contains("Checks took too long"),
+        h.screen().contains("Checking… Provider CLIs"),
         "{}",
         h.screen()
     );
+
+    let finish = |group, name| {
+        sender
+            .send((
+                group,
+                vec![crate::doctor::Check {
+                    level: crate::doctor::Level::Ok,
+                    name,
+                    detail: format!("{group} finished."),
+                    chat_task: None,
+                }],
+            ))
+            .unwrap();
+    };
+    finish("Memory", "memory");
+    h.tick(1);
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("ok    memory"), "{screen}");
+    assert!(!screen.contains("Checking… Memory"), "{screen}");
+    assert!(screen.contains("Checking… Provider CLIs"), "{screen}");
+    if h.app.appearance.ui.motion {
+        assert!(
+            screen.contains(super::super::draw::spinner(h.app.tick_count)),
+            "{screen}"
+        );
+    }
+    std::thread::sleep(Duration::from_secs(16));
+    h.tick(1);
+    h.draw();
+    assert!(
+        h.screen().contains("Checking… Provider CLIs"),
+        "{}",
+        h.screen()
+    );
+    finish("Provider CLIs", "codex");
+    h.tick(1);
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("ok    memory"), "{screen}");
+    assert!(screen.contains("ok    codex"), "{screen}");
+    assert!(!screen.contains("Checking…"), "{screen}");
+    assert!(h.app.doctor_load.is_none());
+
+    h.send("/doctor");
+    h.key(KeyCode::Esc, KeyModifiers::NONE);
+    h.tick(1);
+    assert!(h.app.picker.is_none());
+    assert!(h.app.doctor_load.is_none());
+}
+
+#[test]
+fn doctor_runs_the_local_checks_to_completion() {
+    let _iso = Isolated::new();
+    let mut h = Harness::new(160, 45);
+    h.send("/doctor");
+    assert!(
+        h.wait_for(|h| h.app.doctor_load.is_none()),
+        "{}",
+        h.screen()
+    );
+    h.draw();
     assert!(!h.screen().contains("Checking…"), "{}", h.screen());
-    drop(sender);
+    let checks = &h.app.doctor.as_ref().unwrap().checks;
+    assert!(checks.iter().any(|check| check.name == "build"));
+    assert!(checks.iter().any(|check| check.name == "codex"));
+    assert!(checks.iter().any(|check| check.name == "update"));
 }
 
 #[test]
@@ -501,6 +615,11 @@ fn walkthrough_account_pickers_share_rows_and_wrap_details_at_80_columns() {
     };
     h.app.build_use_picker();
     let expected = account_rows(&h, "use:");
+    let ids = h.picker_ids();
+    assert_eq!(
+        &ids[expected.len()..expected.len() + 3],
+        ["use-add", "use-remove", "use-handoff"]
+    );
     assert_eq!(expected[0].0, "codex");
     assert!(expected.iter().any(|(id, _, _)| id == "antigravity"));
     let detail = "The provider returned a usage report without any account limits. Open the provider usage page for the full report.";
@@ -512,6 +631,7 @@ fn walkthrough_account_pickers_share_rows_and_wrap_details_at_80_columns() {
             h.app
                 .toggle_header_dropdown(&mut h.hits, PickerKind::Provider, chip);
             assert_eq!(account_rows(&h, "provider:"), expected);
+            assert_eq!(h.picker_ids().len(), expected.len());
         } else {
             h.app.build_use_picker();
         }
@@ -528,6 +648,6 @@ fn walkthrough_account_pickers_share_rows_and_wrap_details_at_80_columns() {
     let add = h.app.picker.as_ref().unwrap();
     assert_eq!(add.rows[0].label, "Codex");
     assert!(add.rows[0].detail.starts_with("Connected"));
-    assert!(add.rows.iter().any(|row| row.label == "Grok Build"));
+    assert!(add.rows.iter().any(|row| row.label == "Cursor CLI"));
     assert!(add.rows.iter().any(|row| row.label == "Grok CLI"));
 }

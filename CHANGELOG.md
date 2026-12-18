@@ -1,8 +1,13 @@
 # Changelog
 
+### Fixed (2026-12-18f, local source)
+
+- When no accounts are connected, /use selects Add account first.
+
 ### Fixed (2026-12-18e, local source)
 
-- Doctor shows progress and replaces it with check results.
+- Doctor shows each result as it arrives and keeps a spinner beside unfinished checks until they finish. Esc closes the panel.
+- Choose an account from the header during a turn to switch once the turn finishes.
 - The permissions menu stays within Settings at 80 columns.
 - The account menus agree on account names and order, and wrap usage details.
 - The Usage panel aligns its cards and shows the keys that work.

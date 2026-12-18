@@ -310,14 +310,15 @@ impl App {
                 "usage limit reached; choose another account or model to continue. Queued prompts stay paused.",
             );
         }
-        if !self.continuation.automatic {
+        let automatic = self.continuation.automatic && self.pending_account_switch.is_none();
+        if !automatic {
             self.open_continuation_picker();
         }
         if self.continuation.retry == Retry::RequiresReview {
             self.push_system("automatic continuation stopped: provider or tool completion is uncertain. Inspect its output before continuing.");
             return None;
         }
-        if !self.continuation.automatic {
+        if !automatic {
             return None;
         }
         if self.continuation.tried.len() >= 4 {

@@ -368,6 +368,10 @@ pub(super) fn handle_key(
             return false;
         }
         if picker.kind == PickerKind::Doctor
+            && app
+                .doctor
+                .as_ref()
+                .is_none_or(|doctor| doctor.checks.is_empty())
             && app.editor.text().is_empty()
             && app.history.last().is_some_and(|line| line == "/doctor")
             && matches!(key.code, KeyCode::Up | KeyCode::Down)

@@ -427,16 +427,16 @@ fn check(level: Level, name: &'static str, detail: impl Into<String>) -> Check {
     }
 }
 
-pub type VersionProbe<'a> = &'a dyn Fn(&Path) -> Result<String, String>;
+pub type VersionProbe<'a> = &'a (dyn Fn(&Path) -> Result<String, String> + Sync);
 
 pub struct Env<'a> {
     pub state_root: PathBuf,
     pub running_exe: Option<PathBuf>,
     pub active_exe: PathBuf,
     pub pointer: Option<String>,
-    pub provider_bin:
-        &'a dyn Fn(ProviderKind) -> Result<crate::provider::Located, crate::provider::NotFound>,
-    pub which: &'a dyn Fn(&str) -> Option<PathBuf>,
+    pub provider_bin: &'a (dyn Fn(ProviderKind) -> Result<crate::provider::Located, crate::provider::NotFound>
+             + Sync),
+    pub which: &'a (dyn Fn(&str) -> Option<PathBuf> + Sync),
     pub version_of: Option<VersionProbe<'a>>,
     pub source_checkout: Option<PathBuf>,
     pub release_repo: Option<String>,
@@ -454,36 +454,59 @@ pub fn run(env: &Env<'_>) -> Vec<Check> {
 }
 
 fn run_excluding_chat(env: &Env<'_>, current_task: Option<&str>) -> Vec<Check> {
-    let mut out = vec![check(Level::Ok, "build", version_line())];
-    out.push(check_binary(env));
-    out.push(check_pointer(env));
-    out.push(check_path_resolution(env));
-    if let Some(row) = check_shortcut(false) {
-        out.push(row);
-    }
-    if let Some(row) = check_shortcut(true) {
-        out.push(row);
-    }
-    out.push(check_state_dir(&env.state_root));
-    out.push(check_store(&env.state_root));
-    out.extend(check_unopenable_chats(&env.state_root, current_task));
-    out.push(check_log(&env.state_root));
-    out.push(check_config(&env.state_root));
-    out.extend(check_mcp(&env.state_root));
-    out.push(check_user_commands(&env.state_root));
-    out.extend(check_providers(env));
-    out.extend(check_accounts(&env.state_root));
-    out.push(check_memory());
-    for (warn, name, detail) in
-        crate::integration::doctor_rows(&env.state_root, &crate::update::resolve_active_exe())
-    {
-        out.push(check(
-            if warn { Level::Warn } else { Level::Ok },
-            name,
-            detail,
-        ));
-    }
-    out.push(match (env.which)("powershell.exe") {
+    CHECK_GROUPS
+        .iter()
+        .flat_map(|(_, run)| run(env, current_task))
+        .collect()
+}
+
+type CheckGroup = (&'static str, fn(&Env<'_>, Option<&str>) -> Vec<Check>);
+
+const CHECK_GROUPS: &[CheckGroup] = &[
+    ("Build", |_, _| {
+        vec![check(Level::Ok, "build", version_line())]
+    }),
+    ("Install", |env, _| vec![check_binary(env)]),
+    ("Build pointer", |env, _| vec![check_pointer(env)]),
+    ("PATH", |env, _| vec![check_path_resolution(env)]),
+    ("Start menu shortcut", |_, _| {
+        check_shortcut(false).into_iter().collect()
+    }),
+    ("Desktop shortcut", |_, _| {
+        check_shortcut(true).into_iter().collect()
+    }),
+    ("State directory", |env, _| {
+        vec![check_state_dir(&env.state_root)]
+    }),
+    ("Store", |env, _| vec![check_store(&env.state_root)]),
+    ("Chat recovery", |env, current| {
+        check_unopenable_chats(&env.state_root, current)
+    }),
+    ("Log", |env, _| vec![check_log(&env.state_root)]),
+    ("Configuration", |env, _| {
+        vec![check_config(&env.state_root)]
+    }),
+    ("MCP", |env, _| check_mcp(&env.state_root)),
+    ("User commands", |env, _| {
+        vec![check_user_commands(&env.state_root)]
+    }),
+    ("Provider CLIs", |env, _| check_providers(env)),
+    ("Accounts", |env, _| check_accounts(&env.state_root)),
+    ("Memory", |_, _| vec![check_memory()]),
+    ("Integrations", |env, _| check_integrations(env)),
+    ("Clipboard", |env, _| vec![check_clipboard(env)]),
+    ("Updates", |env, _| vec![check_updates(env)]),
+];
+
+fn check_integrations(env: &Env<'_>) -> Vec<Check> {
+    crate::integration::doctor_rows(&env.state_root, &crate::update::resolve_active_exe())
+        .into_iter()
+        .map(|(warn, name, detail)| check(if warn { Level::Warn } else { Level::Ok }, name, detail))
+        .collect()
+}
+
+fn check_clipboard(env: &Env<'_>) -> Check {
+    match (env.which)("powershell.exe") {
         Some(_) => check(
             Level::Ok,
             "clipboard",
@@ -494,8 +517,11 @@ fn run_excluding_chat(env: &Env<'_>, current_task: Option<&str>) -> Vec<Check> {
             "clipboard",
             "powershell.exe not on PATH; copy and paste will not work",
         ),
-    });
-    out.push(match &env.source_checkout {
+    }
+}
+
+fn check_updates(env: &Env<'_>) -> Check {
+    match &env.source_checkout {
         Some(p) => check(
             Level::Ok,
             "update",
@@ -516,8 +542,7 @@ fn run_excluding_chat(env: &Env<'_>, current_task: Option<&str>) -> Vec<Check> {
                 "no source checkout and no release feed (set CONCORDIA_UPDATE_REPO=owner/name); /update has nothing to update from",
             ),
         },
-    });
-    out
+    }
 }
 
 fn check_mcp(root: &Path) -> Vec<Check> {
@@ -1044,10 +1069,9 @@ pub fn summary(checks: &[Check]) -> (usize, usize) {
 }
 
 pub fn real_env<'a>(
-    provider_bin: &'a dyn Fn(
-        ProviderKind,
-    ) -> Result<crate::provider::Located, crate::provider::NotFound>,
-    which: &'a dyn Fn(&str) -> Option<PathBuf>,
+    provider_bin: &'a (dyn Fn(ProviderKind) -> Result<crate::provider::Located, crate::provider::NotFound>
+             + Sync),
+    which: &'a (dyn Fn(&str) -> Option<PathBuf> + Sync),
     version_of: Option<VersionProbe<'a>>,
 ) -> Env<'a> {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -1252,6 +1276,47 @@ pub fn run_fast_checks_for_chat(state_root: &Path, current_task: Option<&str>) -
     run_excluding_chat(&env, current_task)
 }
 
+pub fn fast_check_groups() -> impl Iterator<Item = &'static str> {
+    CHECK_GROUPS.iter().map(|(name, _)| *name)
+}
+
+pub fn stream_fast_checks_for_chat(
+    state_root: &Path,
+    current_task: Option<&str>,
+    report: impl Fn(&'static str, Vec<Check>) + Sync,
+) {
+    let which = |name: &str| which::which(name).ok();
+    let mut env = real_env(&resolve_provider_bin, &which, None);
+    env.state_root = state_root.to_path_buf();
+    std::thread::scope(|scope| {
+        for &(name, run) in CHECK_GROUPS {
+            let env = &env;
+            let report = &report;
+            let started = std::thread::Builder::new()
+                .name(format!("concordia-doctor-{name}"))
+                .spawn_scoped(scope, move || {
+                    let rows = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run(env, current_task)
+                    }))
+                    .unwrap_or_else(|_| {
+                        vec![check(
+                            Level::Fail,
+                            name,
+                            "Check stopped before returning results.",
+                        )]
+                    });
+                    report(name, rows);
+                });
+            if started.is_err() {
+                report(
+                    name,
+                    vec![check(Level::Fail, name, "Check could not start.")],
+                );
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1308,11 +1373,9 @@ mod tests {
 
     fn env<'a>(
         fx: &Fx,
-        provider_bin: &'a dyn Fn(
-            ProviderKind,
-        )
-            -> Result<crate::provider::Located, crate::provider::NotFound>,
-        which: &'a dyn Fn(&str) -> Option<PathBuf>,
+        provider_bin: &'a (dyn Fn(ProviderKind) -> Result<crate::provider::Located, crate::provider::NotFound>
+                 + Sync),
+        which: &'a (dyn Fn(&str) -> Option<PathBuf> + Sync),
     ) -> Env<'a> {
         let active = fx.exe_file("concordia-a.exe");
         Env {

@@ -3042,7 +3042,7 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                     .fg(Color::DarkGray)
                     .add_modifier(Modifier::DIM);
             }
-            if r.id == "doctor:loading" {
+            if r.id.starts_with("doctor:pending:") {
                 let marker = if app.appearance.ui.motion {
                     spinner(app.tick_count)
                 } else {
@@ -3500,7 +3500,15 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             .selected()
             .and_then(|index| picker.filtered().get(index).copied());
         let hint = match selected.map(|row| row.id.as_str()) {
-            Some("doctor:loading") => "Esc close",
+            Some(id)
+                if id.starts_with("doctor:pending:")
+                    && app
+                        .doctor
+                        .as_ref()
+                        .is_some_and(|doctor| doctor.checks.is_empty()) =>
+            {
+                "Esc close"
+            }
             Some(id) if id.starts_with("doctor:fix:") => "↑↓ move · Enter review fix · Esc close",
             Some(id) if id.starts_with("doctor:chat:") => "↑↓ move · Enter repair chat · Esc close",
             _ => "↑↓ move · Esc close",

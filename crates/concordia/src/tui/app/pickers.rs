@@ -94,7 +94,6 @@ impl App {
             });
         self.picker_load = Some(PickerLoad {
             generation,
-            started: Instant::now(),
             kind,
             rx,
         });
@@ -107,15 +106,11 @@ impl App {
         let generation = load.generation;
         let expected = load.kind;
         let result = match load.rx.try_recv() {
-            Ok(payload) => Ok(payload),
-            Err(std_mpsc::TryRecvError::Empty)
-                if expected == PickerKind::Doctor && load.started.elapsed() >= Duration::from_secs(15) =>
-            {
-                Err("Checks took too long. Close this panel and run /doctor to try again.")
-            }
+            Ok(payload) => payload,
             Err(std_mpsc::TryRecvError::Empty) => return false,
             Err(std_mpsc::TryRecvError::Disconnected) => {
-                Err("Checks stopped before returning results. Close this panel and run /doctor to try again.")
+                self.picker_load = None;
+                return false;
             }
         };
         self.picker_load = None;
@@ -129,20 +124,6 @@ impl App {
         {
             return false;
         }
-        let result = match result {
-            Ok(payload) => payload,
-            Err(detail) if expected == PickerKind::Doctor => {
-                let picker = self.picker.as_mut().expect("matching picker");
-                picker.rows = vec![PickerRow {
-                    id: "doctor:error".into(),
-                    label: format!("Checks unavailable\n{detail}"),
-                    detail: String::new(),
-                }];
-                picker.select_clamp();
-                return true;
-            }
-            Err(_) => return false,
-        };
         match result {
             PickerLoadPayload::Customization(rows) => {
                 let Some(picker) = self.picker.as_mut() else {
@@ -161,15 +142,6 @@ impl App {
                 picker.rows = rows;
                 picker.filter = filter;
                 picker.select_clamp();
-                true
-            }
-            PickerLoadPayload::Doctor { checks, fixes } => {
-                self.doctor = Some(DoctorUi {
-                    checks,
-                    fixes,
-                    fixed: HashMap::new(),
-                });
-                self.refresh_doctor_picker();
                 true
             }
         }
@@ -432,7 +404,7 @@ impl App {
         self.refresh_store_warning();
         let mut rows = self.account_picker_rows(PickerKind::Use);
         let has_connected = rows.iter().any(|row| row.detail != "not connected");
-        rows.push(PickerRow {
+        let add = PickerRow {
             id: "use-add".into(),
             label: "Add account".into(),
             detail: if !has_connected {
@@ -440,13 +412,16 @@ impl App {
             } else {
                 "connect another provider account".into()
             },
-        });
+        };
         if has_connected {
+            rows.push(add);
             rows.push(PickerRow {
                 id: "use-remove".into(),
                 label: "Remove account".into(),
                 detail: "take an account out of Concordia".into(),
             });
+        } else {
+            rows.insert(0, add);
         }
         rows.push(PickerRow {
             id: "use-handoff".into(),
@@ -927,12 +902,7 @@ impl App {
             let current = provider == Some(self.provider)
                 && (self.provider != ProviderKind::GrokBuild
                     || grok_cli == is_grok_cli(self.provider, self.home_path.as_deref()));
-            let base = match *id {
-                "grok-build" => "cursor",
-                "grok-cli" => "grok",
-                id => id,
-            };
-            (!current, provider.map(ProviderKind::as_str), base)
+            !current
         });
         let mut rows: Vec<_> = options
             .into_iter()
@@ -1181,6 +1151,23 @@ impl App {
             rows,
             true,
         );
+        if self.busy {
+            self.footer_left = "Enter switches after this turn · ↑↓ move · Esc close".into();
+        }
+    }
+
+    fn switch_header_account(&mut self, account: &str) {
+        if let Err(error) = select_account(&self.state_root, account) {
+            self.push_system(format!("provider switch failed · {error}"));
+        } else {
+            self.refresh_account_continuity();
+        }
+    }
+
+    pub(in crate::tui) fn apply_pending_account_switch(&mut self) {
+        if let Some(account) = self.pending_account_switch.take() {
+            self.switch_header_account(&account);
+        }
     }
 
     pub(in crate::tui) fn toggle_header_dropdown(
@@ -1493,27 +1480,100 @@ impl App {
         self.show_picker_at(kind, title, rows, filterable, 0);
     }
     pub(in crate::tui) fn open_doctor(&mut self) {
-        self.doctor = None;
-        self.show_picker(
-            PickerKind::Doctor,
-            "doctor".into(),
-            vec![PickerRow {
-                id: "doctor:loading".into(),
-                label: "Checking…".into(),
-                detail: String::new(),
-            }],
-            false,
-        );
-        self.footer_left = "Esc close".into();
+        self.start_doctor_checks(None);
+    }
+
+    fn start_doctor_checks(&mut self, applied: Option<(String, String)>) {
+        self.doctor = Some(DoctorUi {
+            checks: Vec::new(),
+            fixes: Vec::new(),
+            fixed: HashMap::new(),
+        });
+        let (tx, rx) = std_mpsc::channel();
+        self.doctor_load = Some(DoctorLoad {
+            pending: crate::doctor::fast_check_groups().collect(),
+            rx,
+            applied,
+        });
+        self.show_picker(PickerKind::Doctor, "doctor".into(), Vec::new(), false);
+        self.refresh_doctor_picker();
         let state_root = self.state_root.clone();
         let current_task = self.task_id.clone();
-        self.start_picker_load(PickerKind::Doctor, "concordia-doctor", move || {
-            let checks =
-                crate::doctor::run_fast_checks_for_chat(&state_root, current_task.as_deref());
-            let fixes = crate::doctor::proposed_fixes(&state_root, &checks);
-            PickerLoadPayload::Doctor { checks, fixes }
-        });
+        let _ = std::thread::Builder::new()
+            .name("concordia-doctor".into())
+            .spawn(move || {
+                crate::doctor::stream_fast_checks_for_chat(
+                    &state_root,
+                    current_task.as_deref(),
+                    |group, checks| {
+                        let _ = tx.send((group, checks));
+                    },
+                );
+            });
     }
+
+    pub(in crate::tui) fn poll_doctor_checks(&mut self) -> bool {
+        let Some(load) = self.doctor_load.as_mut() else {
+            return false;
+        };
+        if !self.picker.as_ref().is_some_and(|picker| {
+            matches!(picker.kind, PickerKind::Doctor | PickerKind::DoctorConfirm)
+        }) {
+            self.doctor_load = None;
+            return false;
+        }
+        let Some(doctor) = self.doctor.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        loop {
+            match load.rx.try_recv() {
+                Ok((group, checks)) => {
+                    load.pending.retain(|pending| *pending != group);
+                    if let Some((finding, backup)) = &load.applied {
+                        if let Some(index) =
+                            checks.iter().position(|check| &check.detail == finding)
+                        {
+                            doctor
+                                .fixed
+                                .insert(doctor.checks.len() + index, backup.clone());
+                        }
+                    }
+                    doctor
+                        .fixes
+                        .extend(crate::doctor::proposed_fixes(&self.state_root, &checks));
+                    doctor.checks.extend(checks);
+                    changed = true;
+                }
+                Err(std_mpsc::TryRecvError::Empty) => break,
+                Err(std_mpsc::TryRecvError::Disconnected) => {
+                    changed |= !load.pending.is_empty();
+                    doctor
+                        .checks
+                        .extend(load.pending.drain(..).map(|name| crate::doctor::Check {
+                            level: crate::doctor::Level::Fail,
+                            name,
+                            detail: "Check stopped before returning results.".into(),
+                            chat_task: None,
+                        }));
+                    break;
+                }
+            }
+        }
+        if load.pending.is_empty() {
+            self.doctor_load = None;
+        }
+        if changed
+            && self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.kind == PickerKind::Doctor)
+        {
+            self.refresh_doctor_picker();
+        }
+        changed
+    }
+
     pub(in crate::tui) fn refresh_doctor_picker(&mut self) {
         let Some(doctor) = self.doctor.as_ref() else {
             return;
@@ -1529,15 +1589,8 @@ impl App {
                 || doctor.fixes.iter().any(|fix| fix.finding == check.detail);
             (severity, !actionable)
         });
-        let merge_install = checks
-            .iter()
-            .any(|(_, check)| check.name == "install" && check.level == crate::doctor::Level::Warn)
-            && checks
-                .iter()
-                .any(|(_, check)| check.name == "path" && check.detail.contains("not on PATH"));
-        let rows = checks
+        let mut rows: Vec<_> = checks
             .into_iter()
-            .filter(|(_, check)| !(merge_install && check.name == "install"))
             .map(|(index, check)| {
                 let tag = check.level.tag();
                 let fix_index = doctor
@@ -1552,7 +1605,10 @@ impl App {
                 let id = if let Some(task_id) = &check.chat_task {
                     format!("doctor:chat:{task_id}")
                 } else {
-                    fix_index.map_or_else(|| format!("doctor:check:{index}"), |i| format!("doctor:fix:{i}"))
+                    fix_index.map_or_else(
+                        || format!("doctor:check:{index}"),
+                        |i| format!("doctor:fix:{i}"),
+                    )
                 };
                 let tone = match check.level {
                     crate::doctor::Level::Ok => UsageTone::Ok,
@@ -1576,8 +1632,31 @@ impl App {
                 }
             })
             .collect();
-        self.show_picker(PickerKind::Doctor, "doctor".into(), rows, false);
-        self.footer_left = "↑↓ move · Esc close".into();
+        if let Some(load) = &self.doctor_load {
+            rows.extend(load.pending.iter().map(|group| PickerRow {
+                id: format!("doctor:pending:{group}"),
+                label: format!("Checking… {group}"),
+                detail: String::new(),
+            }));
+        }
+        if let Some(picker) = self
+            .picker
+            .as_mut()
+            .filter(|picker| picker.kind == PickerKind::Doctor)
+        {
+            let selected = picker
+                .state
+                .selected()
+                .and_then(|index| picker.rows.get(index))
+                .filter(|row| !row.id.starts_with("doctor:pending:"))
+                .and_then(|row| rows.iter().position(|new| new.id == row.id))
+                .unwrap_or(0);
+            picker.rows = rows;
+            picker.state.select(Some(selected));
+            picker.select_clamp();
+        } else {
+            self.show_picker(PickerKind::Doctor, "doctor".into(), rows, false);
+        }
     }
     pub(in crate::tui) fn open_doctor_confirmation(&mut self, fix_index: usize) {
         let Some(fix) = self.doctor.as_ref().and_then(|d| d.fixes.get(fix_index)) else {
@@ -1617,16 +1696,7 @@ impl App {
                     .nth(1)
                     .unwrap_or("unknown backup")
                     .to_string();
-                let checks = crate::doctor::run_fast_checks_at(&self.state_root);
-                if let Some(doctor) = self.doctor.as_mut() {
-                    doctor.checks = checks;
-                    doctor.fixes = crate::doctor::proposed_fixes(&self.state_root, &doctor.checks);
-                    if let Some(index) = doctor.checks.iter().position(|c| c.detail == fix.finding)
-                    {
-                        doctor.fixed.insert(index, backup.clone());
-                    }
-                }
-                self.refresh_doctor_picker();
+                self.start_doctor_checks(Some((fix.finding, backup)));
                 self.flash("Fix applied. A local backup was saved.");
             }
             Err(error) => {
@@ -1745,10 +1815,15 @@ impl App {
         if self
             .picker
             .as_ref()
-            .is_some_and(|picker| matches!(picker.kind, PickerKind::Resume | PickerKind::Doctor))
+            .is_some_and(|picker| picker.kind == PickerKind::Resume)
         {
             self.picker_load_generation = self.picker_load_generation.wrapping_add(1);
             self.picker_load = None;
+        }
+        if self.picker.as_ref().is_some_and(|picker| {
+            matches!(picker.kind, PickerKind::Doctor | PickerKind::DoctorConfirm)
+        }) {
+            self.doctor_load = None;
         }
         self.effort_model = None;
         self.header_dropdown = None;
@@ -2013,7 +2088,6 @@ impl App {
                 kind,
                 PickerKind::Resume
                     | PickerKind::Use
-                    | PickerKind::Provider
                     | PickerKind::Model
                     | PickerKind::Effort
                     | PickerKind::Usage
@@ -2510,10 +2584,17 @@ impl App {
             }
             PickerKind::Provider => {
                 if let Some(account) = id.strip_prefix("provider:") {
-                    if let Err(error) = select_account(&self.state_root, account) {
-                        self.push_system(format!("provider switch failed · {error}"));
+                    if self.busy {
+                        self.pending_account_switch =
+                            (account != self.account).then(|| account.to_owned());
+                        let notice = if self.pending_account_switch.is_some() {
+                            "Account switches after this turn"
+                        } else {
+                            "Keeping the current account"
+                        };
+                        self.flash(notice);
                     } else {
-                        self.refresh_account_continuity();
+                        self.switch_header_account(account);
                     }
                 }
             }
