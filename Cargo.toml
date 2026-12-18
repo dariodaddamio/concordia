@@ -18,9 +18,11 @@ opt-level = 3
 # whole-program optimization below.
 strip = "symbols"
 panic = "unwind"
+incremental = true
 
 [profile.dist]
 inherits = "release"
+incremental = false
 lto = "thin"
 codegen-units = 1
 

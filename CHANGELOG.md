@@ -14,6 +14,10 @@
 - Worker starts show a short receipt with expandable details. Ctrl+G opens Agents.
 - Doctor shows plain causes and next actions, and Open shows the project name.
 
+### Fixed (2026-12-18a, local source)
+
+- Local `/update` rebuilds after a one-file change take about 30 seconds, down from about 8 minutes on the benchmark machine.
+
 ### Fixed (2026-12-17j, local source)
 
 - Saved chats opened from another workspace use the display path for the new tab and provider launch on Windows.

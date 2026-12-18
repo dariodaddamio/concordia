@@ -1703,11 +1703,6 @@ fn run_cargo_build(
         "--message-format=json",
     ])
     .current_dir(root);
-    let inherited_jobs = std::env::var("CARGO_BUILD_JOBS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(2);
-    cmd.env("CARGO_BUILD_JOBS", inherited_jobs.clamp(1, 2).to_string());
     if let Some(dir) = target_dir {
         cmd.arg("--target-dir").arg(dir);
     }
@@ -1855,6 +1850,60 @@ mod tests {
         let c = dir.join("crates").join("concordia");
         fs::create_dir_all(&c).unwrap();
         fs::write(c.join("Cargo.toml"), "").unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cargo_build_inherits_job_setting() {
+        let _guard = crate::accounts::TEST_ENV
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        const JOBS: &str = "CARGO_BUILD_JOBS";
+        struct RestoreJobs(Option<std::ffi::OsString>);
+        impl Drop for RestoreJobs {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => env::set_var(JOBS, value),
+                    None => env::remove_var(JOBS),
+                }
+            }
+        }
+        let _restore = RestoreJobs(env::var_os(JOBS));
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        fake_checkout(root);
+        let exe = root.join("concordia.exe");
+        fs::write(&exe, "").unwrap();
+        fs::write(
+            root.join("artifact.json"),
+            format!(
+                "{}\r\n",
+                serde_json::json!({
+                    "reason": "compiler-artifact",
+                    "target": {"name": "concordia", "kind": ["bin"]},
+                    "profile": {"test": false},
+                    "manifest_path": root.join("crates/concordia/Cargo.toml"),
+                    "executable": exe,
+                })
+            ),
+        )
+        .unwrap();
+        let cargo = root.join("cargo.cmd");
+        fs::write(
+            &cargo,
+            "@echo off\r\nif defined CARGO_BUILD_JOBS (echo jobs=%CARGO_BUILD_JOBS%) else (echo jobs=unset)\r\ntype artifact.json\r\n",
+        )
+        .unwrap();
+
+        for value in [None, Some("6"), Some("0"), Some("9999")] {
+            match value {
+                Some(value) => env::set_var(JOBS, value),
+                None => env::remove_var(JOBS),
+            }
+            let (built, log) = run_cargo_build(&cargo, root, None, &JobControl::default()).unwrap();
+            assert_eq!(built, exe);
+            assert_eq!(log, format!("jobs={}", value.unwrap_or("unset")));
+        }
     }
 
     #[test]
