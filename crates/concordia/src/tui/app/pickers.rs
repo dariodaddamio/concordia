@@ -1589,8 +1589,15 @@ impl App {
                 || doctor.fixes.iter().any(|fix| fix.finding == check.detail);
             (severity, !actionable)
         });
+        let merge_install = checks
+            .iter()
+            .any(|(_, check)| check.name == "install" && check.level == crate::doctor::Level::Warn)
+            && checks
+                .iter()
+                .any(|(_, check)| check.name == "path" && check.detail.contains("not on PATH"));
         let mut rows: Vec<_> = checks
             .into_iter()
+            .filter(|(_, check)| !(merge_install && check.name == "install"))
             .map(|(index, check)| {
                 let tag = check.level.tag();
                 let fix_index = doctor

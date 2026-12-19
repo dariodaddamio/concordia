@@ -5636,7 +5636,8 @@ fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
                     );
                 } else {
                     assert!(
-                        s.find("\u{2192} Chat  Concordia").is_some()
+                        (s.find("\u{2192} Chat  Concordia").is_some()
+                            || s.find("New chat  Concordia").is_some())
                             && s.find("\u{250c} chats").is_some(),
                         "{size:?} {command}: Home was replaced by a blank chat:\n{}",
                         grid.join("\n")

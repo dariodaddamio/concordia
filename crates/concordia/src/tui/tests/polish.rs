@@ -521,8 +521,9 @@ fn walkthrough_doctor_shows_checks_as_they_finish_at_160_columns() {
             "{screen}"
         );
     }
-    std::thread::sleep(Duration::from_secs(16));
-    h.tick(1);
+    // 80 ticks at the live 200 ms tick rate stand in for 16 s with no result:
+    // the slow group must stay pending, with no timeout replacing it.
+    h.tick(80);
     h.draw();
     assert!(
         h.screen().contains("Checking… Provider CLIs"),
