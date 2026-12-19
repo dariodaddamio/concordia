@@ -233,7 +233,23 @@ impl tabs::TabState for RunTab {
 
 fn tab_labels(tabs: &tabs::TabSet<RunTab>) -> Vec<TabChip> {
     if tabs.has_multiple() {
-        tabs.tabs.iter().map(|t| t.app.tab_chip()).collect()
+        let multiple_homes = tabs.tabs.iter().filter(|tab| tab.app.is_home_tab()).count() > 1;
+        let mut home_number = 0;
+        tabs.tabs
+            .iter()
+            .map(|tab| {
+                let mut chip = tab.app.tab_chip();
+                if multiple_homes && tab.app.is_home_tab() {
+                    home_number += 1;
+                    let workspace = tab.app.cwd.file_name().and_then(|name| name.to_str());
+                    chip.title = match workspace {
+                        Some(workspace) => format!("Home {home_number} · {workspace}"),
+                        None => format!("Home {home_number}"),
+                    };
+                }
+                chip
+            })
+            .collect()
     } else {
         Vec::new()
     }

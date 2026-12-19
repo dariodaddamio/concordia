@@ -209,6 +209,12 @@ pub(in crate::tui) struct DoctorUi {
     pub(in crate::tui) fixed: HashMap<usize, String>,
 }
 
+pub(in crate::tui) struct DoctorLoad {
+    pub(in crate::tui) pending: Vec<&'static str>,
+    pub(in crate::tui) rx: std_mpsc::Receiver<(&'static str, Vec<crate::doctor::Check>)>,
+    pub(in crate::tui) applied: Option<(String, String)>,
+}
+
 pub(in crate::tui) struct ModelRefresh {
     pub(in crate::tui) provider: ProviderKind,
     pub(in crate::tui) account: String,
@@ -217,14 +223,7 @@ pub(in crate::tui) struct ModelRefresh {
 
 pub(in crate::tui) enum PickerLoadPayload {
     Customization(Vec<PickerRow>),
-    Resume {
-        title: String,
-        rows: Vec<PickerRow>,
-    },
-    Doctor {
-        checks: Vec<crate::doctor::Check>,
-        fixes: Vec<crate::doctor::Fix>,
-    },
+    Resume { title: String, rows: Vec<PickerRow> },
 }
 
 pub(in crate::tui) struct PickerLoad {
@@ -348,6 +347,7 @@ pub(crate) struct App {
     pub(in crate::tui) last_file_open: Option<crate::file_links::ResolvedFile>,
     pub(in crate::tui) flash: Option<(String, Instant)>,
     pub(in crate::tui) busy: bool,
+    pub(in crate::tui) pending_account_switch: Option<String>,
     pub(in crate::tui) pulse_on: bool,
     pub(in crate::tui) cancel_requested: bool,
     pub(in crate::tui) tick_count: u64,
@@ -381,6 +381,7 @@ pub(crate) struct App {
     pub(in crate::tui) inbox_badge: usize,
     pub(in crate::tui) repair_task: Option<String>,
     pub(in crate::tui) doctor: Option<DoctorUi>,
+    pub(in crate::tui) doctor_load: Option<DoctorLoad>,
     pub(in crate::tui) doctor_applier: Box<dyn crate::doctor::FixApplier>,
     pub(in crate::tui) model_refresh: Option<ModelRefresh>,
     pub(in crate::tui) picker_load: Option<PickerLoad>,
@@ -1924,6 +1925,7 @@ impl App {
             self.push_system("cancelling…");
         } else {
             self.busy = false;
+            self.apply_pending_account_switch();
             self.push_system("cancelled");
         }
     }
@@ -1948,6 +1950,7 @@ impl App {
         self.pulse_on = false;
         self.cancel_handle = None;
         self.cancel_requested = false;
+        self.apply_pending_account_switch();
         true
     }
 }
@@ -2015,6 +2018,7 @@ impl App {
             last_file_open: None,
             flash: None,
             busy: false,
+            pending_account_switch: None,
             pulse_on: false,
             cancel_requested: false,
             tick_count: 0,
@@ -2049,6 +2053,7 @@ impl App {
             inbox_badge: 0,
             repair_task: None,
             doctor: None,
+            doctor_load: None,
             doctor_applier: Box::new(crate::doctor::DoctorAppliers),
             model_refresh: None,
             picker_load: None,

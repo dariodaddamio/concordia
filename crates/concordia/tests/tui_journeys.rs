@@ -5444,7 +5444,9 @@ impl Session {
     }
 
     fn open_chat(&mut self) {
-        if self.find("\u{2192} Chat  Concordia").is_some() {
+        if self.find("\u{2192} Chat  Concordia").is_some()
+            || self.find("New chat  Concordia").is_some()
+        {
             self.send("\x1b[C");
         }
         self.until("Chat is open", |s| s.find("\u{2190} Home").is_some());
@@ -5454,7 +5456,7 @@ impl Session {
         self.open_chat();
         self.send("\x1b[D");
         self.until("Home is open", |s| {
-            s.find("\u{2192} Chat  Concordia").is_some()
+            s.find("\u{2192} Chat  Concordia").is_some() || s.find("New chat  Concordia").is_some()
         });
     }
 
@@ -5526,7 +5528,8 @@ fn header_account_chip_opens_its_dropdown_under_the_chip_in_chat_home_and_tabs()
                 );
             } else {
                 assert!(
-                    s.find("\u{2192} Chat  Concordia").is_some()
+                    (s.find("\u{2192} Chat  Concordia").is_some()
+                        || s.find("New chat  Concordia").is_some())
                         && s.find("\u{250c} chats").is_some(),
                     "{size:?}: Home was replaced while the account picker is open:\n{}",
                     grid.join("\n")
@@ -5633,7 +5636,8 @@ fn home_model_and_effort_dropdowns_open_on_home_and_pointer_follows_clicks() {
                     );
                 } else {
                     assert!(
-                        s.find("\u{2192} Chat  Concordia").is_some()
+                        (s.find("\u{2192} Chat  Concordia").is_some()
+                            || s.find("New chat  Concordia").is_some())
                             && s.find("\u{250c} chats").is_some(),
                         "{size:?} {command}: Home was replaced by a blank chat:\n{}",
                         grid.join("\n")
@@ -5788,8 +5792,11 @@ fn double_clicked_tab_renames_inline_with_ibeam_and_a_visible_caret() {
     for _ in 0..2 {
         s.click_at((home.0 + 5, home.1));
     }
+    s.until("Home rename rejection", |s| {
+        s.find("Home tabs can't be renamed").is_some()
+    });
     assert!(!s.screen().contains("Enter save title"));
-    s.click_at(s.locate("\u{2192} Chat"));
+    s.click_at(s.locate("New chat  Concordia"));
     s.until("second tab shows a chat", |s| {
         s.grid()[0].contains("2 \u{2b21} New chat")
     });
@@ -5883,5 +5890,32 @@ fn settings_tabs_have_no_marker_or_caret_at_every_size() {
         s.request(serde_json::json!({"op":"key","code":"Left"}));
     }
     s.send("\x1b");
+    s.exit();
+}
+
+#[test]
+fn walkthrough_home_tabs_keep_distinct_labels_after_resize() {
+    let _guard = JOURNEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ui_batch_session(dir.path(), &[]);
+    s.open_home();
+    s.request(serde_json::json!({"op":"key","code":"t","modifiers":["CTRL"]}));
+    for size in SIZES {
+        s.resize_to(size);
+        s.until("distinct Home titles", |s| {
+            s.grid()[0].contains("Home 1") && s.grid()[0].contains("Home 2")
+        });
+        assert!(s.grid()[1].contains("New chat"));
+        assert!(!s.grid()[1].contains("→ Chat"));
+    }
+    let home = s.locate("Home 2");
+    for _ in 0..2 {
+        s.click_at(home);
+    }
+    s.until("Home rename rejection", |s| {
+        s.find("Home tabs can't be renamed").is_some()
+    });
+    assert!(!s.screen().contains("Enter save title"));
+    s.save_ui_batch("walkthrough-home-tabs");
     s.exit();
 }

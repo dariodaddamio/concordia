@@ -111,15 +111,9 @@ fn usage_clears_the_transcript_and_its_scrollbar_at_every_size() {
             false,
         );
         h.draw();
-        let card = h.hits.picker_rows[0].0;
-        let buf = h.term.backend().buffer();
-        for y in card.bottom()..h.hits.areas.transcript.bottom() {
-            assert!(
-                (0..width).all(|x| buf[(x, y)].symbol() == " "),
-                "{}",
-                h.screen()
-            );
-        }
+        let screen = h.screen();
+        assert!(!screen.contains("Transcript fixture"), "{screen}");
+        assert!(screen.contains("┌ usage "), "{screen}");
     }
 }
 
@@ -276,15 +270,9 @@ fn account_picker_distinguishes_connection_from_usage() {
     .with_cursor_runner(std::sync::Arc::new(|_| Err("no usage fixture".into())));
     h.app.open_provider_picker();
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !h
-        .app
-        .picker
-        .as_ref()
-        .unwrap()
-        .rows
-        .iter()
-        .any(|row| row.id == "provider:cursor" && row.detail == "no usage data")
-    {
+    while !h.app.picker.as_ref().unwrap().rows.iter().any(|row| {
+        row.id == "provider:cursor" && row.label.lines().any(|line| line == "no usage data")
+    }) {
         assert!(Instant::now() < deadline, "usage fixture is unavailable");
         std::thread::sleep(Duration::from_millis(10));
         h.app.usage_fetcher.poll();
@@ -292,9 +280,10 @@ fn account_picker_distinguishes_connection_from_usage() {
     }
     h.draw();
     let screen = h.screen();
-    assert!(screen
-        .lines()
-        .any(|line| line.contains("Grok Build") && line.contains("no usage data")));
+    assert!(
+        screen.contains("Grok Build") && screen.contains("no usage data"),
+        "{screen}"
+    );
     assert!(screen
         .lines()
         .any(|line| line.contains("Claude") && line.contains("not connected")));
@@ -309,7 +298,7 @@ fn account_picker_distinguishes_connection_from_usage() {
     for action in [
         "Add account",
         "Remove account",
-        "Choose next provider",
+        "When usage runs out",
         "Set up Grok Bot routine",
     ] {
         assert!(screen.contains(action), "{screen}");
@@ -367,7 +356,8 @@ fn usage_cards_put_titles_in_borders_and_reveal_selected_rows() {
         let columns = h.app.picker.as_ref().unwrap().usage_cols;
         let cards = &h.hits.picker_rows;
         let mut previous = None;
-        for (card, index) in cards.iter().step_by(columns) {
+        for grid_row in cards.chunks(columns) {
+            let (card, index) = grid_row[0];
             let screen = h.screen();
             assert!(screen
                 .lines()
@@ -377,7 +367,7 @@ fn usage_cards_put_titles_in_borders_and_reveal_selected_rows() {
             if let Some(bottom) = previous {
                 assert_eq!(card.y, bottom + 1);
             }
-            previous = Some(card.bottom());
+            previous = grid_row.iter().map(|(rect, _)| rect.bottom()).max();
         }
         for _ in 0..7 {
             h.key(KeyCode::Right, KeyModifiers::NONE);
@@ -770,4 +760,46 @@ fn agent_names_and_completed_status_are_readable() {
         assert!(screen.contains("✓ finished"), "{screen}");
         assert!(!screen.contains("✓ Inactive"));
     }
+}
+
+#[test]
+fn walkthrough_usage_at_80_columns_has_one_close_and_aligned_cards() {
+    let mut h = Harness::new(80, 24);
+    h.app.show_picker(
+        PickerKind::Usage,
+        "usage".into(),
+        vec![
+            PickerRow {
+                id: format!("usage:{}", h.app.account),
+                label: "Codex · Plan: Plus\n5h 77% left\n7d 39% left".into(),
+                detail: String::new(),
+            },
+            PickerRow {
+                id: "usage:claude".into(),
+                label: "Claude\nno usage data".into(),
+                detail: "Claude did not report limits.".into(),
+            },
+        ],
+        false,
+    );
+    h.draw();
+    let before = h.screen();
+    let [first, second] = h.hits.picker_rows.as_slice() else {
+        panic!("{before}");
+    };
+    assert_eq!(first.0.x, second.0.x);
+    assert_eq!(first.0.width, second.0.width);
+    assert_eq!(first.0.height, 5);
+    assert_eq!(second.0.height, 4);
+    assert!(before
+        .lines()
+        .find(|row| row.contains("┌ usage"))
+        .unwrap()
+        .contains('X'));
+    assert!(footer_row(&h).contains("Esc close"), "{before}");
+    assert!(!footer_row(&h).contains("Enter"), "{before}");
+    h.enter();
+    assert_eq!(h.app.picker.as_ref().unwrap().kind, PickerKind::Usage);
+    h.key(KeyCode::Down, KeyModifiers::NONE);
+    assert!(footer_row(&h).contains("Enter switch"), "{}", h.screen());
 }

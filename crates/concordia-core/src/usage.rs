@@ -1608,7 +1608,7 @@ impl UsageFetcher {
                     } else if !codex && !cursor && text.contains("What's contributing") {
                         "Claude reported no plan limits for this login; sign in to this account again".to_string()
                     } else {
-                        "its usage report had no limits Concordia recognises".to_string()
+                        "its usage report did not include limits".to_string()
                     }
                 })?;
                 Ok(CachedUsage {

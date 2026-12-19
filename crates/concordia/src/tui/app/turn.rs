@@ -815,7 +815,12 @@ impl App {
             .collect()
     }
     pub(in crate::tui) fn on_tick(&mut self, card_header_pressed: bool) -> bool {
-        let mut visible_change = self.busy && self.appearance.ui.motion;
+        let doctor_checking = self.doctor_load.is_some()
+            && self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.kind == PickerKind::Doctor);
+        let mut visible_change = (self.busy || doctor_checking) && self.appearance.ui.motion;
         visible_change |= self.poll_steer();
         visible_change |= self.local_terminal.poll();
         if let Some(update) = self.local_terminal.take_fork_update() {
@@ -887,6 +892,7 @@ impl App {
         visible_change |= self.poll_pending_login();
         visible_change |= self.poll_model_refresh();
         visible_change |= self.poll_picker_load();
+        visible_change |= self.poll_doctor_checks();
         visible_change |= self.poll_job();
         visible_change |= landing::poll(self);
         visible_change |= landing::poll_library(self);

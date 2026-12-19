@@ -109,7 +109,11 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         draw_header(f, chunks[0], app, hits);
         if landing::visible(app) {
             let mut home_area = brand::draw(f, chunks[1], app, hits);
-            if let Some(picker) = app.picker.as_ref() {
+            if let Some(picker) = app
+                .picker
+                .as_ref()
+                .filter(|picker| picker.kind != PickerKind::Usage)
+            {
                 let row_width = home_area.width.saturating_sub(10).max(1) as usize;
                 let menu_height = (picker_rows_height(picker, row_width).clamp(1, 24) as u16 + 2)
                     .min(home_area.height.saturating_sub(5));
@@ -189,19 +193,9 @@ pub(super) fn draw_ui(f: &mut Frame, app: &App, hits: &mut Hits) {
         draw_settings(f, page[1], app, hits);
         draw_footer(f, page[2], app, hits);
         raster::begin_frame(hits);
-        if let Some(kind) = app.picker.as_ref().map(|picker| picker.kind) {
-            let inside = Rect::new(
-                page[1].x.saturating_add(1),
-                page[1].y.saturating_add(1),
-                page[1].width.saturating_sub(2),
-                page[1].height.saturating_sub(2),
-            );
-            let area = if kind == PickerKind::Trust {
-                screen
-            } else {
-                inside
-            };
-            draw_picker(f, area, app, hits);
+        if app.picker.is_some() {
+            let inside = Block::default().borders(Borders::ALL).inner(page[1]);
+            draw_picker(f, inside, app, hits);
         }
         if app.key_sheet {
             draw_key_sheet(f, page[1], app);
@@ -283,37 +277,6 @@ fn cell_width(text: &str) -> usize {
     text.chars().map(text::char_width).sum()
 }
 
-fn dropdown_label(kind: PickerKind, label: &str) -> String {
-    if kind == PickerKind::Provider {
-        label
-            .split_once(" · ")
-            .map_or(label, |(_, account)| account)
-    } else {
-        label
-    }
-    .to_owned()
-}
-
-fn dropdown_detail(kind: PickerKind, detail: &str) -> String {
-    match kind {
-        PickerKind::Model => String::new(),
-        PickerKind::Provider => {
-            let limits = detail
-                .split(" · ")
-                .filter(|part| part.contains("% left") || part.ends_with(" usage-based"))
-                .map(|part| part.split(" (").next().unwrap_or(part))
-                .collect::<Vec<_>>()
-                .join(" · ");
-            if limits.is_empty() {
-                detail.to_owned()
-            } else {
-                limits
-            }
-        }
-        _ => detail.to_owned(),
-    }
-}
-
 const DROPDOWN_ROWS: usize = 10;
 
 fn dropdown_width(
@@ -326,19 +289,29 @@ fn dropdown_width(
     let longest = rows
         .iter()
         .map(|row| {
-            let detail = dropdown_detail(kind, &row.detail);
-            cell_width(&dropdown_label(kind, &row.label))
-                + if detail.is_empty() {
-                    0
-                } else {
-                    cell_width(&detail) + 2
-                }
+            if kind == PickerKind::Provider {
+                row.label
+                    .lines()
+                    .chain(row.detail.lines())
+                    .map(cell_width)
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                cell_width(&row.label)
+                    + if row.detail.is_empty() || kind == PickerKind::Model {
+                        0
+                    } else {
+                        cell_width(&row.detail) + 2
+                    }
+            }
         })
         .max()
         .unwrap_or(0)
         .max(cell_width(title));
     let wanted = (longest + 6).max(usize::from(chip.width));
-    wanted.min(usize::from(screen.width)) as u16
+    wanted
+        .max(if kind == PickerKind::Provider { 62 } else { 0 })
+        .min(usize::from(screen.width)) as u16
 }
 
 pub(super) fn ellipsis(text: &str, width: usize) -> String {
@@ -1305,13 +1278,20 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     let controls_width = available.saturating_sub(attention_width + email_width);
     let navigation = if welcome {
         ""
+    } else if app.is_home_tab() {
+        " New chat "
     } else if landing::visible(app) {
         " → Chat "
     } else {
         " ← Home "
     };
-    if app.picker.is_none() && !welcome {
-        hits.areas.header_home = Some(Rect::new(area.x, area.y, area.width.min(8), 1));
+    if app.picker.is_none() && !navigation.is_empty() {
+        hits.areas.header_home = Some(Rect::new(
+            area.x,
+            area.y,
+            area.width.min(cell_width(navigation) as u16),
+            1,
+        ));
     }
     let mut left = vec![
         Span::styled(navigation, bar.fg(Color::Cyan)),
@@ -2514,6 +2494,30 @@ fn doctor_row(label: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     lines
 }
 
+fn wrap_account_row(kind: PickerKind, row: &PickerRow, width: usize) -> bool {
+    matches!(
+        kind,
+        PickerKind::Use | PickerKind::Provider | PickerKind::AddProvider | PickerKind::Remove
+    ) && (row.label.contains('\n') || cell_width(&row.label) + cell_width(&row.detail) + 2 > width)
+}
+
+fn wrapped_picker_text(text: &str, width: usize) -> Vec<String> {
+    text.lines()
+        .flat_map(|line| {
+            let chars = line.chars().collect::<Vec<_>>();
+            let ranges = text::wrap_ranges(&chars, width.max(1));
+            if ranges.is_empty() {
+                vec![String::new()]
+            } else {
+                ranges
+                    .into_iter()
+                    .map(|(start, end)| chars[start..end].iter().collect())
+                    .collect()
+            }
+        })
+        .collect()
+}
+
 fn picker_rows_height(picker: &Picker, row_width: usize) -> usize {
     picker
         .filtered()
@@ -2521,6 +2525,9 @@ fn picker_rows_height(picker: &Picker, row_width: usize) -> usize {
         .map(|row| {
             if picker.kind == PickerKind::Doctor {
                 doctor_row(&row.label, row_width, Style::default()).len()
+            } else if wrap_account_row(picker.kind, row, row_width) {
+                wrapped_picker_text(&row.label, row_width).len()
+                    + wrapped_picker_text(&row.detail, row_width).len()
             } else if row.label.contains('\n') {
                 row.label
                     .lines()
@@ -2683,157 +2690,125 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     if picker.kind == PickerKind::Usage {
         raster::keep_clear_of(hits, area);
         f.render_widget(Clear, area);
-        let width = area.width.saturating_sub(2);
-        let cols = (width / 52).max(1) as usize;
+        let popup = Rect::new(
+            area.x + 2,
+            area.y,
+            area.width.saturating_sub(4),
+            area.height,
+        );
+        let block = Block::default().borders(Borders::ALL).title(" usage ");
+        let inner = block.inner(popup);
+        f.render_widget(block, popup);
+        modal::draw_close(f, popup, app, hits, modal::Target::Picker);
+        let rows = picker.filtered();
+        if rows.is_empty() || inner.width < 3 || inner.height < 3 {
+            return;
+        }
+
+        let cols = usize::from((inner.width / 52).max(1));
+        let cell_width = inner.width / cols as u16;
+        let content_width = usize::from(cell_width.saturating_sub(2));
+        let max_lines = usize::from(inner.height.saturating_sub(2)).min(8);
         hits.usage_cols = cols;
-        let rows = picker
-            .filtered()
-            .into_iter()
-            .map(|row| (row.id.clone(), row.label.clone(), row.detail.clone()))
-            .collect::<Vec<_>>();
-        let selected = picker.state.selected().unwrap_or(0);
-        let cell_width = (width / cols as u16).max(1);
-        let wrap = |text: &str, width: usize| {
-            text.lines()
-                .flat_map(|line| {
-                    let chars = line.chars().collect::<Vec<_>>();
-                    let ranges = text::wrap_ranges(&chars, width.max(1));
-                    if ranges.is_empty() {
-                        vec![String::new()]
-                    } else {
-                        ranges
-                            .into_iter()
-                            .map(|(start, end)| chars[start..end].iter().collect())
-                            .collect()
-                    }
-                })
-                .collect::<Vec<String>>()
-        };
-        let cell_lines = rows
+        let selected = picker.state.selected().unwrap_or(0).min(rows.len() - 1);
+        let cards = rows
             .iter()
-            .map(|(_, label, detail)| {
-                let width = cell_width.saturating_sub(2) as usize;
-                let (heading, body) = label.split_once('\n').unwrap_or((label, ""));
-                let mut lines = Vec::new();
-                if let Some((_, profile)) = heading.split_once(" · ") {
-                    lines.extend(wrap(profile, width));
-                }
-                lines.extend(wrap(body, width));
-                if !detail.is_empty() {
-                    lines.extend(wrap(detail, width));
-                }
-                lines
+            .map(|row| {
+                let (heading, body) = row.label.split_once('\n').unwrap_or((&row.label, ""));
+                let (name, profile) = heading.split_once(" · ").unwrap_or((heading, ""));
+                let mut lines = wrapped_picker_text(profile, content_width);
+                lines.extend(wrapped_picker_text(body, content_width));
+                let tone = match app.picker_tones.get(&row.id) {
+                    Some(UsageTone::Ok) => Color::Green,
+                    Some(UsageTone::Warn) => Color::Yellow,
+                    Some(UsageTone::Bad) => Color::Red,
+                    _ => Color::Reset,
+                };
+                let lines = lines
+                    .into_iter()
+                    .map(|line| Line::styled(line, Style::default().fg(tone)))
+                    .chain(
+                        wrapped_picker_text(&row.detail, content_width)
+                            .into_iter()
+                            .map(|line| Line::styled(line, Style::default().fg(theme::muted()))),
+                    )
+                    .collect::<Vec<_>>();
+                (name, lines)
             })
             .collect::<Vec<_>>();
-        const USAGE_CARD_LINES: usize = 8;
-        let usage_scroll = if picker.usage_scroll == usize::MAX {
-            cell_lines
-                .get(selected)
-                .map_or(0, |lines| lines.len().saturating_sub(USAGE_CARD_LINES))
-        } else {
-            picker.usage_scroll
-        };
-        hits.usage_offset = usage_scroll;
-        let visible_lines = cell_lines
-            .iter()
-            .enumerate()
-            .map(|(index, lines)| {
-                let start = if index == selected {
-                    usage_scroll.min(lines.len().saturating_sub(1))
+        let max_offset = cards[selected].1.len().saturating_sub(max_lines);
+        hits.usage_offset = picker.usage_scroll.min(max_offset);
+
+        let row_heights = cards
+            .chunks(cols)
+            .map(|row| {
+                row.iter()
+                    .map(|(_, lines)| lines.len().min(max_lines).max(1) as u16 + 2)
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect::<Vec<_>>();
+        let selected_row = selected / cols;
+        let mut first_row = 0;
+        let mut needed = 0_u16;
+        for (index, &height) in row_heights.iter().enumerate().take(selected_row + 1) {
+            needed = needed.saturating_add(height + u16::from(index != first_row));
+            while needed > inner.height {
+                needed -= row_heights[first_row] + 1;
+                first_row += 1;
+            }
+        }
+
+        let mut y = inner.y;
+        for (grid_row, cards) in cards.chunks(cols).enumerate().skip(first_row) {
+            if row_heights[grid_row] > inner.bottom().saturating_sub(y) {
+                break;
+            }
+            for (col, (name, lines)) in cards.iter().enumerate() {
+                let index = grid_row * cols + col;
+                let cell = Rect::new(
+                    inner.x + col as u16 * cell_width,
+                    y,
+                    cell_width,
+                    lines.len().min(max_lines).max(1) as u16 + 2,
+                );
+                let offset = if index == selected {
+                    hits.usage_offset
                 } else {
                     0
                 };
-                lines
+                let block = Block::default()
+                    .borders(Borders::ALL)
+                    .title(fit_panel_title(name, cell.width))
+                    .border_style(Style::default().fg(if index == selected {
+                        Color::Cyan
+                    } else {
+                        Color::DarkGray
+                    }));
+                let visible = lines
                     .iter()
-                    .skip(start)
-                    .take(USAGE_CARD_LINES)
+                    .skip(offset)
+                    .take(max_lines)
                     .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let card_height = cell_lines
-            .iter()
-            .map(Vec::len)
-            .max()
-            .unwrap_or(1)
-            .clamp(1, USAGE_CARD_LINES) as u16
-            + 2;
-        let row_count = rows.len().div_ceil(cols);
-        let stride = card_height + 1;
-        let content_height = (row_count as u16 * stride).saturating_sub(1);
-        let height = content_height.max(1).min(
-            area.height
-                .saturating_sub(u16::from(content_height > area.height)),
-        );
-        let popup = Rect {
-            x: area.x + 1,
-            y: area.y,
-            width: (cell_width * cols as u16).min(width),
-            height,
-        };
-        let rows_visible = usize::from(popup.height.saturating_add(1) / stride).max(1);
-        let first_row = (selected / cols).saturating_sub(rows_visible - 1);
-        let count = rows.len();
-        for (index, (id, label, detail)) in rows.into_iter().enumerate().skip(first_row * cols) {
-            let col = index % cols;
-            let row = index / cols;
-            if row - first_row >= rows_visible {
-                break;
+                    .collect::<Vec<_>>();
+                f.render_widget(Paragraph::new(visible).block(block), cell);
+                draw_more(
+                    f,
+                    cell,
+                    offset,
+                    lines.len().saturating_sub(offset + max_lines),
+                );
+                hits.picker_rows.push((cell, index));
             }
-            let y = popup.y + (row - first_row) as u16 * stride;
-            let cell = Rect {
-                x: popup.x + col as u16 * cell_width,
-                y,
-                width: cell_width.min(
-                    popup
-                        .right()
-                        .saturating_sub(popup.x + col as u16 * cell_width),
-                ),
-                height: card_height.min(popup.bottom().saturating_sub(y)),
-            };
-            let heading = label.lines().next().unwrap_or_default();
-            let heading = heading.split_once(" · ").map_or(heading, |(name, _)| name);
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .title(fit_panel_title(heading, cell.width))
-                .border_style(if index == selected {
-                    Style::default().fg(Color::Cyan)
-                } else {
-                    Style::default().fg(Color::DarkGray)
-                });
-            let tone = match app.picker_tones.get(&id) {
-                Some(crate::usage::UsageTone::Ok) => Color::Green,
-                Some(crate::usage::UsageTone::Warn) => Color::Yellow,
-                Some(crate::usage::UsageTone::Bad) => Color::Red,
-                Some(crate::usage::UsageTone::Mute) => Color::Reset,
-                None => Color::Reset,
-            };
-            let mut lines = visible_lines[index]
-                .iter()
-                .map(|line| Line::styled(line.clone(), Style::default().fg(tone)))
-                .collect::<Vec<_>>();
-            if !detail.is_empty() {
-                let detail_count = wrap(&detail, cell_width.saturating_sub(2) as usize).len();
-                let split = lines.len().saturating_sub(detail_count.min(lines.len()));
-                for line in lines.iter_mut().skip(split) {
-                    line.style = Style::default().fg(Color::Gray);
-                }
-            }
-            f.render_widget(Paragraph::new(lines).block(block), cell);
-            hits.picker_rows.push((cell, index));
+            y += row_heights[grid_row] + 1;
         }
-        let shown = hits.picker_rows.len();
         let above = first_row * cols;
-        let more = count.saturating_sub(above + shown);
-        if content_height > area.height && area.height > 0 {
-            draw_more(
-                f,
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
-                above,
-                more,
-            );
-        }
-        modal::draw_close(f, popup, app, hits, modal::Target::Picker);
+        draw_more(
+            f,
+            popup,
+            above,
+            rows.len().saturating_sub(above + hits.picker_rows.len()),
+        );
         return;
     }
     let screen = if app.settings_view.is_some() {
@@ -2858,7 +2833,12 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
     };
     let row_width = width.saturating_sub(6).max(1) as usize;
     let permission_lines = (picker.kind == PickerKind::Trust).then(|| {
-        let available = area.height.saturating_sub(2);
+        let height = hits.areas.trust_anchor.map_or(area.height, |anchor| {
+            area.bottom()
+                .saturating_sub(anchor.bottom())
+                .max(anchor.y.saturating_sub(area.y))
+        });
+        let available = height.saturating_sub(2);
         let rows = &filtered_rows;
         let expanded_height = rows
             .iter()
@@ -2936,11 +2916,13 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             || picker_rows_height(picker, row_width),
             |rows| rows.iter().map(Vec::len).sum::<usize>(),
         )
-        .min(if dropdown.is_some() {
-            DROPDOWN_ROWS
-        } else {
-            24
-        }) as u16)
+        .min(
+            if dropdown.is_some() && picker.kind != PickerKind::Provider {
+                DROPDOWN_ROWS
+            } else {
+                24
+            },
+        ) as u16)
         .saturating_add(2)
         .max(3);
     let mut popup = Rect {
@@ -3075,8 +3057,34 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                     .fg(Color::DarkGray)
                     .add_modifier(Modifier::DIM);
             }
+            if r.id.starts_with("doctor:pending:") {
+                let marker = if app.appearance.ui.motion {
+                    spinner(app.tick_count)
+                } else {
+                    ""
+                };
+                let label = format!("{marker} {}", r.label);
+                return ListItem::new(Line::styled(label.trim_start().to_owned(), label_style));
+            }
             if picker.kind == PickerKind::Doctor {
                 return ListItem::new(doctor_row(&r.label, row_width, label_style));
+            }
+            if wrap_account_row(picker.kind, r, row_width) {
+                let mut lines = wrapped_picker_text(&r.label, row_width)
+                    .into_iter()
+                    .map(|part| {
+                        Line::from(
+                            usage_style::picker_spans(&part)
+                                .unwrap_or_else(|| vec![Span::styled(part, label_style)]),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                lines.extend(
+                    wrapped_picker_text(&r.detail, row_width)
+                        .into_iter()
+                        .map(|part| Line::styled(part, Style::default().fg(theme::muted()))),
+                );
+                return ListItem::new(lines);
             }
             if r.label.contains('\n') {
                 let mut lines = Vec::new();
@@ -3098,20 +3106,14 @@ fn draw_picker(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
                 }
                 return ListItem::new(lines);
             }
-            let compact = dropdown
-                .is_some()
-                .then(|| dropdown_label(picker.kind, &r.label));
-            let compact_detail = dropdown_detail(picker.kind, &r.detail);
-            let label = compact.as_deref().unwrap_or(&r.label);
-            let (head, current) = match label.split_once(" \u{b7} current") {
-                Some((h, _)) => (h.to_string(), true),
-                None => (label.to_string(), false),
+            let (head, current) = match r.label.split_once(" · current") {
+                Some((head, _)) => (head.to_owned(), true),
+                None => (r.label.clone(), false),
             };
-            let current_suffix = if current { " \u{b7} current" } else { "" };
-            let current_w = cell_width(current_suffix);
-            let fit_width = row_width.saturating_sub(current_w);
-            let detail = if compact.is_some() {
-                compact_detail.as_str()
+            let current_suffix = if current { " · current" } else { "" };
+            let fit_width = row_width.saturating_sub(cell_width(current_suffix));
+            let detail = if dropdown.is_some() && picker.kind == PickerKind::Model {
+                ""
             } else {
                 r.detail.as_str()
             };
@@ -3490,12 +3492,38 @@ fn draw_footer(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             "Enter/Shift+Enter find · Alt+↑↓ card · Ctrl+C copy · Esc close",
             Style::default().fg(theme::muted()),
         )
+    } else if let Some(picker) = app.picker.as_ref().filter(|p| p.kind == PickerKind::Usage) {
+        let action = picker
+            .state
+            .selected()
+            .and_then(|index| picker.filtered().get(index).copied());
+        let hint = match action.map(|row| row.id.as_str()) {
+            Some("usage-add") => "Enter add account · R refresh · T tokens · Esc close",
+            Some(id)
+                if id
+                    .strip_prefix("usage:")
+                    .is_some_and(|account| account != app.account) =>
+            {
+                "Arrows move · PgUp/PgDn scroll · Enter switch · R refresh · Esc close"
+            }
+            _ => super::app::usage_view::USAGE_FOOTER,
+        };
+        (hint, Style::default().fg(theme::muted()))
     } else if let Some(picker) = app.picker.as_ref().filter(|p| p.kind == PickerKind::Doctor) {
         let selected = picker
             .state
             .selected()
             .and_then(|index| picker.filtered().get(index).copied());
         let hint = match selected.map(|row| row.id.as_str()) {
+            Some(id)
+                if id.starts_with("doctor:pending:")
+                    && app
+                        .doctor
+                        .as_ref()
+                        .is_some_and(|doctor| doctor.checks.is_empty()) =>
+            {
+                "Esc close"
+            }
             Some(id) if id.starts_with("doctor:fix:") => "↑↓ move · Enter review fix · Esc close",
             Some(id) if id.starts_with("doctor:chat:") => "↑↓ move · Enter repair chat · Esc close",
             _ => "↑↓ move · Esc close",

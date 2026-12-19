@@ -6,7 +6,9 @@ The phase text is authoritative when a terminal font cannot render a symbol.
 ## Tabs and terminals
 
 Tabs have padded close controls and a hand cursor over clickable labels/close areas. Double-click
-a tab label to rename that conversation; the title editor preserves the independent message draft.
+a chat tab label to rename that conversation. The title editor preserves the message draft.
+When several Home tabs are open, they show a number and their workspace name when space permits.
+Home opens a draft through **New chat**. A rename attempt on Home shows a message in the footer.
 
 F11 or `/terminal` opens a local shell in the workspace; F11 returns to chat. Hiding keeps the shell
 alive, while `/terminal close` or Ctrl+Shift+W in the shell stops it. Ctrl+C inside the shell interrupts
@@ -20,6 +22,9 @@ has not reported an email, it says `email unavailable`; Concordia never guesses 
 Model and build branding yield space to identity on smaller terminals. Very narrow terminals can
 still clip long identities. `/usage` shows email and subscription plan beside each account name.
 Workspace/organization is separate from plan. Missing fields say `not reported`.
+The account chip on a chat and `/use` show the same accounts, with the current account first.
+Account details wrap inside both menus. `/use add` lists sign-in options and marks providers
+with an existing connection.
 
 `/use rename codex Work` saves a local display name. `/use rename codex` resets it. Nicknames can
 contain spaces (up to 48 characters), but not control characters. Stable IDs, login homes, native
@@ -27,6 +32,10 @@ session ownership and configured handoff order remain unchanged. The header, acc
 completion descriptions and active worker strip use the nickname. Historical replies retain their
 original labels. Email is account metadata read through the existing local identity reader; it is
 cached for the selected binding rather than read during rendering.
+
+In Settings, the permissions menu opens beside its row within the Settings frame.
+`/doctor` shows progress during checks, then lists findings and the keys for reviewing available fixes.
+If the checks time out, Doctor shows a retry message.
 
 ## Animation and elapsed time
 
@@ -51,6 +60,8 @@ controls request `pointer`. Unsupported terminal hosts may ignore these OSC 22 r
 
 Each `/usage` and `/use` invocation requests fresh limits, coalescing only an already running
 check. Open rows update when the background result arrives, keeping filter and selection.
+In the Usage panel, arrows move between cards, PgUp and PgDn scroll a long card, R refreshes,
+and T opens token totals. Enter switches when another account is selected. Esc or the panel’s X closes it.
 Cached values are marked while checking or after an error. Codex re-reads provider-written
 local files; server changes are only available after the CLI writes another reading.
 
@@ -72,7 +83,7 @@ is sent merely by reopening the app. In a focused file pane, `/` searches, `n`/`
 and `r` reloads. A changed-on-disk indicator comes from background metadata checks. These controls
 never send a chat prompt. [Native memory](native-memory.md) defines the limits and recovery rules.
 
-Double-click a tab or press F2 to edit its title in place. The title has its own editor; the message
+Double-click a chat tab or press F2 there to edit its title in place. The title has its own editor; the message
 draft, attachments and editor state stay visible and unchanged. Enter saves; Esc cancels.
 Switching tabs or clicking outside cancels the pending title edit. `/rename TITLE` changes the same local title;
 `/rename` resets it to automatic naming. F1 opens shortcuts; `?` opens them only from an empty,

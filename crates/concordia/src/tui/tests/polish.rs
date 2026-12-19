@@ -30,6 +30,64 @@ fn the_account_chip_opens_a_dropdown_under_the_header_not_the_bottom_panel() {
 }
 
 #[test]
+fn header_provider_picker_switches_accounts_after_the_running_turn() {
+    let iso = Isolated::new();
+    sign_in_codex(iso.base.path());
+    let mut h = Harness::new(140, 30);
+    select_account(&h.app.state_root, "codex").unwrap();
+    h.app.refresh_binding();
+    h.send("first turn");
+    assert!(h.app.busy);
+    h.app.native_session_id = Some("running-codex-session".into());
+    let chip = h.hits.areas.header_provider.unwrap();
+    h.click(chip.x, chip.y);
+    assert!(
+        footer_row(&h).contains("switches after this turn"),
+        "{}",
+        h.screen()
+    );
+    let target = h
+        .picker_ids()
+        .iter()
+        .position(|id| id == "provider:claude")
+        .unwrap();
+    for _ in 0..target {
+        h.key_down();
+    }
+    h.enter();
+    assert!(h.app.busy);
+    assert_eq!(h.app.account, "codex");
+    assert_eq!(
+        h.app.native_session_id.as_deref(),
+        Some("running-codex-session")
+    );
+    assert!(
+        footer_row(&h).contains("switches after this turn"),
+        "{}",
+        h.screen()
+    );
+
+    let (tx, _) = mpsc::unbounded_channel();
+    h.app.on_turn_done(
+        TurnOutcome {
+            text: "first reply".into(),
+            exit_code: Some(0),
+            session_id: Some("finished-codex-session".into()),
+            ..Default::default()
+        },
+        &tx,
+    );
+    assert_eq!(h.app.account, "claude");
+    assert_eq!(h.app.provider, ProviderKind::Claude);
+    assert!(h.app.native_session_id.is_none());
+    assert_eq!(
+        get_use_selection(&h.app.state_root).unwrap().account,
+        "claude"
+    );
+    assert!(h.transcript_text().contains("first reply"));
+}
+
+#[test]
 fn an_empty_extra_slot_is_not_listed_once_the_provider_has_an_account() {
     let iso = Isolated::new();
     sign_in_codex(iso.base.path());
@@ -416,4 +474,179 @@ fn cursor_usage_based_api_has_no_quota_bar_or_exhausted_percent() {
     let details = h.app.usage_block_text(&metered);
     assert!(details.contains("API usage-based"));
     assert!(!details.contains("limit reached"));
+}
+
+#[test]
+fn walkthrough_doctor_shows_checks_as_they_finish_at_160_columns() {
+    let _iso = Isolated::new();
+    let mut h = Harness::new(160, 45);
+    h.send("/doctor");
+    assert!(h.screen().contains("Checking…"), "{}", h.screen());
+    assert!(footer_row(&h).contains("Esc close"), "{}", h.screen());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let load = h.app.doctor_load.as_mut().unwrap();
+    load.pending = vec!["Memory", "Provider CLIs"];
+    load.rx = receiver;
+    h.tick(1);
+    h.draw();
+    assert!(
+        h.screen().contains("Checking… Provider CLIs"),
+        "{}",
+        h.screen()
+    );
+
+    let finish = |group, name| {
+        sender
+            .send((
+                group,
+                vec![crate::doctor::Check {
+                    level: crate::doctor::Level::Ok,
+                    name,
+                    detail: format!("{group} finished."),
+                    chat_task: None,
+                }],
+            ))
+            .unwrap();
+    };
+    finish("Memory", "memory");
+    h.tick(1);
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("ok    memory"), "{screen}");
+    assert!(!screen.contains("Checking… Memory"), "{screen}");
+    assert!(screen.contains("Checking… Provider CLIs"), "{screen}");
+    if h.app.appearance.ui.motion {
+        assert!(
+            screen.contains(super::super::draw::spinner(h.app.tick_count)),
+            "{screen}"
+        );
+    }
+    h.tick(80);
+    h.draw();
+    assert!(
+        h.screen().contains("Checking… Provider CLIs"),
+        "{}",
+        h.screen()
+    );
+    finish("Provider CLIs", "codex");
+    h.tick(1);
+    h.draw();
+    let screen = h.screen();
+    assert!(screen.contains("ok    memory"), "{screen}");
+    assert!(screen.contains("ok    codex"), "{screen}");
+    assert!(!screen.contains("Checking…"), "{screen}");
+    assert!(h.app.doctor_load.is_none());
+
+    h.send("/doctor");
+    h.key(KeyCode::Esc, KeyModifiers::NONE);
+    h.tick(1);
+    assert!(h.app.picker.is_none());
+    assert!(h.app.doctor_load.is_none());
+}
+
+#[test]
+fn doctor_runs_the_local_checks_to_completion() {
+    let _iso = Isolated::new();
+    let mut h = Harness::new(160, 45);
+    h.send("/doctor");
+    assert!(
+        h.wait_for(|h| h.app.doctor_load.is_none()),
+        "{}",
+        h.screen()
+    );
+    h.draw();
+    assert!(!h.screen().contains("Checking…"), "{}", h.screen());
+    let checks = &h.app.doctor.as_ref().unwrap().checks;
+    assert!(checks.iter().any(|check| check.name == "build"));
+    assert!(checks.iter().any(|check| check.name == "codex"));
+    assert!(checks.iter().any(|check| check.name == "update"));
+}
+
+#[test]
+fn walkthrough_permissions_stays_inside_settings_at_80_columns() {
+    let mut h = Harness::new(80, 24);
+    settings::open(&mut h.app);
+    h.draw();
+    let anchor = h.hits.areas.trust_anchor.unwrap();
+    let original = h.screen();
+    let settings_rows = h.hits.settings_row_areas.clone();
+    h.key(KeyCode::Enter, KeyModifiers::NONE);
+    let popup = h.hits.areas.permissions_popup;
+    let screen = h.screen();
+    assert_eq!(popup.x, anchor.x);
+    assert_eq!(popup.y, anchor.bottom());
+    assert!(popup.right() < 80 && popup.bottom() < 23, "{popup:?}");
+    for y in popup.y..popup.bottom() {
+        let after = screen.lines().nth(y as usize).unwrap();
+        assert_eq!(after.chars().nth(79), Some('│'), "{screen}");
+        if settings_rows.iter().any(|(rect, _)| rect.y == y) {
+            let before = original.lines().nth(y as usize).unwrap();
+            assert!(
+                before
+                    .chars()
+                    .take(popup.x as usize)
+                    .eq(after.chars().take(popup.x as usize)),
+                "{screen}"
+            );
+        }
+    }
+    assert_eq!(h.hits.permission_rows.len(), 4);
+}
+
+#[test]
+fn walkthrough_account_pickers_share_rows_and_wrap_details_at_80_columns() {
+    let iso = Isolated::new();
+    sign_in_codex(iso.base.path());
+    let mut h = Harness::new(80, 24);
+    let account_rows = |h: &Harness, prefix| {
+        h.app
+            .picker
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .filter_map(|row| {
+                row.id
+                    .strip_prefix(prefix)
+                    .map(|id| (id.to_owned(), row.label.clone(), row.detail.clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    h.app.build_use_picker();
+    let expected = account_rows(&h, "use:");
+    let ids = h.picker_ids();
+    assert_eq!(
+        &ids[expected.len()..expected.len() + 3],
+        ["use-add", "use-remove", "use-handoff"]
+    );
+    assert_eq!(expected[0].0, "codex");
+    assert!(expected.iter().any(|(id, _, _)| id == "antigravity"));
+    let detail = "The provider returned a usage report without any account limits. Open the provider usage page for the full report.";
+    for header in [false, true] {
+        h.app.dismiss_picker();
+        h.draw();
+        if header {
+            let chip = h.hits.areas.header_provider.unwrap();
+            h.app
+                .toggle_header_dropdown(&mut h.hits, PickerKind::Provider, chip);
+            assert_eq!(account_rows(&h, "provider:"), expected);
+            assert_eq!(h.picker_ids().len(), expected.len());
+        } else {
+            h.app.build_use_picker();
+        }
+        h.app.picker.as_mut().unwrap().rows[0].detail = detail.into();
+        h.draw();
+        let screen = h.screen();
+        assert!(
+            screen.contains("The provider returned a usage report"),
+            "{screen}"
+        );
+        assert!(screen.contains("for the full report."), "{screen}");
+    }
+    h.app.open_add_provider_picker();
+    let add = h.app.picker.as_ref().unwrap();
+    assert_eq!(add.rows[0].label, "Codex");
+    assert!(add.rows[0].detail.starts_with("Connected"));
+    assert!(add.rows.iter().any(|row| row.label == "Cursor CLI"));
+    assert!(add.rows.iter().any(|row| row.label == "Grok CLI"));
 }

@@ -868,6 +868,7 @@ impl App {
             self.save_turn_checkpoint(turn_closed && scope_closed);
         }
         self.persist_draft_now();
+        self.apply_pending_account_switch();
         if self.continuation.waiting() || self.questions.waiting() {
             self.queue.dispatch.clear_automatic();
             self.pause_queue();
@@ -904,6 +905,7 @@ impl App {
         self.finalize_turn_with_workspace(outcome, workspace_warning);
         self.native_accounting_owner = None;
         self.persist_draft_now();
+        self.apply_pending_account_switch();
         self.queue_advance(tx);
     }
 
