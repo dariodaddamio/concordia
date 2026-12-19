@@ -521,8 +521,6 @@ fn walkthrough_doctor_shows_checks_as_they_finish_at_160_columns() {
             "{screen}"
         );
     }
-    // 80 ticks at the live 200 ms tick rate stand in for 16 s with no result:
-    // the slow group must stay pending, with no timeout replacing it.
     h.tick(80);
     h.draw();
     assert!(

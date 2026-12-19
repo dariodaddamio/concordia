@@ -905,6 +905,7 @@ impl App {
         self.finalize_turn_with_workspace(outcome, workspace_warning);
         self.native_accounting_owner = None;
         self.persist_draft_now();
+        self.apply_pending_account_switch();
         self.queue_advance(tx);
     }
 
