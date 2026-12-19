@@ -1421,6 +1421,21 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App, hits: &mut Hits) {
             left.push(Span::styled(agents, bar.fg(Color::Cyan)));
         }
     }
+    if app.background_jobs > 0 {
+        let jobs = format!(
+            "  {} running",
+            text::format_count(
+                app.background_jobs as u64,
+                "background job",
+                "background jobs"
+            )
+        );
+        if left.iter().map(Span::width).sum::<usize>() + cell_width(&jobs) + attention_width
+            <= available
+        {
+            left.push(Span::styled(jobs, bar.fg(Color::Yellow)));
+        }
+    }
     draw_header_attention(app, hits, area, &mut left, bar);
     let usage_color = match app.usage_tone {
         UsageTone::Ok => Color::Green,

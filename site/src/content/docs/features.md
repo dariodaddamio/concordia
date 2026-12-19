@@ -17,6 +17,8 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
   The default policy asks before handoff and role-configured fallback models are tried first.
 - Keep provider authentication, native sessions, tools, approvals and model catalogs owned by
   each provider.
+- Pass provider homes and working folders to providers as plain Windows paths, without the
+  `\\?\` prefix. A failed turn writes its last five provider error lines to `concordia.log`.
 - Discover ACP slash commands from the selected session,
   including updates before the first prompt. Empty lists remove provider suggestions, and
   stale shared-command choices cannot invoke a removed command.
@@ -51,6 +53,9 @@ Concordia runs chats from supported providers in one Windows app and keeps each 
 - Read usage from the `cursor-agent` account's local usage screen without sending a model prompt.
 - Default Claude to its question-capable stdio adapter,
   preserving explicit off. Declare owned host/question capability for Habena context.
+- Keep each Claude chat on one live process, so background Bash, Monitor and agent work outlives
+  the turn. When that work finishes, Claude's own follow-up appears as a new turn, and the header
+  shows how many background jobs are still running.
 - Expose `ask_user` in default Cursor sessions through a
   session-local plugin. Preserve pending clarifications and partial replies across restart and
   chosen agent handoff; keep the original source visible and native approvals bound to their run.

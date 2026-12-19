@@ -538,6 +538,18 @@ impl App {
                 .unwrap_or(0),
             outcome.stderr_tail.lines().count()
         ));
+        if outcome.exit_code.is_some_and(|code| code != 0) && !outcome.stderr_tail.is_empty() {
+            let lines: Vec<&str> = outcome.stderr_tail.lines().collect();
+            let tail = lines[lines.len().saturating_sub(5)..]
+                .iter()
+                .map(|line| line.chars().take(400).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            crate::logging::info(&format!(
+                "turn provider={} stderr tail:\n{tail}",
+                self.provider.as_str()
+            ));
+        }
         if let Some(sid) = outcome.session_id {
             inbox_ui::remember_chat_run(self, &sid);
             self.native_session_id = Some(sid);

@@ -1,17 +1,23 @@
 # Changelog
 
-### Fixed (2026-12-18f, local source)
+### Fixed (2026-12-18g, local source)
 
 - When no accounts are connected, /use selects Add account first.
-
-### Fixed (2026-12-18e, local source)
-
 - Doctor shows each result as it arrives and keeps a spinner beside unfinished checks until they finish. Esc closes the panel.
 - Choose an account from the header during a turn to switch once the turn finishes.
 - The permissions menu stays within Settings at 80 columns.
 - The account menus agree on account names and order, and wrap usage details.
 - The Usage panel aligns its cards and shows the keys that work.
 - Home tabs have distinct labels and explain why they cannot be renamed.
+
+### Added (2026-12-18f, local source)
+
+- Claude chats in the window keep one live `claude -p --input-format stream-json` process. Messages go to its stdin, background work survives the end of a turn, and turns Claude starts after a background task finishes appear in the chat on their own. The header shows how many background jobs are running. The process closes when the tab closes, the chat's account, model, provider, folder or session changes, a turn fails or is cancelled, or Concordia quits; the next message resumes the session in a new process.
+
+### Fixed (2026-12-18e, local source)
+
+- Provider homes and working folders reach provider CLIs without the Windows `\\?\` prefix.
+- A turn that exits with an error writes its last five provider stderr lines to `concordia.log`.
 
 ### Fixed (2026-12-18d, local source)
 

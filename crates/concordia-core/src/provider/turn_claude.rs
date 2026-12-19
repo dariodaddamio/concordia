@@ -332,6 +332,34 @@ async fn write_frame(input: &mut tokio::process::ChildStdin, value: &Value) -> a
     Ok(())
 }
 
+struct Turn<'a> {
+    cwd: &'a Path,
+    session: Option<&'a str>,
+    suppress_cost: bool,
+    model: Option<&'a str>,
+    standing_context: Option<&'a str>,
+    keep: bool,
+}
+
+fn settled(
+    keep: bool,
+    result_seen: bool,
+    permissions_clear: bool,
+    deferred: &super::claude_live::Deferred,
+    deferred_work_seen: bool,
+    state: Option<&str>,
+) -> bool {
+    result_seen
+        && permissions_clear
+        && if keep {
+            state != Some("running")
+        } else {
+            deferred.tasks.is_empty()
+                && ((!deferred_work_seen && state != Some("running"))
+                    || (deferred_work_seen && state == Some("idle")))
+        }
+}
+
 pub(super) async fn run(
     req: &ProviderTurnRequest<'_>,
     plan: &PlannedTurn,
@@ -339,6 +367,7 @@ pub(super) async fn run(
     started: Option<tokio::sync::mpsc::UnboundedSender<std::sync::Arc<RunningTurn>>>,
     progress: Option<tokio::sync::mpsc::Sender<TurnProgress>>,
     handle: std::sync::Arc<RunningTurn>,
+    live_mode: bool,
 ) -> anyhow::Result<TurnOutcome> {
     let _new_session_guard = if req.native_session_id.is_none() {
         plan.new_session_id
@@ -373,18 +402,6 @@ pub(super) async fn run(
                 .push(image.claude().map_err(anyhow::Error::msg)?);
         }
     }
-    let program = plan.command.clone();
-    let version = tokio::task::spawn_blocking(move || {
-        crate::provider::compat::run_cli(std::path::Path::new(&program), &["--version"])
-    })
-    .await?
-    .map_err(anyhow::Error::msg)?;
-    let observed_version = crate::provider::compat::version_token(&version)
-        .ok_or_else(|| anyhow::anyhow!("Claude native permission transport returned no version"))?;
-    anyhow::ensure!(
-        crate::provider::compat::version_at_least(&observed_version, SUPPORTED_VERSION),
-        "Claude native permission transport requires CLI {SUPPORTED_VERSION}"
-    );
     let mut launch = crate::provider::launch::prepare(plan)?;
     anyhow::ensure!(
         !crate::provider::launch::is_batch_shim(&launch.program),
@@ -406,87 +423,205 @@ pub(super) async fn run(
         "--permission-prompt-tool".into(),
         "stdio".into(),
     ]);
-    let mut command = crate::process_ui::tokio_command(&launch.program);
-    crate::process_ui::background(&mut command);
-    #[cfg(unix)]
-    command.process_group(0);
-    command
-        .args(&launch.args)
-        .envs(plan.env.clone())
-        .envs(launch.env.clone())
-        .env("CLAUDE_CODE_SDK_READS_SESSION_STATE", "1")
-        .current_dir(&plan.cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
     if handle.cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
         return Ok(TurnOutcome {
             cancelled: true,
             ..Default::default()
         });
     }
-    let mut child = command
-        .spawn()
-        .context("could not start Claude native stdio")?;
-    let _process_tree =
-        crate::process_lifetime::own_tokio_process(&child).map_err(anyhow::Error::msg)?;
+    let session = req
+        .native_session_id
+        .or(plan.new_session_id.as_deref())
+        .map(str::to_owned);
+    let keep = live_mode && session.is_some();
+    let fingerprint = super::claude_live::fingerprint(&launch, plan);
+    let reused = match session.as_deref().filter(|_| keep) {
+        Some(id) => super::claude_live::checkout(req.home_path, id, Some(&fingerprint)).await,
+        None => super::claude_live::Checkout::Missing,
+    };
+    let (live, conn) = match reused {
+        super::claude_live::Checkout::Ready(live, conn) => (live, conn),
+        super::claude_live::Checkout::Busy => anyhow::bail!(
+            "This chat's Claude process is still finishing a turn; send again when it ends"
+        ),
+        super::claude_live::Checkout::Missing => {
+            let program = plan.command.clone();
+            let version = tokio::task::spawn_blocking(move || {
+                crate::provider::compat::run_cli(std::path::Path::new(&program), &["--version"])
+            })
+            .await?
+            .map_err(anyhow::Error::msg)?;
+            let observed_version =
+                crate::provider::compat::version_token(&version).ok_or_else(|| {
+                    anyhow::anyhow!("Claude native permission transport returned no version")
+                })?;
+            anyhow::ensure!(
+                crate::provider::compat::version_at_least(&observed_version, SUPPORTED_VERSION),
+                "Claude native permission transport requires CLI {SUPPORTED_VERSION}"
+            );
+            let mut command = crate::process_ui::tokio_command(&launch.program);
+            crate::process_ui::background(&mut command);
+            #[cfg(unix)]
+            command.process_group(0);
+            command
+                .args(&launch.args)
+                .envs(plan.env.clone())
+                .envs(launch.env.clone())
+                .env("CLAUDE_CODE_SDK_READS_SESSION_STATE", "1")
+                .current_dir(&plan.cwd)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            let mut child = command
+                .spawn()
+                .context("could not start Claude native stdio")?;
+            let tree =
+                crate::process_lifetime::own_tokio_process(&child).map_err(anyhow::Error::msg)?;
+            let input = child.stdin.take().context("Claude stdin unavailable")?;
+            let output = child.stdout.take().context("Claude stdout unavailable")?;
+            let stderr = child.stderr.take().context("Claude stderr unavailable")?;
+            let stderr = tokio::spawn(read_stderr_tail(stderr, || {}));
+            let live = super::claude_live::Live::new(super::claude_live::Spawned {
+                home: req.home_path.map(Path::to_path_buf),
+                session: session.clone().unwrap_or_default(),
+                fingerprint,
+                child,
+                tree,
+                stderr,
+                version: observed_version,
+                cwd: req.cwd.to_path_buf(),
+                model: req.model.map(str::to_owned),
+                standing_context: plan.standing_context.clone(),
+            });
+            if keep {
+                super::claude_live::register(&live);
+            }
+            (live, super::claude_live::Conn::new(input, output))
+        }
+    };
+    let suppress_cost = req.native_session_id.is_some() || live.turns.load(Ordering::SeqCst) > 0;
+    drive(
+        Turn {
+            cwd: req.cwd,
+            session: session.as_deref(),
+            suppress_cost,
+            model: req.model,
+            standing_context: plan.standing_context.as_deref(),
+            keep,
+        },
+        live,
+        conn,
+        Some(message),
+        owner,
+        started,
+        progress,
+        handle,
+    )
+    .await
+}
+
+pub(super) async fn attach(
+    home: Option<&Path>,
+    session: &str,
+    owner: crate::provider::interaction::InteractionOwner,
+    started: Option<tokio::sync::mpsc::UnboundedSender<std::sync::Arc<RunningTurn>>>,
+    progress: Option<tokio::sync::mpsc::Sender<TurnProgress>>,
+) -> anyhow::Result<TurnOutcome> {
+    let _session_guard =
+        super::super::session_guard::acquire(&crate::store::default_store_root(), home, session)?;
+    let (live, conn) = match super::claude_live::checkout(home, session, None).await {
+        super::claude_live::Checkout::Ready(live, conn) => (live, conn),
+        super::claude_live::Checkout::Busy => {
+            anyhow::bail!("This chat's Claude process is already running a turn")
+        }
+        super::claude_live::Checkout::Missing => {
+            anyhow::bail!("This chat's Claude process has ended; send a message to resume it")
+        }
+    };
+    let cwd = live.cwd.clone();
+    let model = live.model.clone();
+    let standing_context = live.standing_context.clone();
+    drive(
+        Turn {
+            cwd: &cwd,
+            session: Some(session),
+            suppress_cost: true,
+            model: model.as_deref(),
+            standing_context: standing_context.as_deref(),
+            keep: true,
+        },
+        live,
+        conn,
+        None,
+        Some(owner),
+        started,
+        progress,
+        std::sync::Arc::new(RunningTurn::new()),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drive(
+    turn: Turn<'_>,
+    live: std::sync::Arc<super::claude_live::Live>,
+    mut conn: super::claude_live::Conn,
+    message: Option<Value>,
+    owner: Option<crate::provider::interaction::InteractionOwner>,
+    started: Option<tokio::sync::mpsc::UnboundedSender<std::sync::Arc<RunningTurn>>>,
+    progress: Option<tokio::sync::mpsc::Sender<TurnProgress>>,
+    handle: std::sync::Arc<RunningTurn>,
+) -> anyhow::Result<TurnOutcome> {
+    *handle.child.lock().await = live.take_child();
     handle
         .pid
-        .store(child.id().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
-    let mut input = child.stdin.take().context("Claude stdin unavailable")?;
-    let mut output =
-        tokio::io::BufReader::new(child.stdout.take().context("Claude stdout unavailable")?);
-    let stderr = child.stderr.take().context("Claude stderr unavailable")?;
-    let mut stderr_task = tokio::spawn(read_stderr_tail(stderr, || {}));
-    *handle.child.lock().await = Some(child);
+        .store(live.pid, std::sync::atomic::Ordering::SeqCst);
     if let Some(tx) = started {
         if tx.send(handle.clone()).is_err() {
             handle.cancel();
         }
     }
-    let session = req.native_session_id.or(plan.new_session_id.as_deref());
+    let session = turn.session;
     let mut out = TurnOutcome {
         session_id: session.map(str::to_owned),
         ..Default::default()
     };
     let artifact_owner = owner.clone();
     let command_owner = owner.clone();
-    let mut command_help: std::collections::HashMap<String, String> = Default::default();
     let mut artifacts = crate::artifacts::Collector::default();
     let mut interactions = InteractionConnection::new(owner, handle.cancel_flag.clone());
     let mut parser = crate::provider::stream_json::StreamParser::new(
         crate::provider::stream_json::Flavor::Claude,
     )
-    .with_cwd(req.cwd);
-    let mut initialized = false;
+    .with_cwd(turn.cwd);
     let mut sent_prompt = false;
     let mut pending: HashMap<String, PendingPermission> = HashMap::new();
     let mut seen_native: HashSet<String> = HashSet::new();
     let mut poll = tokio::time::interval(std::time::Duration::from_millis(10));
     let mut result_seen = false;
     let mut session_state = None::<String>;
-    let mut deferred_tasks = HashSet::new();
-    let mut seen_deferred_tasks = HashSet::new();
-    let mut deferred_task_titles = HashMap::new();
-    let mut deferred_task_tools = HashMap::new();
     let mut deferred_work_seen = false;
-    let mut last_compaction = None::<String>;
     let initialize_id = uuid::Uuid::new_v4().to_string();
     let initialize_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let result: anyhow::Result<()> = async {
-        write_frame(&mut input, &initialize_request(&initialize_id)).await?;
-        let mut line = Vec::new();
+        if conn.initialized {
+            interactions.initialized_claude(live.version.as_str()).map_err(anyhow::Error::msg)?;
+            if let Some(message) = &message {
+                write_frame(&mut conn.input, message).await?;
+            }
+            sent_prompt = true;
+        } else {
+            write_frame(&mut conn.input, &initialize_request(&initialize_id)).await?;
+        }
         while !handle.cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-            line.clear();
-            let n = {
-            let read = read_line_bounded(&mut output, &mut line);
-            tokio::pin!(read);
-            loop { tokio::select! {
+            let line = match conn.pending.pop_front() {
+                Some(line) => Some(line),
+                None => loop { tokio::select! {
                 biased;
                 _ = handle.wake.notified() => anyhow::bail!("cancelled"),
-                n = &mut read => break n?,
-                _ = tokio::time::sleep_until(initialize_deadline), if !initialized => anyhow::bail!("Claude native initialize timed out before prompt dispatch"),
+                line = conn.lines.recv() => break line,
+                _ = tokio::time::sleep_until(initialize_deadline), if !conn.initialized => anyhow::bail!("Claude native initialize timed out before prompt dispatch"),
                 _ = poll.tick() => {
                     let mut finished = Vec::new();
                     for (id, request) in pending.iter_mut() {
@@ -513,45 +648,42 @@ pub(super) async fn run(
                             } else {
                                 (allow, request.input.clone(), "Permission denied".to_owned())
                             };
-                            write_frame(&mut input, &permission_response(&request.request_id, &updated_input, allow, &message)).await?;
+                            write_frame(&mut conn.input, &permission_response(&request.request_id, &updated_input, allow, &message)).await?;
                         }
                     }
                 }
             }} };
-            if n == 0 {
-                if result_seen
-                    && deferred_tasks.is_empty()
-                    && ((!deferred_work_seen && session_state.as_deref() != Some("running"))
-                        || (deferred_work_seen && session_state.as_deref() == Some("idle")))
-                    && pending.is_empty()
-                {
+            let Some(line) = line else {
+                if settled(turn.keep, result_seen, pending.is_empty(), &conn.deferred, deferred_work_seen, session_state.as_deref()) {
                     break;
                 }
                 anyhow::bail!("Claude stdio closed before deferred work settled");
-            }
-            anyhow::ensure!(n <= LINE_MAX, "Claude native output line exceeds its bound");
+            };
             let text = decode_line(&line);
             let value = match serde_json::from_str::<Value>(&text) { Ok(v) => v, Err(_) => continue };
+            live.observe(&value);
             if value.get("session_id").and_then(Value::as_str).is_some_and(|reported| {
                 session.is_some_and(|expected| reported != expected)
             }) {
                 anyhow::bail!("Claude native event session identity mismatch");
             }
-            if !initialized {
+            if !conn.initialized {
                 if value.pointer("/response/request_id").and_then(Value::as_str) == Some(initialize_id.as_str()) {
                     anyhow::ensure!(value["type"] == "control_response" && value["response"]["subtype"] == "success"
                         && value["response"]["response"].is_object(), "Claude native initialize was rejected");
                     anyhow::ensure!(value.pointer("/response/response/claude_code_version").and_then(Value::as_str)
                         .is_some_and(|version| crate::provider::compat::version_at_least(version, SUPPORTED_VERSION)),
                         "Claude native initialize version differs from the selected CLI");
-                    initialized = true;
+                    conn.initialized = true;
                     for command in value.pointer("/response/response/commands").and_then(Value::as_array).into_iter().flatten().take(256) {
                         if let (Some(name), Some(help)) = (command["name"].as_str(), command["description"].as_str()) {
-                            command_help.insert(name.trim_start_matches('/').to_ascii_lowercase(), help.to_owned());
+                            conn.command_help.insert(name.trim_start_matches('/').to_ascii_lowercase(), help.to_owned());
                         }
                     }
-                    interactions.initialized_claude(observed_version.as_str()).map_err(anyhow::Error::msg)?;
-                    write_frame(&mut input, &message).await?;
+                    interactions.initialized_claude(live.version.as_str()).map_err(anyhow::Error::msg)?;
+                    if let Some(message) = &message {
+                        write_frame(&mut conn.input, message).await?;
+                    }
                     sent_prompt = true;
                 }
                 continue;
@@ -565,11 +697,11 @@ pub(super) async fn run(
                             .or_else(|| value.pointer("/compact_metadata/user_message_id").and_then(Value::as_str))
                             .unwrap_or("claude-compact-boundary");
                         if crate::provider::standing_context::should_reinject_context(
-                            &mut last_compaction,
+                            &mut conn.last_compaction,
                             id,
                         ) {
-                            if let Some(context) = plan.standing_context.as_deref() {
-                                write_frame(&mut input, &user_message(context)).await?;
+                            if let Some(context) = turn.standing_context {
+                                write_frame(&mut conn.input, &user_message(context)).await?;
                             }
                         }
                     }
@@ -589,7 +721,7 @@ pub(super) async fn run(
                                         {
                                             return None;
                                         }
-                                        let help = command_help.get(&name.to_ascii_lowercase()).map(String::as_str).unwrap_or_default();
+                                        let help = conn.command_help.get(&name.to_ascii_lowercase()).map(String::as_str).unwrap_or_default();
                                         Some(crate::provider::AvailableCommand {
                                             name: format!("/{name}"),
                                             description: crate::text_safe::terminal_safe(help)
@@ -629,20 +761,20 @@ pub(super) async fn run(
                             let task_id = bounded_id(value.get("task_id"))
                                 .context("Claude task_started has invalid task identity")?;
                             anyhow::ensure!(
-                                seen_deferred_tasks.len() < DEFERRED_TASK_LIMIT,
+                                conn.deferred.seen.len() < DEFERRED_TASK_LIMIT,
                                 "Claude deferred task budget exceeded"
                             );
                             anyhow::ensure!(
-                                seen_deferred_tasks.insert(task_id.to_owned()),
+                                conn.deferred.seen.insert(task_id.to_owned()),
                                 "Claude duplicate deferred task identity"
                             );
-                            deferred_tasks.insert(task_id.clone());
+                            conn.deferred.tasks.insert(task_id.clone());
                             let title = clean_task_text(
                                 value.get("description"),
                                 "Claude delegated task",
                                 256,
                             );
-                            deferred_task_titles.insert(task_id.clone(), title.clone());
+                            conn.deferred.titles.insert(task_id.clone(), title.clone());
                             let tool_use_id = if value.get("tool_use_id").is_some_and(|value| !value.is_null()) {
                                 Some(
                                     bounded_id(value.get("tool_use_id"))
@@ -651,7 +783,7 @@ pub(super) async fn run(
                             } else {
                                 None
                             };
-                            deferred_task_tools.insert(task_id.clone(), tool_use_id.clone());
+                            conn.deferred.tools.insert(task_id.clone(), tool_use_id.clone());
                             deferred_work_seen = true;
                             native_task_card(
                                 (&task_id, interactions.capabilities.permissions.connection_id.as_deref(), tool_use_id.as_deref()),
@@ -668,12 +800,12 @@ pub(super) async fn run(
                             matches!(status, "completed" | "failed" | "stopped" | "killed")
                         }) {
                             if let Some(task_id) = bounded_id(value.get("task_id")) {
-                                if seen_deferred_tasks.contains(&task_id) {
-                                    deferred_tasks.remove(&task_id);
-                                    let title = deferred_task_titles
+                                if conn.deferred.seen.contains(&task_id) {
+                                    conn.deferred.tasks.remove(&task_id);
+                                    let title = conn.deferred.titles
                                         .get(&task_id).cloned()
                                         .unwrap_or_else(|| "Claude delegated task".into());
-                                    let tool_use_id = deferred_task_tools.get(&task_id).cloned().flatten();
+                                    let tool_use_id = conn.deferred.tools.get(&task_id).cloned().flatten();
                                     let status = if value["status"].as_str() == Some("completed") {
                                         crate::provider::stream_cards::CardStatus::Done
                                     } else {
@@ -700,12 +832,12 @@ pub(super) async fn run(
                             matches!(status, "completed" | "failed" | "stopped" | "killed")
                         }) => {
                             if let Some(task_id) = bounded_id(value.get("task_id")) {
-                                if seen_deferred_tasks.contains(&task_id) {
-                                    deferred_tasks.remove(&task_id);
-                                    let title = deferred_task_titles
+                                if conn.deferred.seen.contains(&task_id) {
+                                    conn.deferred.tasks.remove(&task_id);
+                                    let title = conn.deferred.titles
                                         .get(&task_id).cloned()
                                         .unwrap_or_else(|| "Claude delegated task".into());
-                                    let tool_use_id = deferred_task_tools.get(&task_id).cloned().flatten();
+                                    let tool_use_id = conn.deferred.tools.get(&task_id).cloned().flatten();
                                     let status = if value["patch"]["status"].as_str() == Some("completed") {
                                         crate::provider::stream_cards::CardStatus::Done
                                     } else {
@@ -724,12 +856,7 @@ pub(super) async fn run(
                     }
                     _ => {}
                 }
-                if result_seen
-                    && deferred_tasks.is_empty()
-                    && ((!deferred_work_seen && session_state.as_deref() != Some("running"))
-                        || (deferred_work_seen && session_state.as_deref() == Some("idle")))
-                    && pending.is_empty()
-                {
+                if settled(turn.keep, result_seen, pending.is_empty(), &conn.deferred, deferred_work_seen, session_state.as_deref()) {
                     break;
                 }
                 continue;
@@ -746,7 +873,7 @@ pub(super) async fn run(
                     let params = match claude_question_params(&request, session) {
                         Ok(params) => params,
                         Err(reason) => {
-                            write_frame(&mut input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
+                            write_frame(&mut conn.input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
                             continue;
                         }
                     };
@@ -754,7 +881,7 @@ pub(super) async fn run(
                         Ok(Some(pair)) => pair,
                         Ok(None) => continue,
                         Err(reason) => {
-                            write_frame(&mut input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
+                            write_frame(&mut conn.input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
                             continue;
                         }
                     };
@@ -770,7 +897,7 @@ pub(super) async fn run(
                     Ok(Some(pair)) => pair,
                     Ok(None) => continue,
                     Err(reason) => {
-                        write_frame(&mut input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
+                        write_frame(&mut conn.input, &permission_response(&request.request_id, &request.input, false, &reason)).await?;
                         continue;
                     }
                 };
@@ -790,14 +917,14 @@ pub(super) async fn run(
                 let id = value["request_id"].as_str().context("native control request has no identity")?;
                 anyhow::ensure!(seen_native.len() < 1024, "Claude native request budget exceeded");
                 if seen_native.insert(id.into()) {
-                    write_frame(&mut input, &json!({"type":"control_response","response":{
+                    write_frame(&mut conn.input, &json!({"type":"control_response","response":{
                         "subtype":"error","request_id":id,"error":"Unsupported native control request; no permission was granted"}})).await?;
                 }
                 continue;
             }
             artifacts.report_claude(artifact_owner.as_ref(), session, None, &value, &progress, &handle).await;
             for mut part in parser.parse_line(&text) {
-                if req.native_session_id.is_some() {
+                if turn.suppress_cost {
                     if let StreamPart::Usage(usage) = &mut part { usage.cost_usd = None; }
                 }
                 if matches!(&part, StreamPart::Error(_)) { out.failed = true; }
@@ -816,12 +943,7 @@ pub(super) async fn run(
                 anyhow::ensure!(pending.is_empty(), "Claude ended with unresolved native permissions; completion is uncertain");
                 out.failed |= value["is_error"] == true || value["subtype"].as_str() != Some("success");
                 result_seen = true;
-                if out.failed
-                    || (deferred_tasks.is_empty()
-                        && ((!deferred_work_seen && session_state.as_deref() != Some("running"))
-                            || (deferred_work_seen && session_state.as_deref() == Some("idle")))
-                        && pending.is_empty())
-                {
+                if out.failed || settled(turn.keep, result_seen, pending.is_empty(), &conn.deferred, deferred_work_seen, session_state.as_deref()) {
                     break;
                 }
             }
@@ -829,8 +951,8 @@ pub(super) async fn run(
         anyhow::ensure!(sent_prompt, "Claude native initialize did not complete");
         if result_seen && !out.failed {
             if let (Some(owner), Some(session)) = (artifact_owner.as_ref(), session) {
-                if let Err(reason) = capture_context(&mut input, &mut output, owner, session,
-                    interactions.capabilities.permissions.connection_id.as_deref().unwrap_or_default(), &handle, req).await {
+                if let Err(reason) = capture_context(&mut conn, turn.keep, owner, session,
+                    interactions.capabilities.permissions.connection_id.as_deref().unwrap_or_default(), &handle, turn.model).await {
                     let _ = send_progress(&progress, TurnProgress::Notice(format!("Native context remains unknown: {reason}")), &handle).await;
                 }
             }
@@ -844,12 +966,15 @@ pub(super) async fn run(
             out.stderr_tail = format!("{error:#}");
         }
     }
+    let keep = turn.keep && !out.cancelled && !out.failed;
     if out.cancelled || out.failed {
-        for task_id in deferred_tasks.drain() {
-            let title = deferred_task_titles
+        for task_id in conn.deferred.tasks.drain().collect::<Vec<_>>() {
+            let title = conn
+                .deferred
+                .titles
                 .remove(&task_id)
                 .unwrap_or_else(|| "Claude delegated task".into());
-            let tool_use_id = deferred_task_tools.remove(&task_id).flatten();
+            let tool_use_id = conn.deferred.tools.remove(&task_id).flatten();
             native_task_card(
                 (
                     &task_id,
@@ -874,10 +999,18 @@ pub(super) async fn run(
         request.native.invalidate();
     }
     drop(interactions);
-    let _ = input.shutdown().await;
-    drop(input);
+    let child = handle.child.lock().await.take();
+    if keep {
+        live.return_child(child);
+        super::claude_live::checkin(live, conn).await;
+        out.exit_code = Some(0);
+        return Ok(out);
+    }
+    super::claude_live::discard(&live);
+    let _ = conn.input.shutdown().await;
+    drop(conn);
     let mut exit = None;
-    if let Some(mut child) = handle.child.lock().await.take() {
+    if let Some(mut child) = child {
         if !out.failed && !out.cancelled {
             if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(2), child.wait()).await
             {
@@ -885,24 +1018,27 @@ pub(super) async fn run(
             }
         }
         if exit.is_none() {
-            kill_process_tree(handle.pid.load(Ordering::SeqCst));
+            kill_process_tree(live.pid);
             let _ = child.start_kill();
             if let Ok(Ok(status)) = tokio::time::timeout(REAP_TIMEOUT, child.wait()).await {
                 exit = Some(status);
             }
         }
     }
-    if let Ok(Ok(tail)) = tokio::time::timeout(STDERR_JOIN_TIMEOUT, &mut stderr_task).await {
-        if !tail.is_empty() {
-            out.stderr_tail = if out.stderr_tail.is_empty() {
-                tail
-            } else {
-                format!("{}\n{tail}", out.stderr_tail)
-            };
+    if let Some(mut stderr_task) = live.take_stderr() {
+        if let Ok(Ok(tail)) = tokio::time::timeout(STDERR_JOIN_TIMEOUT, &mut stderr_task).await {
+            if !tail.is_empty() {
+                out.stderr_tail = if out.stderr_tail.is_empty() {
+                    tail
+                } else {
+                    format!("{}\n{tail}", out.stderr_tail)
+                };
+            }
+        } else {
+            stderr_task.abort();
         }
-    } else {
-        stderr_task.abort();
     }
+    live.release_tree();
     out.failed |=
         exit.is_none() || exit.as_ref().is_some_and(|status| !status.success()) && !out.cancelled;
     out.exit_code = exit.map(|status| {
@@ -915,14 +1051,15 @@ pub(super) async fn run(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn capture_context(
-    input: &mut tokio::process::ChildStdin,
-    output: &mut tokio::io::BufReader<tokio::process::ChildStdout>,
+    conn: &mut super::claude_live::Conn,
+    keep: bool,
     owner: &crate::provider::interaction::InteractionOwner,
     session: &str,
     connection: &str,
     handle: &RunningTurn,
-    req: &ProviderTurnRequest<'_>,
+    model: Option<&str>,
 ) -> Result<(), String> {
     let root = crate::store::default_store_root();
     let home = owner
@@ -937,9 +1074,8 @@ async fn capture_context(
     {
         return Ok(());
     }
-    let model = req
-        .model
-        .ok_or("choose an explicit model before enabling native context measurements")?;
+    let model =
+        model.ok_or("choose an explicit model before enabling native context measurements")?;
     let before = tokio::task::spawn_blocking({
         let root = root.clone();
         let binding = binding.clone();
@@ -950,7 +1086,7 @@ async fn capture_context(
     let request_id = uuid::Uuid::new_v4().to_string();
     let connection_id = connection.to_owned();
     write_frame(
-        input,
+        &mut conn.input,
         &json!({"type":"control_request","request_id":request_id,
         "request":{"subtype":"get_context_usage"}}),
     )
@@ -958,20 +1094,27 @@ async fn capture_context(
     .map_err(|error| error.to_string())?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut total = 0usize;
-    let mut bytes = Vec::new();
     loop {
-        bytes.clear();
-        let received = tokio::select! {
+        let bytes = tokio::select! {
             _ = handle.wake.notified() => return Err("context capture cancelled".into()),
-            received = tokio::time::timeout_at(deadline, read_line_bounded(output, &mut bytes)) =>
-                received.map_err(|_| "native context capture timed out")?.map_err(|error| error.to_string())?,
+            received = tokio::time::timeout_at(deadline, conn.lines.recv()) =>
+                received.map_err(|_| "native context capture timed out")?,
         };
-        total = total.saturating_add(received);
-        if received == 0 || received > LINE_MAX || total > 2 * 1024 * 1024 {
+        let Some(bytes) = bytes else {
+            return Err("native context capture stream ended or exceeded its bound".into());
+        };
+        total = total.saturating_add(bytes.len());
+        if total > 2 * 1024 * 1024 {
             return Err("native context capture stream ended or exceeded its bound".into());
         }
-        let value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "invalid native context response")?;
+        let value: Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) if keep => {
+                conn.keep(bytes);
+                continue;
+            }
+            Err(_) => return Err("invalid native context response".into()),
+        };
         if value
             .get("session_id")
             .and_then(Value::as_str)
@@ -980,11 +1123,13 @@ async fn capture_context(
             return Err("native context response belongs to another session".into());
         }
         if value["type"] != "control_response" || value["response"]["request_id"] != request_id {
-            if value["type"] == "control_request" {
+            if keep {
+                conn.keep(bytes);
+            } else if value["type"] == "control_request" {
                 if let Some(id) = value["request_id"].as_str().filter(|id| {
                     !id.is_empty() && id.len() <= MAX_ID && !id.chars().any(char::is_control)
                 }) {
-                    write_frame(input, &json!({"type":"control_response","response":{
+                    write_frame(&mut conn.input, &json!({"type":"control_response","response":{
                         "subtype":"error","request_id":id,"error":"The turn has finished; no permission was granted"}})).await.map_err(|error| error.to_string())?;
                 }
             }

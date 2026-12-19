@@ -813,6 +813,10 @@ impl App {
         if self.cancel_requested {
             outcome.cancelled = true;
         }
+        if std::mem::take(&mut self.live_turn) {
+            self.on_live_turn_done(outcome, tx);
+            return;
+        }
         let (scope_closed, workspace_warning) = self.finish_main_scope(&outcome);
         if !scope_closed {
             self.queue.dispatch = Dispatch::Idle;
@@ -873,6 +877,76 @@ impl App {
             self.continue_usage(&target, tx);
         }
         self.queue_advance(tx);
+    }
+
+    fn on_live_turn_done(
+        &mut self,
+        outcome: crate::provider::turn::TurnOutcome,
+        tx: &mpsc::UnboundedSender<String>,
+    ) {
+        let (scope_closed, workspace_warning) = self.finish_main_scope(&outcome);
+        if !scope_closed {
+            self.queue.dispatch = Dispatch::Idle;
+            self.pause_queue();
+        }
+        self.preparing_cancel = None;
+        if let Some(session) = outcome.session_id.as_ref() {
+            self.native_session_id = Some(session.clone());
+        }
+        self.cancel_requested = false;
+        self.busy = false;
+        self.pulse_on = false;
+        self.cancel_handle = None;
+        self.questions.cancel_native();
+        if outcome.failed || outcome.cancelled {
+            self.provider_commands = None;
+        }
+        self.native_owner = None;
+        self.finalize_turn_with_workspace(outcome, workspace_warning);
+        self.native_accounting_owner = None;
+        self.persist_draft_now();
+        self.queue_advance(tx);
+    }
+
+    pub(in crate::tui) fn start_live_turn(
+        &mut self,
+    ) -> Option<crate::provider::interaction::InteractionOwner> {
+        let owner = crate::provider::interaction::InteractionOwner {
+            conversation_id: self.deleg.d.conversation_id().to_owned(),
+            workspace: self.cwd.clone(),
+            execution_cwd: self.cwd.clone(),
+            run_id: self.continuation.run_id().to_owned(),
+            attempt_id: uuid::Uuid::new_v4().to_string(),
+            provider: self.provider,
+            account: self.account.clone(),
+            home: self.home_path.clone(),
+        }
+        .validate_for(self.provider, &self.cwd, self.home_path.as_deref())
+        .ok()?;
+        if let Err(error) = self
+            .bind_main_scope()
+            .and_then(|()| self.reserve_main_scope(&owner))
+        {
+            self.push_system(format!(
+                "Workspace reservation unavailable for this turn: {error}"
+            ));
+        }
+        self.questions.cancel_native();
+        self.native_owner = Some(owner.clone());
+        self.native_accounting_owner = Some(owner.clone());
+        self.native_usage_model =
+            (!self.model.is_empty() && self.model != "?").then(|| self.model.clone());
+        self.native_usage_session = self.native_session_id.clone();
+        self.push_system("Claude started a new turn after background work.");
+        self.live_cards.clear();
+        self.live_text.clear();
+        self.live_thinking.clear();
+        self.live_turn = true;
+        self.turn_started = Some(std::time::Instant::now());
+        self.phase = super::app::state::Phase::Waiting;
+        self.busy = true;
+        self.pulse_on = true;
+        Some(owner)
     }
 
     pub(super) fn queue_advance(&mut self, tx: &mpsc::UnboundedSender<String>) {

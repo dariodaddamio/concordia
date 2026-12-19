@@ -1,17 +1,23 @@
 # What's new in Concordia
 
-### Fixed (2026-12-18f)
+### Fixed (2026-12-18g)
 
 - When no accounts are connected, /use selects Add account first.
-
-### Fixed (2026-12-18e)
-
 - Doctor shows each result as it arrives and keeps a spinner beside unfinished checks until they finish. Esc closes the panel.
 - Choose an account from the header during a turn to switch once the turn finishes.
 - The permissions menu stays within Settings at 80 columns.
 - The account menus agree on account names and order, and wrap usage details.
 - The Usage panel aligns its cards and shows the keys that work.
 - Home tabs have distinct labels and explain why they cannot be renamed.
+
+### Added (2026-12-18f)
+
+- Claude replies on its own when background jobs finish.
+- See how many background jobs a Claude chat is running in the header.
+
+### Fixed (2026-12-18e)
+
+- See the provider's last error lines in the Concordia log when a turn fails.
 
 ### Fixed (2026-12-18d)
 
