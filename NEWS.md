@@ -3,8 +3,8 @@
 ### Fixed (2026-12-18g)
 
 - When no accounts are connected, /use selects Add account first.
-- Doctor shows each result as it arrives and keeps a spinner beside unfinished checks until they finish. Esc closes the panel.
-- Choose an account from the header during a turn to switch once the turn finishes.
+- Doctor shows each check as soon as it finishes.
+- Pick an account from the header mid-turn; it switches after.
 - The permissions menu stays within Settings at 80 columns.
 - The account menus agree on account names and order, and wrap usage details.
 - The Usage panel aligns its cards and shows the keys that work.
