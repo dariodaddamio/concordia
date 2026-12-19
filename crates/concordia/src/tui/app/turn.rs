@@ -670,7 +670,21 @@ impl App {
         }
 
         let draft_restored = self.turn_finished(outcome.cancelled, failed);
+        let errors = self.continuation.errors.clone();
         if failed {
+            let provider_errors = errors
+                .iter()
+                .flat_map(|error| error.trim().lines())
+                .filter(|line| !is_cli_noise(line.trim()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !provider_errors.is_empty() {
+                let excerpt: String = provider_errors.chars().take(2000).collect();
+                crate::logging::info(&format!(
+                    "turn provider={} stream error:\n{excerpt}",
+                    self.provider.as_str()
+                ));
+            }
             let session = self
                 .native_session_id
                 .as_deref()
@@ -688,7 +702,14 @@ impl App {
             } else {
                 format!("Turn failed. The {reason}.")
             };
-            let mut detail = format!("{reason}.\n{} session {session}", self.provider.as_str());
+            let mut detail = provider_errors;
+            if !detail.is_empty() {
+                detail.push_str("\n\n");
+            }
+            detail.push_str(&format!(
+                "{reason}.\n{} session {session}",
+                self.provider.as_str()
+            ));
             if let Some(warning) = workspace_warning {
                 detail.push_str(&format!("\n\n{warning}"));
             }

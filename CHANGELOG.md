@@ -1,5 +1,10 @@
 # Changelog
 
+### Fixed (2026-12-19a, local source)
+
+- Failed turns show the provider's error first in the failure card and save an excerpt in `concordia.log`. The card skips Claude's workspace-trust warning.
+- Codex compatibility checks and notices use the installed Codex version on Windows.
+
 ### Fixed (2026-12-18g, local source)
 
 - When no accounts are connected, /use selects Add account first.

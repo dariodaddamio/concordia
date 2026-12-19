@@ -365,6 +365,9 @@ fn is_cli_noise(line: &str) -> bool {
     l.starts_with("reading additional input from stdin")
         || l.starts_with("reading prompt from stdin")
         || l.starts_with("ignoring unknown features requirement")
+        || (l.starts_with("ignoring ")
+            && l.contains(" permissions.allow entries")
+            && l.contains("this workspace has not been trusted"))
 }
 
 pub(super) fn is_cli_noise_block(text: &str) -> bool {

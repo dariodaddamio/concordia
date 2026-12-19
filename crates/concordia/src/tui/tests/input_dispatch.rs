@@ -625,6 +625,33 @@ fn a_failed_provider_explains_itself_instead_of_showing_an_empty_reply() {
 }
 
 #[test]
+fn a_failed_provider_card_leads_with_the_stream_error() {
+    let _iso = Isolated::new();
+    let mut h = Harness::new(100, 24);
+    let session = "00000000-0000-4000-8000-000000000001";
+    let error = format!("No conversation found with session ID: {session}");
+    h.app.provider = ProviderKind::Claude;
+    h.app.apply_progress(TurnProgress::Error(error.clone()));
+    h.app.finalize_turn(TurnOutcome {
+        exit_code: Some(1),
+        session_id: Some(session.into()),
+        stderr_tail: "Ignoring 2 permissions.allow entries from .claude/settings.json: this workspace has not been trusted. Set hasTrustDialogAccepted to continue.".into(),
+        ..Default::default()
+    });
+    let card = h.app.messages.last().unwrap().card.as_ref().unwrap();
+    assert_eq!(card.title, "Turn failed. The provider exited with code 1.");
+    assert_eq!(
+        card.detail.as_deref().unwrap(),
+        format!("{error}\n\nprovider exited with code 1.\nclaude session {session}")
+    );
+    h.draw();
+    h.key(KeyCode::Char('o'), KeyModifiers::CONTROL);
+    let screen = h.screen();
+    assert!(screen.contains("claude session"), "{screen}");
+    assert!(!screen.contains("permissions.allow"), "{screen}");
+}
+
+#[test]
 fn idle_notice_updates_in_place_and_clears_on_output() {
     let _iso = Isolated::new();
     let mut h = Harness::new(160, 24);

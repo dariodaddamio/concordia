@@ -514,6 +514,21 @@ pub(super) const INCOMPATIBLE: &str =
 pub(super) const UNKNOWN_COMPATIBILITY: &str =
     "Codex app-server initialize.userAgent was missing or unparseable";
 
+fn app_server_version(user_agent: &str) -> Option<String> {
+    let mut tokens = user_agent.split_whitespace();
+    let product = tokens.next()?;
+    let version = if product == "codex-cli" {
+        tokens.next()?
+    } else {
+        let (name, version) = product.split_once('/')?;
+        if name.is_empty() {
+            return None;
+        }
+        version
+    };
+    crate::provider::compat::version_token(version)
+}
+
 pub(super) async fn run(
     req: &ProviderTurnRequest<'_>,
     plan: &PlannedTurn,
@@ -717,10 +732,10 @@ pub(super) async fn run(
         protocol_failure = true;
         let protocol_version = init["userAgent"]
             .as_str()
-            .and_then(crate::provider::compat::version_token);
+            .and_then(app_server_version);
         let protocol_version = protocol_version.ok_or_else(|| {
             anyhow::anyhow!(
-                "{UNKNOWN_COMPATIBILITY}; expected codex-cli <version> >= {QUALIFIED_CLI_VERSION}; the draft and session were preserved"
+                "{UNKNOWN_COMPATIBILITY}; expected Codex version {QUALIFIED_CLI_VERSION} or later; the draft and session were preserved"
             )
         })?;
         anyhow::ensure!(
@@ -829,6 +844,32 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compat_app_server_uses_the_cli_version_from_user_agent() {
+        let version = app_server_version("codex_cli_rs/0.174.0 (Windows 10.0.26300; x86_64)")
+            .expect("CLI version in the product token");
+        assert_eq!(version, "0.174.0");
+        assert!(crate::provider::compat::version_at_least(
+            &version,
+            QUALIFIED_CLI_VERSION
+        ));
+
+        let older = app_server_version("codex_cli_rs/0.165.0 (Windows 10.0.26300; x86_64)")
+            .expect("older CLI version in the product token");
+        assert!(!crate::provider::compat::version_at_least(
+            &older,
+            QUALIFIED_CLI_VERSION
+        ));
+        assert_eq!(
+            app_server_version("codex_cli_rs/unknown (Windows 10.0.26300; x86_64)"),
+            None
+        );
+        assert_eq!(
+            app_server_version("codex-cli 0.166.0").as_deref(),
+            Some("0.166.0")
+        );
+    }
 
     #[test]
     fn delta_ids_are_capped_and_new_events_remain_safe() {
