@@ -94,10 +94,17 @@ These are not silent fallbacks to a different model path:
   second fallback turn. Source:
   [`provider/turn_appserver.rs` (`run`)](../crates/concordia-core/src/provider/turn_appserver.rs).
 - **Claude native stdio** uses the Agent SDK stdio control protocol and is version-gated by
-  `turn_claude::SUPPORTED_VERSION`. It carries native permission/question traffic and waits for
-  tracked background work to settle. Source:
-  [`provider/turn_claude.rs` (`SUPPORTED_VERSION`, `initialize_request`, `user_message`,
-  `run`)](../crates/concordia-core/src/provider/turn_claude.rs).
+  `turn_claude::SUPPORTED_VERSION`. It carries native permission/question traffic. In the chat
+  window each Claude chat keeps one live process: a turn ends at `result` once Claude reports
+  `idle`, later messages are written to the same stdin, and Bash, Monitor and agent work started in
+  the background keeps running. When Claude reports `running` with no message from you (for
+  example after a background task notification), the chat shows that output as a new turn and the
+  header counts the running background jobs. The process is closed when the tab closes, the chat's
+  account, model, provider, folder or session changes, a turn fails or is cancelled, or Concordia
+  quits; the next message then resumes the session in a new process. Delegated workers keep one
+  process per turn and wait for tracked background work to settle. Sources:
+  [`provider/turn_claude.rs` (`SUPPORTED_VERSION`, `run`, `attach`, `drive`)](../crates/concordia-core/src/provider/turn_claude.rs)
+  and [`provider/turn_claude_live.rs` (`checkout`, `checkin`, `status`)](../crates/concordia-core/src/provider/turn_claude_live.rs).
 
 ## Trust and approval translation
 

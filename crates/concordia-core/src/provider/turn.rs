@@ -12,10 +12,16 @@ use crate::provider::stream_json::{Flavor, StreamParser};
 mod acp;
 #[path = "turn_appserver.rs"]
 mod appserver;
+#[path = "turn_claude_live.rs"]
+mod claude_live;
 #[path = "turn_claude.rs"]
 mod claude_native;
 use crate::store::{ProviderKind, TrustMode};
 use anyhow::{Context, Result};
+pub use claude_live::{
+    close as close_claude_live, close_all as close_all_claude_live, status as claude_live_status,
+    LiveStatus,
+};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -304,7 +310,18 @@ pub fn plan_provider_turn(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
         trust,
         ..req.clone()
     };
-    let plan = plan_provider_turn_raw(req)?;
+    let mut plan = plan_provider_turn_raw(req)?;
+    let plain = |value: &str| {
+        crate::workspace_paths::display_path(Path::new(value))
+            .to_string_lossy()
+            .into_owned()
+    };
+    plan.cwd = plain(&plan.cwd);
+    for (_, value) in &mut plan.env {
+        if value.starts_with(r"\\?\") {
+            *value = plain(value);
+        }
+    }
     if !super::grok::uses_stdio(&plan.argv) || plan.provider != ProviderKind::GrokBuild {
         crate::provider::compat::validate_planned(&plan, req.trust)?;
     }
@@ -418,8 +435,8 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
             })
         }
         ProviderKind::GrokBuild => {
-            let (located, cli) = super::grok::locate_for_home(req.home_path)
-                .map_err(anyhow::Error::msg)?;
+            let (located, cli) =
+                super::grok::locate_for_home(req.home_path).map_err(anyhow::Error::msg)?;
             let plan = if cli == super::grok::Cli::Grok {
                 if req.home_path.is_none() {
                     if let enforcement::Gate::ReadOnly(reason) =
@@ -439,14 +456,17 @@ fn plan_provider_turn_raw(req: &ProviderTurnRequest<'_>) -> Result<PlannedTurn> 
                     cwd: req.cwd.to_string_lossy().into_owned(),
                 }
             } else {
-                super::cursor::plan_cursor_turn_at(&CursorTurnRequest {
-                    prompt: &prompt,
-                    cwd: req.cwd,
-                    home_path: req.home_path,
-                    options: req.options(),
-                    native_session_id: req.native_session_id,
-                    trust: req.trust,
-                }, located.path)?
+                super::cursor::plan_cursor_turn_at(
+                    &CursorTurnRequest {
+                        prompt: &prompt,
+                        cwd: req.cwd,
+                        home_path: req.home_path,
+                        options: req.options(),
+                        native_session_id: req.native_session_id,
+                        trust: req.trust,
+                    },
+                    located.path,
+                )?
             };
             Ok(PlannedTurn {
                 command: plan.command,
@@ -606,6 +626,7 @@ pub async fn run_provider_turn_with_progress(
         on_progress,
         idle_timeout_from_config(),
         std::env::current_exe().ok(),
+        false,
     )
     .await
 }
@@ -624,6 +645,7 @@ pub async fn run_provider_turn_with_idle_timeout(
         on_progress,
         idle_timeout,
         std::env::current_exe().ok(),
+        false,
     )
     .await
 }
@@ -653,11 +675,56 @@ pub async fn run_provider_turn_with_transport(
     on_progress: Option<mpsc::Sender<TurnProgress>>,
     ask_server_executable: Option<&Path>,
 ) -> Result<TurnOutcome> {
+    run_with_transport(
+        req,
+        owner,
+        mode,
+        on_started,
+        on_progress,
+        ask_server_executable,
+        false,
+    )
+    .await
+}
+
+pub async fn run_provider_turn_with_live_transport(
+    req: &ProviderTurnRequest<'_>,
+    owner: InteractionOwner,
+    mode: crate::native_input::Mode,
+    on_started: Option<mpsc::UnboundedSender<Arc<RunningTurn>>>,
+    on_progress: Option<mpsc::Sender<TurnProgress>>,
+) -> Result<TurnOutcome> {
+    run_with_transport(req, owner, mode, on_started, on_progress, None, true).await
+}
+
+pub async fn attach_claude_live(
+    home: Option<&Path>,
+    session: &str,
+    owner: InteractionOwner,
+    on_started: Option<mpsc::UnboundedSender<Arc<RunningTurn>>>,
+    on_progress: Option<mpsc::Sender<TurnProgress>>,
+) -> Result<TurnOutcome> {
+    let owner = owner
+        .validate_for(ProviderKind::Claude, &owner.execution_cwd.clone(), home)
+        .map_err(anyhow::Error::msg)?;
+    claude_native::attach(home, session, owner, on_started, on_progress).await
+}
+
+async fn run_with_transport(
+    req: &ProviderTurnRequest<'_>,
+    owner: InteractionOwner,
+    mode: crate::native_input::Mode,
+    on_started: Option<mpsc::UnboundedSender<Arc<RunningTurn>>>,
+    on_progress: Option<mpsc::Sender<TurnProgress>>,
+    ask_server_executable: Option<&Path>,
+    live: bool,
+) -> Result<TurnOutcome> {
     let owner = owner
         .validate_for(req.provider, req.cwd, req.home_path)
         .map_err(anyhow::Error::msg)?;
     anyhow::ensure!(
-        (mode != crate::native_input::Mode::GrokBuildAcp || req.provider == ProviderKind::GrokBuild)
+        (mode != crate::native_input::Mode::GrokBuildAcp
+            || req.provider == ProviderKind::GrokBuild)
             && (mode != crate::native_input::Mode::OpencodeAcp
                 || req.provider == ProviderKind::Opencode)
             && (mode != crate::native_input::Mode::CodexAppServer
@@ -676,6 +743,7 @@ pub async fn run_provider_turn_with_transport(
         ask_server_executable
             .map(Path::to_path_buf)
             .or_else(|| std::env::current_exe().ok()),
+        live,
     )
     .await
 }
@@ -721,8 +789,15 @@ async fn run_provider_turn_inner(
     on_progress: Option<mpsc::Sender<TurnProgress>>,
     idle_timeout: Duration,
     ask_server_executable: Option<PathBuf>,
+    live: bool,
 ) -> Result<TurnOutcome> {
     let timing = Instant::now();
+    let live = live && mode == crate::native_input::Mode::ClaudeStdio;
+    if req.provider == ProviderKind::Claude && !live {
+        if let Some(session) = req.native_session_id {
+            claude_live::close(req.home_path, session);
+        }
+    }
     let codex_fork = req.provider == ProviderKind::Codex && is_fork_command(req.prompt);
     if codex_fork {
         anyhow::ensure!(
@@ -821,7 +896,11 @@ async fn run_provider_turn_inner(
     }
     let mut plan = plan_provider_turn(req)?;
     let grok_stdio = req.provider == ProviderKind::GrokBuild && super::grok::uses_stdio(&plan.argv);
-    let mode = if grok_stdio { crate::native_input::Mode::GrokBuildAcp } else { mode };
+    let mode = if grok_stdio {
+        crate::native_input::Mode::GrokBuildAcp
+    } else {
+        mode
+    };
     plan.env.retain(|(key, _)| key != "HABENA_RUNTIME_CONTEXT");
     plan.env_remove
         .retain(|key| key != "HABENA_RUNTIME_CONTEXT");
@@ -927,7 +1006,9 @@ async fn run_provider_turn_inner(
             && !grok_stdio
             && out.failed
             && req.images.is_empty()
-            && out.stderr_tail.starts_with(&acp::session_not_in_acp(req.provider)))
+            && out
+                .stderr_tail
+                .starts_with(&acp::session_not_in_acp(req.provider)))
         {
             return Ok(out);
         }
@@ -994,7 +1075,7 @@ async fn run_provider_turn_inner(
         }
     }
     if mode == crate::native_input::Mode::ClaudeStdio {
-        return claude_native::run(req, &plan, owner, on_started, on_progress, handle).await;
+        return claude_native::run(req, &plan, owner, on_started, on_progress, handle, live).await;
     }
     if plan.provider == ProviderKind::GrokBuild
         && req.native_session_id.is_none_or(|s| s.trim().is_empty())
@@ -1013,28 +1094,30 @@ async fn run_provider_turn_inner(
         plan.new_session_id = Some(id);
     }
     let (question_tx, mut question_rx) = mpsc::unbounded_channel();
-    let _question_plugin =
-        if plan.provider == ProviderKind::GrokBuild && owner.is_some() && on_progress.is_some() {
-            let plugin = crate::interaction::SessionPlugin::start(
-                ask_server_executable
-                    .as_deref()
-                    .context("Concordia question executable is unavailable")?,
-                question_tx,
-            )
-            .await
-            .context("Grok Build question plugin could not be prepared; the turn was not started")?;
-            let at = plan.argv.len() - 1;
-            plan.argv.splice(
-                at..at,
-                [
-                    "--plugin-dir".into(),
-                    plugin.path().to_string_lossy().into_owned(),
-                ],
-            );
-            Some(plugin)
-        } else {
-            None
-        };
+    let _question_plugin = if plan.provider == ProviderKind::GrokBuild
+        && owner.is_some()
+        && on_progress.is_some()
+    {
+        let plugin = crate::interaction::SessionPlugin::start(
+            ask_server_executable
+                .as_deref()
+                .context("Concordia question executable is unavailable")?,
+            question_tx,
+        )
+        .await
+        .context("Grok Build question plugin could not be prepared; the turn was not started")?;
+        let at = plan.argv.len() - 1;
+        plan.argv.splice(
+            at..at,
+            [
+                "--plugin-dir".into(),
+                plugin.path().to_string_lossy().into_owned(),
+            ],
+        );
+        Some(plugin)
+    } else {
+        None
+    };
     if plan.provider == ProviderKind::GrokBuild {
         if let Some(context) = plan.standing_context.as_deref() {
             plan.prompt = format!("{context}\n{}", plan.prompt);
@@ -1942,7 +2025,10 @@ mod gate_tests {
             compaction: Default::default(),
         };
         let result = plan_provider_turn(&req);
-        set_caps(ProviderKind::GrokBuild, before.unwrap_or_else(Caps::unknown));
+        set_caps(
+            ProviderKind::GrokBuild,
+            before.unwrap_or_else(Caps::unknown),
+        );
         let text = result
             .expect_err("must refuse to plan a write-capable turn")
             .to_string();

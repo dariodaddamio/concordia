@@ -32,6 +32,32 @@ struct RunTab {
     handle_rx: mpsc::UnboundedReceiver<Arc<RunningTurn>>,
     progress_tx: mpsc::Sender<TurnProgress>,
     progress_rx: mpsc::Receiver<TurnProgress>,
+    live_binding: Option<LiveBinding>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct LiveBinding {
+    home: Option<std::path::PathBuf>,
+    session: String,
+    identity: String,
+}
+
+impl LiveBinding {
+    fn of(app: &App) -> Option<Self> {
+        let session = app
+            .native_session_id
+            .clone()
+            .filter(|_| app.provider == ProviderKind::Claude)?;
+        Some(Self {
+            home: app.home_path.clone(),
+            session,
+            identity: format!("{}\n{}\n{}", app.account, app.model, app.cwd.display()),
+        })
+    }
+
+    fn close(&self) {
+        crate::provider::turn::close_claude_live(self.home.as_deref(), &self.session);
+    }
 }
 
 impl RunTab {
@@ -58,6 +84,7 @@ impl RunTab {
             handle_rx,
             progress_tx,
             progress_rx,
+            live_binding: None,
         }
     }
 
@@ -75,6 +102,13 @@ impl RunTab {
             h.cancel();
         }
         self.app.cancel_all_delegates();
+        if let Some(binding) = self
+            .live_binding
+            .take()
+            .or_else(|| LiveBinding::of(&self.app))
+        {
+            binding.close();
+        }
         self.chat_lease = None;
         self.conversation_lease = None;
     }
@@ -1159,8 +1193,16 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     handle_rx,
                     progress_tx,
                     progress_rx,
+                    live_binding,
                     ..
                 } = tab;
+                let binding = LiveBinding::of(app);
+                if *live_binding != binding {
+                    if let Some(previous) = live_binding.take() {
+                        previous.close();
+                    }
+                    *live_binding = binding;
+                }
                 if app.inbox_view.is_some() {
                     dirty |= app.raster.poll();
                     dirty |= inbox_ui::sync(app);
@@ -1669,13 +1711,12 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                             }
                         };
                         let conversation_id = owner.conversation_id.clone();
-                        let turn = run_provider_turn_with_transport(
+                        let turn = run_provider_turn_with_live_transport(
                             &req,
                             owner,
                             native_input,
                             Some(started_tx),
                             Some(progress_tx),
-                            None,
                         );
                         tokio::pin!(turn);
                         let start_deadline = tokio::time::sleep(Duration::from_secs(45));
@@ -1772,6 +1813,55 @@ async fn run_chat_ui(use_window: bool) -> Result<()> {
                     });
                 }
 
+                let live = live_binding.as_ref().and_then(|binding| {
+                    crate::provider::turn::claude_live_status(
+                        binding.home.as_deref(),
+                        &binding.session,
+                    )
+                    .map(|status| (binding.clone(), status))
+                });
+                let jobs = live
+                    .as_ref()
+                    .map_or(0, |(_, status)| status.background_jobs);
+                if app.background_jobs != jobs {
+                    app.background_jobs = jobs;
+                    dirty = true;
+                }
+                if let Some((binding, _)) = live.filter(|(_, status)| {
+                    status.started_by_provider
+                        && !app.busy
+                        && pending_done.is_none()
+                        && app.chat_ownership_error.is_none()
+                }) {
+                    if let Some(owner) = app.start_live_turn() {
+                        dirty = true;
+                        let done_tx = done_tx.clone();
+                        let handle_tx = handle_tx.clone();
+                        let progress_tx = progress_tx.clone();
+                        let invoked = app.scope_invocation_flag();
+                        #[cfg(windows)]
+                        let wake_handle = wake_handle.clone();
+                        tokio::spawn(async move {
+                            invoked.store(true, std::sync::atomic::Ordering::SeqCst);
+                            let outcome = crate::provider::turn::attach_claude_live(
+                                binding.home.as_deref(),
+                                &binding.session,
+                                owner,
+                                Some(handle_tx),
+                                Some(progress_tx),
+                            )
+                            .await
+                            .unwrap_or_else(|error| TurnOutcome {
+                                failed: true,
+                                stderr_tail: format!("{error:#}"),
+                                ..Default::default()
+                            });
+                            let _ = done_tx.send(outcome);
+                            #[cfg(windows)]
+                            wake_handle.wake();
+                        });
+                    }
+                }
                 dirty |= app.poll_delegates();
                 app.flush_delegate_prompt(turn_tx);
                 let drain_started = Instant::now();
@@ -2369,9 +2459,10 @@ mod panic_log_tests {
     fn opening_a_saved_chat_in_another_workspace_uses_a_display_cwd() {
         use super::*;
 
-        for (name, prefixed_request) in
-            [("other-workspace", true), ("workspace with spaces 日本語", false)]
-        {
+        for (name, prefixed_request) in [
+            ("other-workspace", true),
+            ("workspace with spaces 日本語", false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             let cwd = root.join(name);
@@ -2401,7 +2492,11 @@ mod panic_log_tests {
 
             let mut origin = new_tab_app(root, root, false);
             let requested = if prefixed_request { &canonical } else { &cwd };
-            assert!(origin.request_resume_session_in_workspace("fixture", session, Some(requested)));
+            assert!(origin.request_resume_session_in_workspace(
+                "fixture",
+                session,
+                Some(requested)
+            ));
             let request = origin.session_ui.resume_request.take().unwrap();
             let mut tabs = tabs::TabSet::new(RunTab::new(origin));
             resume_in_tabs(&mut tabs, request, root, false);

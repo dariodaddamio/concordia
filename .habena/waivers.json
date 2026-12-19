@@ -34,5 +34,11 @@
     "gate": "rust-tests",
     "reason": "Failed at 1981da9 only while drive C: had 0 bytes free (the install copy failed with os error 112). The next full run at the same commit passed (1,384 tests). Remove once three clean full runs follow.",
     "expires": "2026-12-24T00:00:00Z"
+  },
+  {
+    "test": "concordia::tui::landing::library::tests::title_only_coverage_accumulates_across_five_thousand_chats",
+    "gate": "rust-tests",
+    "reason": "Failed once at b0f859e (\"search did not complete\" after its fixed 10 s deadline) while D: was saturated by three pnpm installs from other workers. It passed in the full run at 0435a19 an hour earlier, and the change under test (a NEWS line and the live Claude transport) does not touch the chat library. Follow-up: replace the fixed deadline with a completion signal. Remove once three clean full runs follow.",
+    "expires": "2026-12-24T00:00:00Z"
   }
 ]
