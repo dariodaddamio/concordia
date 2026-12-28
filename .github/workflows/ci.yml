@@ -478,6 +478,10 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      - name: Install ripgrep for the tests of decision commands
+        if: steps.changes.outputs.test_server != 'false'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ripgrep
+
       # Each server test file runs in its own Vitest process, and a fresh install starts
       # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
       # Only pushes to main save it, so pull requests never evict each other's entries.

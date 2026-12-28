@@ -365,7 +365,13 @@ it("reads no agent history until Find my projects is pressed, and allows usage s
   expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });
   await vi.waitFor(() => button("Import 2 projects and start"));
   await click("Import 2 projects and start");
-  expect(pageText()).toContain("Show how much of your limits is used");
+  expect(pageText()).toContain("When a chat is done or needs you");
+  const noAlerts = [...document.querySelectorAll<HTMLElement>("[role=radio]")].find((answer) =>
+    answer.textContent?.startsWith("No alerts"),
+  );
+  await act(async () => noAlerts?.click());
+  await click("Next");
+  await vi.waitFor(() => expect(pageText()).toContain("Show how much of your limits is used"));
   expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   expect(state.createProject).not.toHaveBeenCalled();
 

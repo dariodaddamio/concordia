@@ -444,7 +444,7 @@ describe("DesktopServerExposure", () => {
             assert.deepEqual(yield* serverExposure.getAdvertisedEndpoints, endpoints);
             assert.equal(statusReads, previousReads + 1);
           }
-        }),
+        }).pipe(Effect.provideService(HostProcess.Platform, "darwin")),
         {},
         layerMockSpawner(
           () => statusJson,

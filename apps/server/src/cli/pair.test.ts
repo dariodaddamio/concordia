@@ -111,79 +111,85 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
+const hasIpv6Loopback = Object.values(NodeOS.networkInterfaces()).some((addresses) =>
+  addresses?.some(({ address }) => address === "::1"),
+);
+
 describe("concordia pair", () => {
-  it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
-    withDescriptorServer(
-      (origin) =>
-        Effect.gen(function* () {
-          const fetch = yield* FetchHttpClient.Fetch;
-          let serving = false;
-          const spawner = ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              if (!ChildProcess.isStandardCommand(command))
-                return yield* Effect.die("Unexpected pipeline");
-              if (command.args[0] === "serve" && command.args[1] === "--bg") {
-                const target = String(command.args.at(-1));
-                const descriptor = yield* Effect.promise(async () =>
-                  (await fetch(new URL("/.well-known/t3/environment", target))).json(),
-                );
-                expect(descriptor).toEqual(testDescriptor);
-                serving = true;
-              }
-              return ChildProcessSpawner.makeHandle({
-                pid: ChildProcessSpawner.ProcessId(1),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                exitStatus: Effect.succeed({
-                  _tag: "Exited",
-                  code: ChildProcessSpawner.ExitCode(0),
-                }),
-                isRunning: Effect.succeed(false),
-                kill: () => Effect.void,
-                unref: Effect.succeed(Effect.void),
-                stdin: Sink.drain,
-                stdout: Stream.make(
-                  new TextEncoder().encode('{"Self":{"DNSName":"pair-test.tail.ts.net."}}'),
-                ),
-                stderr: Stream.empty,
-                all: Stream.empty,
-                getInputFd: () => Sink.drain,
-                getOutputFd: () => Stream.empty,
-              });
-            }),
-          );
-
-          const baseDir = NodeFS.mkdtempSync(
-            NodePath.join(NodeOS.tmpdir(), "concordia-pair-ipv6-test-"),
-          );
-          yield* persistServerRuntimeState({
-            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-            state: yield* makePersistedServerRuntimeState({
-              config: { host: "::1", devUrl: undefined },
-              port: Number(new URL(origin).port),
-            }),
-          });
-          const output = yield* captureStdout(
-            runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-                if (String(input).startsWith(origin)) return fetch(input, init);
-                assert.equal(
-                  String(input),
-                  "https://pair-test.tail.ts.net/.well-known/t3/environment",
-                );
-                return serving
-                  ? Response.json(testDescriptor)
-                  : new Response(null, { status: 503 });
+  it.effect.skipIf(!hasIpv6Loopback)(
+    "publishes an IPv6-only server through Tailscale Serve when pairing",
+    () =>
+      withDescriptorServer(
+        (origin) =>
+          Effect.gen(function* () {
+            const fetch = yield* FetchHttpClient.Fetch;
+            let serving = false;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (!ChildProcess.isStandardCommand(command))
+                  return yield* Effect.die("Unexpected pipeline");
+                if (command.args[0] === "serve" && command.args[1] === "--bg") {
+                  const target = String(command.args.at(-1));
+                  const descriptor = yield* Effect.promise(async () =>
+                    (await fetch(new URL("/.well-known/t3/environment", target))).json(),
+                  );
+                  expect(descriptor).toEqual(testDescriptor);
+                  serving = true;
+                }
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(
+                    new TextEncoder().encode('{"Self":{"DNSName":"pair-test.tail.ts.net."}}'),
+                  ),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                });
               }),
-            ),
-          );
+            );
 
-          expect(serving).toBe(true);
-          assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
-        }),
-      "::1",
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            const baseDir = NodeFS.mkdtempSync(
+              NodePath.join(NodeOS.tmpdir(), "concordia-pair-ipv6-test-"),
+            );
+            yield* persistServerRuntimeState({
+              path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+              state: yield* makePersistedServerRuntimeState({
+                config: { host: "::1", devUrl: undefined },
+                port: Number(new URL(origin).port),
+              }),
+            });
+            const output = yield* captureStdout(
+              runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+                  if (String(input).startsWith(origin)) return fetch(input, init);
+                  assert.equal(
+                    String(input),
+                    "https://pair-test.tail.ts.net/.well-known/t3/environment",
+                  );
+                  return serving
+                    ? Response.json(testDescriptor)
+                    : new Response(null, { status: 503 });
+                }),
+              ),
+            );
+
+            expect(serving).toBe(true);
+            assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
+          }),
+        "::1",
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   // The MagicDNS probe fails whenever the host cannot reach its own *.ts.net name,
