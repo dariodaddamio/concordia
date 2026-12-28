@@ -156,19 +156,19 @@ export function TurnSkills({ runIds }: { readonly runIds: ReadonlyArray<RunId | 
   return (
     <div
       data-turn-skills
-      className="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 self-center px-1 text-sm leading-relaxed normal-nums text-muted-foreground @lg/turn:order-none @lg/turn:flex-1 @lg/turn:basis-0"
+      className="order-last flex min-w-0 basis-full flex-wrap items-baseline gap-x-1.5 px-1 text-sm leading-relaxed normal-nums text-muted-foreground @lg/turn:order-none @lg/turn:flex-1 @lg/turn:basis-0"
     >
       <Tooltip>
         <TooltipTrigger
           render={
-            <span className="flex shrink-0 items-center gap-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70" />
+            <span className="flex shrink-0 items-baseline gap-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70" />
           }
           tabIndex={0}
         >
-          <span className="size-3.5 shrink-0">
+          <span className="size-3.5 shrink-0 self-center">
             <SkillChipIcon />
           </span>
-          <T>Skills:</T>
+          {own.length === 1 ? <T>Skill:</T> : <T>Skills:</T>}
         </TooltipTrigger>
         <TooltipPopup side="top">{m(SKILL_USES_NOTE)}</TooltipPopup>
       </Tooltip>

@@ -15,7 +15,7 @@ const anyWorkingAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("web-any-chat-working"));
 
 /** The bell's two counts, so the icon and the bell never disagree, then what still runs. */
-export const appIconStatusAtom = Atom.make((get): AppIconStatus => {
+const appIconStatusAtom = Atom.make((get): AppIconStatus => {
   const count = get(attentionCountAtom);
   if (count > 0) return { kind: "waiting", count };
   if (get(finishedWorkCountAtom) > 0) return { kind: "finished" };

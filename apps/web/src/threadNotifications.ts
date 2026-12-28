@@ -51,12 +51,12 @@ function drawBadge(color: string, textColor: string, count: number): string | nu
   ] as const) {
     context.fillStyle = fill;
     context.beginPath();
-    context.arc(32, 32, (count > 0 ? 32 : 25) - edge, 0, Math.PI * 2);
+    context.arc(32, 32, (count > 0 ? 28 : 20) - edge, 0, Math.PI * 2);
     context.fill();
   }
   if (count > 0) {
     context.fillStyle = textColor;
-    context.font = `700 ${count > 9 ? 34 : 46}px "Segoe UI", sans-serif`;
+    context.font = `700 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(count > 9 ? "9+" : String(count), 32, 34);

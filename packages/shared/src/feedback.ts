@@ -2,7 +2,7 @@ import type { FeedbackFile, FeedbackMention } from "@concordia/contracts";
 
 export const DEFAULT_FEEDBACK_REPOSITORY = "dariodaddamio/concordia";
 /** Gives the issue its label. GitHub ignores labels in the address when a stranger opens it. */
-export const FEEDBACK_ISSUE_FORM = "feedback.yml";
+const FEEDBACK_ISSUE_FORM = "feedback.yml";
 /** Carries the pictures and logs, so the repository's own branches stay as they are. */
 export const FEEDBACK_FILES_BRANCH = "feedback-files";
 
