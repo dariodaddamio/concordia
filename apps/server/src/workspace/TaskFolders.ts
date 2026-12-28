@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+import * as NodeFSP from "node:fs/promises";
 import {
   GitCommandError,
   isRuntimeModeAbove,
@@ -891,6 +893,34 @@ const make = Effect.gen(function* () {
       : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
   });
 
+  const linkEntry = Effect.fnUntraced(function* (original: string, link: string) {
+    yield* fileSystem.symlink(original, link).pipe(
+      Effect.catch((refused) =>
+        Effect.gen(function* () {
+          if (!onWindows) return yield* refused;
+          if ((yield* fileSystem.stat(original)).type !== "Directory") {
+            return yield* fileSystem.link(original, link);
+          }
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.symlink(original, link, "junction"),
+            catch: () => refused,
+          });
+        }),
+      ),
+    );
+  });
+
+  const isLink = Effect.fnUntraced(function* (target: string) {
+    if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return true;
+    if (!onWindows) return false;
+    const info = yield* fileSystem.stat(target).pipe(Effect.option);
+    return (
+      Option.isSome(info) &&
+      info.value.type === "File" &&
+      Option.exists(info.value.nlink, (names) => names > 1)
+    );
+  });
+
   /**
    * Stands in for a folder that is not a repository: every entry links to the original, so
    * nothing is copied, except the folders that lead to a tracked repository, which are real so a
@@ -911,7 +941,7 @@ const make = Effect.gen(function* () {
         if (trackedRepositories.some((repository) => isWithinRoot(path, repository, entry))) {
           yield* linkFolder(entry, link, trackedRepositories);
         } else {
-          yield* fileSystem.symlink(entry, link);
+          yield* linkEntry(entry, link);
         }
       }
     },
@@ -949,7 +979,7 @@ const make = Effect.gen(function* () {
     target: string,
   ) => Effect.Effect<boolean, PlatformError.PlatformError | RemoveEmptyDirectoryError> =
     Effect.fnUntraced(function* (target) {
-      if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) {
+      if (yield* isLink(target)) {
         yield* fileSystem.remove(target);
         return true;
       }
@@ -957,8 +987,8 @@ const make = Effect.gen(function* () {
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
       let empty = true;
-      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
-        if (type === "File" || !(yield* removeLinks(path.join(target, name)))) empty = false;
+      for (const { name } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (!(yield* removeLinks(path.join(target, name)))) empty = false;
       }
       return empty && (yield* removeEmptyDirectory(target));
     });
@@ -966,12 +996,12 @@ const make = Effect.gen(function* () {
   /** Whether `removeLinks` would leave nothing: only links and folders of links are inside. */
   const holdsOnlyLinks: (target: string) => Effect.Effect<boolean, PlatformError.PlatformError> =
     Effect.fnUntraced(function* (target) {
-      if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return true;
+      if (yield* isLink(target)) return true;
       if (!(yield* exists(target))) return true;
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
-      for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
-        if (type === "File" || !(yield* holdsOnlyLinks(path.join(target, name)))) return false;
+      for (const { name } of yield* fileSystem.readDirectoryEntries(target)) {
+        if (!(yield* holdsOnlyLinks(path.join(target, name)))) return false;
       }
       return true;
     });
@@ -1755,7 +1785,7 @@ const make = Effect.gen(function* () {
           ? // Git may or may not have left an empty folder where the link was.
             removeEmptyDirectory(worktreePath).pipe(
               Effect.ignore,
-              Effect.andThen(fileSystem.symlink(repositoryPath, worktreePath)),
+              Effect.andThen(linkEntry(repositoryPath, worktreePath)),
               Effect.ignoreCause({ log: true }),
             )
           : Effect.void;
