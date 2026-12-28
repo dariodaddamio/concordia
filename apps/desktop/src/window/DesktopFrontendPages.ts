@@ -4,8 +4,7 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE =
-  "https://concordia.dariodaddamio.com/guides/custom-frontends/";
+export const GUIDE = "https://concordia.dariodaddamio.com/guides/custom-frontends/";
 export const TERMS = "https://github.com/dariodaddamio/concordia/blob/main/LICENSE";
 
 const escapeHtml = (value: string) =>

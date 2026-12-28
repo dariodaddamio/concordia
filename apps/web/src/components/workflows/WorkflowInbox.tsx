@@ -102,8 +102,7 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-const WORKFLOWS_GUIDE_URL =
-  "https://concordia.dariodaddamio.com/guides/workflows/";
+const WORKFLOWS_GUIDE_URL = "https://concordia.dariodaddamio.com/guides/workflows/";
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&

@@ -3,8 +3,7 @@ import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 
-const TERMS_GUIDE_URL =
-  "https://concordia.dariodaddamio.com/guides/accounts/#what-the-terms-say";
+const TERMS_GUIDE_URL = "https://concordia.dariodaddamio.com/guides/accounts/#what-the-terms-say";
 
 const REASONS = {
   commands: msg(
