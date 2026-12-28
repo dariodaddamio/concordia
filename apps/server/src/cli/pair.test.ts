@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises Node HTTP and filesystem boundaries.
-import * as NodeDNSP from "node:dns/promises";
+import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -112,7 +112,7 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
-const localhostHasIpv6 = (await NodeDNSP.lookup("localhost", { all: true })).some(
+const localhostHasIpv6 = (await NodeDnsPromises.lookup("localhost", { all: true })).some(
   ({ address }) => address === "::1",
 );
 

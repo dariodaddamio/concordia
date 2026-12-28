@@ -5,7 +5,7 @@ import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE =
-  "https://github.com/dariodaddamio/concordia/blob/main/docs/user/custom-frontends.md";
+  "https://concordia.dariodaddamio.com/guides/custom-frontends/";
 export const TERMS = "https://github.com/dariodaddamio/concordia/blob/main/LICENSE";
 
 const escapeHtml = (value: string) =>

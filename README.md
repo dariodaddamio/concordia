@@ -24,7 +24,7 @@ On Linux:
 curl -fsSL https://github.com/dariodaddamio/concordia/releases/latest/download/install.sh | sh
 ```
 
-There is no Mac version. [Install Concordia](docs/user/install.md) says what the command does, how to update and remove it, and how to build the app yourself.
+There is no Mac version. [Install Concordia](https://concordia.dariodaddamio.com/guides/install/) says what the command does, how to update and remove it, and how to build the app yourself.
 
 ## What it adds to T3 Code
 
@@ -32,7 +32,7 @@ There is no Mac version. [Install Concordia](docs/user/install.md) says what the
 - Questions from agents as cards that show the evidence, so you can ask back before you decide.
 - One list of what waits for you in all chats, and a short recap of what happened while you were away.
 - A fresh session with a map of the chat when the context is nearly full. You can read the map.
-- No usage statistics and no crash reports. See [what leaves the computer](docs/user/behind-the-scenes.md#what-leaves-the-computer).
+- No usage statistics and no crash reports. See [what leaves the computer](https://concordia.dariodaddamio.com/guides/behind-the-scenes/#what-leaves-the-computer).
 
 ### Measured against T3 Code v0.1.17
 
@@ -62,14 +62,14 @@ If you use a Mac, want a phone app, or want the version its makers stand behind,
 - There is no version for macOS and no phone app. A phone uses the web app.
 - Going on with another account works for Claude and Codex only.
 - Most of it was tried with made-up agents and accounts. [The status table](docs/status.md) says what is done, partly done or missing, and what was never tried.
-- An agent runs as you, with your rights. New chats start in **Full access**, where nothing asks before a command runs. See [permission modes](docs/user/permission-modes.md).
+- An agent runs as you, with your rights. New chats start in **Full access**, where nothing asks before a command runs. See [permission modes](https://concordia.dariodaddamio.com/guides/permission-modes/).
 
 ## Read more
 
-- [What Concordia is, and how it differs from T3 Code](docs/user/about-concordia.md)
-- [Accounts and switching](docs/user/accounts.md)
-- [What happens behind the scenes](docs/user/behind-the-scenes.md)
-- [All guides](docs/user/README.md)
+- [What Concordia is, and how it differs from T3 Code](https://concordia.dariodaddamio.com/guides/about-concordia/)
+- [Accounts and switching](https://concordia.dariodaddamio.com/guides/accounts/)
+- [What happens behind the scenes](https://concordia.dariodaddamio.com/guides/behind-the-scenes/)
+- [All guides](https://concordia.dariodaddamio.com/guides/)
 - [Contributing](CONTRIBUTING.md), [security](SECURITY.md) and [code of conduct](CODE_OF_CONDUCT.md)
 
 ## License

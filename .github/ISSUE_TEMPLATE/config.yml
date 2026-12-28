@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/dariodaddamio/concordia/security/advisories/new
     about: Report it privately, not as an issue.
   - name: Guides
-    url: https://github.com/dariodaddamio/concordia/blob/main/docs/user/README.md
+    url: https://concordia.dariodaddamio.com/
     about: How to install and use Concordia.
