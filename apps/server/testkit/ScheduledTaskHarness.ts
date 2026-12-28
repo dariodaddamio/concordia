@@ -391,6 +391,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     layerSecretRequests,
     layerSecretStore,
     layerProjectService,
+    layerGit,
   ).pipe(
     Layer.provideMerge(layerOrchestrator),
     Layer.provideMerge(layerManagedPolicy),

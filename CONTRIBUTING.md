@@ -1,6 +1,6 @@
 # Contributing
 
-Concordia is an early alpha, and one person looks after it in their free time. An answer can take a while, and a pull request can be declined even when it is good.
+One person makes Concordia with coding agents, in their free time. An answer can take a while, and a pull request can be declined even when it is good.
 
 ## What helps most
 

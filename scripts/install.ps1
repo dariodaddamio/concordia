@@ -34,7 +34,7 @@
 
   function Get-Installed {
     Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-      Where-Object { $_.DisplayName -match '^Concordia\b' -and $_.UninstallString -match '^"(.+)\\[^\\]+"' } |
+      Where-Object { $_.DisplayName -match '^Concordia\b' -and $_.UninstallString -match '^"(.+)\\Uninstall Concordia[^\\]*\.exe"' } |
       Select-Object -First 1 DisplayName, DisplayVersion, @{ Name = 'Folder'; Expression = { ($_.UninstallString -split '"')[1] | Split-Path } }
   }
 

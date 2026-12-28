@@ -4070,6 +4070,7 @@
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
+  "8fd302eb945b8130": "Uruchomić to zablokowane polecenie jeden raz?",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "22bb6eeef6a7e5db": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. Concordia nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
@@ -6879,6 +6880,7 @@
   "4a293e5eccd4847d": "Nie znaleziono referencji.",
   "24f207ab3dee1a15": "Rozpocznij z remote",
   "4cc01e8063a057e9": "Używa najnowszego commita śledzonej gałęzi zdalnej gałęzi bazowej, nawet jeśli jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie na origin. Używa Twojej lokalnej gałęzi, jeśli tej gałęzi zdalnej brakuje.",
+  "4862cf18e5f555f3": "W chmurze",
   "688481c7d3782a33": "Nowy worktree",
   "83a00a8b00f571db": "Bieżący checkout",
   "a54a9f0d562e75b2": "Rekurencyjnie",
@@ -8437,6 +8439,8 @@
   "3cfff9baf0809826": "Prośba gościa",
   "fdfb7966ab932a7c": "Wymagane dane",
   "ffcfc3d5389fdadb": "Otwórz czat",
+  "524c62a0744fc1ae": "Zaplanowane zadanie nie powiodło się",
+  "b348a393617fb057": "Otwórz zadanie",
   "6d4d7fa4e32da95c": "Ten wątek jest w osobnym oknie",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Ty:",
@@ -10343,6 +10347,10 @@
   "1ed68d1bf9db2d7a": "Brak poziomów wysiłku",
   "c4a614427d045f96": "Anuluj",
   "b4707ca271ed6492": "Odrzuć",
+  "7d52a654fcfd2e60": "Zaakceptuj",
+  "c2db7e848201285c": ["Zablokowane polecenie zaakceptowano jeden raz: ", ["command"]],
+  "8fd6ad613996649d": ["Zablokowane polecenie odrzucono: ", ["command"]],
+  "ba3f6891c5e23d47": ["Zablokowane polecenie bez odpowiedzi: ", ["command"]],
   "bf587ec07350b1ba": "Zawsze zezwalaj w tej sesji",
   "a33947f17a81a235": "Zatwierdź",
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
@@ -11726,6 +11734,18 @@
       }
     ]
   ],
+  "4405d8820e843eae": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Jeszcze ", ["count"], " commity"],
+        "many": ["Jeszcze ", ["count"], " commitów"],
+        "one": ["Jeszcze ", ["count"], " commit"],
+        "other": ["Jeszcze ", ["count"], " commitów"]
+      }
+    ]
+  ],
   "c7a5ce82a5328a00": [
     [
       "count",
@@ -11891,6 +11911,7 @@
   "05d9e1b5134052c8": "Przewiń na koniec",
   "c9abb1f1d73b02f5": "Zatwierdzenie polecenia",
   "7b3d8a0f4282aa0f": "Polecenie",
+  "98b28d934fd1a647": "Folder",
   "477d148a74f0ac47": "Zatwierdzenie zmiany pliku",
   "869abeccaab20e89": "Zatwierdzenie odczytu pliku",
   "4c02201b4a55b4e9": "Plik do odczytania",
@@ -12330,6 +12351,48 @@
   "5178f36f8b4c5b99": "Mogła zostać usunięta. Reszta czatu nadal tu jest.",
   "93df0db4a795b0c2": "Cytat nie odnosi się do odpowiedzi asystenta",
   "8b12cec191057d09": "Zaznaczony tekst jest nadal zapisany w Twoim cytacie.",
+  "c12e5f437464d531": [["provider"], " nie może uruchamiać agentów w chmurze."],
+  "938f73a6cacc448a": [
+    "Najpierw włącz dostęp do użycia dla ",
+    ["accountName"],
+    " w Ustawienia → Konta i limity."
+  ],
+  "61dff1df5a6931df": [
+    "Concordia nie mogła sprawdzić, czy ",
+    ["accountName"],
+    " ma agentów w chmurze."
+  ],
+  "8808c5c2232c70b4": "To wymaga projektu z GitHuba.",
+  "807bb30b47ec0d70": "Nie można uruchomić tego w chmurze",
+  "6ad700259c1f3072": [["branch"], " nie ma na GitHubie, więc agent zacznie od innej gałęzi."],
+  "387482795cf0ab6d": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["commits"], " commit nie został wypchnięty."],
+        "few": [["commits"], " commity nie zostały wypchnięte."],
+        "many": [["commits"], " commitów nie zostało wypchniętych."],
+        "other": [["commits"], " commita nie zostało wypchnięte."]
+      }
+    ]
+  ],
+  "8be59394d7168eb2": [
+    [
+      "files",
+      "plural",
+      {
+        "one": [["files"], " zmieniony plik nie jest zatwierdzony."],
+        "few": [["files"], " zmienione pliki nie są zatwierdzone."],
+        "many": [["files"], " zmienionych plików nie jest zatwierdzonych."],
+        "other": [["files"], " zmienionego pliku nie jest zatwierdzone."]
+      }
+    ]
+  ],
+  "f0387de3929564c4": "Agent w chmurze nie zobaczy twojej najnowszej pracy",
+  "8dda24fbd781f4dc": "W chmurze",
+  "c10db2a2e60245a7": "Sprawdzanie konta…",
+  "897d10d6b27f54ee": "Działa dalej, gdy ten komputer jest wyłączony. Zaczyna od GitHuba, bez niezapisanych plików. Zużywa limit chmury twojego konta.",
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "6aa6204471bcf63b": "Kontekst kompaktuje się automatycznie, gdy trzeba.",
   "599230b637e5b1a8": "Oczekiwanie na serwer, zanim będzie można wysłać załączniki plików",
@@ -12482,6 +12545,10 @@
   "9d12409279d83ea5": ["Nie udało się uruchomić skryptu \\\"", ["name"], "\\\"."],
   "0a58171324dc365f": "Nie udało się otworzyć podglądu",
   "d20f79d41609a48e": "Blok kodu w czacie",
+  "e9e94b88562c3d36": "Ten serwer nie może uruchamiać agentów w chmurze. Najpierw go zaktualizuj.",
+  "f19ab6d76d1fac40": "Agent w chmurze dostaje tylko tekst. Najpierw usuń załączniki i cytaty.",
+  "ac2e08c3de715b78": "Agent w chmurze nie uruchomił się.",
+  "f002a01899ceca9c": "Uruchomiono agenta w chmurze",
   "31b60d3150b19482": "To pytanie nie może przyjmować załączników.",
   "ae7c801438d57a3c": ["Nie udało się odczytać '", ["name"], "' jako obrazu."],
   "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
@@ -13010,6 +13077,7 @@
   "32906eedaf3f26c6": ["Zatrzymaj ", ["name"]],
   "933754876d6ccd32": "Zatrzymaj",
   "b7fc3c8b11777d62": ["Otwórz ", ["name"]],
+  "b72e0d7ccc533409": "Tutaj są tylko najnowsze. Wszystkie są na claude.ai.",
   "c85769280573010d": ["Uruchom ", ["name"]],
   "3e25582e410be2d4": "Otwórz",
   "106257ae43a893f4": "Uruchom",
@@ -13934,6 +14002,10 @@
   "2b97692df778f94d": "Nie udało się przywrócić agenta w chmurze",
   "512c0fd8ae5f4b68": "Zarchiwizowani",
   "45a78e2f59da2853": "Z powrotem w sekcji Bieżący",
+  "c225a0fa2ab364bd": "Nie udało się przenieść tu agenta z chmury",
+  "c62afb254ca1fc0a": ["Najpierw dodaj ", ["repository"], " jako projekt."],
+  "e268e8e50e18e6c9": "Ten czat jest dalszym ciągiem agenta z chmury",
+  "41d6a7b38cb803a5": "Agent w chmurze pozostaje bez zmian i nie widzi, co dzieje się tutaj.",
   "726a9e03c382e06c": [
     [
       "count",
@@ -19666,6 +19738,9 @@
   "ebbb5a55c5b3b08b": "Zresetuj bezczynne czaty do domyślnych",
   "4e3b95cdb04bff18": "Bezczynne czaty",
   "ca61a59160de5afd": "Nowa sesja, gdy kontekst jest pełny",
+  "d3ebcc771b807975": "Kontekst uznaje się za pełny przy",
+  "550883088c2be550": "Następna wiadomość rozpoczyna nową sesję, gdy zajęta jest taka część kontekstu. Niższa liczba obniża koszt każdej wiadomości, ale agent częściej polega na mapie. Codex zaczyna najpóźniej przy 81%, bo przy 90% kompaktuje sam.",
+  "b3f3a05e12f821fb": "Przywróć domyślny próg pełnego kontekstu",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "6c8a7141c18d3c7e": "Agenci łączą się z serwerami HTTP MCP przez Concordia, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "889c35cc22f62748": "Brama MCP",
@@ -22572,6 +22647,7 @@
   "9b4cb2120752a649": "Usuwaj nieaktywne rotowane pliki logów po tylu dniach. Bieżące logi są zachowywane.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Folder",
+  "b8ee31bb4f485919": "Powód",
   "c45458479459e3f9": "Czat",
   "3c0300c97b7abfeb": [
     {
@@ -23615,6 +23691,7 @@
   "4ee4305040332225": "testuj głos mowa model transkrypcja rozpoznawanie",
   "6038bf222888a552": "panel boczny bezczynność dni brak aktywności automatycznie",
   "7d2b1d79acbd10f0": "kontekst pełny przekazanie mapa kompaktowanie nowa sesja automatycznie",
+  "4a51adb373f6b06f": "kontekst pełny procent próg limit okno przekazanie mapa nowa sesja",
   "42e560dffea51948": "claude kompaktuj bezczynne czaty kontekst kompakcja nowa sesja przerwa pamięć podręczna tokeny użycie podsumowanie wznow",
   "3792d438dd71b999": "pull request scalenie zamknięty automatycznie panel boczny",
   "6481013eafb34fdb": "pull request bezczynność automatyczne dokończenie scal zamknij panel boczny",
@@ -25062,12 +25139,22 @@
       "v": "v"
     }
   ],
+  "338307ecc2ea08fd": "Przenoszenie tutaj…",
+  "06d8d80e643c1e18": "Przenieś tutaj",
   "40675f1bcc5ec2e8": "Otwórz na claude.ai",
   "9bd31b8911a11607": "Przywróć",
   "c6e1d4f94545dc5a": "Archiwizuj",
+  "2ea18b0fde762449": "Właśnie się uruchamia. To, co napisze, pojawi się tutaj.",
   "aee7c66aa21bc96c": "Zadanie agenta",
   "f5d33dd68be821fd": "Wcześniejsze wiadomości",
   "e118acba12dd50bf": "Tu są tylko najnowsze. Cała rozmowa jest na claude.ai.",
+  "73ee619fc8d1c7c3": [
+    "Obrazy, które zrobił lub otworzył: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a3d55c8754547eff": "Jeszcze nic nie napisał.",
   "307dd3d1aa264ae7": [
     "Czeka na: ",
@@ -25092,6 +25179,7 @@
   "39f302383766be6d": "Pokaż polecenie",
   "a809ffd1c345c572": "Wysłano. Agent przeczyta wiadomość po bieżącym kroku.",
   "76031fb9b67e2a8c": "Zarchiwizowany agent w chmurze nie przyjmuje wiadomości. Przywróć go, aby do niego napisać.",
+  "90c017fba4858aab": "Wczytywanie obrazów",
   "b824dc7196e552ef": ["Archiwizuj ", ["title"]],
   "26690e6582440adc": "Czeka na start",
   "06b6618cfc2df6a5": "Czeka na Twoją odpowiedź",
@@ -25150,6 +25238,7 @@
   "bea30a75ca5c63a6": "Agenci w chmurze",
   "d89b42e4c1b8d4ce": "Bieżący",
   "bfdbd5b90cc11a39": "Zarchiwizowani",
+  "74c1aee4ed7adfb4": "Czaty, które teraz pracują",
   "bc6d7c6f8a892c2c": "Komputer",
   "8d7d5e6e942f95db": "Wątek",
   "52c4898e343bcacb": "Procesor",
@@ -26229,6 +26318,7 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "cc067fa27b48ffe0": ["Nowa sesja zaczyna się przy ", ["percent"], "%"],
   "eaf3beb8101eccd9": "Nic nie wybrano",
   "6a1d62b29c4562f0": "Funkcje Labs nie są stabilne",
   "478e0434e646dd0a": "Wszystko w Labs jest wciąż w budowie. Te funkcje mogą się zmienić, przestać działać lub zniknąć w dowolnej aktualizacji, a niektóre działają na Twoich wątkach i maszynach.",
@@ -26610,6 +26700,7 @@
   "b3f96c23f636dcdd": ["Tablica (", ["shortcut"], ")"],
   "3fb882e9d9bace7b": ["Tablica. ", ["holds"]],
   "b1764b38ede7b518": "Twoje pytania w tym czacie, odpowiedzi na nie i to, co postanowiono.",
+  "bf06ff3dc80cc9e2": ["Tablica, ", ["label"]],
   "637e4ad07bf63818": "Odpowiedzi",
   "fae4b450da821426": "Decyzje",
   "321d0e151efabd70": "Otwarte",

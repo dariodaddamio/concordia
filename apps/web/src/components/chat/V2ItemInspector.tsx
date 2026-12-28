@@ -39,6 +39,7 @@ import { FileSearchResults } from "./FileSearchResults";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { RefusedCommandDetails } from "./RefusedCommandDetails";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
@@ -553,7 +554,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <ToolCallBody tool={item} {...outputState} onImageExpand={props.onImageExpand} />
       ) : null}
 
-      {item.type === "approval_request" ? <StructuredValue value={item.prompt} /> : null}
+      {item.type !== "approval_request" ? null : item.refusedCommand ? (
+        <RefusedCommandDetails refusedCommand={item.refusedCommand} />
+      ) : (
+        <StructuredValue value={item.prompt} />
+      )}
       {item.type === "user_input_request" ? (
         <StructuredValue
           value={item.questions

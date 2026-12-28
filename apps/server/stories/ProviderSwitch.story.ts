@@ -554,7 +554,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.when(Thread.send(side, "follow up on claude")),
         Story.turnStarts(
           side,
-          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*follow up on claude/,
+          /^(?=[\s\S]*PARENT_DECISION_ALPHA)(?=[\s\S]*PARENT_TURN_TWO)[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*follow up on claude/,
           { provider: claude },
         ),
         // Dropping the switched prompt restores the side-chat context as pending for the next turn.
@@ -568,7 +568,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.when(Thread.send(side, "retry on claude")),
         Story.turnStarts(
           side,
-          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*retry on claude/,
+          /^(?=[\s\S]*PARENT_DECISION_ALPHA)(?=[\s\S]*PARENT_TURN_TWO)[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*retry on claude/,
           { provider: claude },
         ),
         Story.emit(Provider.turnCompleted(side)),
@@ -579,7 +579,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.when(Thread.send(promoted, "continue as main thread")),
         Story.turnStarts(
           promoted,
-          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*continue as main thread/,
+          /^(?=[\s\S]*PARENT_DECISION_ALPHA)(?=[\s\S]*PARENT_TURN_TWO)[\s\S]*SIDE_ANSWER_BETA[\s\S]*continue as main thread/,
           { provider: codex },
         ),
         Story.emit(Provider.turnCompleted(promoted)),
@@ -691,7 +691,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     const t = Thread.ref("nearly-full");
     let sent = "";
     const mapThenMessage =
-      /^# Handoff map[\s\S]*nearly full[\s\S]*drops rows of XLSX[\s\S]*## Open items[\s\S]*question without an answer \(question_board id 1\): Is CSV safe\?[\s\S]*board: 1 answered, 0 decided[\s\S]*User message:\nNow add the header$/;
+      /^# Handoff map[\s\S]*85% full[\s\S]*drops rows of XLSX[\s\S]*- tool mcp__tracker__create_issue\n- answered the owner \(question_board id 2\): Which importer\? -> Ours\n[\s\S]*## Open items[\s\S]*question without an answer \(question_board id 1\): Is CSV safe\?[\s\S]*board: 1 answered, 0 decided[\s\S]*User message:\nNow add the header$/;
     // Keeps the prompt the provider got, to compare it with what the chat shows.
     const capture = Object.assign(new RegExp(mapThenMessage), {
       test: (text: string) => {
@@ -706,6 +706,15 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           { text: "Is CSV safe?" },
           { text: "Which importer?", answer: "Ours" },
         ]),
+      ),
+      Story.emit(
+        Provider.turnItem(t, {
+          type: "dynamic_tool",
+          id: "tracker",
+          status: "completed",
+          toolName: "mcp__tracker__create_issue",
+          input: { title: "Rows are dropped" },
+        }),
       ),
       Story.emit(Provider.assistantMessage(t, "Exporting CSV")),
       Story.emit(Provider.contextUsage(t, { usedTokens: 170_000, maxTokens: 200_000 })),
@@ -750,6 +759,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     return Story.make({
       name: "almost-full",
       defaultModel: codexModel,
+      // A low start must not end the work any earlier.
+      settings: { freshSessionPercent: 40 },
       providers: {
         codex: {
           driver: "codex",

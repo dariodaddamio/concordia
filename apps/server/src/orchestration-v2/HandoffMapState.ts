@@ -1,10 +1,13 @@
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  BOARD_PAGE_SIZE,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2HandoffMapFacts,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@concordia/contracts";
 import type { HandoffMapPart } from "@concordia/provider-core/server/handoffMap";
 import { pendingBackgroundTurnItems } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
+import { questionAnswerEntries } from "@concordia/shared/questionAnswers";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -25,20 +28,34 @@ const oneLine = (text: string, max = 200) => {
 };
 
 /** A part that fails or is slow leaves a gap the map names; it never holds up or fails the turn. */
-const part = <E, R>(
-  lines: Effect.Effect<ReadonlyArray<string>, E, R>,
-): Effect.Effect<HandoffMapPart, never, R> =>
-  lines.pipe(
+const orMissing = <A, E, R>(
+  read: Effect.Effect<A, E, R>,
+): Effect.Effect<A | { readonly missing: string }, never, R> =>
+  read.pipe(
     Effect.timeoutOption(PART_TIME_LIMIT),
-    Effect.map(
-      Option.match({
-        onNone: (): HandoffMapPart => ({ missing: "it took too long to read" }),
-        onSome: (value): HandoffMapPart => ({ lines: value }),
-      }),
-    ),
+    Effect.map(Option.getOrElse(() => ({ missing: "it took too long to read" }))),
     Effect.catchDefect(() => Effect.succeed({ missing: "it could not be read" })),
     Effect.orElseSucceed(() => ({ missing: "it could not be read" })),
   );
+const part = <E, R>(
+  lines: Effect.Effect<ReadonlyArray<string>, E, R>,
+): Effect.Effect<HandoffMapPart, never, R> =>
+  orMissing(lines.pipe(Effect.map((value) => ({ lines: value }))));
+
+const ANSWER_CHARS = 600;
+const TOOL_READS =
+  /(?:^|_)(?:read|get|list|search|find|view|fetch|query|plan|todo|preview|device)|^task_/u;
+const TOOL_ACTS =
+  /(?:^|_)(?:send|post|publish|deploy|create|merge|delete|remove|update|set|comment|reply|respond|review|submit|upload|push|rerun|schedule|close|clone|delegate)(?:_|$)/u;
+
+/** Whether a tool's name says that it changes something elsewhere. An agent's own to-do list does not. */
+const toolActsOutside = (toolName: string) => {
+  const words = (toolName.split(/__|[./]/u).at(-1) ?? "")
+    .replace(/([a-z\d])([A-Z])/gu, "$1_$2")
+    .replace(/[-\s]+/gu, "_")
+    .toLowerCase();
+  return TOOL_ACTS.test(words) && !TOOL_READS.test(words);
+};
 
 const requestText = (item: OrchestrationV2TurnItem | undefined): string => {
   if (item?.type === "user_input_request")
@@ -223,6 +240,83 @@ export const make = Effect.gen(function* () {
     ];
   });
 
+  /** What each of the last turns asked, decided and did through tools, from the thread it ran in. */
+  const readRecent = Effect.fn("HandoffMapState.readRecent")(function* (
+    thread: OrchestrationV2AppThread,
+    turns: NonNullable<OrchestrationV2HandoffMapFacts["recentTurns"]>,
+  ) {
+    const { plans } = yield* projections.getThreadRecords(thread.id, ["plans"]);
+    const current = plans.findLast(
+      (plan) => plan.kind === "todo_list" && plan.status !== "superseded",
+    );
+    const listed = new Set(
+      current?.kind === "todo_list" ? current.steps.map((step) => step.text) : [],
+    );
+    const boards = new Map(
+      yield* Effect.forEach(new Set(turns.map((turn) => turn.threadId)), (threadId) =>
+        projections
+          .getThreadBoard({ threadId, limit: BOARD_PAGE_SIZE })
+          .pipe(Effect.map(({ entries }) => [threadId, entries] as const)),
+      ),
+    );
+    return yield* Effect.forEach(
+      turns,
+      Effect.fnUntraced(function* ({ threadId, runId }) {
+        if (runId === null) return [];
+        const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunId: runId,
+          turnItemTypes: ["user_input_request", "dynamic_tool", "todo_list"],
+        });
+        const acted = new Map<string, number>();
+        for (const item of turnItems)
+          if (item.type === "dynamic_tool" && item.toolName && toolActsOutside(item.toolName)) {
+            const line = `tool ${oneLine(item.toolName)}${item.status === "completed" ? "" : `, ${item.status}`}`;
+            acted.set(line, (acted.get(line) ?? 0) + 1);
+          }
+        const questions = turnItems.flatMap((item) => {
+          if (item.type !== "user_input_request") return [];
+          if (item.questionAnswer === undefined)
+            // One that still waits stands under the open items.
+            return item.status === "pending" ||
+              item.status === "running" ||
+              item.status === "waiting"
+              ? []
+              : [`asked, not answered: ${oneLine(requestText(item), 400)}`];
+          return questionAnswerEntries(item.questionAnswer, item.questions).map((entry) => {
+            const files = entry.attachments.map((attachment) => attachment.name).join(", ");
+            const answer = entry.skipped
+              ? "left open on purpose"
+              : entry.text.trim() || files || "none of the options";
+            const cutAt =
+              answer.length > ANSWER_CHARS
+                ? ` [cut; read it with thread_read(${JSON.stringify({ threadId, view: "activity", itemId: item.id, maxCharsPerItem: 20_000 })})]`
+                : "";
+            return `asked: ${oneLine(entry.question ?? "a question", 400)} -> ${oneLine(answer, ANSWER_CHARS)}${cutAt}`;
+          });
+        });
+        const board = boards.get(threadId)!.flatMap((entry) =>
+          // An answered card is on the board too, and stands above as a question.
+          entry.card !== undefined || entry.removedAt !== undefined || entry.answer?.runId !== runId
+            ? []
+            : [
+                `${entry.kind === "decision" ? "decided" : "answered the owner"} (${BOARD_TOOL_NAME} id ${entry.id}): ${oneLine(entry.text, 400)}${entry.answer.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, ANSWER_CHARS)}`}`,
+              ],
+        );
+        const steps = turnItems.findLast((item) => item.type === "todo_list");
+        return [
+          ...[...acted].map(([line, times]) => (times === 1 ? line : `${line}, ${times} times`)),
+          ...questions,
+          ...board,
+          ...(steps?.type === "todo_list"
+            ? steps.steps
+                .filter((step) => step.status !== "completed" && !listed.has(step.text))
+                .map((step) => `still open at its end: ${oneLine(step.text)}`)
+            : []),
+        ];
+      }),
+    );
+  });
+
   return {
     readRunning: (thread: OrchestrationV2AppThread) => part(readRunning(thread)),
     read: Effect.fn("HandoffMapState.read")(
@@ -230,6 +324,7 @@ export const make = Effect.gen(function* () {
         readonly thread: OrchestrationV2AppThread;
         readonly runs: ReadonlyArray<OrchestrationV2Run>;
         readonly cwd: string | null;
+        readonly recentTurns: NonNullable<OrchestrationV2HandoffMapFacts["recentTurns"]>;
       }) =>
         Effect.all(
           {
@@ -241,6 +336,9 @@ export const make = Effect.gen(function* () {
             running: part(readRunning(input.thread)),
             ports: part(readPorts(input.thread)),
             openItems: part(readOpenItems(input.thread, input.runs)),
+            recent: orMissing(
+              readRecent(input.thread, input.recentTurns).pipe(Effect.map((turns) => ({ turns }))),
+            ),
           },
           { concurrency: "unbounded" },
         ),

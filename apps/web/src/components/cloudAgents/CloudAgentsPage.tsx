@@ -40,6 +40,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { CloudAgentDetail } from "./CloudAgentDetail";
 import { CloudAgentGlyph, cloudAgentWords } from "./cloudAgentPresentation";
 import { useArchiveCloudAgent } from "./useArchiveCloudAgent";
+import { WorkingChats } from "./WorkingChats";
 
 const ENDED_AT_FIRST = 10;
 
@@ -356,6 +357,7 @@ export function CloudAgentsPage() {
           <CloudAgentSection title={<T>Working</T>} agents={working}>
             {rows(working)}
           </CloudAgentSection>
+          <WorkingChats />
           <CloudAgentSection title={<T>Needs you</T>} agents={needsYou}>
             {rows(needsYou)}
           </CloudAgentSection>

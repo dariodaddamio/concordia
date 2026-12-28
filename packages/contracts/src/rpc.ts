@@ -7,11 +7,16 @@ import {
 } from "./feedback.ts";
 import {
   CloudAgentArchiveInput,
+  CloudAgentBringInput,
+  CloudAgentBrought,
   CloudAgentConversation,
   CloudAgentError,
   CloudAgentList,
   CloudAgentListInput,
+  CloudAgentPictures,
   CloudAgentSendInput,
+  CloudAgentStartInput,
+  CloudAgentStarted,
   CloudAgentTarget,
 } from "./cloudAgent.ts";
 import {
@@ -857,6 +862,9 @@ export const WS_METHODS = {
   // Issue tracking methods
   cloudAgentsList: "cloudAgents.list",
   cloudAgentsConversation: "cloudAgents.conversation",
+  cloudAgentsPictures: "cloudAgents.pictures",
+  cloudAgentsStart: "cloudAgents.start",
+  cloudAgentsBringHere: "cloudAgents.bringHere",
   cloudAgentsSend: "cloudAgents.send",
   cloudAgentsSetArchived: "cloudAgents.setArchived",
   issuesList: "issues.list",
@@ -1831,6 +1839,24 @@ const WsCloudAgentsListRpc = Rpc.make(WS_METHODS.cloudAgentsList, {
 const WsCloudAgentsConversationRpc = Rpc.make(WS_METHODS.cloudAgentsConversation, {
   payload: CloudAgentTarget,
   success: CloudAgentConversation,
+  error: Schema.Union([CloudAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudAgentsPicturesRpc = Rpc.make(WS_METHODS.cloudAgentsPictures, {
+  payload: CloudAgentTarget,
+  success: CloudAgentPictures,
+  error: Schema.Union([CloudAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudAgentsStartRpc = Rpc.make(WS_METHODS.cloudAgentsStart, {
+  payload: CloudAgentStartInput,
+  success: CloudAgentStarted,
+  error: Schema.Union([CloudAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudAgentsBringHereRpc = Rpc.make(WS_METHODS.cloudAgentsBringHere, {
+  payload: CloudAgentBringInput,
+  success: CloudAgentBrought,
   error: Schema.Union([CloudAgentError, EnvironmentAuthorizationError]),
 });
 
@@ -3104,6 +3130,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsFeedbackSendRpc,
   WsCloudAgentsListRpc,
   WsCloudAgentsConversationRpc,
+  WsCloudAgentsPicturesRpc,
+  WsCloudAgentsStartRpc,
+  WsCloudAgentsBringHereRpc,
   WsCloudAgentsSendRpc,
   WsCloudAgentsSetArchivedRpc,
   WsIssuesListRpc,

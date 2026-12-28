@@ -4,15 +4,18 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@concordia/client-runtime/state/runtime";
+import { REFUSED_COMMAND_ANSWERS } from "@concordia/client-runtime/state/thread-requests";
 import { thrownErrorMessage } from "@concordia/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ProviderApprovalDecision,
+  type ProviderApprovalRefusedCommand,
   restartLossFlagId,
 } from "@concordia/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, GaugeIcon, XIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
@@ -21,6 +24,7 @@ import { useThreadActions } from "../../hooks/useThreadActions";
 import { cn } from "../../lib/utils";
 import { attentionItemsAtom } from "../../state/attention";
 import { atLimitQuestionsAtom, closeAtLimitQuestion } from "../../state/atLimitQuestions";
+import { failedScheduledRunsAtom } from "../../state/failedScheduledRuns";
 import { finishedWorkCountAtom } from "../../state/finishedWork";
 import { useEnvironment, useEnvironments } from "../../state/environments";
 import { issueDecisionsAtom } from "../../state/issueDecisions";
@@ -29,12 +33,15 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { LimitWaitActions } from "../chat/LimitWaitActions";
+import { RefusedCommandDetails } from "../chat/RefusedCommandDetails";
 import { RestartLossAction } from "../chat/RestartLossBanner";
 import { openAtLimitQuestion } from "../settings/atLimitQuestionStore";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { FailedScheduledRuns } from "./FailedScheduledRuns";
 import { FinishedWork } from "./FinishedWork";
 import { IssueDecisions } from "./IssueDecisions";
+import { RowAction } from "./RowAction";
 import { ATTENTION_KINDS } from "./attentionPresentation";
 import { useAttentionLine } from "./useAttentionLine";
 import { useOpenAttentionItem } from "./useOpenAttentionItem";
@@ -58,12 +65,14 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
   const { environments } = useEnvironments();
   const issues = useAtomValue(issueDecisionsAtom("list"));
   const limitQuestions = useAtomValue(atLimitQuestionsAtom);
+  const failedRuns = useAtomValue(failedScheduledRunsAtom);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   return (
     <AnimatedHeight>
       <div onKeyDown={moveBetweenRows}>
         {items.length === 0 &&
-        issues.decisions.length + limitQuestions.length > 0 ? null : items.length === 0 ? (
+        issues.decisions.length + limitQuestions.length + failedRuns.length >
+          0 ? null : items.length === 0 ? (
           <p
             className={cn(
               "flex items-center justify-center gap-2 px-4 text-muted-foreground text-sm",
@@ -86,6 +95,11 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
             ))}
           </ul>
         )}
+        <FailedScheduledRuns
+          runs={failedRuns}
+          showMachine={environments.length > 1}
+          onOpened={onOpened}
+        />
         {limitQuestions.length === 0 ? null : (
           <ul className="flex flex-col gap-0.5 border-t border-border/60 p-1 first:border-t-0">
             {limitQuestions.map((environmentId) => (
@@ -228,6 +242,9 @@ function AttentionRow({
       {item.kind === "question" && item.choice !== null && !offline ? (
         <QuestionChoice item={item} choice={item.choice} question={line} />
       ) : null}
+      {item.kind === "approval" && item.refusedCommand !== null && !offline ? (
+        <RefusedCommandChoice item={item} refusedCommand={item.refusedCommand} question={line} />
+      ) : null}
       {item.kind === "limit" && !offline ? <LimitChoice item={item} now={now} /> : null}
       {item.kind === "restart" && !offline ? (
         <div className="ps-9 pe-2.5 pb-2 text-xs">
@@ -238,32 +255,6 @@ function AttentionRow({
         </div>
       ) : null}
     </li>
-  );
-}
-
-function RowAction({
-  label,
-  icon,
-  onClick,
-  disabled,
-}: {
-  readonly label: string;
-  readonly icon: ReactNode;
-  readonly onClick: () => void;
-  readonly disabled: boolean;
-}) {
-  return (
-    <SharedTooltipTrigger render={<span className="flex shrink-0 pe-1.5 pt-1.5" />} label={label}>
-      <Button
-        size="icon-xs"
-        variant="ghost-muted"
-        aria-label={label}
-        disabled={disabled}
-        onClick={onClick}
-      >
-        {icon}
-      </Button>
-    </SharedTooltipTrigger>
   );
 }
 
@@ -349,6 +340,65 @@ function LimitChoice({
           if (result._tag === "Failure") throw squashAtomCommandFailure(result);
         }}
       />
+    </div>
+  );
+}
+
+function RefusedCommandChoice({
+  item,
+  refusedCommand,
+  question,
+}: {
+  readonly item: Extract<AttentionItem, { kind: "approval" }>;
+  readonly refusedCommand: ProviderApprovalRefusedCommand;
+  readonly question: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const allowed = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
+  const respond = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (decision: ProviderApprovalDecision) => {
+    if (sent) return;
+    setSent(true);
+    setError(null);
+    const result = await respond({
+      environmentId: item.environmentId,
+      input: { threadId: item.threadId, requestId: item.requestId, decision },
+    });
+    // The row stays as sent until the server takes the request away.
+    if (result._tag === "Success") return;
+    setSent(false);
+    if (isAtomCommandInterrupted(result)) return;
+    setError(
+      thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+        gt`Failed to submit approval decision.`,
+    );
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-2 ps-9 pe-2.5 pb-2">
+      <RefusedCommandDetails refusedCommand={refusedCommand} />
+      <div role="group" aria-label={question} className="flex flex-wrap gap-1.5">
+        {REFUSED_COMMAND_ANSWERS.map(({ decision, label }) => (
+          <Button
+            key={decision}
+            size="xs"
+            variant={decision === "accept" ? "default" : "outline"}
+            disabled={!allowed || sent}
+            onClick={() => void send(decision)}
+          >
+            {m(label)}
+          </Button>
+        ))}
+      </div>
+      {error === null ? null : (
+        <p role="alert" className="text-destructive-foreground text-xs">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

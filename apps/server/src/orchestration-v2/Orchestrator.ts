@@ -14746,6 +14746,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
+            ...(approvalTurnItem.type === "approval_request" &&
+            approvalTurnItem.refusedCommand !== undefined
+              ? {
+                  refusedCommand: {
+                    ...approvalTurnItem.refusedCommand,
+                    answer:
+                      resolvedNodeStatus === "completed"
+                        ? ("accepted" as const)
+                        : ("declined" as const),
+                  },
+                }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && clarification !== undefined
               ? {
                   responseMode: "message" as const,

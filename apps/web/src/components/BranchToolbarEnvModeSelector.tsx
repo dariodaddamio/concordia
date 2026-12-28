@@ -1,7 +1,8 @@
 import type { EnvironmentId } from "@concordia/contracts";
+import { CloudWorkspaceItem, type CloudStartTarget } from "./chat/cloudStart";
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
+import { CloudIcon, FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -39,6 +40,8 @@ interface BranchToolbarEnvModeSelectorProps {
   previousWorktreeLabel?: string | null;
   previousWorktreeBranch?: string | null;
   onUsePreviousWorktree?: () => void;
+  /** Absent where a cloud agent is no choice, such as for a started chat. */
+  cloudTarget?: CloudStartTarget | undefined;
 }
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
@@ -51,6 +54,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   previousWorktreeLabel,
   previousWorktreeBranch = null,
   onUsePreviousWorktree,
+  cloudTarget,
 }: BranchToolbarEnvModeSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -68,6 +72,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
     { value: "worktree", label: resolveEnvModeLabel("worktree", m) },
     ...(showPreviousWorktree && previousWorktreeLabel
       ? [{ value: PREVIOUS_WORKTREE_SELECT_VALUE, label: previousWorktreeLabel }]
+      : []),
+    ...(cloudTarget || effectiveEnvMode === "cloud"
+      ? [{ value: "cloud", label: resolveEnvModeLabel("cloud", m) }]
       : []),
   ];
 
@@ -140,14 +147,16 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         }
         label={
           <>
-            {effectiveEnvMode === "worktree"
-              ? resolveEnvModeLabel("worktree", m)
-              : resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+            {effectiveEnvMode === "local"
+              ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
+              : resolveEnvModeLabel(effectiveEnvMode, m)}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
-        {effectiveEnvMode === "worktree" ? (
+        {effectiveEnvMode === "cloud" ? (
+          <CloudIcon className="size-3" />
+        ) : effectiveEnvMode === "worktree" ? (
           <FolderGit2Icon className="size-3" />
         ) : activeWorktreePath ? (
           <FolderGitIcon className="size-3" />
@@ -161,7 +170,9 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       <SelectPopup
         alignItemWithTrigger={false}
         {...composerFloatingLayerProps}
-        className={showPreviousWorktree ? "w-[min(21rem,calc(100vw-2rem))]" : undefined}
+        className={
+          showPreviousWorktree || cloudTarget ? "w-[min(21rem,calc(100vw-2rem))]" : undefined
+        }
       >
         <SelectGroup>
           <SelectGroupLabel>
@@ -187,6 +198,15 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
             <SelectItem value={PREVIOUS_WORKTREE_SELECT_VALUE}>
               <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
             </SelectItem>
+          ) : null}
+          {cloudTarget ? (
+            <CloudWorkspaceItem target={cloudTarget}>
+              {(content, disabled) => (
+                <SelectItem value="cloud" disabled={disabled}>
+                  {content}
+                </SelectItem>
+              )}
+            </CloudWorkspaceItem>
           ) : null}
         </SelectGroup>
       </SelectPopup>

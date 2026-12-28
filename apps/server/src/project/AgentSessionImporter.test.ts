@@ -389,6 +389,7 @@ const makeImporter = Effect.fn(function* (
             AgentSessionScanner.AgentSessionScanner.of({
               scan: Effect.die("unused in AgentSessionImporter tests"),
               recentThreads: () => Stream.fromIterable(candidates),
+              claudeSession: () => Effect.succeed(candidates[0] ?? { _tag: "Skipped" }),
             }),
           ),
           Layer.succeed(
@@ -403,6 +404,7 @@ const makeImporter = Effect.fn(function* (
   return {
     run: importer.importRecentAgentThreads({ projectId }),
     importNativeHistory: importer.importNativeHistory,
+    importClaudeSession: importer.importClaudeSession,
     published,
   };
 });
@@ -552,6 +554,44 @@ it.effect(
         runtimePayload: { importedTranscripts: [source.source] },
       });
     }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("imports one copied session as an open chat in its worktree, without full access", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sessionId = "0b0e7f00-dce6-406b-8ec6-ed90498945d6";
+    const copied = candidate(CLAUDE_MODEL_SELECTION, sessionId, "claudeAgent");
+    copied.thread.messages.push({ role: "user", text: "/usage", createdAt: timestamp });
+    const worktree = { path: "/worktrees/task", branch: "claude/task" };
+    copied.worktree = worktree;
+    const other = candidate(CODEX_MODEL_SELECTION, "other");
+    const importer = yield* makeImporter(
+      [copied, other],
+      Effect.void,
+      undefined,
+      undefined,
+      ServerSettings.layerTest({ defaultRuntimeMode: "approval-required" }),
+    );
+
+    const threadId = yield* importer.importClaudeSession({
+      projectId,
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      sessionId,
+      worktree,
+    });
+    expect(threadId).toBe(importId(copied));
+    const { thread, messages } = yield* projections.getThreadRecords(importId(copied), [
+      "messages",
+    ]);
+    expect(thread).toMatchObject({
+      runtimeMode: "approval-required",
+      worktreePath: worktree.path,
+      branch: worktree.branch,
+      settledOverride: null,
+    });
+    expect(messages.map(({ text }) => text)).toEqual(["Fix it", "Fixed"]);
+    expect(yield* Effect.option(projections.getThread(importId(other)))).toEqual(Option.none());
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect("counts only new threads when re-importing cached and recovered transcripts", () =>

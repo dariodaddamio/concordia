@@ -3360,6 +3360,7 @@
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
+  "8fd302eb945b8130": "Köra det här blockerade kommandot en gång?",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
   "22bb6eeef6a7e5db": "Full åtkomst hoppar över godkännanden, men agenten stannar ändå för några egna säkerhetskontroller som ingen inställning kan hoppa över, till exempel en radering vars sökväg den inte kan verifiera. Concordia kan inte stänga av dem, så kontrollera begäran och godkänn den om den är vad du väntar dig.",
@@ -6089,6 +6090,7 @@
   "4a293e5eccd4847d": "Inga refs hittades.",
   "24f207ab3dee1a15": "Starta från fjärrgrenen",
   "4cc01e8063a057e9": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
+  "4862cf18e5f555f3": "I molnet",
   "688481c7d3782a33": "Ny worktree",
   "83a00a8b00f571db": "Aktuell utcheckning",
   "a54a9f0d562e75b2": "Rekursivt",
@@ -7601,6 +7603,8 @@
   "3cfff9baf0809826": "Gästbegäran",
   "fdfb7966ab932a7c": "Input behövs",
   "ffcfc3d5389fdadb": "Öppna chatt",
+  "524c62a0744fc1ae": "Den schemalagda uppgiften misslyckades",
+  "b348a393617fb057": "Öppna uppgiften",
   "6d4d7fa4e32da95c": "Den här tråden är i ett eget fönster",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Du:",
@@ -9302,6 +9306,10 @@
   "1ed68d1bf9db2d7a": "Inga ansträngningsnivåer",
   "c4a614427d045f96": "Avbryt",
   "b4707ca271ed6492": "Avböj",
+  "7d52a654fcfd2e60": "Acceptera",
+  "c2db7e848201285c": ["Blockerat kommando accepterades en gång: ", ["command"]],
+  "8fd6ad613996649d": ["Blockerat kommando avböjdes: ", ["command"]],
+  "ba3f6891c5e23d47": ["Blockerat kommando besvarades inte: ", ["command"]],
   "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
   "a33947f17a81a235": "Godkänn",
   "a8175464e9a87042": "Fler godkännandealternativ",
@@ -10643,6 +10651,16 @@
       }
     ]
   ],
+  "4405d8820e843eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit till"],
+        "other": [["count"], " commits till"]
+      }
+    ]
+  ],
   "c7a5ce82a5328a00": [
     [
       "count",
@@ -10804,6 +10822,7 @@
   "05d9e1b5134052c8": "Rulla till slutet",
   "c9abb1f1d73b02f5": "Godkännande av kommando",
   "7b3d8a0f4282aa0f": "Kommando",
+  "98b28d934fd1a647": "Mapp",
   "477d148a74f0ac47": "Godkännande av filändring",
   "869abeccaab20e89": "Godkännande av filläsning",
   "4c02201b4a55b4e9": "Fil att läsa",
@@ -11237,6 +11256,44 @@
   "5178f36f8b4c5b99": "Det kan ha tagits bort. Resten av chatten finns kvar.",
   "93df0db4a795b0c2": "Citatet hänvisar inte till ett assistentsvar",
   "8b12cec191057d09": "Den markerade texten finns fortfarande sparad i ditt citat.",
+  "c12e5f437464d531": [["provider"], " kan inte starta agenter i molnet."],
+  "938f73a6cacc448a": [
+    "Slå först på användningsåtkomst för ",
+    ["accountName"],
+    " i Inställningar → Konton och gränser."
+  ],
+  "61dff1df5a6931df": [
+    "Concordia kunde inte kontrollera om ",
+    ["accountName"],
+    " har molnagenter."
+  ],
+  "8808c5c2232c70b4": "Det här kräver ett projekt från GitHub.",
+  "807bb30b47ec0d70": "Det här kan inte starta i molnet",
+  "6ad700259c1f3072": [["branch"], " finns inte på GitHub, så agenten startar från en annan gren."],
+  "387482795cf0ab6d": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["commits"], " commit är inte pushad."],
+        "other": [["commits"], " commits är inte pushade."]
+      }
+    ]
+  ],
+  "8be59394d7168eb2": [
+    [
+      "files",
+      "plural",
+      {
+        "one": [["files"], " ändrad fil är inte committad."],
+        "other": [["files"], " ändrade filer är inte committade."]
+      }
+    ]
+  ],
+  "f0387de3929564c4": "Molnagenten ser inte ditt senaste arbete",
+  "8dda24fbd781f4dc": "I molnet",
+  "c10db2a2e60245a7": "Kontrollerar kontot…",
+  "897d10d6b27f54ee": "Fortsätter när datorn är avstängd. Startar från GitHub, utan osparade filer. Använder kontots molnanvändning.",
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "6aa6204471bcf63b": "Kontexten komprimeras automatiskt vid behov.",
   "599230b637e5b1a8": "Väntar på servern innan filbilagor kan skickas",
@@ -11365,6 +11422,10 @@
   "9d12409279d83ea5": ["Det gick inte att köra skriptet ”", ["name"], "”."],
   "0a58171324dc365f": "Kunde inte öppna förhandsvisningen",
   "d20f79d41609a48e": "Kodblock i chatten",
+  "e9e94b88562c3d36": "Den här servern kan inte starta molnagenter. Uppdatera den först.",
+  "f19ab6d76d1fac40": "En molnagent får bara text. Ta först bort bilagor och citat.",
+  "ac2e08c3de715b78": "Molnagenten startade inte.",
+  "f002a01899ceca9c": "Molnagenten har startat",
   "31b60d3150b19482": "Den här frågan kan inte ta emot bilagor.",
   "ae7c801438d57a3c": ["”", ["name"], "” kunde inte läsas som en bild."],
   "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
@@ -11852,6 +11913,7 @@
   "32906eedaf3f26c6": ["Stoppa ", ["name"]],
   "933754876d6ccd32": "Stoppa",
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
+  "b72e0d7ccc533409": "Här finns bara de nyaste. Alla finns på claude.ai.",
   "c85769280573010d": ["Starta ", ["name"]],
   "3e25582e410be2d4": "Öppna",
   "106257ae43a893f4": "Starta",
@@ -12743,6 +12805,10 @@
   "2b97692df778f94d": "Det gick inte att ta tillbaka molnagenten",
   "512c0fd8ae5f4b68": "Arkiverade",
   "45a78e2f59da2853": "Tillbaka under Aktuella",
+  "c225a0fa2ab364bd": "Det gick inte att hämta hit molnagenten",
+  "c62afb254ca1fc0a": ["Lägg först till ", ["repository"], " som projekt."],
+  "e268e8e50e18e6c9": "Den här chatten fortsätter där molnagenten är",
+  "41d6a7b38cb803a5": "Agenten i molnet är kvar som den är och ser inte vad som händer här.",
   "726a9e03c382e06c": [
     [
       "count",
@@ -18012,6 +18078,9 @@
   "ebbb5a55c5b3b08b": "Återställ inaktiva chattar till standard",
   "4e3b95cdb04bff18": "Inaktiva chattar",
   "ca61a59160de5afd": "Ny session när kontexten är full",
+  "d3ebcc771b807975": "Kontexten räknas som full vid",
+  "550883088c2be550": "Nästa meddelande startar en ny session när så här mycket av kontexten är använd. Ett lägre tal gör varje meddelande billigare, men agenten förlitar sig oftare på kartan. Codex börjar senast vid 81 %, eftersom det komprimerar på egen hand vid 90 %.",
+  "b3f3a05e12f821fb": "Återställ när kontexten räknas som full till standard",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "6c8a7141c18d3c7e": "Agenter når HTTP MCP-servrar via Concordia, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "889c35cc22f62748": "MCP-gateway",
@@ -20845,6 +20914,7 @@
   "9b4cb2120752a649": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
+  "b8ee31bb4f485919": "Anledning",
   "c45458479459e3f9": "Chatt",
   "3c0300c97b7abfeb": [
     {
@@ -21848,6 +21918,7 @@
   "4ee4305040332225": "testa röst tal modell transkribering igenkänning",
   "6038bf222888a552": "sidofält inaktivitet dagar ingen aktivitet automatiskt",
   "7d2b1d79acbd10f0": "kontext full överlämning karta komprimering ny session automatiskt",
+  "4a51adb373f6b06f": "kontext full procent tröskel gräns fönster överlämning karta ny session",
   "42e560dffea51948": "claude komprimera inaktiva chattar kontext komprimering ny session paus cache token användning sammanfattning återuppta",
   "3792d438dd71b999": "pull request merge stängd automatiskt sidofält",
   "6481013eafb34fdb": "pull request inaktivitet markera som klar automatiskt merge stäng sidofält",
@@ -23109,12 +23180,22 @@
       "v": "v"
     }
   ],
+  "338307ecc2ea08fd": "Hämtas hit…",
+  "06d8d80e643c1e18": "Hämta hit",
   "40675f1bcc5ec2e8": "Öppna på claude.ai",
   "9bd31b8911a11607": "Ta tillbaka",
   "c6e1d4f94545dc5a": "Arkivera",
+  "2ea18b0fde762449": "Den startar nu. Det den skriver visas här.",
   "aee7c66aa21bc96c": "Vad den ombads göra",
   "f5d33dd68be821fd": "Tidigare meddelanden",
   "e118acba12dd50bf": "Här finns bara de senaste. Hela konversationen finns på claude.ai.",
+  "73ee619fc8d1c7c3": [
+    "Bilder den tog eller öppnade: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a3d55c8754547eff": "Den har inte skrivit något än.",
   "307dd3d1aa264ae7": [
     "Väntar på: ",
@@ -23139,6 +23220,7 @@
   "39f302383766be6d": "Visa kommando",
   "a809ffd1c345c572": "Skickat. Den läser ditt meddelande efter det pågående steget.",
   "76031fb9b67e2a8c": "En arkiverad molnagent tar inte emot meddelanden. Ta tillbaka den för att skriva till den.",
+  "90c017fba4858aab": "Läser in bilderna",
   "b824dc7196e552ef": ["Arkivera ", ["title"]],
   "26690e6582440adc": "Väntar på start",
   "06b6618cfc2df6a5": "Väntar på ditt svar",
@@ -23197,6 +23279,7 @@
   "bea30a75ca5c63a6": "Molnagenter",
   "d89b42e4c1b8d4ce": "Aktuella",
   "bfdbd5b90cc11a39": "Arkiverade",
+  "74c1aee4ed7adfb4": "Chattar som arbetar nu",
   "bc6d7c6f8a892c2c": "Dator",
   "8d7d5e6e942f95db": "En tråd",
   "52c4898e343bcacb": "Processor",
@@ -24263,6 +24346,7 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "cc067fa27b48ffe0": ["En ny session startar vid ", ["percent"], " %"],
   "eaf3beb8101eccd9": "Inget valt",
   "6a1d62b29c4562f0": "Labs-funktioner är inte stabila",
   "478e0434e646dd0a": "Allt i Labs är fortfarande under utveckling. Funktionerna här kan ändras, sluta fungera eller försvinna i vilken uppdatering som helst, och vissa påverkar dina trådar och datorer.",
@@ -24614,6 +24698,7 @@
   "b3f96c23f636dcdd": ["Tavla (", ["shortcut"], ")"],
   "3fb882e9d9bace7b": ["Tavla. ", ["holds"]],
   "b1764b38ede7b518": "Dina frågor i den här chatten, svaren på dem och vad som bestämdes.",
+  "bf06ff3dc80cc9e2": ["Tavla, ", ["label"]],
   "637e4ad07bf63818": "Svar",
   "fae4b450da821426": "Beslut",
   "321d0e151efabd70": "Öppna",

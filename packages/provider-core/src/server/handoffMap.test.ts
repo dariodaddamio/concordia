@@ -1,8 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  OrchestrationV2Run,
   OrchestrationV2TurnItem,
   type OrchestrationV2TurnItem as TurnItem,
   ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@concordia/contracts";
 import * as DateTime from "effect/DateTime";
@@ -62,14 +65,39 @@ const live: HandoffMapLiveState = {
   running: { lines: [] },
   ports: { lines: [] },
   openItems: { lines: [] },
+  recent: { turns: [] },
 };
-const render = (items: ReadonlyArray<TurnItem>, budget = 64_000) =>
+const decodeRun = Schema.decodeUnknownSync(OrchestrationV2Run);
+const run = (ordinal: number) =>
+  decodeRun({
+    id: `run:${ordinal}`,
+    threadId,
+    ordinal,
+    providerInstanceId: "a",
+    modelSelection: { instanceId: "a", model: "model-a" },
+    providerThreadId: null,
+    userMessageId: `message:${ordinal}`,
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "completed",
+    queuePosition: null,
+    requestedAt: at,
+    startedAt: at,
+    completedAt: at,
+    checkpointId: null,
+    contextHandoffId: null,
+  });
+const render = (
+  items: ReadonlyArray<TurnItem>,
+  budget = 64_000,
+  runs: ReadonlyArray<OrchestrationV2Run> = [],
+) =>
   renderHandoffMap({
     facts: handoffMapFacts({
       sourceThreadId: threadId,
       fromProviderInstanceId: ProviderInstanceId.make("a"),
       items,
-      runs: [],
+      runs,
       redact: (text) => text.replaceAll("s3cret", "[withheld]"),
     }),
     live,
@@ -89,7 +117,7 @@ describe("handoff map", () => {
     assert.notInclude(text, "s3cret");
     assert.include(text, "token [withheld] refused");
     assert.include(text, "Missing parts: Git (it could not be read).");
-    assert.include(text, "- deploy, earlier history, failed: deploy --token [withheld]");
+    assert.include(text, "- deploy, failed: deploy --token [withheld]");
   });
 
   it("leaves command output out unless it is the last error", () => {
@@ -123,14 +151,51 @@ describe("handoff map", () => {
     assert.isAtMost(Buffer.byteLength(text), 32_000);
   });
 
+  it("tells the last three turns once each and gives up the oldest of them first", () => {
+    const message = (turn: number) => `Request ${turn} ${"word ".repeat(440)}`;
+    const items = Array.from({ length: 12 }, (_, index) => index + 1).flatMap((turn) =>
+      [
+        turn === 11
+          ? {
+              ...user(`u${turn}`, "Check the nightly build"),
+              scheduledTaskId: ScheduledTaskId.make("nightly"),
+            }
+          : user(`u${turn}`, message(turn)),
+        item(`f${turn}`, { type: "file_change", fileName: `src/part-${turn}.ts` }),
+        command(`c${turn}`, `git commit -m x${turn}`, `[main abcdef${turn}0] Change part ${turn}`),
+        command(`p${turn}`, `git push origin part-${turn}`),
+        agent(`a${turn}`, `Reply ${turn} s3cret ${"text ".repeat(500)}END${turn}`),
+      ].map((entry): TurnItem => ({ ...entry, runId: RunId.make(`run:${turn}`) })),
+    );
+    const runs = Array.from({ length: 12 }, (_, index) => run(index + 1));
+    const occurrences = (text: string, part: string) => text.split(part).length - 1;
+
+    const short = render(items.slice(-20), 32_000, runs)!.text;
+    assert.match(short, /### Turn 10\n[\s\S]*END10[\s\S]*### Turn 11\n[\s\S]*### Turn 12\n/);
+    assert.include(short, "Started by the scheduled task nightly, not by the owner");
+    for (const fact of ["END11", "src/part-11.ts", "commit abcdef110", "git push origin part-11"])
+      assert.equal(occurrences(short, fact), 1, fact);
+    assert.include(short, "- push, turn 9: git push origin part-9");
+    assert.notInclude(short, "s3cret");
+
+    // Ten long messages leave no room for the older turns.
+    const full = render(items, 64_000, runs)!.text;
+    assert.isAtMost(Buffer.byteLength(full), 32_000);
+    for (const turn of [1, 5, 10, 12]) assert.include(full, message(turn));
+    assert.include(full, "END12");
+    assert.notInclude(full, "END10");
+    assert.match(full, /Cut to fit: .*turn 10/);
+    assert.match(full, /\[cut here: .*turn 10.*read (?:it|them) with thread_read\(/);
+  });
+
   it("does not say a declined, stopped or running command already ran", () => {
     const text = render([
       user("1", "Ship it"),
       item("2", { type: "command_execution", input: "git push origin main", status: "cancelled" }),
       item("3", { type: "command_execution", input: "npm publish", status: "running" }),
     ])!.text;
-    assert.include(text, "- push, earlier history, stopped or declined: git push origin main");
-    assert.include(text, "- deploy, earlier history, still running then: npm publish");
+    assert.include(text, "- push, stopped or declined: git push origin main");
+    assert.include(text, "- deploy, still running then: npm publish");
   });
 
   it.each([

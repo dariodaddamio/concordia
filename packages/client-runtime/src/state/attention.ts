@@ -7,6 +7,7 @@ import {
   type OrchestrationV2PendingRuntimeRequestSummary,
   type OrchestrationV2RestartLoss,
   type ProjectId,
+  type ProviderApprovalRefusedCommand,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
@@ -32,7 +33,13 @@ interface AttentionItemBase {
 /** One thing that waits for the user, read from a thread's own state. */
 export type AttentionItem = AttentionItemBase &
   (
-    | { readonly kind: "approval"; readonly prompt: string | null }
+    | {
+        readonly kind: "approval";
+        readonly prompt: string | null;
+        readonly requestId: RuntimeRequestId;
+        /** Set when the request can be read and answered in the list. */
+        readonly refusedCommand: ProviderApprovalRefusedCommand | null;
+      }
     | {
         readonly kind: "question";
         readonly prompt: string | null;
@@ -91,7 +98,12 @@ function pendingRequestItem(
         choice: request.choice ?? null,
         cardId: request.userOnly === true ? request.id : null,
       }
-    : { ...waiting, kind: "approval" };
+    : {
+        ...waiting,
+        kind: "approval",
+        requestId: request.id,
+        refusedCommand: request.refusedCommand ?? null,
+      };
 }
 
 const refOf = (thread: EnvironmentThreadShell) => ({

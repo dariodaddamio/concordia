@@ -263,6 +263,12 @@ export class AgentSessionScanner extends Context.Service<
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    /** One Claude session that ran in this worktree, which may be one of Concordia's own. */
+    readonly claudeSession: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly sessionId: string;
+      readonly worktree: { readonly path: string; readonly branch: string };
+    }) => Effect.Effect<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("concordia/project/AgentSessionScanner") {}
 
@@ -2643,7 +2649,47 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  const claudeSession: AgentSessionScanner["Service"]["claudeSession"] = Effect.fn(
+    "AgentSessionScanner.claudeSession",
+  )(function* ({ instanceId, sessionId, worktree }) {
+    const homes = (yield* resolveHomes()).get("claudeAgent") ?? [];
+    for (const { homePath } of homes) {
+      const projectsDir = path.join(homePath, "projects");
+      for (const folder of yield* listDirectory(projectsDir, "folders")) {
+        const filePath = path.join(projectsDir, folder, `${sessionId}.jsonl`);
+        const stats = yield* statOption(filePath);
+        if (Option.isNone(stats) || stats.value.type !== "File") continue;
+        const identity = transcriptIdentity(filePath, stats.value);
+        const snapshot = yield* readTranscript(filePath, identity, "claudeAgent", {
+          bytesRemaining: 0,
+        });
+        const thread =
+          snapshot &&
+          parseAgentSessionRecords(
+            {
+              source: "claudeAgent",
+              providerInstanceId: instanceId,
+              fallbackSessionId: sessionId,
+              lastActiveAtMs: DateTime.toEpochMillis(yield* DateTime.now),
+            },
+            snapshot.records,
+            snapshot.claudeFields,
+            snapshot.droppedMessageCount,
+          );
+        if (thread === null || thread === "empty") return { _tag: "Skipped" };
+        const source = {
+          ...identity,
+          provider: "claudeAgent" as const,
+          providerInstanceId: instanceId,
+          providerSessionId: thread.providerSessionId,
+        };
+        return { _tag: "Importable", thread, source, worktree };
+      }
+    }
+    return { _tag: "Skipped" };
+  });
+
+  return AgentSessionScanner.of({ scan, recentThreads, claudeSession });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(

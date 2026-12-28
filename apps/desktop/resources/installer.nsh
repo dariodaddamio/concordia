@@ -1,10 +1,45 @@
-!include "StrFunc.nsh"
-!ifdef BUILD_UNINSTALLER
-  ${UnStrRep}
-  !define ConcordiaStrRep '${UnStrRep}'
-!else
-  ${StrRep}
-  !define ConcordiaStrRep '${StrRep}'
+# Puts the program that a shortcut starts into $R7, or nothing when it cannot be read.
+!macro readShortcut LINK
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $R7 ""
+  # CLSID_ShellLink as IShellLinkW, then its IPersistFile
+  System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-c000-000000000046}", p 0, i 1, g "{000214f9-0000-0000-c000-000000000046}", *p .r0)i.r2'
+  ${If} $2 == 0
+    System::Call '$0->0(g "{0000010b-0000-0000-c000-000000000046}", *p .r1)i.r2'
+    ${If} $2 == 0
+      System::Call '$1->5(w "${LINK}", i 0)i.r2' # Load
+      ${If} $2 == 0
+        System::Call '$0->3(w .R7, i ${NSIS_MAX_STRLEN}, p 0, i 4)i.r2' # GetPath, SLGP_RAWPATH
+      ${EndIf}
+      System::Call '$1->2()'
+    ${EndIf}
+    System::Call '$0->2()'
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+# Another program can be called Concordia too. Sets $R7 to 1 when a shortcut exists and starts
+# something else than this app, else to 0.
+!macro isForeignShortcut LINK
+  ${If} ${FileExists} "${LINK}"
+    !insertmacro readShortcut "${LINK}"
+    ${GetFileName} "$R7" $R7
+    ${If} $R7 == "${APP_EXECUTABLE_FILENAME}"
+      StrCpy $R7 0
+    ${Else}
+      StrCpy $R7 1
+    ${EndIf}
+  ${Else}
+    StrCpy $R7 0
+  ${EndIf}
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+  Var shortcutName
   Var concordiaAppWasRunning
   Var canCancel
   Var closeRunningApp
@@ -325,17 +360,31 @@
 
     # The shortcuts get this as the folder to start in.
     SetOutPath "$INSTDIR"
-    ${If} $keepShortcuts == "false"
-      ${If} $oldDesktopLink != $newDesktopLink
-        WinShell::UninstShortcut "$oldDesktopLink"
-        Delete "$oldDesktopLink"
-      ${EndIf}
-      ${If} $oldStartMenuLink != $newStartMenuLink
-        WinShell::UninstShortcut "$oldStartMenuLink"
-        Delete "$oldStartMenuLink"
+    Call chooseShortcutName
+    !insertmacro moveShortcut $oldDesktopLink $newDesktopLink
+    !insertmacro moveShortcut $oldStartMenuLink $newStartMenuLink
+    ClearErrors
+  !macroend
+
+  # Renames, because UninstShortcut also takes the app off the taskbar. Sets OLD to NEW so that the
+  # template, which does not check whose shortcut has the new name, has nothing left to do.
+  !macro moveShortcut OLD NEW
+    ${If} ${OLD} != ${NEW}
+    ${AndIf} ${FileExists} "${OLD}"
+      !insertmacro isForeignShortcut "${OLD}"
+      ${If} $R7 == 0
+        ${If} $keepShortcuts == "false"
+          WinShell::UninstShortcut "${OLD}"
+          Delete "${OLD}"
+        ${ElseIf} ${FileExists} "${NEW}"
+          Delete "${OLD}"
+        ${Else}
+          Rename "${OLD}" "${NEW}"
+          WinShell::SetLnkAUMI "${NEW}" "${APP_ID}"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
-    ClearErrors
+    StrCpy ${OLD} ${NEW}
   !macroend
 
   # Nothing of the old version is touched when this is used. The cleaner deletes what is there of
@@ -371,6 +420,24 @@
         System::Call 'kernel32::TerminateProcess(p -1, i 1)'
       ${EndIf}
       Abort
+    FunctionEnd
+
+    # The shortcut of another program called Concordia stays as it is, and ours gets a longer name
+    # until that one is gone.
+    Function chooseShortcutName
+      StrCpy $shortcutName "${SHORTCUT_NAME}"
+      !insertmacro isForeignShortcut "$newDesktopLink"
+      StrCpy $R6 $R7
+      !insertmacro isForeignShortcut "$newStartMenuLink"
+      ${If} $R6 == 1
+      ${OrIf} $R7 == 1
+        StrCpy $shortcutName "${SHORTCUT_NAME} for coding agents"
+        ${GetParent} "$newDesktopLink" $R6
+        StrCpy $newDesktopLink "$R6\$shortcutName.lnk"
+        ${GetParent} "$newStartMenuLink" $R6
+        StrCpy $newStartMenuLink "$R6\$shortcutName.lnk"
+      ${EndIf}
+      ClearErrors
     FunctionEnd
 
     Function onUnpackProgress
@@ -728,29 +795,12 @@
   !ifndef BUILD_UNINSTALLER
     StrCpy $concordiaAppWasRunning 1
   !endif
-  Push $0
-  Push $1
-  ${If} $IsPowerShellAvailable == 0
-    System::Call 'kernel32::SetEnvironmentVariable(t "CONCORDIA_INSTALL_DIR", t "$INSTDIR")'
-    nsExec::ExecToStack /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.ExecutablePath -and [IO.Path]::GetDirectoryName($$_.ExecutablePath) -eq $$env:CONCORDIA_INSTALL_DIR } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($$_.ExecutablePath) } | Where-Object { $$_ -in 'Concordia (Alpha)', 'Concordia (Beta)', 'Concordia (Nightly)' } | Select-Object -First 1 | ForEach-Object { [Console]::Write($$_) }"`
-    Pop $0
-    Pop $1
-    System::Call 'kernel32::SetEnvironmentVariable(t "CONCORDIA_INSTALL_DIR", p 0)'
-    ${If} $0 == 0
-      ${If} $1 == "Concordia (Alpha)"
-      ${OrIf} $1 == "Concordia (Beta)"
-      ${OrIf} $1 == "Concordia (Nightly)"
-        ${ConcordiaStrRep} $appRunningMessage $appRunningMessage "${PRODUCT_NAME}" $1
-        ${ConcordiaStrRep} $appClosingMessage $appClosingMessage "${PRODUCT_NAME}" $1
-        ${ConcordiaStrRep} $appCannotBeClosedMessage $appCannotBeClosedMessage "${PRODUCT_NAME}" $1
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-  Pop $1
-  Pop $0
 !macroend
 
 !macro customInstall
+  # The next update and the uninstaller look for the shortcuts under this name.
+  WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" ShortcutName "$shortcutName"
+
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
     ${IfNot} ${FileExists} "$newStartMenuLink"
       !insertmacro createMenuDirectory
@@ -779,6 +829,16 @@
 !macroend
 
 !macro customUnInstall
+  # Another program may have replaced a shortcut with its own since. That one stays.
+  !insertmacro isForeignShortcut "$oldDesktopLink"
+  ${If} $R7 == 1
+    StrCpy $oldDesktopLink "$INSTDIR\none.lnk"
+  ${EndIf}
+  !insertmacro isForeignShortcut "$oldStartMenuLink"
+  ${If} $R7 == 1
+    StrCpy $oldStartMenuLink "$INSTDIR\none.lnk"
+  ${EndIf}
+
   # Another Concordia install may have taken the links over since.
   ReadRegStr $0 SHELL_CONTEXT "Software\Classes\concordia\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'

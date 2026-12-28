@@ -138,8 +138,12 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
   expect(scroll.defaultPrevented).toBe(false);
 
   // Chromium and Electron send a pinch as a ctrl wheel; events before a render must compound.
+  // They zoom around the pointer, here near the top edge of an image that is lower than its pane.
+  const fitted = image.getBoundingClientRect();
+  const pointer = { clientX: fitted.left + fitted.width * 0.25, clientY: fitted.top + 20 };
   for (let step = 0; step < 2; step++) {
     const pinch = new PopOutWheelEvent("wheel", {
+      ...pointer,
       deltaY: -25,
       ctrlKey: true,
       bubbles: true,
@@ -151,6 +155,11 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
   await vi.waitFor(() =>
     expect(image.getBoundingClientRect().width).toBeCloseTo(468 * Math.E ** 0.5, 0),
   );
+  const zoomed = image.getBoundingClientRect();
+  expect(Math.abs(zoomed.left + zoomed.width * 0.25 - pointer.clientX)).toBeLessThan(1);
+  expect(
+    Math.abs(zoomed.top + (zoomed.height * 20) / fitted.height - pointer.clientY),
+  ).toBeLessThan(1);
   popOut.remove();
 
   // Safari sends gesture events with a cumulative scale.

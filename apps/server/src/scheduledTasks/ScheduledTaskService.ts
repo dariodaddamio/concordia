@@ -3,6 +3,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
+  type RunId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -104,6 +105,9 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isProviderInstanceDisabledError = Schema.is(
+  ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
@@ -231,6 +235,7 @@ interface ScheduledTaskRow {
   readonly updated_at: string;
   readonly next_run_at: string | null;
   readonly last_run_at: string | null;
+  readonly last_run_webhook_delivery_id?: string | null;
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
@@ -323,6 +328,9 @@ function iso(value: DateTime.DateTime): string {
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+const WORKSPACE_SETUP_ERROR =
+  "The chat of this task has no worktree. Retry its setup or choose a workspace there.";
+const RESTARTED_RUN_ERROR = "Run was interrupted by a server restart.";
 const UNSUCCESSFUL_RUN_ERRORS = {
   failed: "The run failed.",
   interrupted: "The run was stopped.",
@@ -399,6 +407,10 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   // its message only names the command id and step.
   if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
     return failure.cause;
+  }
+  // Its own message names the project by id, and this one stands beside the task.
+  if (isProviderInstanceDisabledError(failure) && failure.role === undefined) {
+    return `The provider "${failure.instanceId}" is turned off for this project. Turn it on or choose another model for the task.`;
   }
   return errorMessage(failure);
 }
@@ -600,6 +612,7 @@ export const layer = Layer.effect(
         updated_at,
         next_run_at,
         last_run_at,
+        last_run_webhook_delivery_id,
         last_run_status,
         last_run_error,
         last_run_queued,
@@ -616,9 +629,45 @@ export const layer = Layer.effect(
 
     const listRows = Effect.fn("ScheduledTaskService.listRows")(function* () {
       const rows = yield* selectAllRows();
-      return yield* Effect.forEach(rows, (row) => decodeRow(row).pipe(Effect.map(withPolicy)), {
-        concurrency: 1,
-      });
+      // Every accepted send leaves a receipt, so a failed run without one never reached a chat.
+      const failedRuns = new Map(
+        rows.flatMap((row) => {
+          const startedAt =
+            row.last_run_status !== "failed" || row.last_run_at === null
+              ? Option.none()
+              : DateTime.make(row.last_run_at);
+          if (Option.isNone(startedAt)) return [];
+          const taskId = ScheduledTaskId.make(row.task_id);
+          const fireKeys =
+            row.last_run_webhook_delivery_id == null
+              ? ["scheduled", "manual"].map((trigger) =>
+                  directRunFireKey(taskId, startedAt.value, trigger),
+                )
+              : [`${taskId}:webhook:${row.last_run_webhook_delivery_id}`];
+          return [[row.task_id, fireKeys.map((key) => `scheduled-task:${key}`)] as const];
+        }),
+      );
+      const accepted = new Set(
+        failedRuns.size === 0
+          ? []
+          : (yield* sql<{ readonly command_id: string }>`
+              SELECT command_id FROM orchestration_command_receipts
+              WHERE status = 'accepted' AND command_id IN ${sql.in([...failedRuns.values()].flat())}
+            `.pipe(NodeSqliteClient.readOnly)).map((receipt) => receipt.command_id),
+      );
+      return yield* Effect.forEach(
+        rows,
+        (row) =>
+          decodeRow(row).pipe(
+            Effect.map(withPolicy),
+            Effect.map((task) =>
+              failedRuns.get(row.task_id)?.some((commandId) => accepted.has(commandId)) === false
+                ? { ...task, lastRunNotSent: true }
+                : task,
+            ),
+          ),
+        { concurrency: 1 },
+      );
     });
 
     const getRows = (id: ScheduledTaskId) =>
@@ -1033,6 +1082,78 @@ export const layer = Layer.effect(
       ),
     );
 
+    // A chat whose first setup ended without a worktree holds every later message, and only a
+    // person can release those. Null when the chat has its workspace, did work, or tries again.
+    const failedWorkspaceSetup = Effect.fn("ScheduledTaskService.failedWorkspaceSetup")(function* (
+      taskId: ScheduledTaskId,
+      threadId: ThreadId,
+    ) {
+      // Read the whole history only for a chat that has such a setup; most have none.
+      const ended = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["failed", "interrupted", "cancelled"],
+      });
+      const setup = ended.runs.find(
+        (run) => run.startedAt === null && run.workspacePreparation?.type === "worktree",
+      );
+      if (ended.thread.worktreePath !== null || setup === undefined) return null;
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const waiting = runs.filter((run) => run.status === "queued");
+      if (
+        runs.some(
+          (run) =>
+            run.startedAt !== null ||
+            (run.status !== "queued" && !ThreadManagementService.isTerminalRunStatus(run.status)),
+        )
+      ) {
+        return null;
+      }
+      const { messages, turnItems } = yield* threadManagement.getThreadRecords(
+        threadId,
+        ["messages", "turnItems"],
+        {
+          messageIds: [setup, ...waiting].map((run) => run.userMessageId),
+          turnItemRunId: setup.id,
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+        },
+      );
+      const ownMessageIds = new Set(
+        messages.flatMap((message) => (message.scheduledTaskId === taskId ? [message.id] : [])),
+      );
+      return {
+        error: latestRootProviderFailure(setup, turnItems)?.message ?? WORKSPACE_SETUP_ERROR,
+        startedByTask: ownMessageIds.has(setup.userMessageId),
+        waitingRunIds: waiting.flatMap((run) =>
+          ownMessageIds.has(run.userMessageId) ? [run.id] : [],
+        ),
+      };
+    });
+
+    const cancelWaitingRuns = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
+      Effect.forEach(
+        runIds,
+        (runId) =>
+          threadManagement.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`scheduled-task-cancel-held:${runId}`),
+            threadId,
+            runId,
+          }),
+        { discard: true },
+      );
+
+    const leaveFailedThread = Effect.fn("ScheduledTaskService.leaveFailedThread")(function* (
+      task: ScheduledTask,
+      threadId: ThreadId,
+      waitingRunIds: ReadonlyArray<RunId>,
+    ) {
+      yield* cancelWaitingRuns(threadId, waitingRunIds);
+      yield* sql`
+        UPDATE scheduled_tasks SET thread_id = NULL
+        WHERE task_id = ${task.id} AND created_at = ${task.createdAt} AND thread_id = ${threadId}
+      `;
+    });
+
     // A dispatch is recorded once accepted; the turn can still fail, so follow it (from the
     // pending_outcome columns again after a restart). A one-time task whose turn completed at
     // or after its runAt is spent, so it is removed; its thread stays. A paused task always
@@ -1077,6 +1198,15 @@ export const layer = Layer.effect(
             AND last_run_queued != ${queued ? 1 : 0}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
+      const markHeld = sql`
+        UPDATE scheduled_tasks
+        SET last_run_status = 'failed', last_run_error = ${HELD_OCCURRENCE_ERROR}
+        WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+          AND pending_outcome_message_id = ${messageId}
+          AND last_run_status = 'succeeded'
+        RETURNING task_id
+      `.pipe(Effect.map((rows) => rows.length > 0));
+      let setupError: string | undefined;
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
@@ -1120,12 +1250,41 @@ export const layer = Layer.effect(
           Effect.as(null),
         );
         const queued = current.status === "queued";
+        const held = queued && current.queueHeld === true;
+        if (held) {
+          const setup = yield* failedWorkspaceSetup(taskId, threadId);
+          if (setup !== null) {
+            const cancelled = yield* cancelWaitingRuns(threadId, [runId]).pipe(
+              Effect.as(true),
+              // The run can leave the queue meanwhile; the wait below then follows it.
+              Effect.orElseSucceed(() => false),
+            );
+            if (cancelled) {
+              setupError = setup.error;
+              continue;
+            }
+          }
+        }
         // A run that already ended is recorded below in one write, so it never reads as
         // succeeded with Queued cleared in between.
         if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
           const changed = yield* markQueued(queued);
-          if ((!queued && (yield* clearHeldWarning)) || changed) yield* notifyChanged;
+          const reported = yield* held ? markHeld : clearHeldWarning;
+          if (reported || changed) yield* notifyChanged;
         }
+        const holdChanged = threadManagement
+          .streamStoredEventsFrom({ threadId, afterSequence, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.id === runId &&
+                event.payload.status === "queued" &&
+                (event.payload.queueHeld === true) !== held,
+            ),
+            Stream.runHead,
+            Effect.as(null),
+          );
         const run = yield* Effect.raceFirst(
           threadManagement
             .waitForThread({
@@ -1135,7 +1294,7 @@ export const layer = Layer.effect(
               untilStarted: queued,
             })
             .pipe(Effect.map(({ run }) => run)),
-          movedToNewRun,
+          queued ? Effect.raceFirst(movedToNewRun, holdChanged) : movedToNewRun,
         );
         if (run === null || queued || !ThreadManagementService.isTerminalRunStatus(run.status)) {
           continue;
@@ -1209,8 +1368,13 @@ export const layer = Layer.effect(
           ["turnItems"],
           { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
         );
+        const cutByRestart =
+          run.status === "cancelled" &&
+          (yield* threadManagement.getThreadShell(threadId))?.restartLoss?.runId === run.id;
         const error =
           latestRootProviderFailure(run, turnItems)?.message ??
+          setupError ??
+          (cutByRestart ? RESTARTED_RUN_ERROR : null) ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
@@ -1330,6 +1494,12 @@ export const layer = Layer.effect(
           return { task, threadId: null, dispatchFailed: false };
         }
         const { task: active, pendingMessageId } = found;
+        const setup =
+          active.threadId === null
+            ? null
+            : yield* failedWorkspaceSetup(active.id, ThreadId.make(active.threadId)).pipe(
+                Effect.orElseSucceed(() => null),
+              );
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1357,7 +1527,10 @@ export const layer = Layer.effect(
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
-          trigger === "scheduled" && active.schedule.type !== "once" && active.threadId !== null;
+          trigger === "scheduled" &&
+          active.schedule.type !== "once" &&
+          active.threadId !== null &&
+          setup === null;
         if (checksQueuedRun && active.threadId !== null) {
           const threadId = ThreadId.make(active.threadId);
           // A promoted message has left the queue. Check delivery first so a declined steer
@@ -1488,7 +1661,10 @@ export const layer = Layer.effect(
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
-        const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
+        const storedThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
+        // The chat this task started never got its worktree, so the run starts another one.
+        const replacesThread = setup?.startedByTask === true;
+        const boundThreadId = replacesThread ? null : storedThreadId;
         // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
         const boundMode = scheduledTaskEffectiveSendMode(active);
 
@@ -1533,7 +1709,13 @@ export const layer = Layer.effect(
         const result =
           boundThreadId === null
             ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                (replacesThread && storedThreadId !== null
+                  ? leaveFailedThread(active, storedThreadId, setup.waitingRunIds)
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(
+                    resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy),
+                  ),
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,
@@ -1564,7 +1746,11 @@ export const layer = Layer.effect(
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
-                sendBound(boundThreadId, active.projectId, 2).pipe(
+                (setup === null
+                  ? Effect.void
+                  : Effect.fail(taskError(WORKSPACE_SETUP_ERROR, { taskId: active.id }))
+                ).pipe(
+                  Effect.andThen(sendBound(boundThreadId, active.projectId, 2)),
                   Effect.map((sent) => ({
                     threadId: boundThreadId,
                     queued: sent.delivery === "queued",
@@ -1882,7 +2068,7 @@ export const layer = Layer.effect(
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
-                    last_run_error = 'Run was interrupted by a server restart.',
+                    last_run_error = ${RESTARTED_RUN_ERROR},
                     next_run_at = ${retry ? iso(retryAt.value) : keepCadence ? nextRunAfterRun(task, now, task.nextRunAt) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
@@ -1901,7 +2087,7 @@ export const layer = Layer.effect(
             yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
-                  last_run_error = 'Run was interrupted by a server restart.',
+                  last_run_error = ${RESTARTED_RUN_ERROR},
                   updated_at = ${iso(now)},
                   run_count = run_count + CASE WHEN EXISTS (
                     SELECT 1 FROM scheduled_task_webhook_pending

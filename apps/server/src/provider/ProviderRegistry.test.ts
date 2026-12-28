@@ -66,6 +66,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as NodePtyAdapter from "../terminal/NodePtyAdapter.ts";
 import {
   readProviderStatusCache,
   resolveProviderStatusCachePath,
@@ -593,6 +594,7 @@ const layerDefaultCodexAndSecrets = Layer.mergeAll(
 
 const layerTestNodeServices = Layer.mergeAll(
   ProviderLatestVersions.layer,
+  NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)),
   NodeServices.layer,
   NodeCrypto.layer,
   Layer.succeed(

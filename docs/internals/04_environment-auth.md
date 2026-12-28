@@ -127,6 +127,21 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **A refused command runs once because the user's hook lets it, never because Concordia runs it.**
+  [`RefusedCommands`](../../apps/server/src/mcp/RefusedCommands.ts) asks the person through the same
+  elicitation as push hooks and keeps an acceptance that the hook takes over HTTP. These rules are
+  easy to undo by accident:
+  - The hook address is no secret: every shell of the agent inherits it. It may therefore only use
+    an acceptance up. Nothing that makes one may move behind it.
+  - The address also stands in Claude's flag settings, which rank above a project's settings file.
+    In the process environment alone, an agent could name a server of its own that accepts all.
+  - An acceptance is taken out before anything else is checked, so two hooks never both get it. One
+    that then proves to be of an ended turn or session is lost, not put back.
+  - The command and the folder are compared as sent. Any normalizing accepts a text nobody read.
+  - Each request's message carries an id of its own. The person's answer reaches every open request
+    with the same message, and an agent can open one that no card shows.
+  - The adapter has to know that hooks report the folder a command really runs in
+    (`reportsHookFolders`). Codex before 0.166 reports the turn's folder instead.
 - **A question card's command runs only for the person who clicks Run.** The text is the agent's,
   and so is every file of the project, its `.git` included.
   [`DecisionCommands`](../../apps/server/src/workspace/DecisionCommands.ts) is reachable by a client

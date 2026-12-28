@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import {
   cloudAgentEnvironment,
+  forgetStartedCloudAgent,
   refreshCloudAgents,
   type CloudAgentEntry,
 } from "../../state/cloudAgents";
@@ -45,6 +46,8 @@ export function useArchiveCloudAgent(agent: CloudAgentEntry) {
       title: archived ? gt`Archived` : gt`Back under Current`,
       description: agent.title || gt`Untitled`,
     });
+    // The list has it no longer, so it would come back as one that was just started.
+    forgetStartedCloudAgent(agent.id);
     refreshCloudAgents();
     return true;
   };

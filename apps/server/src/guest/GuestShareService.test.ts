@@ -3,8 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
+  ComposerContextId,
   ContextHandoffId,
   CommandId,
+  EnvironmentId,
   EventId,
   GUEST_SHARE_TTL_MS,
   type GuestStreamEvent,
@@ -487,6 +489,18 @@ const writeItem = (
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
         "type" | "status" | "message" | "accountSwitch"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+        | "type"
+        | "status"
+        | "createdBy"
+        | "creationSource"
+        | "messageId"
+        | "inputIntent"
+        | "text"
+        | "attachments"
+        | "context"
       >,
 ) =>
   Effect.gen(function* () {
@@ -698,6 +712,57 @@ it.effect("keeps what an agent showed beside the chat from guests", () =>
     assert.include(seen, "item:show-during");
     assert.notMatch(seen, /private/i);
     assert.equal(page.reason, "unavailable");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps the board a message points at from guests", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const say = (id: string) =>
+      writeItem(id, {
+        type: "user_message",
+        status: "completed",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(`message:${id}`),
+        inputIntent: "turn_start",
+        text: "See [Board](concordia-context://v1/board/board_1)",
+        attachments: [],
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "board",
+              contextId: ComposerContextId.make("board_1"),
+              label: "Board",
+              environmentId: EnvironmentId.make("environment"),
+              threadId,
+              entries: [
+                {
+                  id: "1",
+                  kind: "question",
+                  text: "Private question",
+                  askedAt: "2026-12-27T10:00:00.000Z",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    const before = yield* say("item:said-before");
+    const events = yield* guestShares.stream(session);
+    yield* say("item:said-during");
+    const detail = (yield* guestShares.item(session, before)).item;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-after-board"),
+      threadId,
+    });
+    const seen = JSON.stringify([detail, Array.from(yield* Stream.runCollect(events))]);
+    assert.include(seen, "item:said-during");
+    assert.notMatch(seen, /private/i);
   }).pipe(Effect.provide(layerTest)),
 );
 

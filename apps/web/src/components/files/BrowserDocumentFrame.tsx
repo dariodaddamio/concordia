@@ -14,6 +14,7 @@ import {
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_PINCH_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
@@ -22,6 +23,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderPinch,
 } from "@concordia/shared/htmlRender";
 import {
   isMacPlatform,
@@ -52,6 +54,7 @@ import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { pinchFactor } from "~/lib/usePinchZoom";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -168,6 +171,7 @@ export function BrowserDocumentFrame(props: {
   readonly isLocalFile?: boolean;
   readonly htmlRender?: boolean;
   readonly zoom?: number | undefined;
+  readonly onPinch?: ((factor: number) => void) | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
@@ -177,6 +181,7 @@ export function BrowserDocumentFrame(props: {
   readonly pdfActions?: ReactNode;
 }) {
   const key = props.documentKey ?? props.src;
+  const { onPinch } = props;
   return props.pdf ? (
     <PdfDocument
       key={props.documentId ?? key}
@@ -195,6 +200,8 @@ export function BrowserDocumentFrame(props: {
         src={props.src}
         title={props.title}
         threadRef={props.threadRef}
+        // The page measures a pinch in its own pixels, which are as much larger as it is zoomed.
+        onPinch={onPinch && ((deltaY) => onPinch(pinchFactor(deltaY * (props.zoom ?? 1))))}
         className="min-h-0 flex-1"
       />
     </div>
@@ -359,6 +366,8 @@ export function HtmlRenderDocument(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
+  /** How far a pinch over the page went, in its own pixels. */
+  readonly onPinch?: ((deltaY: number) => void) | undefined;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -369,7 +378,7 @@ export function HtmlRenderDocument(props: {
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
+      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}${props.onPinch ? HTML_RENDER_PINCH_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
@@ -473,6 +482,11 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(followHeight(height, event.timeStamp));
+      return;
+    }
+    const pinched = readHtmlRenderPinch(event.data);
+    if (pinched !== undefined) {
+      props.onPinch?.(pinched);
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

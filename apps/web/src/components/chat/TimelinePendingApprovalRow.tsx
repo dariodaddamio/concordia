@@ -3,6 +3,8 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  REFUSED_COMMAND_ANSWERS,
+  REFUSED_COMMAND_QUESTION,
 } from "@concordia/client-runtime/state/thread-requests";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
@@ -13,6 +15,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { RefusedCommandDetails } from "./RefusedCommandDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
 
 const APPROVAL_PRESENTATION = {
@@ -37,8 +40,12 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // Concordia's own question reads as the app asking: a plain sentence, then what it names.
-  const { pushHooks } = approval;
-  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
+  const { pushHooks, refusedCommand } = approval;
+  const label = refusedCommand
+    ? REFUSED_COMMAND_QUESTION
+    : pushHooks
+      ? PUSH_HOOKS_APPROVAL_LABEL
+      : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
     <div
@@ -78,7 +85,9 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
-        {pushHooks ? (
+        {refusedCommand ? (
+          <RefusedCommandDetails refusedCommand={refusedCommand} />
+        ) : pushHooks ? (
           <>
             <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
               {m(PUSH_HOOKS_APPROVAL_QUESTION)}
@@ -107,7 +116,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               disabled={!canOperateThread}
               isResponding={respondingRequestIds.includes(approval.requestId)}
               canRespond={canRespond}
-              options={approval.options}
+              options={
+                refusedCommand
+                  ? REFUSED_COMMAND_ANSWERS.map((answer) => ({ ...answer, label: m(answer.label) }))
+                  : approval.options
+              }
               onRespondToApproval={onRespondToApproval}
             />
           </div>

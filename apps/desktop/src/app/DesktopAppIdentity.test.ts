@@ -168,9 +168,19 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
-    "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
+  it.effect.each([
+    { displayName: "Concordia", environment: { appVersion: "0.4.0" } },
+    { displayName: "Concordia (Early)", environment: { appVersion: "0.5.0-alpha.1" } },
+    {
+      displayName: "Concordia (Dev)",
+      environment: {
+        appVersion: "0.4.0",
+        env: { VITE_DEV_SERVER_URL: "http://localhost:45733" },
+      },
+    },
+  ])(
+    "is called $displayName and has a valid native User-Agent product name",
+    ({ displayName, environment }) => {
       const calls: ElectronAppCalls = {
         setAboutPanelOptions: [],
         setDockIcon: [],
@@ -184,9 +194,8 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `Concordia ${stage}`);
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `Concordia (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, displayName);
         }),
         { calls, environment },
       );

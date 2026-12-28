@@ -612,6 +612,20 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
+  it("names the hook address where a project's settings file cannot replace it", () => {
+    const hookEnvironment = { CONCORDIA_HOOK_URL: "http://127.0.0.1/hooks" };
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "hook-address",
+      resume: false,
+      cwd: null,
+      environment: {},
+      hookEnvironment,
+    });
+    assert.deepInclude(options.env, hookEnvironment);
+    assert.nestedInclude(options, { "settings.env.CONCORDIA_HOOK_URL": "http://127.0.0.1/hooks" });
+  });
+
   it("turns off Claude's own compaction only when a fresh session replaces it", () => {
     const settingsWith = (disableAutoCompaction: boolean) =>
       ClaudeAdapter.makeClaudeQueryOptions({

@@ -93,6 +93,7 @@ import {
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
+  ProviderApprovalRefusedCommand,
   ProviderApprovalOption,
   ProviderInteractionMode,
   ProviderRequestKind,
@@ -435,6 +436,11 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
+  /**
+   * The user's hooks run in the agent and report its session, the folder and the exact command, so
+   * one can ask Concordia whether the person accepted a command it refuses. Absent means no.
+   */
+  supportsRefusedCommands: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;
 
@@ -1664,6 +1670,30 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
   messageCount: NonNegativeInt,
   lastReply: Schema.NullOr(HandoffMapExcerpt),
   lastError: Schema.NullOr(HandoffMapExcerpt),
+  /** The newest turns that did something, oldest first. Absent in handoffs from before it was kept. */
+  recentTurns: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        turn: Schema.NullOr(PositiveInt),
+        threadId: ThreadId,
+        runId: Schema.NullOr(RunId),
+        /** The item its index line stands for. */
+        itemId: TurnItemId,
+        /** Who started the turn, when it was not the owner. */
+        startedBy: Schema.optional(Schema.String),
+        /** What that sender asked, when no other part of the map holds it. */
+        request: Schema.optional(HandoffMapExcerpt),
+        reply: Schema.NullOr(HandoffMapExcerpt),
+        /** One result each, the most important first. */
+        results: Schema.Array(Schema.String),
+        /** Results that were not kept. */
+        omittedResults: NonNegativeInt,
+        files: Schema.Array(Schema.String),
+        fileCount: NonNegativeInt,
+        status: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   index: Schema.Array(
     Schema.Struct({
       turn: Schema.NullOr(PositiveInt),
@@ -1688,6 +1718,8 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
       command: Schema.String,
       turn: Schema.NullOr(PositiveInt),
       outcome: Schema.Literals(["done", "failed", "stopped", "running"]),
+      /** Position in `recentTurns` of the turn that ran it. */
+      recent: Schema.optional(NonNegativeInt),
     }),
   ),
   doNotRepeatCount: NonNegativeInt,
@@ -2844,6 +2876,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
       appName: Schema.optional(Schema.String),
       pushHooks: Schema.optional(ProviderApprovalPushHooks),
+      refusedCommand: Schema.optional(ProviderApprovalRefusedCommand),
       options: Schema.optional(Schema.Array(ProviderApprovalOption)),
     }),
     Schema.Struct({
@@ -3262,6 +3295,8 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   userOnly: Schema.optional(Schema.Boolean),
   /** What it asks, cut to one short line. Absent from older servers. */
   prompt: Schema.optional(Schema.String),
+  /** A refused command short enough for a list to show all of it. */
+  refusedCommand: Schema.optional(ProviderApprovalRefusedCommand),
   /** The request is one plain question, answerable without opening the thread. */
   choice: Schema.optional(
     Schema.Struct({
@@ -5997,6 +6032,8 @@ export const OrchestrationV2ThreadRecap = Schema.Struct({
       ),
     ),
   }),
+  /** How the latest message of a turn that still runs begins. */
+  working: Schema.optionalKey(Schema.Struct({ messageId: MessageId, opening: Schema.String })),
   /** The task list, when a run worked on it since. */
   tasks: Schema.NullOr(
     Schema.Struct({
@@ -6015,6 +6052,16 @@ export const OrchestrationV2ThreadRecap = Schema.Struct({
     subject: Schema.NullOr(Schema.String),
     sha: Schema.NullOr(Schema.String),
     messageId: Schema.NullOr(MessageId),
+    /** The latest ones whose subject is known, oldest first. Older servers leave it out. */
+    named: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          subject: Schema.String,
+          sha: Schema.NullOr(Schema.String),
+          messageId: Schema.NullOr(MessageId),
+        }),
+      ),
+    ),
   }),
   pullRequests: Schema.Array(
     Schema.Struct({

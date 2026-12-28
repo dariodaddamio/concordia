@@ -149,7 +149,7 @@ jobs:
           sudo chown root:root "$RUNNER_TEMP/squashfs-root/chrome-sandbox"
           sudo chmod 4755 "$RUNNER_TEMP/squashfs-root/chrome-sandbox"
           sudo apt-get install -y "./out/Concordia-$VERSION-amd64.deb"
-          for app in "$RUNNER_TEMP/squashfs-root/concordia" "$(dpkg -L concordia-app | grep '/concordia$')"; do
+          for app in "$RUNNER_TEMP/squashfs-root/concordia" "$(dpkg -L concordia-app | grep '^/opt/.*/concordia$')"; do
             xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$app" --expect-version "$VERSION" \
               --artifacts-dir "$RUNNER_TEMP/launch-check"
           done

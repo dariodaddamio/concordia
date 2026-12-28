@@ -36,12 +36,16 @@ export interface McpSessionRegistryShape {
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
+  /** Whether `token` is the one in the address this server gives to the user's hooks. */
+  readonly isHookToken: (token: string) => boolean;
 }
 
 export class McpSessionRegistry extends Context.Service<
   McpSessionRegistry,
   McpSessionRegistryShape
 >()("concordia/mcp/McpSessionRegistry") {}
+
+export const REFUSED_COMMAND_ROUTE = "/hooks/refused-command";
 
 interface AliveMark {
   readonly wallMs: number;
@@ -113,6 +117,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const endpoint = NetAddress.isInetAddress(httpServer.address)
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
     : "http://127.0.0.1/mcp";
+  // Every agent process and its shells inherit the address, so it only keeps strangers out: with it
+  // one can ask about a refused command and use up an acceptance, never make one.
+  const hookToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
+  const hookUrl = `${new URL(endpoint).origin}${REFUSED_COMMAND_ROUTE}/${hookToken}`;
 
   const hashToken = (token: string) =>
     digest
@@ -157,6 +165,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
+          hookUrl,
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
@@ -218,6 +227,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
     revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    isHookToken: (token) => token === hookToken,
   });
 });
 

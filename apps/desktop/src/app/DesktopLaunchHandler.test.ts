@@ -362,7 +362,7 @@ describe("DesktopLaunchHandler", () => {
     return Effect.gen(function* () {
       const launchHandler = yield* DesktopLaunchHandler.DesktopLaunchHandler;
       assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [
-        [{ stageLabel: "Beta", execPath: "/opt/T3-Beta.AppImage" }],
+        [{ stageLabel: "Stable", execPath: "/opt/Concordia.AppImage" }],
       ]);
       yield* launchHandler.configure({ relaunch });
 
@@ -411,7 +411,7 @@ describe("DesktopLaunchHandler", () => {
           NodePathLayer.layer,
         ),
       ),
-      Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/T3-Beta.AppImage" }),
+      Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/Concordia.AppImage" }),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronDialog.ElectronDialog, electronDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),

@@ -51,6 +51,7 @@ export type ThreadRecapItem = typeof ThreadRecapItem.Type;
 
 const MAX_RESULTS = 50;
 const ASKED_LIMIT = 200;
+const MAX_NAMED_COMMITS = 3;
 
 /** The user's own words for a turn; what an agent, a schedule or Concordia sent is not theirs. */
 function askedText(prompt: OrchestrationV2ConversationMessage | undefined): string {
@@ -84,7 +85,25 @@ function commitOptions(input: string): string | null {
   return rest.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').split(/[\n;&|<>)]/, 1)[0]!;
 }
 
-/** The commits a finished command made; without details where git was told to be quiet. */
+/** The first line of a message given with `-m`, unless the shell had to work it out. */
+function givenSubject(input: string): string | null {
+  const match = GIT_COMMIT.exec(input);
+  if (match === null) return null;
+  const rest = input.slice(match.index + match[0].length);
+  const flag = /^[^\n;&|"']*?\s(?:-[a-z]*m\s*|--message[=\s]\s*)/.exec(rest);
+  if (flag === null) return null;
+  const message = rest.slice(flag[0].length);
+  const heredoc = /^"\$\(cat <<-?\s*'(\w+)'\n([^\n]+)\n/.exec(message);
+  if (heredoc) return heredoc[2]!.trim() || null;
+  // `'\''` is how a shell writes an apostrophe inside single quotes.
+  const given = /^(?:'((?:[^']|'\\'')*)'|"((?:\\[^]|[^"\\])*)")(?=[\s;&|)]|$)/.exec(message);
+  const [, single, double] = given ?? [];
+  if (double !== undefined && /[$`]/.test(double.replace(/\\[^]/g, ""))) return null;
+  const text = single?.replaceAll("'\\''", "'") ?? double?.replace(/\\(["\\$`])/g, "$1");
+  return text?.split("\n", 1)[0]!.trim() || null;
+}
+
+/** The commits a finished command made; without a hash where git was told to be quiet. */
 export function recordedCommits(input: string, output: string): ReadonlyArray<RecordedCommit> {
   const options = commitOptions(input);
   if (options === null) return [];
@@ -96,7 +115,7 @@ export function recordedCommits(input: string, output: string): ReadonlyArray<Re
   }));
   if (printed.length > 0) return printed;
   return /\s(?:-[a-z]*q[a-z]*|--quiet)(?=\s|$)/.test(options)
-    ? [{ sha: null, subject: null, amends }]
+    ? [{ sha: null, subject: givenSubject(input), amends }]
     : [];
 }
 
@@ -156,11 +175,23 @@ export function deriveThreadRecap(input: {
   for (const item of recent) {
     if (item.type !== "command_execution") continue;
     for (const commit of recordedCommits(item.input, item.output)) {
-      if (commit.amends) commits.pop();
-      commits.push({ ...commit, item });
+      const amended = commit.amends ? commits.pop() : undefined;
+      const kept = /\s--no-edit(?=\s|$)/.test(item.input) ? amended?.subject : undefined;
+      commits.push({ ...commit, subject: commit.subject ?? kept ?? null, item });
     }
   }
   const lastCommit = commits.at(-1);
+
+  const named = commits
+    .flatMap(({ subject, sha, item }) => {
+      const line = subject === null ? undefined : shortLine(subject);
+      return line === undefined ? [] : [{ subject: line, sha, messageId: messageNear(item) }];
+    })
+    .slice(-MAX_NAMED_COMMITS);
+  const running = runs.findLast((run) => run.startedAt !== null && run.completedAt === null);
+  const lastWord = recent.findLast(
+    (item) => item.type === "assistant_message" && item.runId === running?.id,
+  );
 
   const todo = recent.findLast((item) => item.type === "todo_list");
   const done =
@@ -187,6 +218,9 @@ export function deriveThreadRecap(input: {
         ];
       }),
     },
+    ...(lastWord?.type === "assistant_message" && lastWord.opening.trim() !== ""
+      ? { working: { messageId: lastWord.messageId, opening: lastWord.opening } }
+      : {}),
     tasks:
       todo?.type === "todo_list" && done > 0
         ? { done, total: todo.steps.length, messageId: messageNear(todo) }
@@ -206,6 +240,7 @@ export function deriveThreadRecap(input: {
           : (shortLine(lastCommit.subject) ?? null),
       sha: lastCommit?.sha ?? null,
       messageId: lastCommit === undefined ? null : messageNear(lastCommit.item),
+      ...(named.length === 0 ? {} : { named }),
     },
     pullRequests: visibleThreadPullRequests(input.thread.pullRequests ?? [])
       .filter((link) => Date.parse(link.linkedAt) > since)

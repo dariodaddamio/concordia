@@ -46,6 +46,7 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@concordia/client-runtime/state/thread-requests";
+import { refusedCommandOutcome } from "@concordia/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@concordia/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@concordia/client-runtime/state/thread-execution";
 import {
@@ -596,8 +597,8 @@ function projectedWorkEntry(
     case "approval_request":
       return {
         ...common,
-        label: title ?? resolve(msg("Approval requested")),
-        detail: item.prompt ?? item.requestKind,
+        label: title ?? resolve(refusedCommandOutcome(item) ?? msg("Approval requested")),
+        detail: item.refusedCommand?.command ?? item.prompt ?? item.requestKind,
         toolData: item,
       };
     case "user_input_request":

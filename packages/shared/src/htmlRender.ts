@@ -11,6 +11,8 @@ import {
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
+  PINCH_FRAGMENT_KEY,
+  PINCH_METHOD,
   OPEN_IMAGE_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -414,6 +416,16 @@ export function readHtmlRenderImageRequest(
     : { images: [clicked], index: 0 };
 }
 
+/** How far a pinch over the page went, as the `deltaY` of its wheel event. */
+export function readHtmlRenderPinch(data: unknown): number | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== PINCH_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { deltaY } = params as Record<string, unknown>;
+  return typeof deltaY === "number" && Number.isFinite(deltaY) ? deltaY : undefined;
+}
+
 export function readHtmlRenderKeyDown(data: unknown):
   | {
       readonly key: string;
@@ -470,6 +482,9 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
+
+/** Appended after the theme fragment for a frame whose host zooms the page on a pinch. */
+export const HTML_RENDER_PINCH_FRAGMENT = `&${PINCH_FRAGMENT_KEY}`;
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {

@@ -1,10 +1,11 @@
 import { useMessages, useGT } from "gt-react";
 import { createPortal } from "react-dom";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
+import { usePinchZoom } from "~/lib/usePinchZoom";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure, SurfaceZoomControls } from "./fileSurfaceChrome";
@@ -68,38 +69,18 @@ export default function PreviewImageContent(props: {
       if (factor === 1 || (factor < 1 && from <= MIN_ZOOM)) return current;
       return Math.max(MIN_ZOOM, Math.min(8, from * factor));
     });
-  // A trackpad pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
-  // cumulative scale (Safari). Without these the browser zooms the whole app instead of the image.
-  const gestureScale = useRef(1);
-  const wheelZoom = useEffectEvent((event: WheelEvent) => {
-    if (!event.ctrlKey || !natural.width) return;
-    event.preventDefault();
-    changeZoom(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
+  const holdMiddle = usePinchZoom(ref, {
+    scale,
+    enabled: error === null && natural.width > 0,
+    onPinch: changeZoom,
   });
-  const gestureZoom = useEffectEvent((event: Event) => {
-    if (!natural.width) return;
-    event.preventDefault();
-    const next = (event as Event & { scale?: number }).scale;
-    if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
-    if (event.type === "gesturechange") changeZoom(next / gestureScale.current);
-    gestureScale.current = next;
-  });
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
-  useEffect(() => {
-    if (error) return;
-    const node = ref.current;
-    if (!node) return;
-    const onWheel = (event: WheelEvent) => wheelZoom(event);
-    const onGesture = (event: Event) => gestureZoom(event);
-    node.addEventListener("wheel", onWheel, { passive: false });
-    node.addEventListener("gesturestart", onGesture, { passive: false });
-    node.addEventListener("gesturechange", onGesture, { passive: false });
-    return () => {
-      node.removeEventListener("wheel", onWheel);
-      node.removeEventListener("gesturestart", onGesture);
-      node.removeEventListener("gesturechange", onGesture);
-    };
-  }, [error]);
+  const press = (next: () => void) => () => {
+    holdMiddle();
+    next();
+  };
+  // Zoomed in, the image keeps the space it has around it at fit. Without that, a place near its
+  // edge could not stay under the pointer.
+  const around = (pane: number | undefined, size: number) => Math.max(32, (pane ?? 0) - size * fit);
   if (error)
     return (
       <FileSurfaceFailure
@@ -127,9 +108,9 @@ export default function PreviewImageContent(props: {
               disabled={!natural.width}
               canZoomOut={scale > MIN_ZOOM}
               canZoomIn={scale < 8}
-              onZoomOut={() => changeZoom(1 / 1.25)}
-              onZoomIn={() => changeZoom(1.25)}
-              onReset={() => setZoom((current) => (current === null ? 1 : null))}
+              onZoomOut={press(() => changeZoom(1 / 1.25))}
+              onZoomIn={press(() => changeZoom(1.25))}
+              onReset={press(() => setZoom((current) => (current === null ? 1 : null)))}
             />,
             props.controlsTarget,
           )
@@ -147,7 +128,7 @@ export default function PreviewImageContent(props: {
           <FileSurfaceAction
             label={gt`Zoom out`}
             disabled={!natural.width || scale <= MIN_ZOOM}
-            onPress={() => changeZoom(1 / 1.25)}
+            onPress={press(() => changeZoom(1 / 1.25))}
           >
             <MinusIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -155,21 +136,21 @@ export default function PreviewImageContent(props: {
           <FileSurfaceAction
             label={gt`Zoom in`}
             disabled={!natural.width || scale >= 8}
-            onPress={() => changeZoom(1.25)}
+            onPress={press(() => changeZoom(1.25))}
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
             label={gt`Fit image`}
             pressed={zoom === null}
-            onPress={() => setZoom(null)}
+            onPress={press(() => setZoom(null))}
           >
             <ScanIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
             label={gt`Actual image size`}
             pressed={zoom === 1}
-            onPress={() => setZoom(1)}
+            onPress={press(() => setZoom(1))}
           >
             <MaximizeIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -179,8 +160,12 @@ export default function PreviewImageContent(props: {
         <div
           className="flex min-h-full min-w-full items-center justify-center p-4"
           style={{
-            width: natural.width ? natural.width * scale + 32 : undefined,
-            height: natural.height ? natural.height * scale + 32 : undefined,
+            width: natural.width
+              ? natural.width * scale + around(viewport?.width, natural.width)
+              : undefined,
+            height: natural.height
+              ? natural.height * scale + around(viewport?.height, natural.height)
+              : undefined,
           }}
         >
           <button

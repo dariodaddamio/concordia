@@ -18,6 +18,8 @@ import {
 } from "@concordia/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@concordia/contracts/settings";
 import {
+  type BoardContextRecord,
+  ComposerContextId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
@@ -840,6 +842,35 @@ describe("composerDraftStore thread contexts", () => {
       attached,
     ]);
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt).toBe(draft?.prompt);
+  });
+});
+
+describe("composerDraftStore board contexts", () => {
+  beforeEach(resetComposerDraftStore);
+
+  it("keeps the text of a mentioned board entry across a reload", () => {
+    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-with-board"));
+    const record: BoardContextRecord = {
+      version: 1,
+      kind: "board",
+      contextId: ComposerContextId.make("board_1"),
+      label: "Which port?",
+      ...threadRef,
+      entryId: "1",
+      entries: [{ id: "1", kind: "question", text: "Which port?", askedAt: "2026-12-27" }],
+    };
+    useComposerDraftStore.getState().addBoardContexts(threadRef, [record]);
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(restored?.boardContexts).toEqual([record]);
+    expect(restored?.prompt).toBe("[Which port?](concordia-context://v1/board/board_1) ");
   });
 });
 

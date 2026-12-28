@@ -31,6 +31,7 @@ const live: HandoffMapLiveState = {
   running: { lines: [] },
   ports: { lines: [] },
   openItems: { lines: [] },
+  recent: { turns: [] },
 };
 
 function mapOf(chat: Chat) {

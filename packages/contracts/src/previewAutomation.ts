@@ -563,8 +563,33 @@ export const PreviewAutomationSnapshot = Schema.Struct({
 });
 export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
+/** What a person can read or use on the page, one thing a line, with a ref for each control. */
+export const PreviewAutomationPageList = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  loading: Schema.Boolean,
+  loadError: Schema.optional(PreviewAutomationLoadError),
+  list: Schema.Array(Schema.String),
+  /** Index of the first line that is in the viewport. */
+  firstInView: Schema.Int,
+  viewport: Schema.Struct({
+    width: Schema.Int,
+    height: Schema.Int,
+    scrollY: Schema.Int,
+    pageHeight: Schema.Int,
+  }),
+  /** Errors and failed requests only. */
+  problems: Schema.Array(Schema.String),
+  omitted: Schema.Array(Schema.String),
+  screenshot: Schema.optional(PreviewAutomationSnapshot.fields.screenshot),
+  fullScreenshot: PreviewAutomationSnapshot.fields.fullScreenshot,
+});
+export type PreviewAutomationPageList = typeof PreviewAutomationPageList.Type;
+
 // pixelsRequired is false when the caller discards the screenshot; hosts that ignore it still return a PNG.
 export const PreviewAutomationSnapshotInput = Schema.Struct({
+  /** Answer with a PreviewAutomationPageList instead of the full text. */
+  list: Schema.optional(Schema.Boolean),
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
 });
@@ -881,7 +906,7 @@ export class PreviewAutomationInvalidSelectorError extends Schema.TaggedError<Pr
 ) {
   override get message(): string {
     if (this.staleRef)
-      return "This element ref is stale. Navigation, dialogs, and new snapshots replace refs; take a fresh snapshot and use its refs.";
+      return "This element ref is stale, so nothing was done. Its element is gone or changed, or a new snapshot or handoff replaced it. Take a fresh snapshot and use its refs.";
     if (this.selectorKind !== undefined && this.selectorLength !== undefined) {
       const guidance =
         this.selectorKind === "locator"

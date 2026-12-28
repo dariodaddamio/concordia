@@ -22,6 +22,7 @@
     "backgroundActivityProfile": { "value": "balanced", "locked": true },
     "backgroundCompactionEnabled": { "value": false, "locked": true },
     "freshSessionWhenFull": { "value": true, "locked": true },
+    "freshSessionPercent": { "value": 80, "locked": true },
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
     "branchNamingMode": { "value": "static", "locked": true },

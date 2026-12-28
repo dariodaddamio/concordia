@@ -27,11 +27,12 @@ export default function MermaidViewer(props: {
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6 [&_*]:animate-none!">
       {/* The diagram lays out for the width it has at 100%, so zooming never rearranges it. */}
       <div
-        className={cn(
-          "mx-auto",
-          props.zoom !== undefined && "flex min-h-full flex-col justify-center",
-        )}
-        style={{ zoom, width: `${zoom * 100}%` }}
+        className={cn("mx-auto", props.zoom !== undefined && "flex flex-col justify-center")}
+        style={{
+          zoom,
+          width: `${zoom * 100}%`,
+          ...(props.zoom !== undefined && { minHeight: `${Math.max(1, zoom) * 100}%` }),
+        }}
       >
         <MermaidDiagram source={props.text} onExpand={setExpanded} />
       </div>

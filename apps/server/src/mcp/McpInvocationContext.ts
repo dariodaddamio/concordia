@@ -25,6 +25,7 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  "refused-commands",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -248,6 +249,16 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
+  );
+};
+
+/** `hiddenFromOutsideClients`, and hidden where no hook of the provider can receive the answer. */
+export const hiddenWithoutRefusedCommands = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope === undefined ||
+    (scope.thread !== undefined && scope.capabilities.has("refused-commands"))
   );
 };
 

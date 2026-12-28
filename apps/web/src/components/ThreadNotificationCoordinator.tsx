@@ -22,6 +22,7 @@ import {
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
+import { type FailedScheduledRun, failedScheduledRunsAtom } from "../state/failedScheduledRuns";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
@@ -91,8 +92,10 @@ export function startThreadNotifications(
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
-  const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  const inProjectScope = (
+    environmentId: EnvironmentId,
+    { projectId }: Pick<EnvironmentThreadShell, "projectId">,
+  ) => scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${projectId}`);
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -289,6 +292,71 @@ export function startThreadNotifications(
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
+    }
+  };
+
+  const presentFailedRun = ({ environmentId, task }: FailedScheduledRun, m: MessageResolver) => {
+    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    if (hasNotificationSound(mode)) {
+      void playNotificationSound("input", () =>
+        hasNotificationSound(getClientSettings().notificationMode),
+      );
+    }
+    const title = m(msg("Scheduled task failed"));
+    const body = task.lastRunError === null ? task.title : `${task.title}: ${task.lastRunError}`;
+    const open = () =>
+      void router.navigate({
+        to: "/settings/scheduled-tasks",
+        search: { environmentId, taskId: task.id },
+      });
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+    if (focused) {
+      if (!inAppNotificationsEnabled) return;
+      const toastId: ToastId = toastManager.add({
+        type: "error",
+        title,
+        description: body,
+        actionProps: {
+          children: m(msg("Open task")),
+          onClick: () => {
+            toastManager.close(toastId);
+            open();
+          },
+        },
+      });
+      return;
+    }
+    if (
+      !hasDesktopNotifications(mode) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    try {
+      const notification = new Notification(title, { body, silent: true });
+      notification.addEventListener("click", () => {
+        notification.close();
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        open();
+      });
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+    }
+  };
+  // Failures from before this start are in Needs attention; only a new one is announced.
+  const watchingSince = Date.now();
+  const announcedRuns = new Set<string>();
+  const announceFailedRuns = (runs: ReadonlyArray<FailedScheduledRun>) => {
+    for (const run of runs) {
+      if (announcedRuns.has(run.key)) continue;
+      announcedRuns.add(run.key);
+      if (
+        !(Date.parse(run.task.lastRunAt ?? "") >= watchingSince) ||
+        !inProjectScope(run.environmentId, run.task)
+      )
+        continue;
+      void getMessages().then((m) => presentFailedRun(run, m));
     }
   };
 
@@ -545,6 +613,9 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.anyEnvironmentHidingAtom, closeHiddenPending),
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
+  const unsubscribeFailedRuns = registry.subscribe(failedScheduledRunsAtom, announceFailedRuns, {
+    immediate: true,
+  });
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
   onSettings();
 
@@ -555,6 +626,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribeFailedRuns();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
     stopModeListeners();

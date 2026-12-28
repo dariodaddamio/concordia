@@ -1,49 +1,35 @@
 # Outside agents
 
-Connect external agents (Claude Code or Codex in your terminal, ChatGPT, or any OAuth-capable MCP client) to your Concordia environment over MCP to read projects/chats, launch and message chats, and monitor events.
+Let an agent outside Concordia, such as Claude Code in your terminal or ChatGPT, read and start chats here. Or use a [script](#host-scripts-concordia-thread).
 
-## Quick setup
+## Connect an agent
 
-Copy this environment's MCP endpoint (`https://<environment-address>/mcp`), add it to your agent as shown below, and approve the agent when its sign-in page opens.
+1. Copy **MCP URL** in **Settings → Phone & computers**. On a server without a window, run `concordia mcp url`. The address has to start with `https://` or be `localhost`.
+2. Add it to the agent:
 
-- On the machine you are on, copy it from **MCP URL** in **Settings → Phone & computers**: use `localhost` on the host or a Tailscale HTTPS address that the client can reach. For a saved remote environment, open its menu in **Settings → Phone & computers → Network details → Copy MCP URL**. OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
-- On a headless host, run `concordia mcp url` to print the running server's MCP endpoint.
-- To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).
+   | Agent           | How                                                                                                              |
+   | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+   | Claude Code     | `claude mcp add --transport http concordia https://<environment-address>/mcp`, then `claude mcp login concordia` |
+   | Codex           | `codex mcp add concordia --url https://<environment-address>/mcp`, then `codex mcp login concordia`              |
+   | ChatGPT, others | Add a remote MCP server with this address and **OAuth**, without a client ID                                     |
 
-### CLI clients and ChatGPT
+   Without a browser on that computer, add `--no-browser` to the login.
 
-- **Claude Code**:
-  ```sh
-  claude mcp add --transport http concordia https://<environment-address>/mcp
-  claude mcp login concordia   # add --no-browser on headless hosts
-  ```
-- **Codex**:
-  ```sh
-  codex mcp add concordia --url https://<environment-address>/mcp
-  codex mcp login concordia    # add --no-browser on headless hosts
-  ```
-- **ChatGPT / other OAuth MCP clients**: Add a custom remote MCP server pointing to `https://<environment-address>/mcp` with **OAuth** authentication (no client ID or secret needed).
+3. Choose on the page that opens what the agent may do: **Read only**, or start and stop chats up to a [permission mode](./permission-modes.md). Changing workflow runs needs Full access.
 
-## Approve access and permissions
+The sign-in lasts 30 days. Revoke it in **Settings → Phone & computers**.
 
-The first time an outside agent connects, approve its sign-in page (via an already-authorized browser or a one-time pairing code from **Settings → Phone & computers** / `concordia auth pairing create`).
+## What it can use
 
-- **Read only**: Inspect projects, chats, providers, and models.
-- **Supervised → Full access**: Also launch, message, and stop chats up to the granted permission mode. Managing [workflow runs](./workflows.md) or using approval-skipping agent modes requires **Full access** (or your policy's maximum mode).
-- Sign-ins last **30 days**; revoke anytime in **Settings → Phone & computers**.
+`thread_launch` starts a chat, and `thread_wait` and `thread_read` follow it. Give `projectId` or `threadId` every time. If an answer to `thread_launch` gets lost, call `thread_list` with the same `clientRequestId` before you try again.
 
-## Available tools and limits
+Tools that need a chat of their own, such as `delegate_task`, `show_beside_chat` and `preview_*`, work only for agents inside Concordia.
 
-Tools that act as a running Concordia chat (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `show_beside_chat`, `preview_*`, `device_*`, `worktree_handoff`) only work for agents running **inside** Concordia.
-
-- Use `thread_launch` + `thread_wait` / `thread_read` to run and follow work.
-- If a launch reply is lost, call `thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `thread_launch` can start work if the first request never arrived.
-- Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `thread_list`).
-- **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `CONCORDIA_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
+A bot can subscribe to events with MCP Events (`io.modelcontextprotocol/events`), also over HTTPS webhooks.
 
 ## Host scripts (`concordia thread`)
 
-On the server machine itself, drive chats directly without OAuth:
+On the computer with the server, you need no sign-in:
 
 ```sh
 id=$(concordia thread start . "Find why the tests are slow")
@@ -53,7 +39,13 @@ concordia thread configure "$id" --provider codex --model gpt-5.5
 concordia thread list
 ```
 
-- Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
-- `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the chat ID.
-- `concordia thread configure` prints a chat's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
-- `concordia thread list` shows a chat that asked a question as `needs input`. `concordia thread send` answers that question instead of queuing a new turn.
+| Option                                             | What it does                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `--worktree <base-branch>`                         | Works in a new worktree                                                        |
+| `--title`, `--generate-title`                      | Names the chat                                                                 |
+| `--provider <id> --model <slug> --option id=value` | Chooses the model, for example with `effort=high`                              |
+| `--wait`                                           | Prints the reply. Ends with `1` after a failure and `2` if the agent asks you. |
+| `--json`                                           | Prints data for programs                                                       |
+| `-` instead of the message                         | Reads it from standard input                                                   |
+
+If a chat has asked a question (`needs input` in the list), `send` answers it.

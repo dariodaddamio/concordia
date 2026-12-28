@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type {
   McpStartupFailure,
   ProviderApprovalPushHooks,
+  ProviderApprovalRefusedCommand,
   ProviderInstanceId,
   ThreadId,
 } from "@concordia/contracts";
@@ -55,6 +56,7 @@ export interface ConcordiaApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+  readonly refusedCommand?: ProviderApprovalRefusedCommand | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
 }
@@ -160,6 +162,15 @@ export class McpProviderSessions extends Context.Service<
       providerInstanceId: ProviderInstanceId,
     ) => Effect.Effect<boolean>;
     readonly areApprovalRequestsShown: (
+      providerInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<boolean>;
+    // Whether hooks of the provider instance report the folder a command runs in. Without it an
+    // acceptance for one folder would let the command run in another.
+    readonly reportsHookFolders: (
+      providerInstanceId: ProviderInstanceId,
+      reported: boolean,
+    ) => Effect.Effect<void>;
+    readonly areHookFoldersReported: (
       providerInstanceId: ProviderInstanceId,
     ) => Effect.Effect<boolean>;
     readonly answerApprovalRequests: (
@@ -294,6 +305,7 @@ const make = Effect.gen(function* () {
     approvalRequests: new Map(),
   });
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const hookFoldersReportedBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
@@ -546,6 +558,23 @@ const make = Effect.gen(function* () {
     areApprovalRequestsShown: Effect.fn("McpProviderSessions.areApprovalRequestsShown")(
       function (providerInstanceId) {
         return Ref.get(approvalRequestsShownBy).pipe(
+          Effect.map((current) => current.has(providerInstanceId)),
+        );
+      },
+    ),
+    reportsHookFolders: Effect.fn("McpProviderSessions.reportsHookFolders")(
+      function (providerInstanceId, reported) {
+        return Ref.update(hookFoldersReportedBy, (current) => {
+          const next = new Set(current);
+          if (reported) next.add(providerInstanceId);
+          else next.delete(providerInstanceId);
+          return next;
+        });
+      },
+    ),
+    areHookFoldersReported: Effect.fn("McpProviderSessions.areHookFoldersReported")(
+      function (providerInstanceId) {
+        return Ref.get(hookFoldersReportedBy).pipe(
           Effect.map((current) => current.has(providerInstanceId)),
         );
       },

@@ -1459,6 +1459,16 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_WORKFLOW_SKIPPED_RUNS_KEPT }),
 );
 
+/**
+ * How full a context may get before the next message starts a fresh session. Below 30 the
+ * instructions, the tools and the map alone fill most of a 200,000 token window up to there; above
+ * 90 the next turn may not fit, and Codex compacts by itself.
+ */
+export const FRESH_SESSION_PERCENT = { min: 30, max: 90, step: 5, default: 80 } as const;
+const FreshSessionPercent = Schema.Int.check(
+  Schema.isBetween({ minimum: FRESH_SESSION_PERCENT.min, maximum: FRESH_SESSION_PERCENT.max }),
+);
+
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1675,6 +1685,10 @@ export const ServerSettings = Schema.Struct({
    * switch for one session, it does not compact on its own while this is on.
    */
   freshSessionWhenFull: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The share of the context window that counts as nearly full. An older server goes on with 80. */
+  freshSessionPercent: FreshSessionPercent.pipe(
+    Schema.withDecodingDefault(Effect.succeed(FRESH_SESSION_PERCENT.default)),
+  ),
   /** Agents are told to ask for decisions with `ask_question` instead of in their reply. */
   askInQuestionBox: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Each prompt starts with a line that says when it was sent and how long the chat was quiet. */
@@ -2516,6 +2530,7 @@ export const ServerSettingsPatch = Schema.Struct({
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   freshSessionWhenFull: Schema.optionalKey(Schema.Boolean),
+  freshSessionPercent: Schema.optionalKey(FreshSessionPercent),
   askInQuestionBox: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),

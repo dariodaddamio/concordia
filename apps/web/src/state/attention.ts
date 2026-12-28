@@ -3,6 +3,7 @@ import { arrayElementsEqual, threadKey } from "@concordia/client-runtime/state/e
 import { Atom } from "effect/reactivity";
 
 import { atLimitQuestionsAtom } from "./atLimitQuestions";
+import { failedScheduledRunsAtom } from "./failedScheduledRuns";
 import { issueDecisionsAtom } from "./issueDecisions";
 import { environmentThreadShells } from "./threads";
 
@@ -31,6 +32,7 @@ export const attentionItemsAtom = Atom.make((get): ReadonlyArray<AttentionItem> 
 export const attentionCountAtom = Atom.make(
   (get) =>
     get(attentionItemsAtom).length +
+    get(failedScheduledRunsAtom).length +
     get(issueDecisionsAtom("bell")).decisions.length +
     get(atLimitQuestionsAtom).length,
 ).pipe(Atom.withLabel("web-attention-count"));

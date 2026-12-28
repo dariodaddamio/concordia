@@ -1,10 +1,12 @@
 import { listenForImages } from "./openImage.js";
+import { listenForPinch } from "./pinch.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
+  PINCH_FRAGMENT_KEY,
   SIZE_CHANGED_METHOD,
   THEME_FRAGMENT_KEY,
 } from "./protocol.ts";
@@ -107,6 +109,7 @@ function reportHeight() {
 const sheet = document.getElementById("t3-theme");
 if (sheet) {
   const containScroll = new RegExp(`[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
+  const passPinch = new RegExp(`[#&]${PINCH_FRAGMENT_KEY}(?:&|$)`).test(location.hash);
   installTheme(sheet);
   listenForLinks();
   document.addEventListener(
@@ -131,5 +134,6 @@ if (sheet) {
     reportHeight();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
+    if (passPinch) listenForPinch();
   }
 }

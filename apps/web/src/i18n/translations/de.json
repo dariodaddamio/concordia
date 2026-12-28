@@ -3391,6 +3391,7 @@
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
+  "8fd302eb945b8130": "Diesen blockierten Befehl einmal ausführen?",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "22bb6eeef6a7e5db": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. Concordia kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
@@ -6167,6 +6168,7 @@
   "4a293e5eccd4847d": "Keine Refs gefunden.",
   "24f207ab3dee1a15": "Vom Remote starten",
   "4cc01e8063a057e9": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
+  "4862cf18e5f555f3": "In der Cloud",
   "688481c7d3782a33": "Neuer Worktree",
   "83a00a8b00f571db": "Aktueller Checkout",
   "a54a9f0d562e75b2": "Rekursiv",
@@ -7673,6 +7675,8 @@
   "3cfff9baf0809826": "Gastanfrage",
   "fdfb7966ab932a7c": "Eingabe nötig",
   "ffcfc3d5389fdadb": "Chat öffnen",
+  "524c62a0744fc1ae": "Geplante Aufgabe fehlgeschlagen",
+  "b348a393617fb057": "Aufgabe öffnen",
   "6d4d7fa4e32da95c": "Dieser Thread ist in einem eigenen Fenster",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Du:",
@@ -9380,6 +9384,10 @@
   "1ed68d1bf9db2d7a": "Keine Aufwandsstufen",
   "c4a614427d045f96": "Abbrechen",
   "b4707ca271ed6492": "Ablehnen",
+  "7d52a654fcfd2e60": "Annehmen",
+  "c2db7e848201285c": ["Blockierter Befehl einmal angenommen: ", ["command"]],
+  "8fd6ad613996649d": ["Blockierter Befehl abgelehnt: ", ["command"]],
+  "ba3f6891c5e23d47": ["Blockierter Befehl nicht beantwortet: ", ["command"]],
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
@@ -10770,6 +10778,16 @@
       }
     ]
   ],
+  "4405d8820e843eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiterer Commit"],
+        "other": [["count"], " weitere Commits"]
+      }
+    ]
+  ],
   "c7a5ce82a5328a00": [
     [
       "count",
@@ -10931,6 +10949,7 @@
   "05d9e1b5134052c8": "Zum Ende scrollen",
   "c9abb1f1d73b02f5": "Befehlsgenehmigung",
   "7b3d8a0f4282aa0f": "Befehl",
+  "98b28d934fd1a647": "Ordner",
   "477d148a74f0ac47": "Genehmigung der Dateiänderung",
   "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
   "4c02201b4a55b4e9": "Zu lesende Datei",
@@ -11364,6 +11383,47 @@
   "5178f36f8b4c5b99": "Sie wurde vielleicht entfernt. Der Rest des Chats ist noch da.",
   "93df0db4a795b0c2": "Das Zitat bezieht sich nicht auf eine Antwort des Assistenten",
   "8b12cec191057d09": "Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
+  "c12e5f437464d531": [["provider"], " kann keine Agenten in der Cloud starten."],
+  "938f73a6cacc448a": [
+    "Schalte zuerst den Nutzungszugriff für ",
+    ["accountName"],
+    " unter Einstellungen → Konten & Limits ein."
+  ],
+  "61dff1df5a6931df": [
+    "Concordia konnte nicht prüfen, ob ",
+    ["accountName"],
+    " Cloud-Agenten hat."
+  ],
+  "8808c5c2232c70b4": "Das braucht ein Projekt von GitHub.",
+  "807bb30b47ec0d70": "Das kann nicht in der Cloud starten",
+  "6ad700259c1f3072": [
+    ["branch"],
+    " ist nicht auf GitHub, darum startet der Agent von einem anderen Branch."
+  ],
+  "387482795cf0ab6d": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["commits"], " Commit ist nicht gepusht."],
+        "other": [["commits"], " Commits sind nicht gepusht."]
+      }
+    ]
+  ],
+  "8be59394d7168eb2": [
+    [
+      "files",
+      "plural",
+      {
+        "one": [["files"], " geänderte Datei ist nicht committet."],
+        "other": [["files"], " geänderte Dateien sind nicht committet."]
+      }
+    ]
+  ],
+  "f0387de3929564c4": "Der Cloud-Agent sieht deine neueste Arbeit nicht",
+  "8dda24fbd781f4dc": "In der Cloud",
+  "c10db2a2e60245a7": "Konto wird geprüft…",
+  "897d10d6b27f54ee": "Läuft weiter, wenn dieser Computer aus ist. Startet von GitHub, ohne ungesicherte Dateien. Verbraucht die Cloud-Nutzung deines Kontos.",
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "6aa6204471bcf63b": "Der Kontext wird bei Bedarf automatisch komprimiert.",
   "599230b637e5b1a8": "Warte auf den Server, bevor Dateianhänge gesendet werden können",
@@ -11492,6 +11552,10 @@
   "9d12409279d83ea5": ["Skript „", ["name"], "“ konnte nicht ausgeführt werden."],
   "0a58171324dc365f": "Vorschau konnte nicht geöffnet werden",
   "d20f79d41609a48e": "Codeblock im Chat",
+  "e9e94b88562c3d36": "Dieser Server kann keine Cloud-Agenten starten. Aktualisiere ihn zuerst.",
+  "f19ab6d76d1fac40": "Ein Cloud-Agent bekommt nur Text. Entferne zuerst die Anhänge und Zitate.",
+  "ac2e08c3de715b78": "Der Cloud-Agent ist nicht gestartet.",
+  "f002a01899ceca9c": "Cloud-Agent gestartet",
   "31b60d3150b19482": "Diese Frage kann keine Anhänge annehmen.",
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
   "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
@@ -11985,6 +12049,7 @@
   "32906eedaf3f26c6": [["name"], " stoppen"],
   "933754876d6ccd32": "Stoppen",
   "b7fc3c8b11777d62": [["name"], " öffnen"],
+  "b72e0d7ccc533409": "Hier sind nur die neuesten. Alle sind auf claude.ai.",
   "c85769280573010d": [["name"], " starten"],
   "3e25582e410be2d4": "Öffnen",
   "106257ae43a893f4": "Starten",
@@ -12881,6 +12946,10 @@
   "2b97692df778f94d": "Cloud-Agent konnte nicht zurückgeholt werden",
   "512c0fd8ae5f4b68": "Archiviert",
   "45a78e2f59da2853": "Zurück unter „Aktuell“",
+  "c225a0fa2ab364bd": "Der Cloud-Agent konnte nicht hierher geholt werden",
+  "c62afb254ca1fc0a": ["Füge zuerst ", ["repository"], " als Projekt hinzu."],
+  "e268e8e50e18e6c9": "Dieser Chat macht dort weiter, wo der Cloud-Agent ist",
+  "41d6a7b38cb803a5": "Der Agent in der Cloud bleibt, wie er ist, und sieht nicht, was hier geschieht.",
   "726a9e03c382e06c": [
     [
       "count",
@@ -18152,6 +18221,9 @@
   "ebbb5a55c5b3b08b": "Inaktive Chats auf Standard zurücksetzen",
   "4e3b95cdb04bff18": "Inaktive Chats",
   "ca61a59160de5afd": "Neue Sitzung bei vollem Kontext",
+  "d3ebcc771b807975": "Kontext gilt als voll ab",
+  "550883088c2be550": "Die nächste Nachricht startet eine neue Sitzung, sobald so viel vom Kontext belegt ist. Eine niedrigere Zahl macht jede Nachricht günstiger, aber der Agent ist öfter auf die Karte angewiesen. Codex beginnt spätestens bei 81 %, weil es bei 90 % von selbst komprimiert.",
+  "b3f3a05e12f821fb": "Ab wann der Kontext als voll gilt, auf Standard zurücksetzen",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "6c8a7141c18d3c7e": "Agenten erreichen HTTP-MCP-Server über Concordia, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",
@@ -20984,6 +21056,7 @@
   "9b4cb2120752a649": "Inaktive rotierte Log-Dateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Ordner",
+  "b8ee31bb4f485919": "Grund",
   "c45458479459e3f9": "Chat",
   "3c0300c97b7abfeb": [
     {
@@ -21995,6 +22068,7 @@
   "4ee4305040332225": "spracheingabe testen sprache modell transkription erkennung",
   "6038bf222888a552": "seitenleiste inaktivität tage keine aktivität automatisch",
   "7d2b1d79acbd10f0": "Kontext voll Übergabe Karte Komprimierung neue Sitzung automatisch",
+  "4a51adb373f6b06f": "Kontext voll Prozent Schwelle Grenze Fenster Übergabe Karte neue Sitzung",
   "42e560dffea51948": "claude inaktive chats komprimieren kontext komprimierung neue sitzung pause cache tokens nutzung zusammenfassung fortsetzen",
   "3792d438dd71b999": "pull request merge geschlossen automatisch seitenleiste",
   "6481013eafb34fdb": "pull request inaktivität automatisch erledigen merge schließen seitenleiste",
@@ -23299,12 +23373,22 @@
       "v": "v"
     }
   ],
+  "338307ecc2ea08fd": "Wird hierher geholt…",
+  "06d8d80e643c1e18": "Hierher holen",
   "40675f1bcc5ec2e8": "Auf claude.ai öffnen",
   "9bd31b8911a11607": "Zurückholen",
   "c6e1d4f94545dc5a": "Archivieren",
+  "2ea18b0fde762449": "Er startet jetzt. Was er schreibt, erscheint hier.",
   "aee7c66aa21bc96c": "Was es tun soll",
   "f5d33dd68be821fd": "Frühere Nachrichten",
   "e118acba12dd50bf": "Hier sind nur die neuesten. Die ganze Unterhaltung ist auf claude.ai.",
+  "73ee619fc8d1c7c3": [
+    "Bilder, die er gemacht oder geöffnet hat: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a3d55c8754547eff": "Es hat noch nichts geschrieben.",
   "307dd3d1aa264ae7": [
     "Wartet auf: ",
@@ -23329,6 +23413,7 @@
   "39f302383766be6d": "Befehl anzeigen",
   "a809ffd1c345c572": "Gesendet. Der Agent liest deine Nachricht nach seinem aktuellen Schritt.",
   "76031fb9b67e2a8c": "Ein archivierter Cloud-Agent nimmt keine Nachrichten an. Hol ihn zurück, um ihm zu schreiben.",
+  "90c017fba4858aab": "Bilder werden geladen",
   "b824dc7196e552ef": [["title"], " archivieren"],
   "26690e6582440adc": "Wartet auf den Start",
   "06b6618cfc2df6a5": "Wartet auf deine Antwort",
@@ -23387,6 +23472,7 @@
   "bea30a75ca5c63a6": "Cloud-Agenten",
   "d89b42e4c1b8d4ce": "Aktuell",
   "bfdbd5b90cc11a39": "Archiviert",
+  "74c1aee4ed7adfb4": "Chats, die gerade arbeiten",
   "bc6d7c6f8a892c2c": "Computer",
   "8d7d5e6e942f95db": "Ein Thread",
   "52c4898e343bcacb": "Prozessor",
@@ -24459,6 +24545,7 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "cc067fa27b48ffe0": ["Eine neue Sitzung startet bei ", ["percent"], " %"],
   "eaf3beb8101eccd9": "Nichts ausgewählt",
   "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
   "478e0434e646dd0a": "Alles in Labs ist noch in Arbeit. Die Funktionen hier können sich mit jedem Update ändern, kaputtgehen oder verschwinden, und manche wirken sich auf deine Threads und Rechner aus.",
@@ -24810,6 +24897,7 @@
   "b3f96c23f636dcdd": ["Tafel (", ["shortcut"], ")"],
   "3fb882e9d9bace7b": ["Tafel. ", ["holds"]],
   "b1764b38ede7b518": "Deine Fragen in diesem Chat, ihre Antworten und was entschieden wurde.",
+  "bf06ff3dc80cc9e2": ["Tafel, ", ["label"]],
   "637e4ad07bf63818": "Antworten",
   "fae4b450da821426": "Entscheidungen",
   "321d0e151efabd70": "Offen",

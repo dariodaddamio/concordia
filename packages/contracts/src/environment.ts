@@ -114,6 +114,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueDecisions: Schema.optionalKey(Schema.Boolean),
   /** Serves `cloudAgents.*`; hide the cloud agents page where it is absent. */
   cloudAgents: Schema.optionalKey(Schema.Boolean),
+  /** Serves `cloudAgents.start` and `cloudAgents.bringHere`. */
+  cloudAgentStart: Schema.optionalKey(Schema.Boolean),
   /** Serves `feedback.*`, so feedback can be sent through this server's GitHub sign-in. */
   feedback: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
@@ -267,6 +269,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server starts a fresh session after a break and honors `keepSession`; older servers go on. */
   freshSessionAfterBreak: Schema.optionalKey(Schema.Boolean),
+  /** Server honors `freshSessionPercent`; older servers ignore it and go on with 80. */
+  freshSessionPercent: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server stores a scheduled task's `sendMode`; older servers drop it and always queue. */

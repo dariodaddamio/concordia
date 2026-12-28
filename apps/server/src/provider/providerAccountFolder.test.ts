@@ -37,6 +37,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as NodePtyAdapter from "../terminal/NodePtyAdapter.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as Settings from "../serverSettings.ts";
 import { layerProviderAuthWsRpc, ProviderAuthWsRpcGroup } from "../ws.ts";
@@ -93,7 +94,11 @@ echo "codex $*|$CODEX_HOME|\${OPENAI_API_KEY-none}|none" >> "$CONCORDIA_FAKE_LOG
 exec "${process.execPath}" "${peer}" "$@"
 `;
 
-const layerNode = Layer.merge(NodeServices.layer, NodeCrypto.layer);
+const layerNode = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)),
+);
 
 /** Everything the production Claude and Codex drivers need, without a network. */
 const layerDrivers = (home: string, environment: NodeJS.ProcessEnv) => {

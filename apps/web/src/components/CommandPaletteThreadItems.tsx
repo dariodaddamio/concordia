@@ -49,7 +49,7 @@ import {
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
 import { threadOpens } from "~/state/threadOpens";
-import { openBoardEntry } from "~/state/threadBoard";
+import { openBoard } from "~/state/threadBoard";
 
 type PaletteProviderEntry = Pick<
   ProviderInstanceEntry,
@@ -341,7 +341,7 @@ export function useCommandPaletteThreadItems(input: {
           undefined,
           messages,
         ),
-        run: () => openBoardEntry(navigate, ref, entry.id),
+        run: () => openBoard(navigate, ref, entry.id),
       };
     },
   );

@@ -1,6 +1,7 @@
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
 import { scopedThreadKey } from "@concordia/client-runtime/environment";
 import {
+  type BoardContextRecord,
   EnvironmentId,
   ChatAttachmentId,
   ComposerContextId,
@@ -26,7 +27,7 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { formatInlineContextReference } from "@concordia/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import { boardContextReference, threadContextReference } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
@@ -270,6 +271,7 @@ const savedContent = (prompt: string) => ({
   previewAnnotations: [],
   threadContexts: [],
   environmentContexts: [],
+  boardContexts: [],
 });
 
 const promptOf = (ref: ComposerThreadTarget) =>
@@ -510,11 +512,20 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("saves only the thread mentions and attachments still in the edited message", async () => {
+  it("saves only the mentions and attachments still in the edited message", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
     const kept = threadContextRecord(THREAD_B, "Kept");
     const removed = threadContextRecord(THREAD_A, "Removed");
+    const board: BoardContextRecord = {
+      version: 1,
+      kind: "board",
+      contextId: ComposerContextId.make("board_1"),
+      label: "Which port?",
+      ...THREAD_A,
+      entryId: "1",
+      entries: [{ id: "1", kind: "question", text: "Which port?", askedAt: "2026-12-27" }],
+    };
     const removedImageId = ChatAttachmentId.make("server-image-removed");
     const keptFileId = ChatAttachmentId.make("server-file-kept");
     const removedImageContextId = ComposerContextId.make("image_local-removed");
@@ -557,6 +568,7 @@ describe("useQueuedRunEdit", () => {
     const text = [
       formatInlineContextReference(threadContextReference(kept)),
       formatInlineContextReference(threadContextReference(removed)),
+      formatInlineContextReference(boardContextReference(board)),
       formatInlineContextReference({
         kind: "image",
         contextId: removedImageContextId,
@@ -567,7 +579,10 @@ describe("useQueuedRunEdit", () => {
       {
         id: messageId,
         text,
-        context: { version: 1, records: [kept, removed, removedImageRecord, keptFileRecord] },
+        context: {
+          version: 1,
+          records: [kept, removed, board, removedImageRecord, keptFileRecord],
+        },
       },
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));
@@ -588,7 +603,11 @@ describe("useQueuedRunEdit", () => {
     const draft = useComposerDraftStore.getState().getComposerDraft(target);
     expect(draft?.prompt).not.toContain(removedImageContextId);
     await requireHook(hook).saveEdit(
-      { ...savedContent(draft?.prompt ?? ""), threadContexts: draft?.threadContexts ?? [] },
+      {
+        ...savedContent(draft?.prompt ?? ""),
+        threadContexts: draft?.threadContexts ?? [],
+        boardContexts: draft?.boardContexts ?? [],
+      },
       () => {},
     );
 
@@ -598,7 +617,7 @@ describe("useQueuedRunEdit", () => {
           text: draft?.prompt,
           edit: expect.objectContaining({
             attachments: [keptFile],
-            context: { version: 1, records: [keptFileRecord, kept] },
+            context: { version: 1, records: [keptFileRecord, kept, board] },
           }),
         }),
       }),

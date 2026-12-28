@@ -17,6 +17,7 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type EnvironmentContextRecord,
+  type BoardContextRecord,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -118,11 +119,12 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly boardContexts: ReadonlyArray<BoardContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || record.kind === "environment" || record.kind === "board";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -176,7 +178,7 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
-    // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
+    // The edit draft owns thread, machine and board mentions, so a chip removed while editing is dropped.
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         !isDraftOwnedRecord(record) &&
@@ -192,6 +194,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        boardContexts: content.boardContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -278,8 +281,8 @@ export function useQueuedRunEdit(input: {
       : attachmentContextIdsForRecord(editing.context, attachment).filter((contextId) =>
           originalReferencedContextIds!.has(contextId),
         );
-  // A stash entry holds only the draft, so it must hold everything a save would keep: thread and
-  // machine records and the referenced reply live in the draft; any other kept record does not.
+  // A stash entry holds only the draft, so it must hold everything a save would keep: thread, machine
+  // and board records and the referenced reply live in the draft; any other kept record does not.
   const canMoveEditToStash =
     editing !== null &&
     editing.existingAttachments.length === 0 &&
@@ -373,6 +376,10 @@ export function useQueuedRunEdit(input: {
         records.filter(
           (record): record is EnvironmentContextRecord => record.kind === "environment",
         ),
+      );
+      store.setBoardContexts(
+        target,
+        records.filter((record): record is BoardContextRecord => record.kind === "board"),
       );
       if (reply) store.setReplyTo(target, reply);
     }

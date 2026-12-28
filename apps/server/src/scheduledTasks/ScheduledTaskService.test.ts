@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -8,6 +9,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  type ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -19,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -43,6 +46,8 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -1355,6 +1360,8 @@ it.effect("a launch that fails because the project is gone records that reason",
 
       assert.equal(task.lastRunStatus, "failed");
       assert.equal(task.lastRunError, "Project not found.");
+      const [listed] = (yield* service.list()).tasks;
+      assert.isTrue(listed?.lastRunNotSent);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1712,4 +1719,128 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const awaitTask = (
+  service: ScheduledTaskService.ScheduledTaskService["Service"],
+  done: (task: ScheduledTask) => boolean,
+) =>
+  service.subscribeList().pipe(
+    Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
+    Stream.filter(done),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+
+it.effect.each([
+  { threadMode: "new_thread", waiting: "none" },
+  { threadMode: "continue", waiting: "none" },
+  { threadMode: "fresh_session", waiting: "behind the setup" },
+  { threadMode: "continue", waiting: "since before a restart" },
+] as const)(
+  "a $threadMode run whose worktree fails ends as failed, leaves nothing queued and the next one starts (waiting: $waiting)",
+  ({ threadMode, waiting }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped();
+      const projectId = ProjectId.make("project:broken-worktree");
+      const id = ScheduledTaskId.make("task:broken-worktree");
+      const setupMayFail = yield* Deferred.make<void>();
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateThreadManagement: (real) => ({
+          ...real,
+          dispatch: (command) =>
+            command.type === "prepared-run.fail"
+              ? Deferred.await(setupMayFail).pipe(Effect.andThen(real.dispatch(command)))
+              : real.dispatch(command),
+        }),
+      });
+      const queuedRuns = sql`
+        SELECT run_id FROM orchestration_v2_projection_runs WHERE status = 'queued'
+      `;
+      const hasEnded = (task: ScheduledTask) =>
+        task.lastRunStatus === "failed" && task.lastRunInProgress !== true;
+
+      const firstThreadId = yield* Effect.gen(function* () {
+        // A repository without a commit has nothing a worktree could start from.
+        yield* (yield* GitVcsDriver.GitVcsDriver).initRepo({ cwd: workspaceRoot });
+        yield* (yield* ProjectService.ProjectService).create({
+          commandId: CommandId.make("command:broken-worktree:project"),
+          projectId,
+          title: "app",
+          workspaceRoot,
+        });
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert({
+          id,
+          title: "Nightly triage",
+          prompt: "Triage new issues",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          threadMode,
+        });
+        const first = yield* service.runNow({ id });
+        if (waiting === "behind the setup") {
+          yield* TestClock.adjust("1 minute");
+          yield* service.runNow({ id });
+          assert.lengthOf(yield* queuedRuns, 1);
+        }
+        yield* Deferred.succeed(setupMayFail, undefined);
+        const failed = yield* awaitTask(service, hasEnded);
+        assert.match(failed.lastRunError ?? "", /does not resolve to a commit/);
+        assert.isUndefined(failed.lastRunNotSent);
+        assert.lengthOf(yield* queuedRuns, 0);
+
+        const threadId = first.threadId!;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const shell = yield* threads.getThreadShell(threadId);
+        assert.equal(shell?.title, "Nightly triage");
+        assert.equal(shell?.status, "failed");
+        if (waiting === "since before a restart") {
+          // What an earlier version stored: a second message held in the chat, the task waiting.
+          const messageId = MessageId.make("message:held-occurrence");
+          yield* threads.sendToThread({
+            projectId,
+            commandId: CommandId.make("command:held-occurrence"),
+            threadId,
+            messageId,
+            scheduledTaskId: id,
+            text: "Triage new issues",
+            attachments: [],
+            mode: "queue",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            UPDATE scheduled_tasks
+            SET last_run_status = 'succeeded', last_run_error = NULL, last_run_queued = 1,
+                pending_outcome_thread_id = ${threadId}, pending_outcome_message_id = ${messageId}
+          `;
+          assert.lengthOf(yield* queuedRuns, 1);
+        }
+        return threadId;
+      }).pipe(Effect.provide(layer));
+
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const healed = yield* awaitTask(service, hasEnded);
+        assert.match(healed.lastRunError ?? "", /does not resolve to a commit/);
+        assert.lengthOf(yield* queuedRuns, 0);
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        assert.equal((yield* threads.getThreadShell(firstThreadId))?.status, "failed");
+
+        yield* TestClock.adjust("1 minute");
+        const next = yield* service.runNow({ id });
+        assert.isFalse(next.threadId === null || next.threadId === firstThreadId);
+        assert.equal(next.task.threadId, threadMode === "new_thread" ? null : next.threadId);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(Layer.merge(SqlitePersistence.layerMemory, NodeServices.layer))),
 );

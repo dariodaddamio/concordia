@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 /** The provider's own id for the agent. It reaches a command line, so the shape is closed. */
@@ -50,6 +50,8 @@ export type CloudAgent = typeof CloudAgent.Type;
 
 export const CloudAgentAccount = Schema.Struct({
   instanceId: ProviderInstanceId,
+  /** Other instances on the same sign-in, whose agents are these too. */
+  sharedWith: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   displayName: Schema.String,
   /**
    * `notAllowed`: the user has not let Concordia use this account's sign-in. `unreadable`: the list
@@ -105,14 +107,67 @@ export const CloudAgentConversation = Schema.Struct({
   truncated: Schema.Boolean,
   /** Pull requests in its own repositories that it named. */
   pullRequestUrls: Schema.Array(Schema.String),
+  /** How many pictures its tools gave it, such as pages it took a picture of. They are read apart. */
+  pictureCount: Schema.optionalKey(NonNegativeInt),
 });
 export type CloudAgentConversation = typeof CloudAgentConversation.Type;
+
+export const CloudAgentPicture = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  /** Only formats that cannot hold a script. */
+  mediaType: Schema.Literals(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+  base64: Schema.String,
+});
+export type CloudAgentPicture = typeof CloudAgentPicture.Type;
+
+export const CloudAgentPictures = Schema.Struct({
+  /** The newest ones, newest first. */
+  pictures: Schema.Array(CloudAgentPicture),
+  /** Older or very large pictures were left out. */
+  truncated: Schema.Boolean,
+});
+export type CloudAgentPictures = typeof CloudAgentPictures.Type;
 
 export const CloudAgentSendInput = Schema.Struct({
   ...CloudAgentTarget.fields,
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
 });
 export type CloudAgentSendInput = typeof CloudAgentSendInput.Type;
+
+export const CloudAgentStartInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** A checkout of the repository. The agent gets its branch from GitHub, not its files. */
+  cwd: TrimmedNonEmptyString,
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+  /** Absent leaves the choice to the provider. It reaches a command line, so the shape is closed. */
+  model: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,127}$/)),
+  ),
+});
+export type CloudAgentStartInput = typeof CloudAgentStartInput.Type;
+
+export const CloudAgentStarted = Schema.Struct({
+  agentId: CloudAgentId,
+  /** The provider's words when it started from another place than the checkout's branch. */
+  notice: Schema.optionalKey(Schema.String),
+});
+export type CloudAgentStarted = typeof CloudAgentStarted.Type;
+
+export const CloudAgentBringInput = Schema.Struct({
+  ...CloudAgentTarget.fields,
+  /** The project here that has the agent's repository. */
+  projectId: ProjectId,
+});
+export type CloudAgentBringInput = typeof CloudAgentBringInput.Type;
+
+export const CloudAgentBrought = Schema.Struct({
+  /** The chat that has a copy of the conversation, in a worktree on the agent's branch. */
+  threadId: ThreadId,
+  /** The provider's words when the branch may lack the agent's newest work. */
+  notice: Schema.optionalKey(Schema.String),
+});
+export type CloudAgentBrought = typeof CloudAgentBrought.Type;
 
 export const CloudAgentArchiveInput = Schema.Struct({
   ...CloudAgentTarget.fields,
@@ -128,12 +183,24 @@ const CLOUD_AGENT_FAILURES = {
   unconfirmed:
     "Could not confirm that the message arrived. Check the cloud agent before you send it again.",
   notChanged: "The cloud agent could not be changed. Try again.",
+  notStarted: "The cloud agent did not start.",
+  needsAnswer:
+    "Claude Code has a question first, such as whether you trust this folder. Run claude in a terminal in this folder with this account, answer it, and send again.",
+  startUnconfirmed:
+    "Could not confirm that the cloud agent started. Look at your cloud agents before you send it again.",
+  noBranch: "Its branch is not on GitHub yet. Ask the agent to push its work, then try again.",
+  branchInUse:
+    "Its branch is already checked out on this computer, such as by a chat that you brought here before.",
+  notBrought: "Something went wrong on the way. The cloud agent itself is as it was. Try again.",
+  textTooLong: "This message is too long to start a cloud agent with.",
 } as const;
 
 export class CloudAgentError extends Schema.TaggedError<CloudAgentError>()("CloudAgentError", {
   reason: Schema.Literals(
     Object.keys(CLOUD_AGENT_FAILURES) as Array<keyof typeof CLOUD_AGENT_FAILURES>,
   ),
+  /** Why it did not work, in the provider's own words. Show it as plain text. */
+  detail: Schema.optionalKey(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {

@@ -3,6 +3,9 @@ import type {
   CloudAgent,
   CloudAgentConversation,
   CloudAgentError,
+  CloudAgentPictures,
+  CloudAgentStarted,
+  CloudAgentStartInput,
   ProviderConsumeResetCreditOutcome,
   AcpRegistryListSessionsResult,
   AcpRegistryListProvidersResult,
@@ -59,6 +62,20 @@ export interface ProviderCloudAgents {
   readonly conversation: (
     agentId: string,
   ) => Effect.Effect<CloudAgentConversation, CloudAgentError>;
+  /** The newest pictures that the agent's tools gave it. */
+  readonly pictures: (agentId: string) => Effect.Effect<CloudAgentPictures, CloudAgentError>;
+  /** Starts one from what GitHub has of the branch in `cwd`. Nothing local is uploaded. */
+  readonly start: (
+    input: Omit<CloudAgentStartInput, "instanceId">,
+  ) => Effect.Effect<CloudAgentStarted, CloudAgentError>;
+  /**
+   * Copies the agent's conversation into a session of this computer, resumable in `cwd`, which is a
+   * checkout of its branch. The agent itself goes on, and no model is asked.
+   */
+  readonly copyTo: (
+    agentId: string,
+    cwd: string,
+  ) => Effect.Effect<{ readonly sessionId: string; readonly notice?: string }, CloudAgentError>;
   /** Queues a message the agent reads after its current step. */
   readonly send: (agentId: string, text: string) => Effect.Effect<void, CloudAgentError>;
   readonly setArchived: (

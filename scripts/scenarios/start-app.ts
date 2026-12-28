@@ -38,6 +38,15 @@ export const SCENARIO_MACHINE_ENV = {
   CONCORDIA_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
 };
 
+/** The hosts outside this computer that the server on `home` connected to, one on each line. */
+export const outgoingLog = (home: string) => `${home}/outgoing-connections.log`;
+
+/** Makes a server write its `outgoingLog`. */
+export const watchOutgoing = (home: string) => ({
+  NODE_OPTIONS: `--import=${new URL("outgoing-connections.ts", import.meta.url).href}`,
+  CONCORDIA_SCENARIO_OUTGOING_LOG: outgoingLog(home),
+});
+
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: string) {
@@ -76,6 +85,25 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
             ...(driver === "codex" ? { config: { binaryPath: noModel } } : {}),
           },
         ]),
+      ),
+    }),
+  );
+});
+
+/** Turns every agent on, each with a stand-in that only knows its version. After `prepareHome`. */
+export const installStandInAgents = Effect.fn("startApp.installStandInAgents")(function* (
+  home: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of ["codex", "claude", "cursor-agent", "muse", "pi", "opencode", "agy"]) {
+    writeFakeCli({ directory: path.join(home, "bin"), name, source: 'console.log("1.0.0");' });
+  }
+  yield* fs.writeFileString(
+    path.join(home, "userdata/settings.json"),
+    yield* encodeSettings({
+      providerInstances: Object.fromEntries(
+        REAL_PROVIDERS.map((driver) => [driver, { driver, enabled: true }]),
       ),
     }),
   );
@@ -157,6 +185,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
     args: devRunner("dev:server", ports),
     env: {
       ...env,
+      ...watchOutgoing(input.home),
       CONCORDIA_DEV_ALLOWED_ORIGINS: origin,
       CONCORDIA_DEV_AUTH_TOKEN: credential,
     },

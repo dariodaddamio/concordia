@@ -80,6 +80,7 @@ import { resolveWorktreeRepositorySelection } from "@concordia/client-runtime/st
 import { visibleThreadPullRequests } from "@concordia/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@concordia/contracts";
 import { accountSwitchEnabled } from "@concordia/shared/accountSwitch";
+import { cloudStartBannerItem, type CloudStartTarget, useCloudStartOffer } from "./chat/cloudStart";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import {
   afterBreakBannerItem,
@@ -136,6 +137,7 @@ import {
   startsFreshAfterBreak,
   RuntimeMode,
   linkedComputerName,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
 } from "@concordia/contracts";
 import {
   canResumeThread,
@@ -180,8 +182,9 @@ import {
   scopeThreadRef,
 } from "@concordia/client-runtime/environment";
 import {
-  contextPressure,
+  contextIsFull,
   contextUsedPercent,
+  freshSessionTokens,
   sameContextWindow,
 } from "@concordia/shared/contextPressure";
 import { formatModelSlugName, resolveSelectableModel } from "@concordia/shared/model";
@@ -1385,8 +1388,11 @@ export default function ChatView(props: ChatViewProps) {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
+  // A failed workspace preparation has its own row in the chat, with Retry.
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError) ||
+    (threadErrorIsServerRuntimeError &&
+      serverRuntime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE)
       ? null
       : visibleThreadError;
 
@@ -2945,6 +2951,21 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const cloudCwd = activeWorktreePath ?? activeProject?.workspaceRoot ?? null;
+  const cloudTarget: CloudStartTarget | undefined =
+    isLocalDraftThread &&
+    cloudCwd !== null &&
+    multipleModelSelections === null &&
+    serverConfig?.environment.capabilities.cloudAgentStart === true
+      ? {
+          environmentId,
+          instanceId: activeProviderInstanceId,
+          accountName: selectedProviderEntry?.displayName ?? selectedProvider,
+          cwd: cloudCwd,
+        }
+      : undefined;
+  const startsInCloud = sendEnvMode === "cloud" && multipleModelSelections === null;
+  const cloudStart = useCloudStartOffer(startsInCloud ? (cloudTarget ?? null) : null);
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,
@@ -3263,9 +3284,10 @@ export default function ChatView(props: ChatViewProps) {
   )?.modelSelection;
   // The server decides when the message arrives; this mirrors its rules for an ordinary one.
   // Another model can have another window, so nothing is promised for it.
+  const freshSessionStart = { percent: settings.freshSessionPercent, driver: selectedProvider };
   const contextFullPercent =
     settings.freshSessionWhenFull &&
-    contextPressure(activeContextWindow) >= 1 &&
+    contextIsFull(activeContextWindow, freshSessionStart) &&
     !isWorking &&
     !freshSessionPending &&
     pendingHandoff === null &&
@@ -3486,6 +3508,10 @@ export default function ChatView(props: ChatViewProps) {
                 ]
               : [];
     const rulesItems = rulesBannerItem === null ? [] : [rulesBannerItem];
+    const cloudStartItem = startsInCloud
+      ? cloudStartBannerItem(cloudStart.offer, cloudStart.status, messages)
+      : null;
+    const cloudStartItems = cloudStartItem === null ? [] : [cloudStartItem];
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
@@ -3503,6 +3529,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...rulesItems,
+        ...cloudStartItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -3967,6 +3994,7 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,
+    cloud: startsInCloud && cloudTarget ? { ...cloudTarget, offer: cloudStart.offer } : null,
     startFromOrigin,
     localCheckoutBranchMismatch,
     logicalProjectEnvironments,
@@ -5077,6 +5105,7 @@ export default function ChatView(props: ChatViewProps) {
                                     startFromOrigin={startFromOrigin}
                                     onStartFromOriginChange={onStartFromOriginChange}
                                     envMode={envMode}
+                                    cloudTarget={cloudTarget}
                                     {...(canOverrideServerThreadEnvMode
                                       ? {
                                           activeThreadBranchOverride: activeThreadBranch,
@@ -5218,6 +5247,7 @@ export default function ChatView(props: ChatViewProps) {
                       : {})}
                     onEnvModeChange={onEnvModeChangeStable}
                     envMode={envMode}
+                    cloudTarget={cloudTarget}
                     {...(canOverrideServerThreadEnvMode
                       ? {
                           activeThreadBranchOverride: activeThreadBranch,
@@ -5240,6 +5270,10 @@ export default function ChatView(props: ChatViewProps) {
                       model: activeUsageModel,
                       sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                       contextWindow: activeContextWindow,
+                      freshSessionTokens:
+                        settings.freshSessionWhenFull && activeContextWindow !== null
+                          ? freshSessionTokens(activeContextWindow, freshSessionStart)
+                          : undefined,
                     }}
                     taskList={detailsTaskList}
                   />

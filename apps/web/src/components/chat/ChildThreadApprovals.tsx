@@ -4,6 +4,8 @@ import type { ChildThreadApproval } from "@concordia/client-runtime/state/thread
 import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  REFUSED_COMMAND_ANSWERS,
+  REFUSED_COMMAND_QUESTION,
 } from "@concordia/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -17,6 +19,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { RefusedCommandDetails } from "./RefusedCommandDetails";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -36,7 +39,12 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.pushHooks ? (
+      {approval.refusedCommand ? (
+        <>
+          <p className="mb-1">{messages(REFUSED_COMMAND_QUESTION)}</p>
+          <RefusedCommandDetails refusedCommand={approval.refusedCommand} />
+        </>
+      ) : approval.pushHooks ? (
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
@@ -63,7 +71,14 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
-          options={approval.options}
+          options={
+            approval.refusedCommand
+              ? REFUSED_COMMAND_ANSWERS.map((answer) => ({
+                  ...answer,
+                  label: messages(answer.label),
+                }))
+              : approval.options
+          }
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
             setResponding(true);

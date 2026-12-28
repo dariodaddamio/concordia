@@ -69,6 +69,8 @@ export interface McpProviderSessionConfig {
   readonly askInQuestionBox?: boolean;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+  /** Where a hook of the user asks whether the person accepted the command it refuses. */
+  readonly hookUrl?: string;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
@@ -82,6 +84,15 @@ export interface McpProviderSessionConfig {
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
+
+/**
+ * What a provider's hooks inherit so they can ask for the person's answer. Only for providers whose
+ * hooks report the native session, the folder and the exact command.
+ */
+export const hookEnvironment = (
+  config: Pick<McpProviderSessionConfig, "hookUrl"> | undefined,
+): Readonly<Record<string, string>> =>
+  config?.hookUrl === undefined ? {} : { CONCORDIA_HOOK_URL: config.hookUrl };
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

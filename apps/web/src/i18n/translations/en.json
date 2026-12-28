@@ -3314,6 +3314,7 @@
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
+  "8fd302eb945b8130": "Run this blocked command once?",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "22bb6eeef6a7e5db": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Concordia can't turn these off, so check the request and approve it if it's what you expect.",
@@ -6026,6 +6027,7 @@
   "4a293e5eccd4847d": "No refs found.",
   "24f207ab3dee1a15": "Start from remote",
   "4cc01e8063a057e9": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
+  "4862cf18e5f555f3": "In the cloud",
   "688481c7d3782a33": "New worktree",
   "83a00a8b00f571db": "Current checkout",
   "a54a9f0d562e75b2": "Recursive",
@@ -7534,6 +7536,8 @@
   "3cfff9baf0809826": "Guest request",
   "fdfb7966ab932a7c": "Input needed",
   "ffcfc3d5389fdadb": "Open chat",
+  "524c62a0744fc1ae": "Scheduled task failed",
+  "b348a393617fb057": "Open task",
   "6d4d7fa4e32da95c": "This chat is in its own window",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "You:",
@@ -9201,6 +9205,10 @@
   "1ed68d1bf9db2d7a": "No effort levels",
   "c4a614427d045f96": "Cancel",
   "b4707ca271ed6492": "Decline",
+  "7d52a654fcfd2e60": "Accept",
+  "c2db7e848201285c": ["Blocked command accepted once: ", ["command"]],
+  "8fd6ad613996649d": ["Blocked command declined: ", ["command"]],
+  "ba3f6891c5e23d47": ["Blocked command not answered: ", ["command"]],
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
@@ -10522,6 +10530,16 @@
       }
     ]
   ],
+  "4405d8820e843eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more commit"],
+        "other": [["count"], " more commits"]
+      }
+    ]
+  ],
   "c7a5ce82a5328a00": [
     [
       "count",
@@ -10679,6 +10697,7 @@
   "05d9e1b5134052c8": "Scroll to end",
   "c9abb1f1d73b02f5": "Command approval",
   "7b3d8a0f4282aa0f": "Command",
+  "98b28d934fd1a647": "Folder",
   "477d148a74f0ac47": "File change approval",
   "869abeccaab20e89": "File read approval",
   "4c02201b4a55b4e9": "File to read",
@@ -11108,6 +11127,40 @@
   "5178f36f8b4c5b99": "It may have been removed. The rest of the chat is still here.",
   "93df0db4a795b0c2": "The citation does not refer to an assistant response",
   "8b12cec191057d09": "The selected text is still saved in your citation.",
+  "c12e5f437464d531": [["provider"], " cannot start agents in the cloud."],
+  "938f73a6cacc448a": [
+    "Turn on usage access for ",
+    ["accountName"],
+    " in Settings → Accounts & limits first."
+  ],
+  "61dff1df5a6931df": ["Concordia could not check whether ", ["accountName"], " has cloud agents."],
+  "8808c5c2232c70b4": "This needs a project from GitHub.",
+  "807bb30b47ec0d70": "This cannot start in the cloud",
+  "6ad700259c1f3072": [["branch"], " is not on GitHub, so the agent starts from another branch."],
+  "387482795cf0ab6d": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["commits"], " commit is not pushed."],
+        "other": [["commits"], " commits are not pushed."]
+      }
+    ]
+  ],
+  "8be59394d7168eb2": [
+    [
+      "files",
+      "plural",
+      {
+        "one": [["files"], " changed file is not committed."],
+        "other": [["files"], " changed files are not committed."]
+      }
+    ]
+  ],
+  "f0387de3929564c4": "The cloud agent will not see your newest work",
+  "8dda24fbd781f4dc": "In the cloud",
+  "c10db2a2e60245a7": "Checking the account…",
+  "897d10d6b27f54ee": "Goes on while this computer is off. Starts from GitHub, without unsaved files. Uses your account's cloud usage.",
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Context compacts automatically when needed.",
   "599230b637e5b1a8": "Waiting for the server before file attachments can send",
@@ -11236,6 +11289,10 @@
   "9d12409279d83ea5": ["Failed to run script \"", ["name"], "\"."],
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
+  "e9e94b88562c3d36": "This server cannot start cloud agents. Update it first.",
+  "f19ab6d76d1fac40": "A cloud agent gets only text. Remove the attachments and quotes first.",
+  "ac2e08c3de715b78": "The cloud agent did not start.",
+  "f002a01899ceca9c": "Cloud agent started",
   "31b60d3150b19482": "This question cannot accept attachments.",
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
   "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
@@ -11714,6 +11771,7 @@
   "32906eedaf3f26c6": ["Stop ", ["name"]],
   "933754876d6ccd32": "Stop",
   "b7fc3c8b11777d62": ["Open ", ["name"]],
+  "b72e0d7ccc533409": "Only the newest are here. All of them are on claude.ai.",
   "c85769280573010d": ["Start ", ["name"]],
   "3e25582e410be2d4": "Open",
   "106257ae43a893f4": "Start",
@@ -12596,6 +12654,10 @@
   "2b97692df778f94d": "Could not bring the cloud agent back",
   "512c0fd8ae5f4b68": "Archived",
   "45a78e2f59da2853": "Back under Current",
+  "c225a0fa2ab364bd": "Could not bring the cloud agent here",
+  "c62afb254ca1fc0a": ["Add ", ["repository"], " as a project first."],
+  "e268e8e50e18e6c9": "This chat goes on from the cloud agent",
+  "41d6a7b38cb803a5": "The agent in the cloud stays as it is and does not see what happens here.",
   "726a9e03c382e06c": [
     [
       "count",
@@ -17900,6 +17962,9 @@
   "ebbb5a55c5b3b08b": "Reset idle chats to default",
   "4e3b95cdb04bff18": "Idle chats",
   "ca61a59160de5afd": "Fresh session when the context is full",
+  "d3ebcc771b807975": "Context counts as full at",
+  "550883088c2be550": "The next message starts a fresh session once this much of the context is used. A lower number makes each message cheaper, but the agent relies on the map more often. Codex starts at 81% at the latest, because it compacts by itself at 90%.",
+  "b3f3a05e12f821fb": "Reset when the context counts as full to default",
   "bfe8496c33b2169d": "Background compaction",
   "6c8a7141c18d3c7e": "Agents reach HTTP MCP servers through Concordia, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open chats switch over when their agent restarts.",
   "889c35cc22f62748": "MCP gateway",
@@ -20727,6 +20792,7 @@
   "9b4cb2120752a649": "Delete inactive rotated log files after this many days. Current logs are kept.",
   "80d58a3fd4e4212a": "Project",
   "de770505be25f1ff": "Folder",
+  "b8ee31bb4f485919": "Reason",
   "c45458479459e3f9": "Chat",
   "3c0300c97b7abfeb": [
     {
@@ -21707,6 +21773,7 @@
   "4ee4305040332225": "test voice speech model transcription recognition",
   "6038bf222888a552": "sidebar inactivity days no activity automatically",
   "7d2b1d79acbd10f0": "context full handoff map compaction new session automatic",
+  "4a51adb373f6b06f": "context full percentage threshold limit window handoff map new session",
   "42e560dffea51948": "claude compact idle chats compaction fresh session break cache tokens usage summary resume",
   "3792d438dd71b999": "pull request merge closed automatically sidebar",
   "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
@@ -22990,12 +23057,22 @@
       "v": "v"
     }
   ],
+  "338307ecc2ea08fd": "Bringing it here…",
+  "06d8d80e643c1e18": "Bring it here",
   "40675f1bcc5ec2e8": "Open on claude.ai",
   "9bd31b8911a11607": "Bring back",
   "c6e1d4f94545dc5a": "Archive",
+  "2ea18b0fde762449": "It starts now. What it writes shows up here.",
   "aee7c66aa21bc96c": "What it was asked to do",
   "f5d33dd68be821fd": "Earlier messages",
   "e118acba12dd50bf": "Only the newest are here. The whole conversation is on claude.ai.",
+  "73ee619fc8d1c7c3": [
+    "Pictures it took or opened: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a3d55c8754547eff": "It has not written anything yet.",
   "307dd3d1aa264ae7": [
     "Waits for: ",
@@ -23020,6 +23097,7 @@
   "39f302383766be6d": "Show command",
   "a809ffd1c345c572": "Sent. It reads your message after its current step.",
   "76031fb9b67e2a8c": "An archived cloud agent takes no messages. Bring it back to write to it.",
+  "90c017fba4858aab": "Loading its pictures",
   "b824dc7196e552ef": ["Archive ", ["title"]],
   "26690e6582440adc": "Waiting to start",
   "06b6618cfc2df6a5": "Waits for your answer",
@@ -23078,6 +23156,7 @@
   "bea30a75ca5c63a6": "Cloud agents",
   "d89b42e4c1b8d4ce": "Current",
   "bfdbd5b90cc11a39": "Archived",
+  "74c1aee4ed7adfb4": "Chats that work now",
   "bc6d7c6f8a892c2c": "Computer",
   "8d7d5e6e942f95db": "A chat",
   "52c4898e343bcacb": "Processor",
@@ -24139,6 +24218,7 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "cc067fa27b48ffe0": ["A fresh session starts at ", ["percent"], "%"],
   "eaf3beb8101eccd9": "None selected",
   "6a1d62b29c4562f0": "Labs features are not stable",
   "478e0434e646dd0a": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your chats and machines.",
@@ -24492,6 +24572,7 @@
   "b3f96c23f636dcdd": ["Board (", ["shortcut"], ")"],
   "3fb882e9d9bace7b": ["Board. ", ["holds"]],
   "b1764b38ede7b518": "Your questions in this chat, their answers, and what was decided.",
+  "bf06ff3dc80cc9e2": ["Board, ", ["label"]],
   "637e4ad07bf63818": "Answers",
   "fae4b450da821426": "Decisions",
   "321d0e151efabd70": "Open",

@@ -10,6 +10,7 @@ import {
   AutoResumeLimitedThreadsRow,
   BackgroundCompactionRow,
   CompactIdleThreadsRow,
+  FreshSessionPercentRow,
   FreshSessionWhenFullRow,
   McpGatewayRow,
   ProviderUpdateChecksRow,
@@ -103,6 +104,7 @@ function LimitAndToolSections({
           />
         ) : null}
         <FreshSessionWhenFullRow />
+        <FreshSessionPercentRow />
         <ShowUsageConsumedRow />
       </SettingsSection>
       <SettingsMore>

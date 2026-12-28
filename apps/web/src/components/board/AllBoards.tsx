@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { type BoardList, boardListAtom, openBoardEntry } from "../../state/threadBoard";
+import { type BoardList, boardListAtom, openBoard } from "../../state/threadBoard";
 import { Button } from "../ui/button";
 import { BoardDays, BoardRow, useBoardSectionLabels } from "./BoardRow";
 
@@ -58,7 +58,7 @@ export function AllBoards({
                 about={[...(query === "" ? [] : [labels[entry.section]]), entry.threadTitle]}
                 at={entry.at}
                 onClick={() =>
-                  isHere ? onOpenHere(entry.id) : void openBoardEntry(navigate, ref, entry.id)
+                  isHere ? onOpenHere(entry.id) : void openBoard(navigate, ref, entry.id)
                 }
               />
             );

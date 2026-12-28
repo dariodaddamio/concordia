@@ -2732,6 +2732,16 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "Concordia");
 }
 
+/**
+ * Not the name people see. Taskbar pins, the `concordia` command and link handlers of installed
+ * versions hold this path, so the file keeps the name it had when the app was a beta.
+ */
+export function resolveWindowsExecutableName(version: string): string {
+  return resolveDesktopUpdateChannel(version) === "nightly"
+    ? "Concordia (Nightly)"
+    : "Concordia (Beta)";
+}
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -2950,6 +2960,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     };
     const winConfig: Record<string, unknown> = {
       target: [target],
+      executableName: resolveWindowsExecutableName(version),
       icon: "icon.ico",
       // Smart App Control validates unpacked native libraries independently; sign them too.
       signExts: [".node", ".dll"],
@@ -4211,7 +4222,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: `${resolveWindowsExecutableName(appVersion)}.exe`,
       targetArch: options.arch,
       appVersion,
       expectWslRuntime: bundlesWslRuntime({

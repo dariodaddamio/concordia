@@ -889,13 +889,20 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+            const adapterTools = yield* registry.get(providerInstanceId).pipe(
               Effect.flatMap((adapter) => adapter.getCapabilities()),
-              Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+              Effect.map((adapter) => adapter.tools),
               Effect.option,
+            );
+            const backgroundWait = Option.map(
+              adapterTools,
+              (tools) => tools.supportsBackgroundWait === true,
             );
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
+            }
+            if (Option.exists(adapterTools, (tools) => tools.supportsRefusedCommands === true)) {
+              capabilities.add("refused-commands");
             }
             const subagent = yield* projectionStore.getThread(threadId).pipe(
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),

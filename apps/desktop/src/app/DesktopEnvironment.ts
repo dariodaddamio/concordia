@@ -15,7 +15,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
-import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
+import { isEarlyDesktopVersion, isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import { CLIENT_SETTINGS_FILE_NAME } from "@concordia/shared/clientSettingsFile";
 import type { OtlpProtocol } from "@concordia/shared/observability";
 
@@ -101,7 +101,12 @@ function resolveDesktopAppStageLabel(input: {
     return "Dev";
   }
 
-  return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
+  if (isNightlyDesktopVersion(input.appVersion)) return "Nightly";
+  return isEarlyDesktopVersion(input.appVersion) ? "Early" : "Stable";
+}
+
+export function desktopAppDisplayName(stageLabel: DesktopAppStageLabel): string {
+  return stageLabel === "Stable" ? APP_BASE_NAME : `${APP_BASE_NAME} (${stageLabel})`;
 }
 
 export function resolveDesktopAppBranding(input: {
@@ -112,7 +117,7 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: desktopAppDisplayName(stageLabel),
   };
 }
 

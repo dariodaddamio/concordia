@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@concordia/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
+import { BOARD_DESCRIPTION } from "./board/board.logic";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@concordia/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@concordia/shared/threadPullRequests";
@@ -1917,7 +1918,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:open-thread-board",
       searchTerms: ["board", "questions", "answers", "decisions", "bulletin", "panel"],
       title: gt`Show board`,
-      description: gt`Your questions in this chat, their answers, and what was decided`,
+      description: messages(BOARD_DESCRIPTION),
       icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "board.toggle",
       run: async () => {

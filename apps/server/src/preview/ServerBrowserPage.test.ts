@@ -1,5 +1,6 @@
 import {
   chromium,
+  selectors,
   type Browser,
   type BrowserContext,
   type CDPSession,
@@ -16,8 +17,11 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeNet from "node:net";
 import * as NodeVM from "node:vm";
 
+import { registerPageListEngines } from "./PageList.ts";
+import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -129,6 +133,7 @@ describe("server browser element refs", () => {
   let cdp: CDPSession;
 
   beforeAll(async () => {
+    registerPageListEngines(selectors);
     browser = await chromium.launch({ headless: true });
   });
   afterAll(async () => {
@@ -152,6 +157,26 @@ describe("server browser element refs", () => {
       networkEntries: [],
       actionTimeline: [],
     });
+  const takeList = async () => {
+    const { list, omitted } = await ServerBrowserPage.pageList(
+      {
+        page,
+        cdp,
+        renderScale: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      },
+      false,
+    );
+    const text = list.join("\n");
+    const refOf = (label: string) => {
+      const ref = new RegExp(`\\[([a-z\\d]+-\\d+)(?:\\] | |: )[^\\n\\]]*${label}`).exec(text)?.[1];
+      expect(ref, `${label} in\n${text}`).toBeDefined();
+      return `aria-ref=${ref}`;
+    };
+    return { text, omitted, refOf };
+  };
   const locators = (tree: unknown) => {
     expect(typeof tree).toBe("string");
     return Array.from(
@@ -365,6 +390,17 @@ describe("server browser element refs", () => {
     expect(line).toMatch(/: •+$/);
     await ServerBrowserPage.type(page, { locator: locators(line)[0]!, text: "next", clear: true });
     expect(await page.locator("#pw").inputValue()).toBe("next");
+
+    // The list hides the same values, and those of fields that only say what they hold.
+    await page.evaluate(
+      `document.body.insertAdjacentHTML("beforeend", '<input autocomplete="one-time-code" value="481516"><input name="apiKey" value="sk-example">')`,
+    );
+    const { text } = await takeList();
+    expect(text).not.toMatch(
+      /saved-pass|role-pass|styled-pass|editable-pass|frame-pass|blank-pass|481516|sk-example/,
+    );
+    expect(text).toContain("Order ••••••••-2");
+    expect(text).toContain("value: maria");
   });
 
   it("shows a data: link or blocked data: navigation by media type only", async () => {
@@ -400,6 +436,162 @@ describe("server browser element refs", () => {
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "continue");
     await page.goto("data:text/html,<button>continue</button><p>new document</p>");
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
+  });
+
+  it("lists only what a person sees, and says so where something is not visible", async () => {
+    await page.setContent(`
+      <style>
+        .reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
+        .tools { visibility: hidden } li:hover .tools { visibility: visible }
+      </style>
+      <p>Plain <span style="display:none">display-none</span> <span class="reader">reader-only</span></p>
+      <p style="opacity:0">transparent</p><p style="position:absolute;left:-9999px">off-page</p>
+      <p style="font-size:0">sizeless</p><div style="height:0;overflow:hidden">collapsed</div>
+      <div style="background:#fff"><p style="color:#fff">camouflaged</p></div>
+      <div style="position:relative"><p>buried</p><div style="position:absolute;inset:0;background:#ddd"></div></div>
+      <form><input name="title" aria-label="Title"><input name="id"><input name="style"></form>
+      <p aria-hidden="true">Seen anyway</p>
+      <ul><li>Invoice <span class="tools"><button>Void</button></span></li></ul>
+      <div id="host">Slotted</div><canvas width="200" height="100"></canvas>
+      <iframe srcdoc="<button>Inside</button><p style='display:none'>framed-hidden</p>"></iframe>
+      <div style="height:90px;overflow:auto"><div style="height:9000px"><p>First row</p></div></div>
+      <script>host.attachShadow({ mode: "open" }).innerHTML = "<b>Shadow</b> <slot></slot>"</script>`);
+    await page.frameLocator("iframe").getByText("Inside").waitFor();
+    const { text, omitted } = await takeList();
+    expect(text).not.toMatch(
+      /display-none|reader-only|transparent|off-page|sizeless|collapsed|framed-hidden/,
+    );
+    expect(text).toContain("(hidden, same colour as its background: camouflaged)");
+    expect(text).toContain("(covered by something else: buried)");
+    expect(text).toContain("field Title");
+    expect(text).toContain("Seen anyway");
+    expect(text).toContain("hover shows: Void");
+    expect(text).not.toContain("button Void");
+    expect(text).toContain("Shadow Slotted");
+    expect(text).toMatch(/\n {2}\[\S+\] button Inside/);
+    expect(text).toMatch(/scroll area .*scroll it for more/);
+    expect(omitted.join("\n")).toMatch(/1 canvas or picture shows \(includeImage=true\)/);
+  });
+
+  it("lists what is open over the page and not what it blocks", async () => {
+    await page.setContent(`
+      <button>Behind</button><p style="height:3000px">Article</p>
+      <div style="position:fixed;inset:0;background:#0008"></div>
+      <div style="position:fixed;top:20%;left:20%;width:60%;height:50%;background:#fff"><button>Agree</button></div>
+      <div style="position:fixed;right:0;bottom:0;width:20px;height:20px"><button style="width:20px;height:20px">?</button></div>`);
+    const { text, omitted } = await takeList();
+    expect(text).toMatch(/button Agree/);
+    expect(text).toMatch(/button \?/);
+    expect(text).not.toMatch(/Behind|Article/);
+    expect(omitted.join("\n")).toContain("blocked until that closes (full=true)");
+  });
+
+  it("lists and acts in a tab it attaches to, as in the desktop app", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as NodeNet.AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+    const running = await chromium.launch({ args: [`--remote-debugging-port=${port}`] });
+    // Playwright only attaches to pages of the default context, which it opens none in itself.
+    const opened = await running.newBrowserCDPSession();
+    await opened.send("Target.createTarget", {
+      url: "data:text/html,<button onclick=\"this.textContent='Added'\">Add</button>",
+    });
+    const contexts = new ServerBrowserContexts({
+      resolveExecutable: async () => "",
+      onProgress: () => {},
+    } as never);
+    const attached = await contexts.connectDesktopPage(`http://127.0.0.1:${port}`);
+    try {
+      const [ownPage, ownCdp] = [page, cdp];
+      page = attached.page;
+      cdp = await page.context().newCDPSession(page);
+      try {
+        await ServerBrowserPage.click(page, { locator: (await takeList()).refOf("Add") });
+        expect((await takeList()).text).toContain("button Added");
+      } finally {
+        [page, cdp] = [ownPage, ownCdp];
+      }
+    } finally {
+      await attached.browser.close();
+      await running.close();
+    }
+  });
+
+  it("never acts through a list ref on something else", async () => {
+    const log = () => page.evaluate("document.title");
+    await page.setContent(`
+      <ul><li><span>Order 1</span> <button onclick="document.title += '|' + this.previousElementSibling.textContent">Delete</button></li><li><span>Order 2</span> <button>Delete</button></li></ul>
+      <button id="mode" onclick="document.title += '|' + this.textContent">Cancel</button>
+      <button id="likes" onclick="this.textContent = 'Like ' + (Number(this.textContent.slice(5)) + 1)">Like 9</button>
+      <iframe srcdoc="ad"></iframe>`);
+    const first = await takeList();
+    const [remove, cancel, like] = ["Delete", "Cancel", "Like 9"].map(first.refOf);
+    const act = (locator: string | undefined) =>
+      ServerBrowserPage.click(page, { locator: locator!, timeoutMs: 1_000 });
+    await ServerBrowserPage.waitFor(page, { locator: remove!, timeoutMs: 1_000 });
+    await act(remove);
+    expect(await log()).toBe("|Order 1");
+
+    // Neither an ad that reloads nor the page's own address change concerns the listed element.
+    await page.evaluate(
+      `history.replaceState(null, ""); document.querySelector("iframe").srcdoc = "next ad"`,
+    );
+    await page.frameLocator("iframe").getByText("next ad").waitFor();
+    await act(like);
+    await act(like);
+    expect(await page.locator("#likes").textContent()).toBe("Like 11");
+
+    // Virtual lists and frameworks reuse a node for another row or another button.
+    await page.evaluate(
+      `document.querySelector("span").textContent = "Order 57"; mode.textContent = "Pay now"`,
+    );
+    for (const locator of [remove, cancel]) {
+      await expect(act(locator)).rejects.toMatchObject({
+        message: expect.stringContaining("nothing was done"),
+      });
+    }
+    expect(await log()).toBe("|Order 1");
+
+    // Scrolling to the last row, which is cut off, already gives its node to another order.
+    await page.evaluate(`(() => {
+      const list = document.createElement("div");
+      list.id = "virtual";
+      list.style.cssText = "height:200px;overflow:auto;position:relative";
+      list.innerHTML = '<div style="height:40000px"></div>';
+      const rows = Array.from({ length: 7 }, () => {
+        const row = list.appendChild(document.createElement("div"));
+        row.style.cssText = "position:absolute;height:40px";
+        row.innerHTML = "<span></span> <button>Refund</button>";
+        row.lastChild.onclick = () => (document.title += "|" + row.firstChild.textContent);
+        return row;
+      });
+      list.onscroll = () => rows.forEach((row, i) => {
+        const at = Math.floor(list.scrollTop / 40) + i;
+        row.style.top = at * 40 + "px";
+        row.firstChild.textContent = "Row " + at;
+      });
+      list.onscroll();
+      document.body.append(list);
+      list.scrollTop = 1210;
+    })()`);
+    await page.getByText("Row 36").waitFor();
+    const refunds = [...(await takeList()).text.matchAll(/\[(\S+)\] button Refund/g)];
+    await expect(act(`aria-ref=${refunds.at(-1)![1]}`)).rejects.toThrow(/nothing was done/);
+    expect(await log()).toBe("|Order 1");
+    await page.evaluate("virtual.remove()");
+
+    const second = await takeList();
+    await expect(act(like)).rejects.toThrow(/stale/);
+    // The page can't make a copy that answers to the ref.
+    const pay = second.refOf("Pay now");
+    await page.evaluate("mode.replaceWith(mode.cloneNode(true))");
+    await expect(act(pay)).rejects.toThrow(/nothing was done/);
+    ServerBrowserPage.invalidateRefs(page);
+    await expect(act(second.refOf("Like 11"))).rejects.toThrow(/stale/);
+    expect(await log()).toBe("|Order 1");
   });
 
   it("does not allow native refs to bypass generation validation", async () => {

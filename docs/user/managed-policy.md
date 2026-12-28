@@ -1,16 +1,13 @@
 # Managed policy
 
-A managed policy lets an administrator set defaults, lock settings, and restrict capabilities (such as maximum permission mode, allowed providers, or remote access) for every user on a machine. The Concordia server enforces the policy for all connected clients (desktop and web).
+As an administrator, set and lock settings for everyone who uses Concordia on a computer.
 
-## Roll out a policy
+1. Write a policy. Everyone on the computer can read it, so it must not contain secrets.
+2. Check it with `concordia policy check policy.json`.
+3. Put it in [its place](#where-the-policy-goes).
+4. Restart Concordia and run `concordia policy show`.
 
-1. Author a JSON policy (see [Write a policy](#write-a-policy)). Do **not** include secrets—all local users can read the policy.
-2. Validate it: `concordia policy check policy.json`.
-3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
-4. Restart Concordia on the machine (policies load at startup only).
-5. Verify with `concordia policy show`.
-
-## Write a policy
+Concordia does not start with a policy that it cannot read or does not know completely. Update Concordia before you use newer keys.
 
 ```json
 {
@@ -24,109 +21,59 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
   "limits": {
     "maxRuntimeMode": "auto-accept-edits",
     "clients": ["desktop", "local-browser"],
-    "telemetry": false
+    "providers": { "allowedDrivers": ["claudeAgent", "codex"] },
+    "updates": { "mode": "off" }
   }
 }
 ```
 
-`schemaVersion` and `organization` are required. Locked controls display your organization name and optional `supportUrl` in Settings.
+`schemaVersion` and `organization` are required.
 
 ## Where the policy goes
 
-Use **one** source per machine (having both a native policy and a policy file prevents Concordia from starting):
+Use one place only. With two, Concordia does not start.
 
-| OS          | Native policy                                                                             | Policy file (admin-writable only)                        |
-| ----------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| **macOS**   | Device configuration profile for `io.github.dariodaddamio.concordia`                      | `/Library/Application Support/Concordia App/policy.json` |
-| **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\Concordia\ConcordiaApp` | `C:\Program Files\Concordia App\policy.json`             |
-| **Linux**   | —                                                                                         | `/etc/concordia/policy.json`                             |
+| System  | File                                                     | Or                                                                                                                   |
+| ------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Windows | `C:\Program Files\Concordia App\policy.json`             | Group policy, or `Policy` (`REG_SZ`) with the JSON in one line under `HKLM\SOFTWARE\Policies\Concordia\ConcordiaApp` |
+| Linux   | `/etc/concordia/policy.json`                             |                                                                                                                      |
+| macOS   | `/Library/Application Support/Concordia App/policy.json` | A configuration profile for `io.github.dariodaddamio.concordia`                                                      |
 
-- **Windows GPO**: Generate `windows/concordia.admx` and `windows/en-US/concordia.adml` with `concordia policy templates <dir>`, import into `PolicyDefinitions`/Intune under **Computer Configuration → Administrative Templates → Concordia**, set **Organization**, run `gpupdate /target:computer /force`, and restart Concordia.
-- **Windows registry**: Set `Policy` (`REG_SZ`) to single-line JSON (do not mix with GPO template values).
-
-## Check what the server loaded
-
-Run `concordia policy show` as the user running Concordia to inspect the installed policy, fingerprint, and whether the running server has loaded it. After any policy change or removal, restart the desktop app or run `concordia service restart`. Removing a policy restores the user's own saved settings.
-
-> Note: Concordia **refuses to start** if a policy is unreadable, invalid, uses unknown keys from a newer version, or conflicts with another policy source. Always validate with `concordia policy check` and upgrade Concordia before deploying newer keys.
+For group policy, `concordia policy templates <dir>` writes the ADMX and ADML files. Set **Organization** in them.
 
 ## Settings
 
-Run `concordia policy settings` to list every manageable path from `settings.json` and its default.
+`concordia policy settings` lists what you can set. `"locked": false` sets a default, `"locked": true` forces the value.
 
-- `"locked": false` sets a default (users can override).
-- `"locked": true` enforces the value across Settings and project overrides.
-
-Key constraints:
-
-- Lock `worktreeCleanup` together with `storageCleanup` worktree rules.
-- `observability` (OTLP endpoints) cannot be managed by policy.
-- Manage `idleCompaction` (not legacy `compactIdleThreads`).
-- Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
-- A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
+- A locked object also locks the fields you leave out, at their defaults.
+- Lock `worktreeCleanup` together with the worktree rules of `storageCleanup`.
+- `observability` cannot be managed.
 
 ## Limits
 
-```json
-{
-  "schemaVersion": 1,
-  "organization": "Example Corp",
-  "limits": {
-    "maxRuntimeMode": "auto-accept-edits",
-    "clients": ["desktop"],
-    "connect": false,
-    "webhookTasks": false,
-    "browserCookieImport": false,
-    "previewTunnel": false,
-    "worktreeLayoutCommands": false,
-    "telemetry": false,
-    "providers": {
-      "allowedDrivers": ["claudeAgent", "codex"],
-      "instances": {
-        "claudeAgent": {
-          "locked": true,
-          "environment": [{ "name": "CLAUDE_CODE_USE_BEDROCK", "value": "1" }]
-        }
-      }
-    },
-    "updates": { "mode": "manual" }
-  }
-}
-```
-
-### Permission modes
-
-`maxRuntimeMode` caps all chats (`approval-required`, `auto-accept-edits`, `auto`, or `full-access`). Chats above the cap cannot run until lowered.
-
-When `maxRuntimeMode` is set, users cannot modify provider launch settings (`binaryPath`, `launchArgs`, config home, or env vars)—pin required values (including absolute `binaryPath`s so user `PATH` entries can't shadow them) in `providers.instances`. Leave `acpRegistry` out of `allowedDrivers` if you don't want users adding arbitrary ACP Registry agents.
-
-### Clients and remote access
-
-`clients` allows any subset of `desktop`, `local-browser`, and `remote` (keep `desktop` on desktop machines).
-
-- Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN and Tailscale Serve, and refuses startup if a Tailscale Serve route still forwards to Concordia (or if a legacy service has LAN enabled—run `concordia up --no-lan`).
-
-### Other capabilities
-
-- `webhookTasks: false`: Disables scheduled-task and workflow webhooks.
-- `browserCookieImport: false`: Disables importing cookies from other browsers.
-- `previewTunnel: false`: Disables remote `localhost` tunneling and port forwarding (streams tabs instead).
-- `worktreeLayoutCommands: false`: Disables `concordia.json` `worktreeLayout` `create`/`remove` commands.
-- `linkedEnvironments: false`: Disables [linked environments](./remote-access.md), including existing links: Concordia stops reading, waiting on, or interrupting chats through them and stops checking whether linked machines are reachable. Users can still unlink and revoke access. Policies that lock the older `linkedEnvironmentsEnabled` setting to `false` keep working and mean the same.
-
-### Providers
-
-- `providers.allowedDrivers`: Whitelist of driver IDs (`codex`, `claudeAgent`, `cursor` (Grok Build), `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry`).
-- `providers.instances`: Sets or locks (`"locked": true`) fields across all instances of a driver (e.g., Bedrock/gateway env vars, `binaryPath`, `launchArgs`). Locking `codex` (or using `maxRuntimeMode`) disables ChatGPT-managed Codex; locking `opencode` disables external `serverUrl`.
+| Key                               | What it does                                                                                                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxRuntimeMode`                  | The highest [permission mode](./permission-modes.md): `approval-required`, `auto-accept-edits`, `auto` or `full-access`. Users then cannot change how agents are started, so set `binaryPath` and the like here. |
+| `clients`                         | Who may connect: `desktop`, `local-browser`, `remote`. Without `remote`, paired devices, LAN and Tailscale are off.                                                                                              |
+| `providers.allowedDrivers`        | `codex`, `claudeAgent`, `cursor` (Grok Build), `opencode`, `antigravity`, `fx`, `kiro`, `pi`, `muse`, `acpRegistry` (any other agent)                                                                            |
+| `providers.instances`             | Sets or locks fields for all accounts of a provider                                                                                                                                                              |
+| `webhookTasks`: `false`           | No webhooks for scheduled tasks and workflows                                                                                                                                                                    |
+| `browserCookieImport`: `false`    | No import from other browsers                                                                                                                                                                                    |
+| `previewTunnel`: `false`          | No tunnel to `localhost` on the host                                                                                                                                                                             |
+| `worktreeLayoutCommands`: `false` | No [worktree commands](./multi-repo-projects.md#custom-worktree-layout) from a repository                                                                                                                        |
+| `linkedEnvironments`: `false`     | No [links](./remote-access.md#link-another-environment) between computers, also none that exist                                                                                                                  |
+| `updates`                         | See below                                                                                                                                                                                                        |
 
 ### Updates
 
-- `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `concordia-*` archives and `SHA256SUMS` under `v<version>/`).
-- `allowNightly: false`: Disables the [Early channel](./install.md#update).
+| Field                 | What it does                                           |
+| --------------------- | ------------------------------------------------------ |
+| `mode`                | `"auto"`, or `"off"` when you install updates yourself |
+| `feedUrl`             | An `https` address with the files of a GitHub release  |
+| `allowNightly: false` | No [Early channel](./install.md#update)                |
 
 ## What a policy does not cover
 
-- **Provider CLIs**: Restrict underlying CLIs with their own managed settings (e.g., Claude Code managed settings).
-- **WSL**: Managed Windows desktop disables its WSL environment; a server started manually inside WSL reads `/etc/concordia/policy.json` in that distro.
-- **Local admins / port forwarding**: Administrators can modify policies or Concordia binaries, and users can still port-forward loopback sockets with external tools. Use OS/MDM controls for binary integrity and network isolation.
+- The agents' own programs. Limit them with their own managed settings.
+- A server that somebody starts inside WSL. It reads `/etc/concordia/policy.json` there.
+- Users who are administrators, and port forwarding with other programs.

@@ -78,6 +78,7 @@ export const CodexProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
+    supportsRefusedCommands: true,
   },
   approvals: {
     supportsCommandApproval: true,

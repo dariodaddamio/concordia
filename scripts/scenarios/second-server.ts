@@ -12,7 +12,13 @@ import * as Path from "effect/Path";
 
 import { APP_DIR, CONCORDIA_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
-import { prepareHome, SCENARIO_MACHINE_ENV, start } from "./start-app.ts";
+import {
+  installStandInAgents,
+  prepareHome,
+  SCENARIO_MACHINE_ENV,
+  start,
+  watchOutgoing,
+} from "./start-app.ts";
 
 export const SECOND_HOME = `${CONCORDIA_HOME}-second-environment`;
 
@@ -22,12 +28,14 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
   devUrl: string,
   paired: (target: { readonly host: string; readonly token: string }) => void,
   label: string,
+  standInAgents: boolean,
 ) {
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
   const hostEnvironment = yield* HostProcess.Environment;
   const port = yield* (yield* NetService.NetService).reserveLoopbackPort();
   yield* prepareHome(SECOND_HOME);
+  if (standInAgents) yield* installStandInAgents(SECOND_HOME);
   const token = yield* Deferred.make<string>();
   const server = yield* start({
     cwd: APP_DIR,
@@ -49,6 +57,7 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
       HOME: hostEnvironment.HOME,
       CONCORDIA_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
       ...SCENARIO_MACHINE_ENV,
+      ...watchOutgoing(SECOND_HOME),
       CONCORDIA_ENVIRONMENT_LABEL: label,
     },
     onLine: (line) => {
@@ -77,10 +86,11 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
 export function startSecondServer(
   devUrl: string,
   label: string = SCENARIO_MACHINE_ENV.CONCORDIA_ENVIRONMENT_LABEL,
+  options: { readonly standInAgents?: boolean } = {},
 ) {
   const pairing = Promise.withResolvers<{ readonly host: string; readonly token: string }>();
   const server = Effect.runFork(
-    runSecondServer(devUrl, pairing.resolve, label).pipe(
+    runSecondServer(devUrl, pairing.resolve, label, options.standInAgents === true).pipe(
       Effect.scoped,
       Effect.provide([NodeServices.layer, NetService.layer]),
     ),

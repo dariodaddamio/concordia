@@ -1,27 +1,25 @@
 # MCP servers and skills
 
-Concordia can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. Add, edit and remove servers in **Settings → Accounts & limits → Tools**, or ask an agent to add one: it asks you
-for any key in a private card. Either way, a value marked **Secret** goes to Concordia's secret store,
-never into settings.json. You can also edit the environment's `~/.concordia/userdata/settings.json`
-(`~/.concordia/userdata/settings.json` by default) yourself. Concordia reads the file as soon as it's saved.
-Agent sessions get the change when they next start.
+An MCP server gives agents more tools. Add one here, and every agent that supports it can use it from its next session on.
 
-**Found in your agents** in Settings → Accounts & limits → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
-into Concordia's list, so every agent gets it. `${NAME}` references come along; keys and other values
-written into the agent's config don't, so the form asks for them again. Concordia never changes those
-files. A server that signs in with OAuth needs signing in again in Concordia.
+1. Open **Settings → Accounts & limits → Tools** and add a server, or ask an agent to do it.
+2. Mark keys as **Secret**, so that they go into Concordia's secret store.
+3. If it needs a sign-in, choose **Sign in**.
 
-If the file isn't valid JSON or holds a value Concordia can't read, Concordia runs on default settings
-until the file is fixed. The server log says what it couldn't read.
+**Found in your agents** lists servers from the agents' own settings. **Add** copies one for all agents, without its keys.
 
-## MCP servers
+| Agent                                  | Gets these servers                             |
+| -------------------------------------- | ---------------------------------------------- |
+| Claude, Codex, Grok Build              | Yes                                            |
+| OpenCode                               | Yes. Version 1.x not on a server of your own.  |
+| Kiro, Antigravity and other ACP agents | Yes. Some support only servers with a command. |
+| Muse Code, Pi                          | No                                             |
 
-Servers go under `mcpServers`, keyed by name. A name starts with a lowercase letter and uses only
-lowercase letters, digits, `-` and `_`, up to 48 characters. Otherwise the JSON from a server's docs
-works as written. Never put a key or token in this file. Name an environment variable instead, as
-`${NAME}`, `${NAME:-default}` or `${env:NAME}`:
+With **MCP gateway** on, Concordia signs in to the servers for all agents. Without it, only Claude and Codex use a sign-in with an OAuth client of your own.
+
+## Edit the file
+
+Servers are in `~/.concordia/userdata/settings.json`:
 
 ```json
 {
@@ -30,31 +28,7 @@ works as written. Never put a key or token in this file. Name an environment var
     "github": {
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" }
-    }
-  }
-}
-```
-
-Concordia fills in variables when an agent session starts, from the environment Concordia runs in. On
-macOS and Linux it also reads them from your login shell, so an `export` in your shell profile works
-for the desktop app too. A server that names a variable that isn't set is left out of the session,
-and the server log says which variable.
-
-A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
-line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
-ask an agent to set its keys again. Concordia reads a value you write as written: a key typed into the
-file reaches the server as written. Header values and OAuth client secrets show hidden in the app,
-and the next settings save moves them to the secret store.
-
-Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
-a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
-them yourself. In Settings → Accounts & limits → Tools, edit the server and fill in **OAuth client**, or give that
-client's ID and secret under `oauth` in the file, the secret as a `${NAME}` variable or saved by an
-agent like any other key:
-
-```json
-{
-  "mcpServers": {
+    },
     "gmail": {
       "url": "https://gmailmcp.googleapis.com/mcp/v1",
       "oauth": {
@@ -62,51 +36,28 @@ agent like any other key:
         "clientSecret": "${GMAIL_CLIENT_SECRET}"
       }
     }
-  }
+  },
+  "disabledSkills": ["grill-me"]
 }
 ```
 
-With **Settings → Accounts & limits → Tools → MCP gateway** on, Concordia signs in to such servers itself, and every agent
-that gets your servers reaches them through Concordia, which keeps the sign-in out of the agent's
-config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+- **Names** have up to 48 lowercase letters, digits, `-` and `_`, and start with a letter. `concordia` and `concordia-direct` are taken.
+- **Keys** come from variables: `${NAME}`, `${NAME:-default}` or `${env:NAME}`. If one is not set, the server is left out, and the server log says so.
+- `"valueRedacted": true` marks a key in the secret store. Leave that line as it is. After you rename a server, set its keys again.
+- `"enabled": false` turns a server off.
+- `"disabledSkills"` hides skills from Claude, Codex and OpenCode. Others cannot hide one.
 
-Set `"enabled": false` on a server to switch it off without removing it. The names `concordia` and
-`concordia-direct` are taken by Concordia's own servers.
+If the file has an error, Concordia uses its default settings until you fix it.
 
-These servers come on top of the ones each agent loads from its own config, which Concordia never
-edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
-them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
-Concordia signed in to through the MCP gateway. OpenCode 1.x gets
-them only when Concordia starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
-supported yet.
-
-## Skills
-
-`"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
-exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
-can still use it.
-
-## Per project
-
-Ask an agent to add a server for one project only, or to switch one off there. Select the project
-in **Settings → Accounts & limits → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
-file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
+For one project, put the same fields under its ID:
 
 ```json
 {
   "projectSettingsOverrides": {
     "<project id>": {
-      "mcpServers": {
-        "linear": { "enabled": false },
-        "tracker": { "command": "tracker-mcp" }
-      },
+      "mcpServers": { "linear": { "enabled": false }, "tracker": { "command": "tracker-mcp" } },
       "disabledSkills": { "grill-me": false, "prepare-pr": true }
     }
   }
 }
 ```
-
-A server with a command or URL is added to the project, replacing an environment server of the same
-name. One with only `"enabled"` switches an environment server off or on for the project. Under
-`disabledSkills`, `true` hides a skill in the project and `false` brings back one the environment
-hides.

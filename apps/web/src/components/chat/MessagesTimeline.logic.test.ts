@@ -25,7 +25,11 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@concordia/contracts";
+import {
+  MessageId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  RunId,
+} from "@concordia/contracts";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
@@ -3222,6 +3226,34 @@ it("keeps the working header in place across worktree setup handoff", () => {
     "working",
     "message",
   ]);
+
+  const failedRunId = RunId.make("run-setup-failed");
+  const failureEntry = {
+    id: "setup-failure",
+    kind: "event",
+    createdAt: "2026-01-01T00:00:31Z",
+    projectedItem: {
+      item: {
+        type: "error",
+        status: "failed",
+        parentItemId: null,
+        runId: failedRunId,
+        failure: { code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE },
+      },
+    },
+  } as never;
+  const setupRowAfter = (runId: RunId) =>
+    deriveMessagesTimelineRows({
+      timelineEntries: [userEntry, failureEntry],
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      latestRun: { runId, status: "failed", startedAt: null, completedAt: null } as never,
+      worktreeSetup: { ...snapshot, phase: "failed", error: "No space left" },
+    }).find((row) => row.kind === "worktree-setup");
+  expect(setupRowAfter(failedRunId)).toMatchObject({ errorHasOwnRow: true });
+  expect(setupRowAfter(RunId.make("run-retry"))).not.toHaveProperty("errorHasOwnRow");
 
   const stage = (id: "agent" | "setup-script", status: "done" | "running") =>
     ({

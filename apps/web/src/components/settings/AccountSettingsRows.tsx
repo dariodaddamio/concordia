@@ -1,5 +1,6 @@
 import { backgroundCompactionDescription } from "@concordia/client-runtime/contract-labels";
 import {
+  FRESH_SESSION_PERCENT,
   globalIdleCompaction,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -7,8 +8,16 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@concordia/contracts/settings";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 
+import {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -46,6 +55,71 @@ export function FreshSessionWhenFullRow() {
           onCheckedChange={(checked) => updateSettings({ freshSessionWhenFull: Boolean(checked) })}
           aria-label={gt`Fresh session when the context is full`}
         />
+      }
+    />
+  );
+}
+
+const PERCENT_FORMAT: Intl.NumberFormatOptions = { style: "unit", unit: "percent" };
+
+export function FreshSessionPercentRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["freshSessionPercent"]);
+  const switchMixed = useScopedSettingsMixed(["freshSessionWhenFull"]);
+  if (
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.freshSessionPercent !== true,
+    )
+  )
+    return null;
+  const { min, max, step } = FRESH_SESSION_PERCENT;
+  const percent = settings.freshSessionPercent;
+  const label = gt`Context counts as full at`;
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["freshSessionPercent"]}
+      {...setting("fresh-session-percent")}
+      description={gt`The next message starts a fresh session once this much of the context is used. A lower number makes each message cheaper, but the agent relies on the map more often. Codex starts at 81% at the latest, because it compacts by itself at 90%.`}
+      resetAction={
+        mixed || percent !== FRESH_SESSION_PERCENT.default ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset when the context counts as full to default`}
+            onClick={() => updateSettings({ freshSessionPercent: FRESH_SESSION_PERCENT.default })}
+          />
+        ) : null
+      }
+      control={
+        <NumberField
+          value={mixed ? null : percent}
+          min={min}
+          max={max}
+          step={step}
+          format={PERCENT_FORMAT}
+          size="sm"
+          className="w-32"
+          disabled={!settings.freshSessionWhenFull && !switchMixed}
+          onValueCommitted={(value) => {
+            if (value === null) return;
+            const next = Math.min(max, Math.max(min, Math.round(value / step) * step));
+            if (mixed || next !== percent) updateSettings({ freshSessionPercent: next });
+          }}
+        >
+          <NumberFieldGroup>
+            <NumberFieldDecrement aria-label={gt`Decrease ${{ label }}`} />
+            <NumberFieldInput
+              aria-label={label}
+              placeholder={mixed ? gt`Mixed` : undefined}
+              onKeyDown={commitNumberFieldOnEnter}
+            />
+            <NumberFieldIncrement aria-label={gt`Increase ${{ label }}`} />
+          </NumberFieldGroup>
+        </NumberField>
       }
     />
   );

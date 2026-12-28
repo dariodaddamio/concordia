@@ -22,6 +22,7 @@ import { useEnvironmentScope } from "../../state/session";
 import {
   boardFocusAtom,
   boardListAtom,
+  EVERY_BOARD_ENTRY,
   focusBoardEntry,
   threadBoardQuery,
 } from "../../state/threadBoard";
@@ -37,7 +38,6 @@ import { boardSectionOf } from "./board.logic";
 import { useBoardSectionLabels } from "./BoardRow";
 import { ChatBoard } from "./ChatBoard";
 
-const EVERY_ENTRY = 2_000;
 const SEARCH_DEBOUNCE_MS = 200;
 const SECTIONS = ["answered", "decided", "open"] as const;
 
@@ -75,7 +75,7 @@ export default function ThreadBoardPanel({ threadRef }: { readonly threadRef: Sc
   const kept = summary === null ? 0 : Math.max(summary.answered, summary.decided, summary.removed);
   // What a search looks for, or a link points at, can be older than the first page.
   const wantsAll = kept > BOARD_PAGE_SIZE && (showsAll || query !== "" || pointed !== null);
-  const every = useEnvironmentQuery(wantsAll ? request(EVERY_ENTRY) : null);
+  const every = useEnvironmentQuery(wantsAll ? request(EVERY_BOARD_ENTRY) : null);
   const entries = (every.data ?? newest.data)?.entries ?? null;
   const error = every.error ?? newest.error;
 

@@ -1,10 +1,11 @@
+const EARLY_VERSION_PATTERN = /^[^-+]+-alpha\.\d+$/;
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
   readonly baseName: string;
   readonly stageLabel: string;
 }): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
+  if (["latest", "stable"].includes(input.stageLabel.trim().toLowerCase())) {
     return input.baseName;
   }
 
@@ -21,11 +22,14 @@ export function resolveHostedAppChannelLabel(channel: string | null | undefined)
 export function resolveWebAppStageLabel(input: {
   readonly hostedAppChannel: string | null | undefined;
   readonly development: boolean;
+  readonly appVersion: string;
 }): string {
-  return (
-    // oxlint-disable-next-line concordia/no-untranslated-copy -- release channel name, part of the product name
-    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")
-  );
+  const hostedLabel = resolveHostedAppChannelLabel(input.hostedAppChannel);
+  if (hostedLabel !== null) return hostedLabel;
+  // oxlint-disable-next-line concordia/no-untranslated-copy -- release channel name, part of the product name
+  if (input.development) return "Dev";
+  // oxlint-disable-next-line concordia/no-untranslated-copy -- release channel name, part of the product name
+  return EARLY_VERSION_PATTERN.test(input.appVersion) ? "Early" : "Stable";
 }
 
 export function resolveServerBackedAppStageLabel(input: {

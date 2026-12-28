@@ -39,6 +39,40 @@ index 8a3462b185b078a260483635e6d774e2ece6e269..40cef8d7849a046ad7e5d7dcf0d0a87a
              try {
                  await nsisUtil_1.UninstallerReader.exec(installerPath, uninstallerPath);
              }
+diff --git a/templates/linux/after-install.tpl b/templates/linux/after-install.tpl
+index 2bb3d32d9df96a4bf0245670613f20459b32fb46..7aff87a84c1d275a659d1bf1306b847ce5129d58 100644
+--- a/templates/linux/after-install.tpl
++++ b/templates/linux/after-install.tpl
+@@ -10,6 +10,13 @@ else
+     ln -sf '/opt/${sanitizedProductName}/${executable}' '/usr/bin/${executable}'
+ fi
+ 
++# Concordia was in this folder until 0.4.0. A running old version starts itself again from there after
++# its update, and the `concordia` command and the background service may still name it.
++if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt '0.4.0~' &&
++    [ ! -e '/opt/Concordia (Beta)' ] && [ ! -L '/opt/Concordia (Beta)' ]; then
++    ln -s '${sanitizedProductName}' '/opt/Concordia (Beta)' || true
++fi
++
+ # Check if user namespaces are supported by the kernel and working with a quick test:
+ if ! { [[ -L /proc/self/ns/user ]] && unshare --user true; }; then
+     # Use SUID chrome-sandbox only on systems without user namespaces:
+diff --git a/templates/linux/after-remove.tpl b/templates/linux/after-remove.tpl
+index 302bc34061afa692327ef828189ead514f9c827b..1dad8caff7b379dcb594a824b74e563f196028a2 100644
+--- a/templates/linux/after-remove.tpl
++++ b/templates/linux/after-remove.tpl
+@@ -9,6 +9,11 @@ else
+     rm -f '/usr/bin/${executable}'
+ fi
+ 
++# The link to the new folder that after-install made for the versions before 0.4.0.
++if { [ "$1" = remove ] || [ "$1" = purge ]; } && [ -L '/opt/Concordia (Beta)' ]; then
++    rm -f '/opt/Concordia (Beta)'
++fi
++
+ APPARMOR_PROFILE_DEST='/etc/apparmor.d/${executable}'
+ 
+ # Remove and unload apparmor profile.
 diff --git a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
 index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d3f001ea7 100644
 --- a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh

@@ -154,7 +154,14 @@ export function AttachmentFilePreview(props: {
    */
   actionsTarget?: HTMLElement | null | undefined;
   /** Set by a host that owns the zoom of pages and diagrams. A picture reports its own controls there. */
-  zoom?: { readonly scale: number; readonly pictureControls: HTMLElement | null } | undefined;
+  zoom?:
+    | {
+        readonly scale: number;
+        readonly pictureControls: HTMLElement | null;
+        /** A pinch over a page, which its frame keeps from the host. */
+        readonly onPagePinch: (factor: number) => void;
+      }
+    | undefined;
   /** Set by a host that opens a picture large itself, together with the others it shows. */
   onExpandPicture?: (() => void) | undefined;
 }) {
@@ -469,6 +476,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       zoom={props.zoom?.scale}
+      onPinch={props.zoom?.onPagePinch}
       src={url}
       title={props.name}
       pdf={kind === "pdf"}

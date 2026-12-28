@@ -73,6 +73,7 @@ import {
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@concordia/shared/HostProcess";
+import * as PtyAdapter from "@concordia/shared/PtyAdapter";
 import { makeClaudeRules } from "../rules/ClaudeRules.ts";
 import { configuredProgram } from "../rules/RulesProgramCli.ts";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
@@ -91,6 +92,7 @@ export type ClaudeDriverEnv =
   | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
+  | PtyAdapter.PtyAdapter
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | HttpClient.HttpClient

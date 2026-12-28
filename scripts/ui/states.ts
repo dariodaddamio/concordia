@@ -403,6 +403,11 @@ export const STATES = {
       },
     ],
   },
+  "cloud-start": {
+    description:
+      "two Claude accounts and no chats, to start agents in the cloud from: website has work that GitHub lacks, shop has none. A task that starts with 'refuse' does not start, one with 'trust' gets a question first, and one with 'stuck' cannot be brought here",
+    chats: [],
+  },
   waiting: {
     description:
       "chats that wait: for a cloud agent while another finished; with a command for two agents, one of them quiet; with a command for one quiet agent; and with a command alone",
@@ -1093,7 +1098,13 @@ const madeUpCloud = (now: DateTime.Utc, state: StateName) => {
       "**The page is ready to look at:** https://github.com/made-up/website/pull/12\n\n| Plan | Price |\n| --- | ---: |\n| Small | 9 |\n| Team | 29 |\n| Company | 99 |\n\n- Works on a phone and with the keyboard.\n- Not done: the yearly prices, because nobody gave them to me.",
     ),
   ];
-  return { sessions: state === "waiting" ? waiting : sessions, transcript, lastWords };
+  const listed =
+    state === "waiting"
+      ? waiting
+      : state === "cloud-start"
+        ? { claudeOne: [], claudeTwo: [] }
+        : sessions;
+  return { sessions: listed, transcript, lastWords };
 };
 
 /** A Claude Code that knows only its cloud sessions. */
@@ -1111,15 +1122,97 @@ const cloudClaude = Effect.fn("uiStates.cloudClaude")(function* (
     name: "claude",
     source: `
 import * as fs from "node:fs";
+import * as path from "node:path";
+import * as crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import * as readline from "node:readline";
 const file = ${encodeJson(file)};
 const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
 const write = (value) => fs.writeFileSync(file, JSON.stringify(value));
 const cloud = process.argv.indexOf("--cloud");
+const task = process.argv.find((arg) => arg.startsWith("--cloud="))?.slice("--cloud=".length);
+const picture = (name) => ({ type: "image", source: { type: "base64", media_type: "image/webp", data: fs.readFileSync(${encodeJson(path.join(import.meta.dirname, "showcase/pages"))} + "/" + name + ".webp", "base64") } });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 if (process.argv.includes("--version")) {
   process.stdout.write("2.1.358 (Claude Code)\\n");
   process.exit(0);
 }
+// As Claude Code 2.1.358 prints it. The real one starts an agent only from a terminal, too.
+if (task !== undefined) {
+  const end = (code, ...lines) => {
+    process.stdout.write(lines.map((line) => line + "\\r\\n").join(""));
+    process.exit(code);
+  };
+  if (!process.stdout.isTTY) end(1, "Error: --cloud requires an interactive terminal.");
+  if (/^trust/i.test(task)) {
+    process.stdout.write("Trust this folder?\\r\\n❯ No, exit\\r\\n  Yes, I trust this folder\\r\\n");
+    await pause(2 ** 30);
+  }
+  await pause(1_500);
+  if (/^refuse/i.test(task)) end(1, "Error: Cloud sessions are disabled by your organization's policy. Contact your organization admin to enable them.");
+  const state = read();
+  const id = "session_started" + (state.sessions.length + 1);
+  state.sessions.push({ id, task, started: Date.now(), repository: path.basename(process.cwd()) });
+  write(state);
+  end(
+    0,
+    "Created cloud session: " + task.replace(/\\s+/g, " "),
+    "View: https://claude.ai/code/" + id + "?from=cli&m=0",
+    "Resume with: claude --teleport " + id,
+  );
+}
+// Copies the agent's conversation into a session of this computer, as the real one does.
+const teleport = process.argv.indexOf("--teleport");
+if (teleport >= 0) {
+  const row = read().sessions.find((one) => one.id === process.argv[teleport + 1]);
+  if (/^stuck/i.test(row.task)) {
+    process.stderr.write("Couldn't load the history of cloud session " + row.id + "\\n");
+    process.exit(1);
+  }
+  const session = crypto.randomUUID();
+  const folder = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  const entries = [
+    ...wrote(row),
+    { type: "user", uuid: "command", timestamp: new Date().toISOString(), message: { content: "<command-name>/usage</command-name>" } },
+  ];
+  fs.writeFileSync(
+    path.join(folder, session + ".jsonl"),
+    entries.map((entry) => JSON.stringify({ ...entry, sessionId: session, cwd: process.cwd(), message: { role: entry.type, model: "claude-opus-5-6", ...entry.message } }) + "\\n").join(""),
+  );
+  process.stdout.write(JSON.stringify({ is_error: false, session_id: session }));
+  process.exit(0);
+}
+/** An agent that was started here is listed after some seconds, then works and writes. */
+const live = (row) => {
+  if (row.started === undefined) return [row];
+  const age = Date.now() - row.started;
+  if (age < 4_000) return [];
+  const at = new Date().toISOString();
+  return [{
+    id: row.id,
+    title: row.task.split("\\n", 1)[0].slice(0, 80),
+    worker_status: age < 8_000 ? "pending" : "running",
+    environment_kind: "anthropic_cloud",
+    repository: { owner: "made-up", name: row.repository },
+    current_branch: "claude/made-up-task",
+    lifecycle_status: row.lifecycle_status ?? "active",
+    created_at: new Date(row.started).toISOString(),
+    updated_at: at,
+    last_event_at: at,
+  }];
+};
+function wrote(row) { return [
+  [-1, "user", row.task],
+  [7_000, "user", [{ type: "tool_result", tool_use_id: "shot", content: [picture("checkout-before"), picture("checkout-after")] }]],
+  [8_000, "assistant", "I read the project first, then I make the change."],
+  [40_000, "assistant", "The change is there. Now I run the tests."],
+].filter(([after]) => Date.now() - row.started > after).map(([after, type, content]) => ({
+  type,
+  uuid: row.id + "-" + after,
+  timestamp: new Date(row.started + after).toISOString(),
+  message: { content },
+})); }
 if (cloud >= 0) {
   let text = "";
   for await (const chunk of process.stdin) text += chunk;
@@ -1134,10 +1227,14 @@ const answer = (request) => {
   if (request.subtype === "initialize") {
     return { commands: [], agents: [], models: [], output_style: "default", available_output_styles: [], account: { email: ${encodeJson(`${account}@example.invalid`)}, subscriptionType: "max", tokenSource: "claude.ai" } };
   }
+  if (request.subtype === "mcp_set_servers") return { added: Object.keys(request.servers), removed: [], errors: {} };
+  if (request.subtype === "mcp_status") return { mcpServers: [] };
   if (request.subtype === "list_cloud_sessions") {
-    const sessions = request.only_runs ? state.sessions : [];
+    const sessions = request.only_runs ? state.sessions.flatMap(live) : [];
     return { status: "ok", truncated: ${account === "claudeOne"}, sessions: sessions.filter((row) => (row.lifecycle_status === "archived") === (request.only_archived === true)) };
   }
+  const started = state.sessions.find((row) => row.id === request.session_id && row.started);
+  if (request.subtype === "get_cloud_session_transcript" && started) return { status: "ok", entries: [...wrote(started), ...state.sent] };
   if (request.subtype === "get_cloud_session_transcript") return { status: "ok", entries: [...state.transcript, ...(state.lastWords[request.session_id] ?? []), ...state.sent] };
   if (request.subtype === "update_cloud_session") {
     const row = state.sessions.find((one) => one.id === request.session_id);
@@ -1147,10 +1244,19 @@ const answer = (request) => {
   }
 };
 const lines = readline.createInterface({ input: process.stdin });
+const session = process.argv.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length);
+const emit = (message) => process.stdout.write(JSON.stringify({ ...message, uuid: crypto.randomUUID(), session_id: session }) + "\\n");
+const usage = { input_tokens: 9_000, output_tokens: 40, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 lines.on("line", (line) => {
-  const { type, request_id, request } = JSON.parse(line);
+  const { type, request_id, request, uuid } = JSON.parse(line);
+  if (type === "user") {
+    const text = "I go on here, on the branch " + execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim() + ".";
+    emit({ type: "system", subtype: "init", cwd: process.cwd(), model: "claude-opus-5-6", tools: [], mcp_servers: [], permissionMode: "default", slash_commands: [], apiKeySource: "none", claude_code_version: "2.1.358" });
+    emit({ type: "assistant", parent_tool_use_id: null, message: { id: "msg_" + crypto.randomUUID(), type: "message", role: "assistant", model: "claude-opus-5-6", content: [{ type: "text", text }], stop_reason: null, stop_sequence: null, usage } });
+    emit({ type: "result", subtype: "success", is_error: false, result: text, terminal_reason: "completed", duration_ms: 1, duration_api_ms: 1, num_turns: 1, stop_reason: "end_turn", total_cost_usd: 0, usage, modelUsage: {}, permission_denials: [], user_message_uuid: uuid });
+  }
   if (type !== "control_request") return;
-  const response = answer(request);
+  const response = answer(request) ?? (request.subtype.includes("cloud") ? undefined : {});
   process.stdout.write(JSON.stringify({ type: "control_response", response: response === undefined ? { subtype: "error", request_id, error: "made up" } : { subtype: "success", request_id, response } }) + "\\n");
 });
 lines.on("close", () => process.exit(0));
@@ -1179,7 +1285,7 @@ export const providerInstances = Effect.fn("uiStates.providerInstances")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const agent = path.resolve(import.meta.dirname, "../../apps/server/scripts/dev-replay-agent.ts");
-  const cloud = state === "cloud" || state === "waiting";
+  const cloud = state === "cloud" || state === "cloud-start" || state === "waiting";
   const unanswered = state === "setup" || state === "two-accounts";
   const scenarios = [];
   for (const [id, recording] of Object.entries(RECORDINGS)) {
@@ -1406,6 +1512,9 @@ const dateBoardBack = (input: {
     }
   });
 
+/** Where the made-up cloud agents put their work. */
+const CLOUD_BRANCH = "claude/made-up-task";
+
 /** Makes a state on a started app and returns its first chat, if it has one. */
 export const makeState = Effect.fn("uiStates.makeState")(function* (input: {
   readonly state: StateName;
@@ -1416,6 +1525,8 @@ export const makeState = Effect.fn("uiStates.makeState")(function* (input: {
   readonly folder: string;
   /** Gives the first project a repository on the made-up GitHub. */
   readonly putOnGitHub?: FakeGitHub["setupProject"];
+  /** The proxy behind which the projects of `cloud-start` have their remotes. */
+  readonly remotes?: string;
 }) {
   const { chats }: State = STATES[input.state];
   if (chats === null) return undefined;
@@ -1463,6 +1574,30 @@ export const makeState = Effect.fn("uiStates.makeState")(function* (input: {
         : git(["remote", "add", "origin", "https://gitlab.com/made-up/website.git"]);
     }
 
+    if (input.state === "cloud-start") {
+      const bare = path.join(input.folder, "remotes/made-up", `${title}.git`);
+      yield* git(["switch", "--quiet", "--create", CLOUD_BRANCH]);
+      yield* fs.writeFileString(path.join(workspace, "team.md"), "# Our team\n");
+      yield* git(["add", "--all"]);
+      yield* git([...author, "commit", "--quiet", "--no-gpg-sign", "--message", "Add the team"]);
+      yield* git(["switch", "--quiet", "main"]);
+      yield* git(["clone", "--quiet", "--bare", workspace, bare]);
+      yield* git(["--git-dir", bare, "update-server-info"]);
+      yield* git(["branch", "--quiet", "-D", CLOUD_BRANCH]);
+      yield* git(["remote", "add", "origin", `http://github.com/made-up/${title}.git`]);
+      // Nothing is asked of the real GitHub.
+      yield* git(["config", "http.proxy", input.remotes ?? "http://127.0.0.1:9"]);
+      yield* git(["fetch", "--quiet", "origin"]);
+      yield* git(["branch", "--quiet", "--set-upstream-to", "origin/main"]);
+      if (title === "website") {
+        yield* fs.writeFileString(path.join(workspace, "prices.md"), "# Prices\n");
+        yield* git(["add", "--all"]);
+        yield* git([...author, "commit", "--quiet", "--no-gpg-sign", "--message", "Add prices"]);
+        yield* fs.writeFileString(path.join(workspace, "README.md"), "# Our website\n");
+        yield* fs.writeFileString(path.join(workspace, "about.md"), "# About us\n");
+      }
+    }
+
     // After the commit and ignored, as such folders often are.
     if (chats.some((chat) => chat.recording === "wrote" && chat.project === title)) {
       yield* fs.writeFileString(path.join(workspace, ".git/info/exclude"), "_notes/\n");
@@ -1481,6 +1616,7 @@ export const makeState = Effect.fn("uiStates.makeState")(function* (input: {
   });
   const projects = new Map<string, ProjectId>();
   const titles = chats.map((chat) => chat.project ?? "demo-project");
+  if (input.state === "cloud-start") titles.push("shop", "website");
   if (titles.length === 0) titles.push("demo-project");
   if (input.putOnGitHub !== undefined) titles.push("website");
   for (const title of new Set(titles)) {

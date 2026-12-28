@@ -30,6 +30,7 @@ import {
   readHiddenNavigationEntries,
   subscribeHiddenNavigationEntries,
 } from "../hooks/useHiddenNavigationEntries";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { environmentThreadShells } from "./threads";
@@ -54,6 +55,21 @@ export const cloudAgentEnvironment = {
     staleTimeMs: 15_000,
     idleTtlMs: 10 * 60_000,
     refreshIntervalMs: 60_000,
+  }),
+  pictures: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cloud-agents:pictures",
+    tag: WS_METHODS.cloudAgentsPictures,
+    asksOnlyWhileShown: true,
+    staleTimeMs: 60_000,
+    idleTtlMs: 60_000,
+  }),
+  start: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:cloud-agents:start",
+    tag: WS_METHODS.cloudAgentsStart,
+  }),
+  bringHere: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:cloud-agents:bring-here",
+    tag: WS_METHODS.cloudAgentsBringHere,
   }),
   send: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:cloud-agents:send",
@@ -108,6 +124,17 @@ const openPageList = Atom.family((key: string) => {
   );
 });
 
+/** Agents started from here, shown until the account's list has them. */
+const startedHereAtom = Atom.keepAlive(Atom.make<ReadonlyArray<CloudAgentEntry>>([]));
+
+export const rememberStartedCloudAgent = (agent: CloudAgentEntry) =>
+  appAtomRegistry.update(startedHereAtom, (agents) => [...agents, agent]);
+
+export const forgetStartedCloudAgent = (id: string) =>
+  appAtomRegistry.update(startedHereAtom, (agents) =>
+    agents.some((agent) => agent.id === id) ? agents.filter((agent) => agent.id !== id) : agents,
+  );
+
 const cloudAgentsAtom = Atom.family((view: ListedView) =>
   Atom.make((get): CloudAgentsView => {
     const results = get(cloudAgentServersAtom).map((environmentId) => ({
@@ -138,6 +165,11 @@ const cloudAgentsAtom = Atom.family((view: ListedView) =>
         }
       }
     }
+    if (view !== "archivedPage") {
+      for (const agent of get(startedHereAtom)) {
+        if (!byId.has(agent.id)) byId.set(agent.id, agent);
+      }
+    }
     return {
       agents: [...byId.values()].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)),
       accounts,
@@ -149,6 +181,65 @@ const cloudAgentsAtom = Atom.family((view: ListedView) =>
     };
   }),
 );
+
+type CloudAccount = "loading" | "none" | CloudAgentAccount["state"];
+
+const NO_ACCOUNT_ATOM = Atom.make<CloudAccount>("loading");
+const cloudAccountAtom = Atom.family((key: string) => {
+  const { environmentId, instanceId } = JSON.parse(key) as {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: CloudAgentAccount["instanceId"];
+  };
+  return Atom.make((get): CloudAccount => {
+    const result = get(viewList(environmentId, "sidebar"));
+    const list = AsyncResult.getOrElse(result, () => null);
+    if (list === null) return result._tag === "Failure" ? "unreadable" : "loading";
+    const account = list.accounts.find(
+      (one) => one.instanceId === instanceId || one.sharedWith?.includes(instanceId),
+    );
+    return account?.state ?? "none";
+  });
+});
+
+/** Whether this account runs cloud agents; `none` when its provider has nothing like them. */
+export function useCloudAccount(
+  account: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: CloudAgentAccount["instanceId"] | null;
+  } | null,
+): CloudAccount {
+  const state = useAtomValue(
+    account?.instanceId ? cloudAccountAtom(JSON.stringify(account)) : NO_ACCOUNT_ATOM,
+  );
+  return account !== null && account.instanceId === null ? "none" : state;
+}
+
+const FOLLOW_STARTED_MS = 10_000;
+const FOLLOW_STARTED_AT_MOST_MS = 5 * 60_000;
+
+/** Reads an agent that was just started here often, until it is listed and wrote something. */
+export function useFollowStartedCloudAgent(
+  agent: CloudAgentEntry,
+  wrote: boolean,
+  read: () => void,
+) {
+  const started = useAtomValue(startedHereAtom, (agents) =>
+    agents.find((one) => one.id === agent.id),
+  );
+  // Until the list has the agent, the page shows the entry that was made here.
+  const startedAt = wrote && started !== agent ? undefined : started?.createdAt;
+  const readStable = useStableCallback(read);
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- a timer that asks the server while the agent starts
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    const timer = setInterval(() => {
+      if (Date.now() - Date.parse(startedAt) > FOLLOW_STARTED_AT_MOST_MS) clearInterval(timer);
+      readStable();
+      refreshCloudAgents();
+    }, FOLLOW_STARTED_MS);
+    return () => clearInterval(timer);
+  }, [readStable, startedAt]);
+}
 
 export function useCloudAgents(archived: boolean): CloudAgentsView {
   return useAtomValue(cloudAgentsAtom(archived ? "archivedPage" : "page"));

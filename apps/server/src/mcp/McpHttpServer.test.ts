@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   EventId,
   OrchestratorMcpFailure,
+  type PreviewAutomationPageList,
   PreviewTabId,
   ProjectId,
   ProviderInstanceId,
@@ -346,7 +347,7 @@ it.effect.each([
           threadId,
         });
         expect(event.request.input).toEqual(
-          images && requests !== 7 ? {} : { pixelsRequired: false },
+          images && requests !== 7 ? { list: true } : { list: true, pixelsRequired: false },
         );
         return broker.respond({
           clientId: "mcp-image-option-client",
@@ -432,7 +433,7 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
       const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
       yield* Stream.runForEach(events, (event) => {
         if (event.type === "connected") return Deferred.succeed(connected, undefined);
-        expect(event.request.input).toEqual({ fullScreenshot: true });
+        expect(event.request.input).toEqual({ list: true, fullScreenshot: true });
         return broker.respond({
           clientId: "mcp-save-client",
           connectionId: event.connectionId,
@@ -669,6 +670,54 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
       expect(Buffer.byteLength(body?.type === "text" ? body.text : "", "utf8")).toBeLessThanOrEqual(
         McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
       );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("pages through a long list with nothing left out unsaid", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const list = Array.from({ length: 900 }, (_, i) => `[abc-${i + 1}] button "削除 ${i + 1}"`);
+      yield* serveSnapshots("mcp-page-list-client", {
+        url: "http://example.test/",
+        title: "Example",
+        loading: false,
+        list,
+        firstInView: 400,
+        viewport: { width: 1280, height: 800, scrollY: 9000, pageHeight: 20_000 },
+        problems: [],
+        omitted: ["3 log entries (full=true)"],
+      } satisfies PreviewAutomationPageList);
+      const read = Effect.fnUntraced(function* (input: Record<string, unknown>) {
+        const result = yield* callSnapshot(input);
+        const body = result.content[1];
+        const text = body?.type === "text" ? body.text : "";
+        expect(decodeJsonText(text)).toEqual(result.structuredContent);
+        expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+          McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
+        );
+        return result.structuredContent as { list: string; omitted: ReadonlyArray<string> };
+      });
+
+      // A scrolled tab starts where it is, and names both ends that are missing.
+      const inView = yield* read({});
+      expect(inView.list).toContain(list[400]);
+      expect(inView.omitted[0]).toMatch(/^lines 1 to \d+ above \(fromLine=1\)$/);
+      expect(inView.omitted.at(-1)).toBe("3 log entries (full=true)");
+
+      const seen: Array<string> = [];
+      let from: number | undefined = 1;
+      while (from !== undefined) {
+        const page: { list: string; omitted: ReadonlyArray<string> } = yield* read({
+          fromLine: from,
+        });
+        seen.push(...page.list.split("\n"));
+        const next: string | undefined = page.omitted
+          .map((missing) => /below \(fromLine=(\d+)\)$/.exec(missing)?.[1])
+          .find((line) => line !== undefined);
+        from = next === undefined ? undefined : Number(next);
+      }
+      expect(seen).toEqual(list);
     }),
   ).pipe(Effect.provide(layerTest)),
 );

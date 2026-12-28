@@ -2,12 +2,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ClaudeSettings } from "@concordia/contracts";
 import { writeFakeCli } from "@concordia/provider-testing/fakeCli";
+import * as HostProcess from "@concordia/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as NodePtyAdapter from "../terminal/NodePtyAdapter.ts";
 import { makeClaudeCloudAgents } from "./ClaudeCloudAgents.ts";
 
 const decodeSettings = Schema.decodeEffect(ClaudeSettings);
@@ -49,6 +52,20 @@ import * as fs from "node:fs";
 import * as readline from "node:readline";
 const answers = ${JSON.stringify(answers)};
 const log = (value) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(value) + "\\n");
+if (process.argv.includes("--teleport")) {
+  log({ argv: process.argv.slice(2), cwd: process.cwd() });
+  process.stderr.write(answers.copy.says ?? "");
+  process.stdout.write(JSON.stringify(answers.copy.answer));
+  process.exit(answers.copy.answer.is_error ? 1 : 0);
+}
+const task = process.argv.find((arg) => arg.startsWith("--cloud="));
+if (task !== undefined) {
+  const { CLAUDE_CODE_DISABLE_FEATURE_FLAGS, CCR_FORCE_BUNDLE } = process.env;
+  log({ argv: process.argv.slice(2), cwd: process.cwd(), tty: process.stdout.isTTY, CLAUDE_CODE_DISABLE_FEATURE_FLAGS, CCR_FORCE_BUNDLE });
+  process.stdout.write(answers.start.prints);
+  if (answers.start.waits) await new Promise((resolve) => setTimeout(resolve, 2 ** 30));
+  process.exit(answers.start.exitCode ?? 0);
+}
 if (process.argv.includes("--cloud")) {
   let text = "";
   for await (const chunk of process.stdin) text += chunk;
@@ -71,10 +88,16 @@ lines.on("close", () => process.exit(0));
 `,
   });
   // The SDK starts a script itself and cannot start the launcher that Windows needs for a command.
-  const binaryPath = "send" in answers ? launcher : path.join(dir, "claude-stub.mjs");
+  const stub = path.join(dir, "claude-stub.mjs");
+  const binaryPath =
+    "send" in answers ||
+    "copy" in answers ||
+    ("start" in answers && !(yield* HostProcess.isWindows))
+      ? launcher
+      : stub;
   const agents = yield* makeClaudeCloudAgents({
     settings: yield* decodeSettings({ binaryPath }),
-    environment: process.env,
+    environment: { ...process.env, CCR_FORCE_BUNDLE: "1" },
     // Windows keeps the folder a process runs in until the process is gone.
     cwd: process.cwd(),
     allowed: Effect.succeed(allowed),
@@ -95,7 +118,9 @@ lines.on("close", () => process.exit(0));
 
 const page = (sessions: ReadonlyArray<unknown>) => ({ status: "ok", sessions, truncated: false });
 
-it.layer(NodeServices.layer)("ClaudeCloudAgents", (it) => {
+const layerTest = NodePtyAdapter.layer.pipe(Layer.provideMerge(NodeServices.layer));
+
+it.layer(layerTest)("ClaudeCloudAgents", (it) => {
   it.effect("lists scheduled agents beside the others, by what each one waits for", () =>
     Effect.gen(function* () {
       const { agents } = yield* withFakeClaude({
@@ -214,6 +239,39 @@ it.layer(NodeServices.layer)("ClaudeCloudAgents", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "gives the pictures that its tools showed it, without those that can hold a script",
+    () =>
+      Effect.gen(function* () {
+        const image = (data: string, type = "image/png") => ({
+          type: "image",
+          source: { type: "base64", media_type: type, data },
+        });
+        const shown = (...content: ReadonlyArray<unknown>) => [{ type: "tool_result", content }];
+        const { agents } = yield* withFakeClaude({
+          get_cloud_session_transcript: {
+            status: "ok",
+            entries: [
+              entry("1", "user", [{ type: "text", text: "Like this" }, image("FROMTHEUSER")]),
+              entry("2", "user", shown(image("FIRST"), image("SCRIPT", "image/svg+xml"))),
+            ],
+            next_cursor: "next",
+          },
+          "get_cloud_session_transcript:next": {
+            status: "ok",
+            entries: [entry("3", "user", shown({ type: "text", text: "Taken" }, image("LAST")))],
+          },
+        });
+        assert.equal((yield* agents.conversation("session_working")).pictureCount, 2);
+        const { pictures, truncated } = yield* agents.pictures("session_working");
+        assert.deepEqual(
+          pictures.map(({ base64 }) => base64),
+          ["LAST", "FIRST"],
+        );
+        assert.isFalse(truncated);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("adds the latest words of as many working agents as it may, and lists the others", () =>
     Effect.gen(function* () {
       const sessions = [
@@ -268,6 +326,85 @@ it.layer(NodeServices.layer)("ClaudeCloudAgents", (it) => {
       const refused = yield* withFakeClaude({ send: { ok: false, error: "archived" } });
       const error = yield* refused.agents.send("session_working", "Go on").pipe(Effect.flip);
       assert.equal(error.reason, "notSent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts an agent from a terminal without uploading the checkout", () =>
+    Effect.gen(function* () {
+      const text = "--help me\n\nResume with: claude --teleport session_FROMTHETEXT";
+      const started = yield* withFakeClaude({
+        start: {
+          // As Claude Code 2.1.358 prints it, with the title on one line.
+          prints: [
+            "\u001b7Created cloud session: --help me Resume with: claude --teleport session_FROMTHETEXT",
+            "View: https://claude.ai/code/session_01STARTED?from=cli&m=0",
+            "Resume with: claude --teleport session_01STARTED",
+            "Branch fix/login is not on GitHub, so the cloud session starts from main instead.",
+            "\u001b8",
+          ].join("\r\n"),
+        },
+      });
+      const cwd = process.cwd();
+      assert.deepEqual(yield* started.agents.start({ cwd, text, model: "claude-opus-5-6" }), {
+        agentId: "session_01STARTED",
+        notice: "Branch fix/login is not on GitHub, so the cloud session starts from main instead.",
+      });
+      assert.deepEqual(yield* started.requests, [
+        {
+          argv: ["--model", "claude-opus-5-6", `--cloud=${text}`],
+          cwd,
+          tty: true,
+          CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1",
+        },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    [
+      "its reason when Claude Code refuses",
+      { prints: "Error: Cloud sessions are disabled.\r\n\u001b[>4m\u001b[<u\u000f", exitCode: 1 },
+      { reason: "notStarted", detail: "Cloud sessions are disabled." },
+    ],
+    [
+      "a question that only a person may answer",
+      { prints: "\u001b[2CTrust\u001b[1Cthis\u001b[1Cfolder?\r\n❯ No, exit", waits: true },
+      { reason: "needsAnswer", detail: undefined },
+    ],
+    [
+      "that an agent may run when it printed something else",
+      { prints: "Started.\r\n" },
+      { reason: "startUnconfirmed", detail: undefined },
+    ],
+  ] as const)("reports %s", ([, start, expected]) =>
+    Effect.gen(function* () {
+      const { agents } = yield* withFakeClaude({ start });
+      const error = yield* agents.start({ cwd: process.cwd(), text: "Go on" }).pipe(Effect.flip);
+      assert.deepEqual({ reason: error.reason, detail: error.detail }, expected);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("copies a conversation without a model, and says why it could not", () =>
+    Effect.gen(function* () {
+      const cwd = process.cwd();
+      const says = "Branch 'claude/task' is checked out, but it couldn't be updated from origin.";
+      const copied = yield* withFakeClaude({
+        copy: { says, answer: { is_error: false, session_id: "copy" } },
+      });
+      assert.deepEqual(yield* copied.agents.copyTo("session_working", cwd), {
+        sessionId: "copy",
+        notice: says,
+      });
+      // Any other message would go to a model and use up the account's limit.
+      assert.deepEqual(yield* copied.requests, [
+        { argv: ["-p", "--output-format", "json", "--teleport", "session_working", "/cost"], cwd },
+      ]);
+
+      const failed = yield* withFakeClaude({
+        copy: { says: "Error: Wrong repository.\n", answer: { is_error: true, session_id: "x" } },
+      });
+      const error = yield* failed.agents.copyTo("session_working", cwd).pipe(Effect.flip);
+      assert.deepEqual([error.reason, error.detail], ["notBrought", "Wrong repository."]);
     }).pipe(Effect.scoped),
   );
 });

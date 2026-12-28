@@ -11,6 +11,7 @@ import {
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2DomainEvent,
@@ -242,6 +243,22 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
+/** A guest does not see the board, so a message that points at it keeps only its own words. */
+const withoutBoard = <
+  Message extends { readonly context?: OrchestrationMessageContext | undefined },
+>(
+  message: Message,
+): Message =>
+  message.context?.records.some((record) => record.kind === "board")
+    ? {
+        ...message,
+        context: {
+          ...message.context,
+          records: message.context.records.filter((record) => record.kind !== "board"),
+        },
+      }
+    : message;
+
 /**
  * A guest sees that a file changed, never the text of the change, whatever its status, and that
  * the chat changed accounts, never their names, which can hold an email address.
@@ -260,6 +277,7 @@ const itemForGuest = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem =>
   ) {
     return { ...item, input: {}, output: {} };
   }
+  if (item.type === "user_message") return withoutBoard(item);
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
@@ -280,6 +298,7 @@ const eventForGuest = <Event extends OrchestrationV2DomainEvent>(
   if (event.type === "turn-item.updated") {
     return { ...event, payload: itemForGuest(event.payload) };
   }
+  if (event.type === "message.updated") return { ...event, payload: withoutBoard(event.payload) };
   if (event.type === "run.created" || event.type === "run.updated") {
     return { ...event, payload: runForGuest(event.payload) };
   }
@@ -680,6 +699,7 @@ const make = Effect.gen(function* () {
         ...snapshot.projection,
         thread: threadForGuest(snapshot.projection.thread),
         runs: snapshot.projection.runs.map(runForGuest),
+        messages: snapshot.projection.messages.map(withoutBoard),
         turnItems: snapshot.projection.turnItems.map(itemForGuest),
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowForGuest),
       }),

@@ -8,7 +8,7 @@ Say which commit you used, your system, and the steps. One person reads the repo
 
 If T3 Code has the same problem, report it to [T3 Tools](https://github.com/pingdotgg/t3code/security) as well.
 
-Concordia is an early alpha. Only the newest version and the newest state of the `main` branch get fixes.
+One person makes Concordia with coding agents. Only the newest version and the newest state of the `main` branch get fixes.
 
 ## What to expect
 

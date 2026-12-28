@@ -3377,6 +3377,7 @@
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
+  "8fd302eb945b8130": "¿Ejecutar este comando bloqueado una vez?",
   "983f531acc51c3c2": "¿Por qué se me pregunta esto?",
   "2f74dfe54d8347e3": "El acceso completo omite las aprobaciones, pero una regla de preguntar en los ajustes del propio agente coincide con esta acción, así que sigue preguntando. Quita o restringe esa regla para dejar de ver estas solicitudes.",
   "22bb6eeef6a7e5db": "El acceso completo omite las aprobaciones, pero el agente sigue deteniéndose en algunas comprobaciones de seguridad propias que ningún ajuste puede omitir, como una eliminación cuya ruta no puede verificar. Concordia no puede desactivarlas, así que revisa la solicitud y apruébala si es lo que esperas.",
@@ -6132,6 +6133,7 @@
   "4a293e5eccd4847d": "No se encontraron refs.",
   "24f207ab3dee1a15": "Iniciar desde el remoto",
   "4cc01e8063a057e9": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
+  "4862cf18e5f555f3": "En la nube",
   "688481c7d3782a33": "Nuevo worktree",
   "83a00a8b00f571db": "Checkout actual",
   "a54a9f0d562e75b2": "Recursivo",
@@ -7648,6 +7650,8 @@
   "3cfff9baf0809826": "Solicitud de invitado",
   "fdfb7966ab932a7c": "Se necesita una respuesta",
   "ffcfc3d5389fdadb": "Abrir chat",
+  "524c62a0744fc1ae": "La tarea programada falló",
+  "b348a393617fb057": "Abrir tarea",
   "6d4d7fa4e32da95c": "Este hilo está en su propia ventana",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Tú:",
@@ -9324,6 +9328,10 @@
   "1ed68d1bf9db2d7a": "Sin niveles de esfuerzo",
   "c4a614427d045f96": "Cancelar",
   "b4707ca271ed6492": "Rechazar",
+  "7d52a654fcfd2e60": "Aceptar",
+  "c2db7e848201285c": ["Comando bloqueado aceptado una vez: ", ["command"]],
+  "8fd6ad613996649d": ["Comando bloqueado rechazado: ", ["command"]],
+  "ba3f6891c5e23d47": ["Comando bloqueado sin respuesta: ", ["command"]],
   "bf587ec07350b1ba": "Permitir siempre en esta sesión",
   "a33947f17a81a235": "Aprobar",
   "a8175464e9a87042": "Más opciones de aprobación",
@@ -10665,6 +10673,16 @@
       }
     ]
   ],
+  "4405d8820e843eae": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commit más"],
+        "other": [["count"], " commits más"]
+      }
+    ]
+  ],
   "c7a5ce82a5328a00": [
     [
       "count",
@@ -10822,6 +10840,7 @@
   "05d9e1b5134052c8": "Desplazarse al final",
   "c9abb1f1d73b02f5": "Aprobación de comando",
   "7b3d8a0f4282aa0f": "Comando",
+  "98b28d934fd1a647": "Carpeta",
   "477d148a74f0ac47": "Aprobación de cambio de archivo",
   "869abeccaab20e89": "Aprobación de lectura de archivo",
   "4c02201b4a55b4e9": "Archivo a leer",
@@ -11255,6 +11274,44 @@
   "5178f36f8b4c5b99": "Puede que se haya eliminado. El resto del chat sigue aquí.",
   "93df0db4a795b0c2": "La cita no hace referencia a una respuesta del asistente",
   "8b12cec191057d09": "El texto seleccionado sigue guardado en tu cita.",
+  "c12e5f437464d531": [["provider"], " no puede iniciar agentes en la nube."],
+  "938f73a6cacc448a": [
+    "Activa primero el acceso al uso de ",
+    ["accountName"],
+    " en Ajustes → Cuentas y límites."
+  ],
+  "61dff1df5a6931df": [
+    "Concordia no pudo comprobar si ",
+    ["accountName"],
+    " tiene agentes en la nube."
+  ],
+  "8808c5c2232c70b4": "Esto necesita un proyecto de GitHub.",
+  "807bb30b47ec0d70": "Esto no puede iniciarse en la nube",
+  "6ad700259c1f3072": [["branch"], " no está en GitHub, así que el agente parte de otra rama."],
+  "387482795cf0ab6d": [
+    [
+      "commits",
+      "plural",
+      {
+        "one": [["commits"], " commit sin enviar."],
+        "other": [["commits"], " commits sin enviar."]
+      }
+    ]
+  ],
+  "8be59394d7168eb2": [
+    [
+      "files",
+      "plural",
+      {
+        "one": [["files"], " archivo modificado sin confirmar."],
+        "other": [["files"], " archivos modificados sin confirmar."]
+      }
+    ]
+  ],
+  "f0387de3929564c4": "El agente en la nube no verá tu trabajo más reciente",
+  "8dda24fbd781f4dc": "En la nube",
+  "c10db2a2e60245a7": "Comprobando la cuenta…",
+  "897d10d6b27f54ee": "Continúa con este ordenador apagado. Parte de GitHub, sin archivos sin guardar. Consume el uso en la nube de tu cuenta.",
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "El contexto se compacta automáticamente cuando hace falta.",
   "599230b637e5b1a8": "Esperando al servidor para poder enviar los archivos adjuntos",
@@ -11383,6 +11440,10 @@
   "9d12409279d83ea5": ["No se pudo ejecutar el script \"", ["name"], "\"."],
   "0a58171324dc365f": "No se pudo abrir la vista previa",
   "d20f79d41609a48e": "Bloque de código del chat",
+  "e9e94b88562c3d36": "Este servidor no puede iniciar agentes en la nube. Actualízalo primero.",
+  "f19ab6d76d1fac40": "Un agente en la nube solo recibe texto. Quita primero los adjuntos y las citas.",
+  "ac2e08c3de715b78": "El agente en la nube no se inició.",
+  "f002a01899ceca9c": "Agente en la nube iniciado",
   "31b60d3150b19482": "Esta pregunta no admite adjuntos.",
   "ae7c801438d57a3c": ["'", ["name"], "' no se pudo leer como imagen."],
   "422734bb99eac85f": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
@@ -11883,6 +11944,7 @@
   "32906eedaf3f26c6": ["Detener ", ["name"]],
   "933754876d6ccd32": "Detener",
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
+  "b72e0d7ccc533409": "Aquí solo están las más recientes. Todas están en claude.ai.",
   "c85769280573010d": ["Iniciar ", ["name"]],
   "3e25582e410be2d4": "Abrir",
   "106257ae43a893f4": "Iniciar",
@@ -12776,6 +12838,10 @@
   "2b97692df778f94d": "No se pudo recuperar el agente en la nube",
   "512c0fd8ae5f4b68": "Archivados",
   "45a78e2f59da2853": "De vuelta en Actuales",
+  "c225a0fa2ab364bd": "No se pudo traer aquí el agente en la nube",
+  "c62afb254ca1fc0a": ["Añade primero ", ["repository"], " como proyecto."],
+  "e268e8e50e18e6c9": "Este chat continúa desde el agente en la nube",
+  "41d6a7b38cb803a5": "El agente en la nube sigue como está y no ve lo que ocurre aquí.",
   "726a9e03c382e06c": [
     [
       "count",
@@ -18096,6 +18162,9 @@
   "ebbb5a55c5b3b08b": "Restablecer los chats inactivos al valor predeterminado",
   "4e3b95cdb04bff18": "Chats inactivos",
   "ca61a59160de5afd": "Sesión nueva cuando el contexto está lleno",
+  "d3ebcc771b807975": "El contexto cuenta como lleno al",
+  "550883088c2be550": "El próximo mensaje inicia una sesión nueva cuando se ha usado esta parte del contexto. Un número más bajo abarata cada mensaje, pero el agente depende más a menudo del mapa. Codex empieza como muy tarde al 81 %, porque compacta por su cuenta al 90 %.",
+  "b3f3a05e12f821fb": "Restablecer cuándo el contexto cuenta como lleno",
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "6c8a7141c18d3c7e": "Los agentes acceden a los servidores MCP HTTP a través de Concordia, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
   "889c35cc22f62748": "Pasarela MCP",
@@ -20950,6 +21019,7 @@
   "9b4cb2120752a649": "Elimina los archivos de registro rotados inactivos tras este número de días. Se conservan los registros actuales.",
   "80d58a3fd4e4212a": "Proyecto",
   "de770505be25f1ff": "Carpeta",
+  "b8ee31bb4f485919": "Motivo",
   "c45458479459e3f9": "Chat",
   "3c0300c97b7abfeb": [
     {
@@ -21946,6 +22016,7 @@
   "4ee4305040332225": "probar voz habla modelo transcripción reconocimiento",
   "6038bf222888a552": "barra lateral inactividad días sin actividad automáticamente",
   "7d2b1d79acbd10f0": "contexto lleno traspaso mapa compactación sesión nueva automática",
+  "4a51adb373f6b06f": "contexto lleno porcentaje umbral límite ventana traspaso mapa sesión nueva",
   "42e560dffea51948": "claude compactar chats inactivos contexto compactación sesión nueva pausa caché tokens uso resumen reanudar",
   "3792d438dd71b999": "pull request fusionar cerrada automáticamente barra lateral",
   "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
@@ -23259,12 +23330,22 @@
       "v": "v"
     }
   ],
+  "338307ecc2ea08fd": "Trayéndolo aquí…",
+  "06d8d80e643c1e18": "Traerlo aquí",
   "40675f1bcc5ec2e8": "Abrir en claude.ai",
   "9bd31b8911a11607": "Recuperar",
   "c6e1d4f94545dc5a": "Archivar",
+  "2ea18b0fde762449": "Se está iniciando. Lo que escriba aparecerá aquí.",
   "aee7c66aa21bc96c": "Lo que se le pidió",
   "f5d33dd68be821fd": "Mensajes anteriores",
   "e118acba12dd50bf": "Aquí solo están los más recientes. La conversación completa está en claude.ai.",
+  "73ee619fc8d1c7c3": [
+    "Imágenes que tomó o abrió: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "a3d55c8754547eff": "Todavía no ha escrito nada.",
   "307dd3d1aa264ae7": [
     "Espera a: ",
@@ -23289,6 +23370,7 @@
   "39f302383766be6d": "Mostrar comando",
   "a809ffd1c345c572": "Enviado. Leerá tu mensaje después del paso actual.",
   "76031fb9b67e2a8c": "Un agente en la nube archivado no acepta mensajes. Recupéralo para escribirle.",
+  "90c017fba4858aab": "Cargando sus imágenes",
   "b824dc7196e552ef": ["Archivar ", ["title"]],
   "26690e6582440adc": "Esperando para empezar",
   "06b6618cfc2df6a5": "Espera tu respuesta",
@@ -23347,6 +23429,7 @@
   "bea30a75ca5c63a6": "Agentes en la nube",
   "d89b42e4c1b8d4ce": "Actuales",
   "bfdbd5b90cc11a39": "Archivados",
+  "74c1aee4ed7adfb4": "Chats que trabajan ahora",
   "bc6d7c6f8a892c2c": "Equipo",
   "8d7d5e6e942f95db": "Un hilo",
   "52c4898e343bcacb": "Procesador",
@@ -24428,6 +24511,7 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "cc067fa27b48ffe0": ["Una sesión nueva empieza al ", ["percent"], " %"],
   "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "6a1d62b29c4562f0": "Las funciones de Labs no son estables",
   "478e0434e646dd0a": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
@@ -24781,6 +24865,7 @@
   "b3f96c23f636dcdd": ["Tablero (", ["shortcut"], ")"],
   "3fb882e9d9bace7b": ["Tablero. ", ["holds"]],
   "b1764b38ede7b518": "Tus preguntas en este chat, sus respuestas y lo que se decidió.",
+  "bf06ff3dc80cc9e2": ["Tablero, ", ["label"]],
   "637e4ad07bf63818": "Respuestas",
   "fae4b450da821426": "Decisiones",
   "321d0e151efabd70": "Abiertas",

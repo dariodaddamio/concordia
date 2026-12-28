@@ -91,6 +91,17 @@ export const ProviderApprovalPushHooks = Schema.Struct({
 });
 export type ProviderApprovalPushHooks = typeof ProviderApprovalPushHooks.Type;
 
+/** One command a hook of the user refused, which an agent asks to run once all the same. */
+export const ProviderApprovalRefusedCommand = Schema.Struct({
+  command: Schema.String,
+  folder: Schema.String,
+  /** Why the agent needs it, in its own words. */
+  reason: Schema.String,
+  /** The person's answer; absent while it is open and when the request ended without one. */
+  answer: Schema.optionalKey(Schema.Literals(["accepted", "declined"])),
+});
+export type ProviderApprovalRefusedCommand = typeof ProviderApprovalRefusedCommand.Type;
+
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;
 

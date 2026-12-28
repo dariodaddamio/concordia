@@ -178,7 +178,7 @@ describe("concordia pair", () => {
                   if (String(input).startsWith(origin)) return fetch(input, init);
                   assert.equal(
                     String(input),
-                    "https://pair-test.tail.ts.net/.well-known/t3/environment",
+                    "https://pair-test.tail.ts.net:8443/.well-known/t3/environment",
                   );
                   return serving
                     ? Response.json(testDescriptor)
@@ -188,7 +188,7 @@ describe("concordia pair", () => {
             );
 
             expect(serving).toBe(true);
-            assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
+            assert.include(output, "Pairing URL: https://pair-test.tail.ts.net:8443/pair#token=");
           }),
         "::1",
       ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

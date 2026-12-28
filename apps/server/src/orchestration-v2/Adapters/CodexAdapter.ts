@@ -105,6 +105,7 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
+  ProviderApprovalRefusedCommand,
   ProviderRequestKind,
   ProviderThreadId,
   ProviderTurnId,
@@ -2459,7 +2460,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          environment: {
+            ...(resolvedRuntime?.environment ?? adapterOptions.environment),
+            ...McpProviderSession.hookEnvironment(yield* mcpSessions.read(input.threadId)),
+          },
         });
         const compactionMode = Effect.gen(function* (): Effect.fn.Return<CodexCompaction> {
           if (yield* input.disableAutoCompaction ?? Effect.succeed(false)) return "latest";
@@ -2565,6 +2569,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
             const parsedVersion = version ? parseSemver(version) : null;
+            // Older hooks report the turn's folder for a command that runs in another.
+            yield* mcpSessions.reportsHookFolders(
+              adapterOptions.instanceId,
+              parsedVersion !== null && (parsedVersion.major > 0 || parsedVersion.minor >= 166),
+            );
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
@@ -5681,6 +5690,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          readonly refusedCommand?: ProviderApprovalRefusedCommand | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5767,6 +5777,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            ...(input.refusedCommand === undefined ? {} : { refusedCommand: input.refusedCommand }),
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -7380,7 +7391,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Concordia asking is the app itself, so there is no other app to name.
               ...(ownRequest === undefined
                 ? { appName: described.appName }
-                : { pushHooks: ownRequest.pushHooks }),
+                : { pushHooks: ownRequest.pushHooks, refusedCommand: ownRequest.refusedCommand }),
               options: described.options.flatMap((option) =>
                 option.decision !== "acceptAlways" || !CODEX_CONCORDIA_MCP_SERVERS.has(server)
                   ? [option]

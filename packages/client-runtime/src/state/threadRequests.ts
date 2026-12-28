@@ -5,10 +5,12 @@ import type {
   ThreadId,
   OrchestrationV2ThreadProjection,
   OrchestrationV2RuntimeRequest,
+  OrchestrationV2TurnItem,
   OrchestrationV2UserInputQuestion,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
+  ProviderApprovalRefusedCommand,
   ProviderApprovalDecision,
   ProviderRequestKind,
   RuntimeRequestId,
@@ -68,6 +70,8 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Set when Concordia itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Set when an agent asks to run one command a hook refused. */
+  readonly refusedCommand?: ProviderApprovalRefusedCommand;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
@@ -316,6 +320,34 @@ export function pushHooksApprovalRows(
       code: command,
     })),
   ];
+}
+
+export const REFUSED_COMMAND_QUESTION = msg("Run this blocked command once?");
+
+/** The two answers to a refused command. There is none that lasts longer. */
+export const REFUSED_COMMAND_ANSWERS = [
+  {
+    decision: "decline",
+    label: msg({ context: "verb, response to an approval request" })`Decline`,
+  },
+  {
+    decision: "accept",
+    label: msg({ context: "verb, response to an approval request" })`Accept`,
+  },
+] as const;
+
+/** What became of a refused command; null while it waits. */
+export function refusedCommandOutcome(
+  item: Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+) {
+  if (item.refusedCommand === undefined || item.status === "waiting") return null;
+  const command = item.refusedCommand.command.replace(/\s+/g, " ").trim();
+  if (item.refusedCommand.answer === "accepted") {
+    return msg`Blocked command accepted once: ${{ command }}`;
+  }
+  return item.refusedCommand.answer === "declined"
+    ? msg`Blocked command declined: ${{ command }}`
+    : msg`Blocked command not answered: ${{ command }}`;
 }
 
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
@@ -659,6 +691,9 @@ export function derivePendingThreadRequests(
         : {}),
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
+      ...(item?.type === "approval_request" && item.refusedCommand
+        ? { refusedCommand: item.refusedCommand }
+        : {}),
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),

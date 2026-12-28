@@ -13,6 +13,7 @@ import { estimateTextTokens, historyCost } from "./handoffBudget.ts";
 type Facts = OrchestrationV2HandoffMapFacts;
 type Excerpt = Facts["firstMessages"][number];
 type IndexEntry = Facts["index"][number];
+type RecentTurn = NonNullable<Facts["recentTurns"]>[number];
 type MapItem = OrchestrationV2TurnItem | { readonly id: TurnItemId; readonly skipped: true };
 
 const HANDOFF_MAP_MAX_BYTES = 32_000;
@@ -28,6 +29,11 @@ const STORED_INDEX_MIDDLE = 60;
 const STORED_INDEX_TAIL = 200;
 const STORED_FILES = 60;
 const STORED_COMMANDS = 25;
+const RECENT_TURNS = 3;
+const STORED_RECENT_FILES = 40;
+const STORED_COMMITS = 10;
+const STORED_FAILURES = 5;
+const STARTER_CHARS = 600;
 
 /** A cut that never leaves half a surrogate pair. */
 const headOf = (text: string, max: number) =>
@@ -88,10 +94,35 @@ const isTurning = (turn: Turn) =>
   TURNING_REQUEST.test(turn.request.slice(0, 2_000)) ||
   TURNING_REPLY.test(turn.reply.slice(0, 6_000));
 
+const GIT_COMMIT = /\bgit\b(?:\s+-{1,2}\S+(?:\s+[^\s-]\S*)?)*\s+commit\b/u;
+/** What `git commit` prints for each commit it made: `[branch 1a2b3c4] subject`. */
+const COMMIT_LINE = /^\[[^\]\n]*?\b([0-9a-f]{7,40})\] (.+)$/gmu;
+
+/** Who sent the message that opened a turn, or undefined for the owner. */
+function starterOf(
+  message: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+): string | undefined {
+  if (message.linkedSender !== undefined)
+    return `the agent in chat ${message.linkedSender.threadId} on a linked computer`;
+  if (message.senderThreadId !== undefined) return `the agent in chat ${message.senderThreadId}`;
+  if (message.scheduledTaskId !== undefined) return `the scheduled task ${message.scheduledTaskId}`;
+  if (message.creationSource === "provider") return "background work that reported back";
+  if (message.createdBy === "agent") return "another agent";
+  return message.createdBy === "system" ? "Concordia" : undefined;
+}
+
 interface Turn {
   readonly turn: number | null;
   readonly threadId: ThreadId;
+  readonly runId: OrchestrationV2TurnItem["runId"];
   readonly itemId: TurnItemId;
+  opener: Extract<OrchestrationV2TurnItem, { type: "user_message" }> | undefined;
+  answer: OrchestrationV2TurnItem | undefined;
+  plan: Extract<OrchestrationV2TurnItem, { type: "proposed_plan" }> | undefined;
+  readonly changed: Set<string>;
+  readonly commits: Map<string, string>;
+  /** The last failure of each command, dropped once the same command works. */
+  readonly failures: Map<string, OrchestrationV2TurnItem>;
   request: string;
   reply: string;
   files: number;
@@ -111,7 +142,7 @@ export function handoffMapFacts(input: {
   const turns: Turn[] = [];
   const messages: Array<Extract<OrchestrationV2TurnItem, { type: "user_message" }>> = [];
   const files = new Map<string, number | null>();
-  const commands: Array<Facts["doNotRepeat"][number]> = [];
+  const commands: Array<{ readonly entry: Facts["doNotRepeat"][number]; readonly by: Turn }> = [];
   let commandCount = 0;
   let lastReply: OrchestrationV2TurnItem | undefined;
   let lastError: OrchestrationV2TurnItem | undefined;
@@ -143,7 +174,14 @@ export function handoffMapFacts(input: {
       turn = {
         turn: run?.ordinal ?? null,
         threadId: item.threadId,
+        runId: item.runId,
         itemId: item.id,
+        opener: undefined,
+        answer: undefined,
+        plan: undefined,
+        changed: new Set(),
+        commits: new Map(),
+        failures: new Map(),
         request: "",
         reply: "",
         files: 0,
@@ -155,17 +193,21 @@ export function handoffMapFacts(input: {
     switch (item.type) {
       case "user_message":
         messages.push(item);
+        turn.opener ??= item;
         if (turn.request === "") turn.request = item.text;
         break;
       case "assistant_message":
         lastReply = item;
         turn.reply = item.text;
+        turn.answer = item;
         break;
       case "proposed_plan":
+        turn.plan = item;
         turn.reply = item.markdown;
         break;
       case "error":
         lastError = item;
+        turn.failures.set(item.id, item);
         break;
       case "file_change": {
         const paths = item.changes?.length
@@ -175,6 +217,8 @@ export function handoffMapFacts(input: {
         for (const path of paths) {
           files.delete(path);
           files.set(path, turn.turn);
+          turn.changed.delete(path);
+          turn.changed.add(path);
         }
         break;
       }
@@ -183,10 +227,21 @@ export function handoffMapFacts(input: {
         const failed = item.status === "failed" || (item.exitCode ?? 0) !== 0;
         const stopped = item.status === "cancelled" || item.status === "interrupted";
         if (failed) lastError = item;
+        if (!failed && GIT_COMMIT.test(item.input))
+          for (const [, hash, subject] of (item.output ?? "").matchAll(COMMIT_LINE))
+            turn.commits.set(hash!, subject!);
         const kind = sideEffectOf(item.input);
-        if (kind === undefined) break;
+        if (kind === undefined) {
+          if (!failed) turn.failures.delete(item.input);
+          // A search without a match also exits with 1.
+          else if (!READS_ONLY.test(item.input.trim()) || GIT_COMMIT.test(item.input)) {
+            turn.failures.delete(item.input);
+            turn.failures.set(item.input, item);
+          }
+          break;
+        }
         commandCount++;
-        commands.push({
+        const entry: Facts["doNotRepeat"][number] = {
           kind,
           command: oneLine(input.redact(item.input), COMMAND_CHARS),
           turn: turn.turn,
@@ -197,7 +252,8 @@ export function handoffMapFacts(input: {
               : item.status === "completed"
                 ? "done"
                 : "running",
-        });
+        };
+        commands.push({ entry, by: turn });
         if (commands.length > STORED_COMMANDS) commands.shift();
         break;
       }
@@ -215,6 +271,68 @@ export function handoffMapFacts(input: {
   const owner = byPerson.length === 0 ? messages : byPerson;
   const messageExcerpt = (item: (typeof messages)[number]) =>
     excerpt(item, withMessageSenderNote(item, item.text), MESSAGE_CHARS);
+  const quotedMessages = new Set(
+    [...owner.slice(0, EDGE_MESSAGES), ...owner.slice(-EDGE_MESSAGES)].map((item) => item.id),
+  );
+  const recent = turns
+    .filter(
+      (turn) =>
+        turn.answer !== undefined ||
+        turn.plan !== undefined ||
+        turn.changed.size > 0 ||
+        turn.commands > 0,
+    )
+    .slice(-RECENT_TURNS);
+  const failureLine = (item: OrchestrationV2TurnItem) => {
+    if (item.type === "error") return `failed: ${oneLine(input.redact(item.failure.message), 300)}`;
+    if (item.type !== "command_execution") return "failed";
+    const said = (item.output ?? "").trimEnd().split("\n").at(-1) ?? "";
+    return `failed, exit code ${item.exitCode ?? "unknown"}: ${oneLine(input.redact(item.input), COMMAND_CHARS)}${said === "" ? "" : ` -> ${oneLine(input.redact(said), 160)}`}`;
+  };
+  const recentTurn = (turn: Turn): RecentTurn => {
+    // The last error stands word for word under the open items.
+    const failures = [...turn.failures.values()].filter((item) => item !== lastError);
+    const commits = [...turn.commits];
+    const starter = turn.opener === undefined ? undefined : starterOf(turn.opener);
+    // The index line already holds a short one, and the owner's messages stand above.
+    const request =
+      starter === undefined ||
+      turn.opener === undefined ||
+      quotedMessages.has(turn.opener.id) ||
+      turn.request.length <= REQUEST_CHARS
+        ? undefined
+        : excerpt(turn.opener, turn.request, STARTER_CHARS);
+    const answer = turn.answer ?? turn.plan;
+    return {
+      turn: turn.turn,
+      threadId: turn.threadId,
+      runId: turn.runId,
+      itemId: turn.itemId,
+      ...(starter === undefined ? {} : { startedBy: starter }),
+      ...(request === undefined ? {} : { request }),
+      reply:
+        answer?.type === "assistant_message"
+          ? excerpt(answer, answer.text, REPLY_CHARS)
+          : answer?.type === "proposed_plan"
+            ? excerpt(answer, answer.markdown, REPLY_CHARS)
+            : null,
+      results: [
+        ...(turn.plan === undefined || turn.plan === answer
+          ? []
+          : [`proposed a plan; read it with ${itemCall(excerpt(turn.plan, "", 0))}`]),
+        ...failures.slice(-STORED_FAILURES).map(failureLine),
+        ...commits
+          .slice(-STORED_COMMITS)
+          .map(([hash, subject]) => `commit ${hash}: ${oneLine(input.redact(subject), 120)}`),
+      ],
+      omittedResults:
+        Math.max(0, failures.length - STORED_FAILURES) +
+        Math.max(0, commits.length - STORED_COMMITS),
+      files: [...turn.changed].slice(-STORED_RECENT_FILES),
+      fileCount: turn.changed.size,
+      ...(turn.status === undefined ? {} : { status: turn.status }),
+    };
+  };
   const entry = (turn: Turn): IndexEntry => ({
     turn: turn.turn,
     threadId: turn.threadId,
@@ -264,7 +382,11 @@ export function handoffMapFacts(input: {
     ...(gap > 0 ? { indexGap: { after: STORED_INDEX_HEAD, count: gap } } : {}),
     files: [...files].slice(-STORED_FILES).map(([path, turn]) => ({ path, turn })),
     fileCount: files.size,
-    doNotRepeat: commands,
+    recentTurns: recent.map(recentTurn),
+    doNotRepeat: commands.map(({ entry, by }) => {
+      const at = recent.indexOf(by);
+      return at === -1 ? entry : { ...entry, recent: at };
+    }),
     doNotRepeatCount: commandCount,
   };
 }
@@ -272,6 +394,11 @@ export function handoffMapFacts(input: {
 /** One part of the live state: its lines, or why the map does not have them. */
 export type HandoffMapPart =
   | { readonly lines: ReadonlyArray<string> }
+  | { readonly missing: string };
+
+/** For each of the facts' recent turns: what the saved chat holds beside the covered items. */
+export type HandoffMapRecentPart =
+  | { readonly turns: ReadonlyArray<ReadonlyArray<string>> }
   | { readonly missing: string };
 
 export interface HandoffMapLiveState {
@@ -286,6 +413,7 @@ export interface HandoffMapLiveState {
   readonly runningEnded?: boolean;
   readonly ports: HandoffMapPart;
   readonly openItems: HandoffMapPart;
+  readonly recent: HandoffMapRecentPart;
 }
 
 interface Limits {
@@ -295,18 +423,77 @@ interface Limits {
   readonly reply: number;
   readonly message: number;
   readonly error: number;
+  /** Results of the newest turn; its reply has the `reply` limit. */
+  readonly results: number;
+  /** For the turn before the newest and the one before that, their reply and their results. */
+  readonly older: readonly [OlderLimits, OlderLimits];
 }
 
-/** What gets shorter first when the map does not fit: index, state, lists, reply, messages. */
+interface OlderLimits {
+  readonly reply: number;
+  readonly results: number;
+}
+
+const WHOLE: OlderLimits = { reply: 4_000, results: 1_500 };
+const SHORT: OlderLimits = { reply: 800, results: 600 };
+const GONE: OlderLimits = { reply: 0, results: 0 };
+
+const FULL: Limits = {
+  index: 12_000,
+  state: 2_500,
+  list: 2_500,
+  reply: 6_000,
+  message: 4_000,
+  error: 2_000,
+  results: 2_500,
+  older: [WHOLE, WHOLE],
+};
+const SHORT_INDEX: Limits = { ...FULL, index: 3_000 };
+const NEWEST_ONLY: Limits = {
+  index: 2_000,
+  state: 800,
+  list: 800,
+  reply: 2_000,
+  message: 4_000,
+  error: 1_000,
+  results: 600,
+  older: [GONE, GONE],
+};
+
+/**
+ * What gets shorter first when the map does not fit: index, the older of the last turns, state,
+ * lists, the last reply, messages. The older turns are gone before a message loses a word.
+ */
 const STEPS: ReadonlyArray<Limits> = [
-  { index: 12_000, state: 2_500, list: 2_500, reply: 6_000, message: 4_000, error: 2_000 },
-  { index: 6_000, state: 2_500, list: 2_500, reply: 6_000, message: 4_000, error: 2_000 },
-  { index: 3_000, state: 2_500, list: 2_500, reply: 6_000, message: 4_000, error: 2_000 },
-  { index: 3_000, state: 800, list: 800, reply: 6_000, message: 4_000, error: 2_000 },
-  { index: 3_000, state: 800, list: 800, reply: 2_000, message: 4_000, error: 1_000 },
-  { index: 2_000, state: 800, list: 800, reply: 2_000, message: 1_500, error: 1_000 },
-  { index: 800, state: 400, list: 400, reply: 600, message: 500, error: 400 },
-  { index: 200, state: 150, list: 150, reply: 200, message: 120, error: 150 },
+  FULL,
+  { ...FULL, index: 6_000 },
+  SHORT_INDEX,
+  { ...SHORT_INDEX, older: [WHOLE, SHORT] },
+  { ...SHORT_INDEX, older: [SHORT, GONE] },
+  { ...SHORT_INDEX, state: 800, list: 800, results: 1_500, older: [SHORT, GONE] },
+  NEWEST_ONLY,
+  { ...NEWEST_ONLY, index: 800, results: 300 },
+  { ...NEWEST_ONLY, index: 800, results: 300, message: 1_500 },
+  {
+    index: 400,
+    state: 400,
+    list: 400,
+    reply: 600,
+    message: 500,
+    error: 400,
+    results: 150,
+    older: [GONE, GONE],
+  },
+  {
+    index: 200,
+    state: 150,
+    list: 150,
+    reply: 200,
+    message: 120,
+    error: 150,
+    results: 100,
+    older: [GONE, GONE],
+  },
 ];
 
 const COMMAND_OUTCOMES = {
@@ -376,6 +563,77 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
     return [`${label}:`, ...taken.lines.map((line) => `- ${line}`)];
   };
 
+  const recentTurns = facts.recentTurns ?? [];
+  const shownFiles = new Set<string>();
+  const shownCommands = new Set<Facts["doNotRepeat"][number]>();
+  const recentItems = new Set<TurnItemId>();
+  const leftOut: RecentTurn[] = [];
+  if (recentTurns.length > 0 && "missing" in live.recent)
+    missing.push(`questions and decisions of the last turns (${live.recent.missing})`);
+  const effectLine = (command: Facts["doNotRepeat"][number]) =>
+    `${command.kind}${COMMAND_OUTCOMES[command.outcome]}: ${command.command}`;
+  const recent = recentTurns.flatMap((turn, position) => {
+    const age = recentTurns.length - 1 - position;
+    const limit =
+      age === 0 ? { reply: limits.reply, results: limits.results } : limits.older[age - 1]!;
+    if (limit.reply === 0) {
+      leftOut.push(turn);
+      return [];
+    }
+    recentItems.add(turn.itemId);
+    const files = turn.files.toReversed();
+    const effects = facts.doNotRepeat.filter((command) => command.recent === position);
+    const results = [
+      ...effects.map(effectLine),
+      ...("missing" in live.recent ? [] : (live.recent.turns[position] ?? [])),
+      ...turn.results,
+      ...files.map((path) => `changed ${path}`),
+    ];
+    const taken = takeLines(results, limit.results);
+    for (const command of effects.slice(0, taken.lines.length)) shownCommands.add(command);
+    for (const path of files.slice(0, Math.max(0, files.length - taken.omitted)))
+      shownFiles.add(path);
+    const left = taken.omitted + turn.omittedResults + turn.fileCount - turn.files.length;
+    const name = turnName(turn.turn);
+    if (left > 0) cuts.push(`${name}: ${count(left, "result")} left out`);
+    const isLast = turn.reply !== null && turn.reply.itemId === facts.lastReply?.itemId;
+    return [
+      [
+        `### ${name.slice(0, 1).toUpperCase()}${name.slice(1)}${turn.status === undefined ? "" : `, ended ${turn.status}`}`,
+        ...(turn.startedBy === undefined
+          ? []
+          : [`Started by ${turn.startedBy}, not by the owner.`]),
+        ...(turn.request === undefined
+          ? []
+          : [quoted("what it was asked", turn.request, limit.reply)]),
+        turn.reply === null
+          ? "The agent wrote no reply."
+          : quoted(isLast ? "agent's last reply" : "agent's reply", turn.reply, limit.reply),
+        ...(results.length + left === 0
+          ? []
+          : [
+              "Results:",
+              ...taken.lines.map((line) => `- ${line}`),
+              ...(left > 0
+                ? [
+                    `[cut here: ${count(left, "more result")}; read them with ${turn.turn === null ? itemCall(turn) : turnsCall(turn.threadId, turn.turn, turn.turn, "activity", 4_000)}]`,
+                  ]
+                : []),
+            ]),
+      ].join("\n"),
+    ];
+  });
+  if (leftOut.length > 0) {
+    const names = leftOut.map((turn) => turnName(turn.turn)).join(" and ");
+    cuts.push(`replies and results of ${names}`);
+    const [first, last] = [leftOut[0]!, leftOut.at(-1)!];
+    const calls =
+      first.turn !== null && last.turn !== null && first.threadId === last.threadId
+        ? turnsCall(first.threadId, first.turn, last.turn, "activity", 4_000)
+        : itemCall(first);
+    recent.unshift(`[cut here: replies and results of ${names}; read them with ${calls}]`);
+  }
+
   const indexLine = (entry: IndexEntry, detail: 0 | 1 | 2 | 3) => {
     const name = entry.turn === null ? `item ${entry.itemId}` : `${entry.turn}`;
     const work = [
@@ -383,8 +641,9 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
       ...(entry.commands > 0 ? [count(entry.commands, "command")] : []),
       ...(entry.status === undefined ? [] : [entry.status]),
     ].join(", ");
+    const above = recentItems.has(entry.itemId);
     const request = detail >= 2 ? oneLine(entry.request, detail === 2 ? 50 : 36) : entry.request;
-    return `${name}. ${request || "(no message)"}${detail > 0 || entry.reply === "" ? "" : ` -> ${entry.reply}`}${work === "" || detail === 3 ? "" : ` [${work}]`}`;
+    return `${name}. ${request || "(no message)"}${above || detail > 0 || entry.reply === "" ? "" : ` -> ${entry.reply}`}${above || work === "" || detail === 3 ? "" : ` [${work}]`}`;
   };
   const renderIndex = () => {
     for (const detail of [0, 1, 2, 3] as const) {
@@ -449,26 +708,32 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
       ),
     ),
   ];
-  const lastReply =
+  const lastReply = () =>
     facts.lastReply === null
       ? "None."
       : quoted("agent's last reply", facts.lastReply, limits.reply);
+  const lastReplyShown = recentTurns.some(
+    (turn) => recentItems.has(turn.itemId) && turn.reply?.itemId === facts.lastReply?.itemId,
+  );
+  const otherFiles = facts.files.filter((file) => !shownFiles.has(file.path));
   const files = takeLines(
-    facts.files.map((file) => `- ${file.path} (${turnName(file.turn)})`),
+    otherFiles.map((file) => `- ${file.path} (${turnName(file.turn)})`),
     limits.list,
     "last",
   );
-  const filesLeft = facts.fileCount - files.lines.length;
+  const filesAbove = facts.files.length - otherFiles.length;
+  const filesLeft = facts.fileCount - filesAbove - files.lines.length;
   if (filesLeft > 0) cuts.push(`files: ${count(filesLeft, "older file")} left out`);
+  const earlierCommands = facts.doNotRepeat.filter((command) => !shownCommands.has(command));
   const warnings = takeLines(
-    facts.doNotRepeat.map(
+    earlierCommands.map(
       (command) =>
         `- ${command.kind}, ${turnName(command.turn)}${COMMAND_OUTCOMES[command.outcome]}: ${command.command}`,
     ),
     limits.list,
     "last",
   );
-  const warningsLeft = facts.doNotRepeatCount - warnings.lines.length;
+  const warningsLeft = facts.doNotRepeatCount - shownCommands.size - warnings.lines.length;
   if (warningsLeft > 0) cuts.push(`commands: ${count(warningsLeft, "older command")} left out`);
   const error =
     facts.lastError === null
@@ -480,9 +745,7 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
   const state = [
     ...part("Task list", live.tasks, limits.state),
     ...part("Git", live.git, limits.state),
-    filesLeft === facts.fileCount
-      ? `Files this chat changed: ${facts.fileCount === 0 ? "none" : facts.fileCount}`
-      : `Files this chat changed (${facts.fileCount}):`,
+    `Files this chat changed${facts.fileCount === 0 ? ": none" : ` (${facts.fileCount}${filesAbove === 0 ? "" : `, ${filesAbove} of them named with the last turns`})${files.lines.length === 0 ? "" : ":"}`}`,
     ...files.lines,
   ];
   const running = [
@@ -521,9 +784,10 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
     "## The owner's messages",
     messages.length === 0 ? "None." : messages.join("\n\n"),
     "",
-    "## The agent's last reply",
-    lastReply,
-    "",
+    ...(lastReplyShown ? [] : ["## The agent's last reply", lastReply(), ""]),
+    ...(recent.length === 0
+      ? []
+      : ["## The last turns that did something, oldest first", recent.join("\n\n"), ""]),
     "## State of the work",
     ...state,
     "",
@@ -538,6 +802,11 @@ function renderAt(facts: Facts, live: HandoffMapLiveState, limits: Limits): stri
       ? ["None found."]
       : [
           "These commands already ran, unless a line says otherwise. Check their effect before you run one again.",
+          ...(shownCommands.size === 0
+            ? []
+            : [
+                `- ${count(shownCommands.size, "command")} of the last turns: see their results above`,
+              ]),
           ...warnings.lines,
         ]),
     "",
@@ -570,6 +839,7 @@ export const UNKNOWN_LIVE_STATE: HandoffMapLiveState = {
   running: { missing: "not read" },
   ports: { missing: "not read" },
   openItems: { missing: "not read" },
+  recent: { missing: "not read" },
 };
 
 /** The fullest map that fits `budget`, or null when not even the shortest does. */

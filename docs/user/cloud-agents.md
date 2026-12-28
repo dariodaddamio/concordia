@@ -1,41 +1,51 @@
 # Cloud agents
 
-Claude can run agents on Anthropic's computers, started on claude.ai or by a schedule. Concordia lists them for all your Claude accounts in one place.
+Start agents on Anthropic's computers, and read and answer them, for all your Claude accounts.
 
-Click the cloud in the sidebar, or choose **Open cloud agents** in the command palette. It is a place to look: you still talk to the chat that started them. A dot on the cloud means that an agent works. It turns orange only when an agent that no chat started needs you, and stops after three days without an answer.
+## Start one
+
+1. Open a new chat in a project that is on GitHub, and pick a Claude model of the account you want to use.
+2. Click **Current checkout** or **New worktree** below the message box and choose **In the cloud**.
+3. Write the task and send it.
+
+The agent works while your computer is off, and counts toward the cloud usage of your account. It gets your branch as it is on GitHub and your text, without files or commits that are only on your computer.
+
+| It does not start          | What to do                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| Claude Code has a question | Run `claude` with the same account in the project's folder, answer it, and send again |
+| GitHub is not connected    | Connect it on [claude.ai/code](https://claude.ai/code)                                |
+| **In the cloud** is gray   | Read the line below it                                                                |
 
 ## See what they do
 
-- **Working:** it runs now, waits to start, or waits for something and then goes on by itself, such as when its tests end. The line under its title is the last thing it wrote, and the time beside it says when.
-- **Needs you:** you started it yourself, and it waits for your answer or a problem stopped it, such as a usage limit.
-- **With their chat:** it waits or stopped too, but a chat started it. That chat reads its results, so you have nothing to do.
-- **Quiet:** its last turn ended, and it did not say whether it is done. It may still go on, for example when its own tests end. Open it to read what it wrote last.
-- **Finished:** it said that it is done.
+Click the cloud in the sidebar. If the list is empty, turn on **Usage access** for the account in **Settings → Accounts & limits** and update Claude Code.
 
-Each agent shows the chat that started it, such as `from Release notes`, also when a helper of that chat did it. Click the chat's name to open the chat, or **Open chat** when you look at the agent. Agents you started on claude.ai show their account instead.
+| Group               | What it means                                        |
+| ------------------- | ---------------------------------------------------- |
+| **Working**         | It runs, or waits for something such as its tests    |
+| **Needs you**       | You started it, and it has a question or a problem   |
+| **With their chat** | It waits, but a chat started it and takes care of it |
+| **Quiet**           | Its turn ended without saying whether it is done     |
+| **Finished**        | It said that it is done                              |
 
-Click an agent to read its last answer, what it was asked to do, and its branch and pull requests. **Cloud agents** at the top brings you back to the list. The list renews itself every two minutes. The arrows at the top renew it at once.
+Click an agent to read its last answer, its branch and pull requests, and to write to it. Click the name of the chat that started it to go there. Agents from claude.ai show their account.
 
-If an account can't be read, the page says so. Older agents, and the pictures that an agent made, are on claude.ai; the end of the list names the accounts that have older ones.
+**Pictures it took or opened** shows the newest pictures of an agent. Files that it only saved are on its branch. **Chats that work now** lists the chats on your computers whose agents are working.
 
-## See them in their chat
+**Archive** takes an agent off the list, and **Bring back** under **Archived** returns it. To stop an agent, open it on claude.ai.
 
-A chat whose cloud agents still work says so below its last message, such as **Waiting for 2 cloud agents**. The chat details say the same, and its row in the sidebar shows a cloud and **Waiting**. Click **Details** to see what each agent does and what it wrote last, also those that finished since your last message. Click an agent to open it here.
+## Bring one here
 
-An agent can go quiet while its tests run. While a command of the chat waits, agents that went quiet count too, and **Details** says since when they are quiet. The agents stand below the command that waits. If only one can be meant, the command has **Open cloud agent**.
+Click **Bring it here** to go on with an agent in a chat on this computer. The chat has the conversation, in a new worktree on the agent's branch, and uses the permissions of your new chats.
 
-**Stop** in that list ends only what the chat runs on its own computer. It does not stop a cloud agent.
+- The repository must be a project in Concordia, and the agent must have pushed its branch.
+- It is a copy. The agent in the cloud goes on and does not see the chat. **Archive** it if you no longer need it.
+- Of a very long conversation, you get Claude Code's summary of the oldest messages.
 
-The line can be up to five minutes behind. It is read again when a turn of the chat ends. If you hide **Cloud agents** in the sidebar, chats do not show theirs either.
+A chat on this computer cannot move to the cloud.
 
-## Write to one
+## In the chat that started them
 
-Type a message and press `Enter`. An agent that works reads it after its current step.
+The chat says, for example, **Waiting for 2 cloud agents** below its last message. **Details** shows what each one does. **Stop** there ends only what runs on your computer.
 
-## Put one away
-
-**Archive** takes an agent off the list. It does not promise to stop an agent that works: to stop one, open it on claude.ai. An agent that has waited for you for more than three days has **Archive** right in the list. **Archived** at the top shows the ones you put away, and **Bring back** returns one to the list.
-
-## If you see no agents
-
-Concordia uses the sign-in of each Claude account, so an account needs **Usage access** in **Settings → Accounts & limits**. It also needs a recent version of Claude Code.
+The list is updated every two minutes, the line in a chat every five.

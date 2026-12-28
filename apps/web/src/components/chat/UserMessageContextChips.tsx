@@ -20,6 +20,7 @@ import {
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
+import { BoardContextChip } from "../board/BoardContextChip";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -204,6 +205,14 @@ function UserMessageSkillChip(props: {
       onViewInstructions={skillInstructionsOpener(threadRef, skill)}
     />
   );
+}
+
+function UserMessageBoardChip(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "board" }>;
+  copyMarkdown: string;
+}) {
+  const { threadRef } = use(TimelineRowCtx);
+  return <BoardContextChip {...props} threadRef={threadRef} />;
 }
 
 function UserMessagePullRequestContextChip(props: {
@@ -442,6 +451,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "environment" ? (
           <EnvironmentContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "board",
+      canRender: (record) => record.kind === "board",
+      render: (record, context) =>
+        record.kind === "board" ? (
+          <UserMessageBoardChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

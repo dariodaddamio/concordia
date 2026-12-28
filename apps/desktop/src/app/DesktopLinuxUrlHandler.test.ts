@@ -37,7 +37,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     platform: "linux",
     isPackaged: true,
     isDevelopment: false,
-    displayName: "Concordia (Alpha)",
+    displayName: "Concordia",
     linuxDesktopEntryName: "io.github.dariodaddamio.concordia.desktop",
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
@@ -207,7 +207,7 @@ describe("DesktopLinuxUrlHandler", () => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "Concordia (Beta)",
+        displayName: "Concordia",
         execTarget: previous,
         scheme: "concordia",
       });
@@ -288,7 +288,7 @@ describe("DesktopLinuxUrlHandler", () => {
       assert.include(
         recorded.files[0]?.content,
         DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-          displayName: "Concordia (Alpha)",
+          displayName: "Concordia",
           execTarget: process.execPath,
           scheme: "concordia",
           iconPath: "/home/alice/.local/share/icons/io.github.dariodaddamio.concordia.desktop.png",

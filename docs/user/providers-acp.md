@@ -1,45 +1,48 @@
-# ACP providers
+# Other agents
 
-Concordia can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Accounts & limits**.
+Set up Grok Build, Kiro, Pi, Muse Code, fx, or any agent that speaks ACP, a common language between agents and apps.
 
-Concordia negotiates ACP v2 preview when supported and falls back to ACP v1 automatically. For `claude-agent-acp`, set `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=0` in the instance's environment overrides if you need ACP v1.
+Install the agent on the computer that runs the Concordia server and sign in. Then turn it on in **Settings → Accounts & limits**. If Concordia does not find it, set **Binary path**.
 
-## Add an agent
+| Agent                                           | How to install and sign in                                                                                                                                  | Needs at least             |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| [Grok Build](#grok-build)                       | Choose **Sign in** in Concordia, or set `CURSOR_API_KEY`                                                                                                    | Node.js 22.13, a paid plan |
+| [Kiro](https://kiro.dev/docs/cli/)              | `curl -fsSL https://cli.kiro.dev/install \| bash`, on Windows 11 `irm 'https://cli.kiro.dev/install.ps1' \| iex`. Then `kiro-cli login`, or `KIRO_API_KEY`. |                            |
+| [Pi](https://pi.dev)                            | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`. Then `pi` and `/login`.                                                                  | Pi 0.84.3, Node.js 22.19   |
+| [Muse Code](https://dev.meta.ai/docs/muse-code) | Meta's installer. Then `muse login`, or `META_API_KEY` in the settings of the account.                                                                      |                            |
+| [fx](https://fx.sh)                             | `curl -fsSL https://fx.sh/setup.sh \| bash`. Then `fx login`.                                                                                               | fx 0.0.13                  |
 
-- **From the ACP Registry**: Open **Settings → Accounts & limits → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
-- **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name.
+What each one may do without asking is in [Permission modes](./permission-modes.md#what-each-agent-supports).
 
-## Installation and updates
+## Add any other agent
 
-Registry agents run on your Concordia server (including when accessed remotely) and install under `~/.concordia/tools/<agent-id>/<version>/` with SHA-256 verification when provided. Concordia checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
+1. Open **Settings → Accounts & limits → Add provider → Show more**.
+2. Search the ACP Registry and click **Add**. Or choose **Local ACP command** and enter a program with its arguments, one in each line.
+3. Click **Sign in** on its card. API keys go into **Environment**.
 
-## Sign in
+These agents are made by others, so look at the source and license first. Concordia keeps them up to date. **List sessions** on the card brings in chats that the agent already has.
 
-Open the agent's account section in **Settings → Accounts & limits** and click **Sign in** (choose an auth method if multiple are offered).
+An agent added this way cannot go back in its own memory. After **Edit from here**, it starts a fresh session with the messages you kept.
 
-- **Browser sign-in**: Opens the auth URL on your device while the agent runs on the server.
-- **Terminal sign-in**: Runs in an in-app terminal on the server.
-- **API keys**: Add required variables in the instance's **Environment** settings.
+## Grok Build
 
-Credentials stay in the agent's own store; changing a shared login stops running chats for that agent on the server while keeping history.
+Grok Build runs through the Cursor SDK, so its files and variables have Cursor's name.
 
-## Models, commands, and native sessions
+- **MCP servers** come from `~/.cursor/mcp.json`, and in Full access also from the project's `.cursor/mcp.json`. If one needs a sign-in, install the [Cursor Agent CLI](https://cursor.com/install) and run `agent mcp login <server>` in the project. The Grok CLI also has a command `agent`. If you have both, use `~/.local/bin/agent`.
+- **Windows**: Files are not protected by a sandbox, and **Auto-accept edits** does not work.
 
-- **Models & options**: Reported automatically by the agent in the model picker. Add unlisted model IDs under **Custom models**.
-- **Commands & skills**: Agent slash commands appear under **Provider** in `/`; `$`-prefixed commands appear in the `$` skill menu.
-- **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into Concordia chats.
-- **Text generation**: Select an ACP model in **Settings → Chats → Models and names → Text generation model** to generate titles, commit messages, and PR descriptions.
+## Kiro
 
-## Permissions and terminals
+Choose one of Kiro's own agents or one from `~/.kiro/agents` under **Agent** beside the model. Those in the project's `.kiro/agents` are not listed.
 
-Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, Concordia answers according to the chat's [permission mode](./permission-modes.md):
+## Pi
 
-- **Supervised**: Shows approval requests in chat.
-- **Auto-accept edits**: Auto-approves edits inside the chat's folders; asks for everything else.
-- **Auto** and **Full access**: Approves automatically.
+Pi keeps its models, extensions, skills and sessions. If it leaves out the files of a project, run `pi` in that folder, then `/trust`, and start a new chat.
 
-File reads and searches never wait for approval. Devin runs commands in Concordia terminals; other agents run their own terminals and report output/exit status.
+## Muse Code
 
-## Checkpoints
+Concordia cannot see whether you are signed in. If turns fail, run `muse login`. Skills work, but are not listed under `$`. A chat cannot go back to an earlier message.
 
-Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.
+## fx
+
+Each of fx's services appears under its own heading in the model picker. Its subagents cannot ask you, so use **Auto** or **Full access** with them. A new message stops the running turn. Setting a mode in Concordia also changes fx's own default from version 0.0.14.

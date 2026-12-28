@@ -15,12 +15,13 @@ import {
   Minimize2Icon,
   SquareSplitHorizontalIcon,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { useAssetUrls } from "~/assets/assetUrls";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { useNoAppPinch, usePinchZoom } from "~/lib/usePinchZoom";
 import { cn } from "~/lib/utils";
 import {
   rightPanelHostRef,
@@ -84,6 +85,7 @@ export function BesideChatViewer({
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const portalContainer = usePortalContainer();
   const fullscreen = useFullscreen(root);
+  useNoAppPinch(root);
   const thumbnails = useThumbnails(threadRef, show);
 
   const index = Math.max(
@@ -251,9 +253,12 @@ export function BesideChatViewer({
             >
               {group.length > 0 ? (
                 <PictureGroup
+                  // Other pictures, or new versions of these, start at their own size again.
+                  key={group.map(itemFileKey).join()}
                   items={group}
                   urls={thumbnails}
                   over={over}
+                  zoomSlot={zoomSlot}
                   onOpen={(itemId) => {
                     setAloneId(itemId);
                     onView({ itemId, grid: false });
@@ -264,7 +269,7 @@ export function BesideChatViewer({
               ) : isBesideChatFile(item) ? (
                 <LargeFile
                   // A new version of an item has a new file, and starts at its own size again.
-                  key={item.attachmentId}
+                  key={itemFileKey(item)}
                   threadRef={threadRef}
                   item={item}
                   zoomSlot={zoomSlot}
@@ -361,6 +366,9 @@ const isPicture = (item: BesideChatItem): item is BesideChatFile => item.kind ==
 const hasThumbnail = (item: BesideChatItem): item is BesideChatFile =>
   item.kind === "image" || item.kind === "video";
 
+const itemFileKey = (item: BesideChatItem) =>
+  isBesideChatFile(item) ? `${item.id}:${item.attachmentId}` : item.id;
+
 const attachmentResource = (item: BesideChatFile) => ({
   _tag: "attachment" as const,
   attachmentId: item.attachmentId,
@@ -397,8 +405,14 @@ function LargeFile({
   const change = (factor: number) =>
     setScale((current) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, current * factor)));
   const zooms = item.kind === "page" || item.kind === "diagram";
+  const ref = useRef<HTMLDivElement>(null);
+  const holdMiddle = usePinchZoom(ref, { scale, enabled: zooms, onPinch: change });
+  const press = (next: () => void) => () => {
+    holdMiddle();
+    next();
+  };
   return (
-    <>
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
       {zooms && zoomSlot
         ? createPortal(
             <SurfaceZoomControls
@@ -406,9 +420,9 @@ function LargeFile({
               fitted={false}
               canZoomOut={scale > MIN_SCALE}
               canZoomIn={scale < MAX_SCALE}
-              onZoomOut={() => change(1 / 1.25)}
-              onZoomIn={() => change(1.25)}
-              onReset={() => setScale(1)}
+              onZoomOut={press(() => change(1 / 1.25))}
+              onZoomIn={press(() => change(1.25))}
+              onReset={press(() => setScale(1))}
             />,
             zoomSlot,
           )
@@ -425,9 +439,9 @@ function LargeFile({
         onAttachFile={onAttachFile}
         onExpandPicture={onExpandPicture}
         actionsTarget={actionsSlot}
-        zoom={{ scale, pictureControls: zoomSlot }}
+        zoom={{ scale, pictureControls: zoomSlot, onPagePinch: change }}
       />
-    </>
+    </div>
   );
 }
 

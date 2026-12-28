@@ -1,12 +1,15 @@
 import { scopedThreadKey } from "@concordia/client-runtime/environment";
 import { createEnvironmentRpcQueryAtomFamily } from "@concordia/client-runtime/state/runtime";
 import {
+  BOARD_PAGE_SIZE,
+  type BoardEntry,
   type BoardListPage,
   type BoardListSection,
   type EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   type ScopedThreadRef,
 } from "@concordia/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import type { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -16,6 +19,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { useServerConfigs } from "./entities";
+import { useEnvironmentQuery } from "./query";
 import { environmentThreadDetails } from "./threads";
 
 /** The entries of a chat's board. It reads again after each write, and only while it is shown. */
@@ -95,20 +100,52 @@ export const boardListAtom = (request: BoardListRequest) =>
 
 export type BoardList = Atom.Type<ReturnType<typeof boardListAtom>>;
 
+/** How many entries of each list a read of the whole board brings. */
+export const EVERY_BOARD_ENTRY = 2_000;
+const NO_BOARD = Atom.make(null);
+const NO_ENTRIES: ReadonlyArray<BoardEntry> = [];
+
+/** What `@` offers of a chat's board. A search reads all of it, as it does in the panel. */
+export function useBoardMentions(threadRef: ScopedThreadRef | null, searches: boolean) {
+  const takesMentions =
+    useServerConfigs().get(threadRef?.environmentId as EnvironmentId)?.boardMentions === true;
+  const summary = useAtomValue(
+    threadRef !== null && takesMentions ? environmentThreadDetails.boardAtom(threadRef) : NO_BOARD,
+  );
+  const request = (limit: number) =>
+    threadRef === null || summary === null
+      ? null
+      : threadBoardQuery({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, limit },
+        });
+  const newest = useEnvironmentQuery(request(BOARD_PAGE_SIZE));
+  const hasOlder =
+    summary !== null && Math.max(summary.answered, summary.decided) > BOARD_PAGE_SIZE;
+  const every = useEnvironmentQuery(searches && hasOlder ? request(EVERY_BOARD_ENTRY) : null);
+  return {
+    summary,
+    entries: (every.data ?? newest.data)?.entries ?? NO_ENTRIES,
+    isLoading:
+      (newest.isPending && newest.data === null) || (every.isPending && every.data === null),
+  };
+}
+
 /** The entry a search result opened the board at. */
 export const boardFocusAtom = Atom.make<{
   readonly threadKey: string;
   readonly entryId: string;
 } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("web:board-focus"));
 
-/** Goes to the chat of an entry, with its board open at it. */
-export async function openBoardEntry(
-  navigate: ReturnType<typeof useNavigate>,
+/** Goes to a chat, with its board open, at an entry when one is given. */
+export async function openBoard(
+  /** Null when the chat is already on screen. */
+  navigate: ReturnType<typeof useNavigate> | null,
   ref: ScopedThreadRef,
-  entryId: string,
+  entryId: string | undefined,
 ) {
-  await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-  focusBoardEntry(ref, entryId);
+  await navigate?.({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  if (entryId !== undefined) focusBoardEntry(ref, entryId);
   useRightPanelStore.getState().open(ref, "board");
 }
 

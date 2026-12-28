@@ -238,6 +238,7 @@ const registry = Layer.succeed(
     revokeProviderSession: () => Effect.void,
     revokeThread: () => Effect.void,
     revokeAll: Effect.void,
+    isHookToken: () => false,
   }),
 );
 

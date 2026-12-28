@@ -332,8 +332,10 @@ export function WorktreeSetupCard({
   onWorkLocally,
   onOpenTerminal,
   embedded = false,
+  errorHasOwnRow = false,
 }: WorktreeSetupCardProps & {
   embedded?: boolean;
+  errorHasOwnRow?: boolean | undefined;
 }) {
   const gt = useGT();
   const running = snapshot.phase === "running";
@@ -373,7 +375,7 @@ export function WorktreeSetupCard({
         </div>
       )}
 
-      {snapshot.phase === "failed" && snapshot.error ? (
+      {snapshot.phase === "failed" && snapshot.error && !errorHasOwnRow ? (
         <p className="mt-1 ml-8 text-xs text-muted-foreground">{snapshot.error}</p>
       ) : null}
 

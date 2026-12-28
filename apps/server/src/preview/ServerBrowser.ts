@@ -3385,13 +3385,23 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
+        const withLoadError = <A extends object>(taken: A) => {
+          const loadError = loadErrorOf(tab);
+          return loadError ? { ...taken, url: loadError.url, loadError } : taken;
+        };
+        if (snapshotInput?.list === true) {
+          const pixels = snapshotInput.pixelsRequired !== false;
+          const page = await withScreencastsPaused(tab, () =>
+            ServerBrowserPage.pageList(rendering, pixels),
+          );
+          return withLoadError(page);
+        }
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
             : ServerBrowserPage.snapshot(rendering),
         );
-        const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return withLoadError(snapshot);
       }
       case "click": {
         // Time spent queued behind other work on this tab counts against the broker's deadline.

@@ -392,6 +392,10 @@ const CONCORDIA_MCP_TOOL_DEFINITIONS = {
   pending_request: tool(["Handle", "Handling", "Handled", "pending questions"], "question-respond"),
   workflow_run: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
   flag_attention: tool(["Flag", "Flagging", "Flagged", "something for you"], "flag"),
+  request_refused_command: tool(
+    ["Ask", "Asking", "Asked", "to run a refused command once"],
+    "question",
+  ),
   question_board: tool(["Use", "Using", "Used", "the question board"], "board"),
   submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),

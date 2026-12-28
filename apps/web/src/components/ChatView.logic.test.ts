@@ -993,6 +993,7 @@ describe("snapshotComposerSend", () => {
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
+    boardContexts: [],
     replyTo: null,
   });
 

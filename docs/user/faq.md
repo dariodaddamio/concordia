@@ -1,47 +1,43 @@
 # FAQ
 
-Short answers to common questions, each with a link to the page that explains more.
-
-## Which platforms are supported?
-
-There are installers for Windows 10 and 11 and for Linux, for computers with an Intel or AMD processor. There is none for macOS. On a phone, you use Concordia in the browser. See [Install Concordia](./install.md).
-
 ## What does it cost?
 
-You pay for the agents, not to Concordia. Agents use your own subscription or API key, and the provider bills you as usual. See [What Concordia is](./about-concordia.md).
-
-## Why is my agent missing?
-
-The agent's own program has to be installed and signed in on the computer that runs the Concordia server. Open the agent in **Settings → Accounts & limits** to see its state. The [page of each provider](./README.md#providers) says how to set it up.
+Concordia is free. Your agents use your own subscription or API key.
 
 ## Where do agents run?
 
-On the computer that runs the Concordia server, which is your own computer if you use the desktop app. They run as programs with your rights. See [What happens behind the scenes](./behind-the-scenes.md).
+On the computer with the Concordia server, as you and with your rights. With the desktop app, that is your own computer.
 
-## Can I use a phone?
+## Why is my agent missing?
 
-Yes, in the phone's browser. The computer has to stay awake. See [Open it on your phone](./remote-access.md#open-it-on-your-phone).
+Its program has to be installed and signed in on the computer that runs the server. **Settings → Accounts & limits** shows what is missing.
 
-## Can I add several accounts for one provider?
+## Can I use a phone or a Mac?
 
-Yes, for Claude and Codex with one button. See [Accounts and switching](./accounts.md).
-
-## Where is app data stored?
-
-In `.concordia` in your user folder. The desktop window keeps its own data in a second folder. See [What is stored and where](./behind-the-scenes.md#what-is-stored-and-where).
+A phone or a Mac can open Concordia [in the browser](./remote-access.md#open-it-on-your-phone). There is no app for them. The computer with the server has to stay awake.
 
 ## Does Concordia send my data somewhere?
 
-Not to the makers of Concordia or T3 Code. Your messages go to the provider of the agent you use. So do short texts about a chat, such as its title, unless you [choose another model for them](./text-generation.md#where-the-text-goes). See [What leaves the computer](./behind-the-scenes.md#what-leaves-the-computer).
+Not to its makers. Your messages go to the provider of your agent. See [What leaves the computer](./behind-the-scenes.md#what-leaves-the-computer).
 
 ## Can I bring my chats from T3 Code?
 
-Yes, if T3 Code is on the same computer. The Welcome page offers it at the first start, and you can do it later in **Settings → Projects & code**. Concordia copies projects, chats and settings, and changes nothing in T3 Code. Keys and sign-ins are not copied, so you sign in again. See [Bring over your work](./welcome-page.md#bring-over-your-work-from-t3-code).
+Yes, from the same computer. See [Bring over your work](./welcome-page.md#bring-over-your-work-from-t3-code).
 
 ## What happens to programs a chat started?
 
-Programs without a window, such as background commands, dev servers and headless browsers, end when the agent of the chat ends. The agent does not end while it waits for a background command or while a dev server that it started is running, so a quiet chat keeps its work.
+Background commands and dev servers end with the agent. On Windows, a program with its own window keeps running until you close it.
 
-A program in its own window differs between the systems. On Windows, it keeps running when the chat ends, moves to another account or is deleted, and when you close Concordia. Close its window when you no longer need it. On Linux, it ends with the agent.
+## Where are the licenses of the software inside?
 
-The **Servers** list of a chat shows its dev servers, and you can stop them there. If you want to keep one on Windows after the chat ends, ask the agent to start it in its own window.
+In **Settings → Advanced → About → Open source licenses → View licenses**.
+
+## How do I send feedback?
+
+Choose **Send feedback** at the end of the list in **Settings**, or type `/feedback` in a chat. In a Codex chat, `/feedback` with text after it goes to OpenAI.
+
+1. Write what went wrong or what you would like. You can add pictures and black out parts of them.
+2. Open **Read exactly what will be sent**.
+3. Choose **Send**.
+
+It becomes a public issue on [GitHub](https://github.com/dariodaddamio/concordia/issues), sent with the GitHub sign-in of the computer with the server. Without one, choose **Save as a file** or **Open GitHub**.

@@ -190,6 +190,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.feedbackReport]: AuthDiagnosticsReadScope,
   [WS_METHODS.cloudAgentsList]: AuthOrchestrationReadScope,
   [WS_METHODS.cloudAgentsConversation]: AuthOrchestrationReadScope,
+  [WS_METHODS.cloudAgentsPictures]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesList]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesSummaries]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesDetail]: AuthOrchestrationReadScope,

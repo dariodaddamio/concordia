@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { BoardAnswer, BoardEntry } from "./threadBoard.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -30,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "board",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -270,6 +272,37 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+/** One entry of a board as it read when it was mentioned. */
+export const BoardContextEntry = Schema.Struct({
+  id: BoardEntry.fields.id,
+  kind: BoardEntry.fields.kind,
+  text: BoardEntry.fields.text,
+  askedAt: BoardEntry.fields.createdAt,
+  /** When it was answered or decided. Absent while a question is open. */
+  settledAt: Schema.optionalKey(BoardAnswer.fields.at),
+  answer: BoardAnswer.fields.text,
+  /** Only the start of the answer is here. */
+  answerCut: Schema.optionalKey(Schema.Literal(true)),
+});
+export type BoardContextEntry = typeof BoardContextEntry.Type;
+
+/**
+ * The board of a chat, or one entry of it. Its text travels, so the message keeps what the user
+ * pointed at when the board changes later.
+ */
+export const BoardContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("board"),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  /** Absent for the whole board. */
+  entryId: Schema.optionalKey(BoardEntry.fields.id),
+  entries: Schema.Array(BoardContextEntry).check(Schema.isMaxLength(500)),
+  /** How many entries of the board are not in `entries`, for the whole board. */
+  leftOut: Schema.optionalKey(PositiveInt),
+});
+export type BoardContextRecord = typeof BoardContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -302,6 +335,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  BoardContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

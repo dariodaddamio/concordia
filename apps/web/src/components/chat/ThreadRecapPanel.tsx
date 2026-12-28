@@ -11,6 +11,7 @@ import {
   FileDiffIcon,
   GitCommitHorizontalIcon,
   ListChecksIcon,
+  MessageSquareTextIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -453,13 +454,8 @@ function RecapCard({
               </li>
             ))}
             {lines.map((line) => (
-              <li key={line.kind}>
-                <RecapLine
-                  threadRef={threadRef}
-                  line={line}
-                  now={now}
-                  besideResults={results.length > 0}
-                />
+              <li key={line.kind === "commit" ? `commit:${line.place}` : line.kind}>
+                <RecapLine threadRef={threadRef} line={line} now={now} />
               </li>
             ))}
           </ul>
@@ -580,13 +576,10 @@ function RecapLine({
   threadRef,
   line,
   now,
-  besideResults,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly line: ThreadRecapLine;
   readonly now: number;
-  /** The results already say what a lone commit is about. */
-  readonly besideResults: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -606,6 +599,11 @@ function RecapLine({
     }
   };
   const openDiff = () => useRightPanelStore.getState().open(threadRef, "diff");
+  const openCommit = (sha: string | null, messageId: MessageId | null) => {
+    if (sha === null) return openMessage(messageId);
+    useDiffPanelStore.getState().selectCommit(threadRef, sha, null);
+    openDiff();
+  };
   const waitingAccount = useLimitWaitAccount(
     threadRef.environmentId,
     line.kind === "waiting" && line.item.kind === "limit" ? line.item : null,
@@ -688,23 +686,37 @@ function RecapLine({
           },
         };
       }
-      case "commits": {
-        const { count, subject, sha, messageId } = line.commits;
+      case "working":
+        return {
+          Icon: MessageSquareTextIcon,
+          tone: "text-muted-foreground",
+          text: line.text,
+          open: () => openMessage(line.messageId),
+        };
+      case "commit": {
+        const { subject, sha, messageId } = line.commit;
         return {
           Icon: GitCommitHorizontalIcon,
           tone: "text-muted-foreground",
-          text:
-            count === 1 && subject !== null && !besideResults
-              ? subject
-              : gt`${plural(
-                  { count },
-                  { one: part`${{ count }} commit`, other: part`${{ count }} commits` },
-                )}`,
-          open: () => {
-            if (sha === null) return openMessage(messageId);
-            useDiffPanelStore.getState().selectCommit(threadRef, sha, null);
-            openDiff();
-          },
+          text: subject,
+          open: () => openCommit(sha, messageId),
+        };
+      }
+      case "commits": {
+        const { count, sha, messageId } = line.commits;
+        return {
+          Icon: GitCommitHorizontalIcon,
+          tone: "text-muted-foreground",
+          text: line.more
+            ? gt`${plural(
+                { count },
+                { one: part`${{ count }} more commit`, other: part`${{ count }} more commits` },
+              )}`
+            : gt`${plural(
+                { count },
+                { one: part`${{ count }} commit`, other: part`${{ count }} commits` },
+              )}`,
+          open: () => openCommit(sha, messageId),
         };
       }
       case "files": {

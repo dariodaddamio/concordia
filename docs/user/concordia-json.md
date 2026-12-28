@@ -1,77 +1,47 @@
 # Project configuration (`concordia.json`) and actions
 
-Check a `concordia.json` file into your repository root to share project actions (setup, dev, test, and cleanup scripts), worktree defaults, icons, and multi-repo settings with everyone opening the repo in Concordia.
-
-## Inheritance order
-
-Settings that `concordia.json` can declare resolve in this order (first non-inherited value wins):
-
-1. **Project override** in Settings
-2. **Environment setting** in Settings
-3. **`concordia.json`** in the repository
-4. **Built-in default**
-
-## Schema reference
+Put `concordia.json` into the top folder of a repository to share actions and defaults with everyone who opens it in Concordia. Your [settings](./project-settings.md) count more than the file.
 
 ```json
 {
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
-  "worktreeSubmodules": "top-level",
-  "worktreeSparsePatternsPath": ".concordia/sparse-checkout",
-  "ignoreRepositories": ["vendor/big"],
   "scripts": [
-    {
-      "name": "Setup",
-      "command": "pnpm install",
-      "icon": "configure",
-      "runOnWorktreeCreate": true,
-      "async": false
-    },
+    { "name": "Setup", "command": "pnpm install", "runOnWorktreeCreate": true, "async": false },
     {
       "name": "Dev",
       "command": "pnpm dev",
-      "icon": "play",
       "previewUrl": "http://localhost:3000",
       "autoOpenPreview": true,
       "stopOnSettle": true
-    },
-    {
-      "name": "Clean",
-      "command": "cargo clean",
-      "icon": "build",
-      "runOnSettle": true
     }
   ]
 }
 ```
 
-### Top-level fields
+## Fields
 
-| Field                        | Values / Description                                                                                                         |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `iconPath`                   | Workspace-relative path to a project icon (checked before auto-detected icons).                                              |
-| `defaultThreadEnvMode`       | `"local"` or `"worktree"` — default workspace mode for new chats.                                                            |
-| `worktreeSubmodules`         | `"recursive"` (default), `"top-level"`, or `"none"`.                                                                         |
-| `worktreeSparsePatternsPath` | Repo-relative path to a Git sparse-checkout pattern file (non-cone syntax; Git 2.35+).                                       |
-| `ignoreRepositories`         | Repo-relative paths to exclude in [multi-repo projects](./multi-repo-projects.md).                                           |
-| `worktreeLayout`             | Custom create and remove commands for [worktree layout](./multi-repo-projects.md#custom-worktree-layout). Requires approval. |
-| `scripts`                    | Up to 50 project actions (see below).                                                                                        |
+| Field                        | What it does                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `iconPath`                   | The icon of the project                                                                          |
+| `defaultThreadEnvMode`       | New chats start in the project folder (`"local"`) or a new worktree (`"worktree"`)               |
+| `worktreeSubmodules`         | `"recursive"` (default), `"top-level"` or `"none"`                                               |
+| `worktreeSparsePatternsPath` | A file with Git's sparse checkout patterns (non-cone), to check out only a part. Needs Git 2.35. |
+| `ignoreRepositories`         | Repositories to leave out of a [project with several](./multi-repo-projects.md)                  |
+| `worktreeLayout`             | Your own commands to [create worktrees](./multi-repo-projects.md#custom-worktree-layout)         |
+| `scripts`                    | Up to 50 actions                                                                                 |
 
-## Project actions (`scripts`)
+## Actions
 
-Import `concordia.json` scripts or define local actions in **Settings → Projects & code → Actions** (run them from the chat details panel, command palette, or [keybindings](./keybindings.md) via `script.<id>.run`).
+Run an action from the chat details, the command palette or a [shortcut](./keybindings.md#edit-the-configuration-file). You can also add actions in **Settings → Projects & code → Actions**, or import those of the file there.
 
-| Field                 | Description                                                                                                                  |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `name`                | Display name in the actions menu.                                                                                            |
-| `command`             | Shell command run in a Concordia terminal at the project root.                                                               |
-| `icon`                | `"play"` (default), `"test"`, `"lint"`, `"configure"`, `"build"`, or `"debug"`.                                              |
-| `runOnWorktreeCreate` | Runs when a worktree is created. Agent-initiated worktrees require Full access.                                              |
-| `async`               | For `runOnWorktreeCreate` only: `true` (default) starts the agent immediately; `false` waits for the script to finish first. |
-| `stopOnSettle`        | Stops this action's terminal and child processes when its chat settles.                                                      |
-| `runOnSettle`         | Runs when a worktree chat settles. Settle scripts run one at a time. The terminal stays open on failure.                     |
-| `previewUrl`          | Opens this URL in the in-app browser when the script runs (desktop only).                                                    |
-| `autoOpenPreview`     | Automatically opens the browser panel at `previewUrl` on script start.                                                       |
-
-> Note: In multi-repo projects, only the project folder's `concordia.json` is read—nested repo `concordia.json` files are ignored.
+| Field                 | What it does                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `name`, `command`     | The name, and the command that runs in a terminal in the project folder            |
+| `icon`                | `"play"` (default), `"test"`, `"lint"`, `"configure"`, `"build"` or `"debug"`      |
+| `runOnWorktreeCreate` | Runs in each new worktree. When an agent makes the worktree, it needs Full access. |
+| `async`               | With `false`, the agent waits until that command is done                           |
+| `stopOnSettle`        | Stops the action when its chat settles                                             |
+| `runOnSettle`         | Runs when a chat in a worktree settles, for example to clean up                    |
+| `previewUrl`          | The page the action serves                                                         |
+| `autoOpenPreview`     | Opens that page beside the chat                                                    |

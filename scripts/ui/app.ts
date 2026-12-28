@@ -20,6 +20,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { prepareHome, SCENARIO_MACHINE_ENV } from "../scenarios/start-app.ts";
 import { serveFakeGitHub } from "../metrics/core/forge.ts";
 import { madeUpIssues } from "./issues.ts";
+import { serveRemotes } from "./remotes.ts";
 import { OWNER_FILE, removeAbandonedRuns } from "./janitor.ts";
 import { showcaseSettings } from "./showcase/accounts.ts";
 import { makeState, computerMonitor, providerInstances, type StateName, STATES } from "./states.ts";
@@ -312,6 +313,9 @@ export const startApp = Effect.fn("ui.startApp")(function* (input: {
       ...settings,
       // Chats that only pretend to work must not keep the person's computer awake.
       keepAwakeWhileAgentsWork: false,
+      ...(input.state === "cloud-start"
+        ? { defaultModelSelection: { instanceId: "claudeOne", model: "claude-opus-5-6" } }
+        : {}),
       ...showcase,
       providerInstances: {
         ...settings.providerInstances,
@@ -325,6 +329,10 @@ export const startApp = Effect.fn("ui.startApp")(function* (input: {
       ? yield* serveFakeGitHub({ issues: madeUpIssues() }).pipe(
           Effect.mapError((error) => new UiError({ message: firstLine(error) })),
         )
+      : undefined;
+  const remotes =
+    input.state === "cloud-start"
+      ? yield* serveRemotes(path.join(runFolder, "remotes"))
       : undefined;
   const [serverPort, webPort] = [yield* freePort, yield* freePort];
   const server = `http://${LOOPBACK}:${serverPort}`;
@@ -497,6 +505,7 @@ export const startApp = Effect.fn("ui.startApp")(function* (input: {
       ticket,
       folder: runFolder,
       ...(forge === undefined ? {} : { putOnGitHub: forge.setupProject }),
+      ...(remotes === undefined ? {} : { remotes }),
     });
     if (chat === undefined) return STATES[input.state].chats === null ? "/welcome" : "/";
     const { environmentId } = yield* browserCall("environment", async () => {

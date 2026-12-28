@@ -1,7 +1,15 @@
+import { mSource } from "gt-react";
+import { projectComposerContextForProvider } from "@concordia/shared/composerContextReferences";
 import { type BoardEntry, EnvironmentId, ThreadId } from "@concordia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type EnvironmentBoardListEntry, mergeBoardLists, searchBoard } from "./board.logic";
+import {
+  boardMentionRecord,
+  type EnvironmentBoardListEntry,
+  matchBoardItems,
+  mergeBoardLists,
+  searchBoard,
+} from "./board.logic";
 
 const listed = (environment: string, at: string): EnvironmentBoardListEntry => ({
   environmentId: EnvironmentId.make(environment),
@@ -40,5 +48,42 @@ describe("searchBoard", () => {
     ];
     expect(searchBoard(entries, "port 443 übrigens").map(({ id }) => id)).toEqual(["1"]);
     expect(searchBoard(entries, " port ").map(({ id }) => id)).toEqual(["1", "2"]);
+  });
+});
+
+describe("boardMentionRecord", () => {
+  it("bounds a long board, open questions first, and says how much it left out", () => {
+    const entries = Array.from({ length: 100 }, (_, index): BoardEntry => {
+      const at = new Date(Date.UTC(2026, 0, 1 + index)).toISOString();
+      return {
+        id: String(index),
+        kind: "question",
+        text: `Question ${index}`,
+        createdAt: at,
+        updatedAt: at,
+        ...(index === 0 ? {} : { answer: { text: "word ".repeat(1_600), at } }),
+      };
+    });
+    const [whole] = matchBoardItems(
+      {
+        threadRef: {
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("thread"),
+        },
+        board: { open: 1, answered: 499, decided: 0, removed: 0, last: 500, revision: 1 },
+        entries,
+        query: "",
+        sectionLabels: { open: "Open", answered: "Answers", decided: "Decisions" },
+      },
+      mSource,
+    ).named;
+    const record = boardMentionRecord(whole!);
+    expect(record.entries.slice(0, 2).map(({ id }) => id)).toEqual(["0", "99"]);
+    expect(record.entries.length + record.leftOut!).toBe(500);
+    const text = projectComposerContextForProvider({
+      text: `[Board](concordia-context://v1/board/${record.contextId})`,
+      records: [record],
+    });
+    expect(text.length).toBeLessThan(17_000);
   });
 });

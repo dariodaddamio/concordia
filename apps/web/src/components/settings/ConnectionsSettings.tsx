@@ -159,7 +159,7 @@ import {
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { CopyTooltip } from "../CopyTooltip";
 
-const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+const DEFAULT_TAILSCALE_SERVE_PORT = 8443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 // Colons are invalid in distro names, keeping picker sentinels collision-free.

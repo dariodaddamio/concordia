@@ -1,45 +1,26 @@
 # Projects with several repositories
 
-A single Concordia project can span multiple Git repositories so one chat can read and edit all of them. This supports:
+Let one chat read and change several Git repositories.
 
-- A plain folder containing multiple repositories (e.g. `shop/api` and `shop/web`)
-- A repository paired with external sibling repositories anywhere on disk
-- A repository with Git submodules
+Add the folder that contains them as a project. Concordia finds repositories in it one level down, and one level deeper in folders such as `packages/`. The folder itself needs no Git.
 
-The project folder itself does not need to be a Git repository.
+| To do this                          | Do this                                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| See which repositories belong to it | Open **Settings → Projects & code → Repositories**                                                                                                   |
+| Add one from elsewhere              | Choose **Add folder** there, or run `concordia project add <path> --track <folder>`. You can also import a `.code-workspace` file. The limit is 128. |
+| Leave one out                       | Add it to `"ignoreRepositories": ["vendor/big"]` in [`concordia.json`](./concordia-json.md)                                                          |
 
-## Discovery and configuration
+The [diff](./diffs.md) and [Git actions](./source-control.md#show-git-actions) show one repository at a time. Each one has its own pull request.
 
-Concordia automatically discovers every Git repository inside the project folder—one level down, plus one level deeper inside non-repo folders (such as `src/` or `packages/`). Cloned or deleted repos update automatically; worktrees of other repos are ignored. View covered repos in **Settings → Projects & code → Repositories**.
+## Chats in a worktree
 
-- **Add external folders**: Use **Add folder** in **Settings → Projects & code → Repositories** (web/desktop), import entries from a `.code-workspace` file (web/desktop), or run `concordia project add <path> --track <folder>`. Added folders are per machine (up to 128 folders per project); removing one never deletes files.
-- **Ignore a repository**: Add relative paths to `concordia.json` in the project folder (applies on every machine):
+With **New worktree**, choose the repositories beside the folder picker before you send. Each one gets a worktree on the branch of the chat. Up to 8 are selected by default, and none if there are more. **Other repositories…** adds one later.
 
-```json
-{
-  "ignoreRepositories": ["vendor/big"]
-}
-```
+Files outside the repositories are shared by all chats. Going back to an earlier message does not restore them.
 
-- **Submodules**: Checked out automatically when creating a worktree. If checkout fails, run `git submodule update --init` in the chat folder. Modified submodules appear as their own repository for diffs and Git actions, while the parent shows the updated pin.
+## Custom worktree layout
 
-## Review, commit, and open pull requests
-
-- **Turn diffs**: Each turn groups changed files by repository. In the Diff pane (web/desktop), **Uncommitted**, **Changes**, and **Commits** read one repository at a time via the repository picker. See [Review turn changes](./source-control.md#review-turn-changes).
-- To commit, push, or open a PR on web and desktop, [turn on Git actions](./source-control.md#show-git-actions) and expand a repository. If the list is hidden, turn on **Repositories** too. Use **Other repositories…** to include untouched repos. PRs link under their own repository.
-
-## Worktree chats
-
-**New worktree** creates a chat folder matching the project layout, giving each selected repository its own worktree on the chat's branch.
-
-- Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded).
-- Add more repositories to a running chat from **Other repositories…**.
-- Each repository branches from the chat's base branch if it has one, otherwise its own default branch.
-- In a plain project folder, files outside repositories are linked (shared) rather than copied—editing them affects all chats.
-
-### Custom worktree layout
-
-For custom workspace generation (e.g., per-chat build dirs or submodule setup), declare `worktreeLayout` in the project folder's `concordia.json`:
+To create the folders with a script of your own, add this to `concordia.json` in the project folder:
 
 ```json
 {
@@ -50,42 +31,19 @@ For custom workspace generation (e.g., per-chat build dirs or submodule setup), 
 }
 ```
 
-`create` runs in the project folder (10-minute timeout, serialized per project) with these environment variables:
+`create` runs in the project folder for up to 10 minutes and gets these variables:
 
-| Variable                          | Value                                         |
-| --------------------------------- | --------------------------------------------- |
-| `CONCORDIA_PROJECT_ROOT`          | The project folder.                           |
-| `CONCORDIA_WORKTREE_ROOT`         | Empty folder to populate for this chat.       |
-| `CONCORDIA_WORKTREE_PROJECT_PATH` | Target path for the project folder inside it. |
-| `CONCORDIA_WORKTREE_BRANCH`       | The chat's branch name.                       |
-| `CONCORDIA_WORKTREE_BASE`         | Base branch, or empty if none.                |
-| `CONCORDIA_WORKTREE_REPOSITORIES` | Selected repositories, one path per line.     |
+| Variable                          | Value                                     |
+| --------------------------------- | ----------------------------------------- |
+| `CONCORDIA_PROJECT_ROOT`          | The project folder                        |
+| `CONCORDIA_WORKTREE_ROOT`         | The empty folder to fill                  |
+| `CONCORDIA_WORKTREE_PROJECT_PATH` | Where the project folder goes inside it   |
+| `CONCORDIA_WORKTREE_BRANCH`       | The branch of the chat                    |
+| `CONCORDIA_WORKTREE_BASE`         | The base branch, or empty                 |
+| `CONCORDIA_WORKTREE_REPOSITORIES` | The chosen repositories, one in each line |
 
-Requirements for layout scripts:
+- Use `git worktree add` with that branch. Clones and other branches are refused.
+- `create` can run again when a folder is missing, so it has to accept a branch that exists.
+- `remove` is optional and runs before Concordia cleans up.
 
-- Create linked worktrees on `CONCORDIA_WORKTREE_BRANCH` via `git worktree add` (clones or other branches are rejected).
-- `create` must be idempotent (if re-run when a folder is missing, check out the existing branch). Failed `create` runs roll back created checkouts.
-- `remove` (optional) runs before Concordia cleans up and should handle partially missing folders and delete generated files.
-
-Example (`sh`) for a single repo that also initializes submodules:
-
-```json
-{
-  "worktreeLayout": {
-    "create": "(git worktree add \"$CONCORDIA_WORKTREE_PROJECT_PATH\" \"$CONCORDIA_WORKTREE_BRANCH\" 2>/dev/null || git worktree add -b \"$CONCORDIA_WORKTREE_BRANCH\" \"$CONCORDIA_WORKTREE_PROJECT_PATH\" ${CONCORDIA_WORKTREE_BASE:-HEAD}) && git -C \"$CONCORDIA_WORKTREE_PROJECT_PATH\" submodule update --init"
-  }
-}
-```
-
-#### Command approval and security
-
-Concordia prompts you to approve the exact `create` and `remove` command strings on web/desktop before running them (manage approvals in **Settings → Projects & code → Worktree layout**; requires `terminal:operate`). Approvals are stored per environment and invalidated if the command string in `concordia.json` changes.
-
-- Unapproved commands block worktree creation from scheduled tasks and agents.
-- Agents can never approve commands and must be in **Full access** to trigger `worktreeLayout` or worktree-creation setup scripts.
-- Administrators can disable layout commands with [`worktreeLayoutCommands`](./managed-policy.md#other-capabilities).
-
-## Rewind and limits
-
-- **Rewind**: Restores every repository with an earlier snapshot. Plain-folder files outside repositories and repositories with no earlier snapshot keep their current contents (the rewind reports any skipped repos).
-- **Limits**: Git actions run one repository at a time; only the project folder's `concordia.json` is read; the Diff pane repository picker and plain-folder base branch field are web/desktop only.
+You have to approve the commands once, and again when they change. Manage this in **Settings → Projects & code → Worktree layout**. Agents cannot approve them and need Full access to use them.

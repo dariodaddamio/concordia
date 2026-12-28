@@ -1,67 +1,28 @@
 # Appearance and themes
 
-Customize Concordia's theme, light/dark appearance, math rendering, motion, and custom CSS. Appearance settings are saved per device or browser.
+Change colors, light and dark, fonts and motion. These settings belong to your device.
 
-## Switch themes and appearance
+Open **Settings → Look**, or press `Ctrl+Alt+A` for the themes. `Ctrl+Alt+Shift+A` goes through system, light and dark. A theme can have different versions for light and dark.
 
-- Open **Settings → Look** to choose a theme and light, dark, or system mode. Select the light or dark preview on a theme card to pair different themes with each mode.
-  - Open theme picker from anywhere: `Cmd+Option+A` (macOS) or `Ctrl+Alt+A` (Windows/Linux), or **Change theme** in the command palette.
-  - Cycle System / Light / Dark: `Cmd+Option+Shift+A` (macOS) or `Ctrl+Alt+Shift+A` (Windows/Linux), or **Change appearance** in the command palette.
+| Setting in **Look**                       | What it does                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------------- |
+| **Panels and windows → Panel animations** | Lets panels slide open, for up to 400 ms. Off by default.                        |
+| **Chat details → Render math**            | Shows LaTeX such as `$…$` and `$$…$$` as formulas. Write `\$` for a dollar sign. |
+| **Chat details → Composer context**       | Keeps the branch and worktree below the message box                              |
 
-To replace the desktop interface with your own build or try live edits, see [Custom frontends on desktop](./custom-frontends.md).
+## Make a theme
 
-## Composer context
-
-Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Look → Chat details → Composer context** (web and desktop) to keep those controls visible after the chat starts.
-
-## Math
-
-Turn on **Settings → Look → Chat details → Render math** (per device) to render LaTeX in agent replies and Markdown previews.
-
-- Supports `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and fenced `math` blocks outside of code.
-- Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
-- Copying a formula or exporting a table preserves the raw TeX. The composer and sent prompts do not typeset math.
-
-## Motion
-
-Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Look → Panels and windows → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.
-
-## Custom themes
-
-On web and desktop, choose **Create theme** in **Settings → Look** to edit a palette, import a Concordia or VS Code theme, or export your theme as JSON. An imported VS Code theme also colors code with its syntax colors.
+Choose **Create theme** in **Settings → Look**. You can change the colors, import a Concordia or VS Code theme, and export yours. Or ask an agent in Full access, for example "give Concordia a solarized theme".
 
 ### Custom CSS
 
-Open **Custom CSS** in the theme editor for styling beyond palette colors. Custom CSS is saved with the theme and included in exports.
+**Custom CSS** in the theme editor changes more than colors. Use attributes such as `[data-slot="button"]`, because class names change between versions. `.dark` limits a rule to dark mode. Files from outside are blocked.
 
-- Use `.dark` or `:root:not(.dark)` to target one appearance.
-- Target `data-slot` and other `data-` attributes (such as `[data-chat-header]` or `[data-slot="button"]`) rather than class names, which change between releases.
-- External resource loading (`@import`, `image-set()`, and non-`data:`/`#id` `url()`) is blocked for security. Use a [background image](#background-image) for full-size images.
-- **Recovery**: If custom CSS hides something you need, run `concordia theme set concordia-orchid` on the server or press `Cmd+Option+A` / `Ctrl+Alt+A` to switch themes.
-
-### Ask an agent
-
-An agent running on the same machine as the server in **Full access** mode can restyle Concordia for you (for example, "give Concordia a solarized theme"). It publishes an [environment theme](#environment-themes) and switches connected web and desktop clients to it. Ask the agent to switch back to a built-in theme to undo. It can also arrange chat rows in the sidebar (for example, "put the branch on the top line and hide the project name"). Each device applies the layout once; your own later edits in **Settings → Look** win.
+If the CSS hides something you need, press `Ctrl+Alt+A` and choose another theme.
 
 ## Environment themes
 
-Environment themes come from the server serving your web app or the desktop app's local environment (or local [background service](./background-service.md) when the built-in local environment is off). Remote connections do not apply them.
-
-Select a published theme in **Settings → Look** to track server updates, or **Duplicate** it for an independent editable copy.
-
-Manage the server default from the CLI:
-
-```bash
-concordia theme set nightfall   # Set default and switch connected/reconnecting clients once
-concordia theme clear           # Remove the default without changing current client themes
-concordia theme show            # List the default and all published themes
-```
-
-### Publish a theme
-
-Save an exported theme JSON into `~/.concordia/userdata/themes/` on the server (or `themes/` under your custom state directory). The filename sets the theme ID (e.g. `nightfall.json` → `concordia theme set nightfall`). Avoid reserved IDs (`system`, `light`, `dark`, or built-in theme IDs).
-
-You can also use a minimal palette format—Concordia generates the remaining tokens:
+A server can offer themes to everyone who uses it. Save an exported theme as `~/.concordia/userdata/themes/nightfall.json` on it, or write a short one:
 
 ```json
 {
@@ -69,23 +30,20 @@ You can also use a minimal palette format—Concordia generates the remaining to
   "appearance": "dark",
   "canvas": "#1a1b26",
   "accent": "#7aa2f7",
-  "colors": {
-    "terminalSelection": "#292e42",
-    "error": "#f7768e"
-  }
+  "colors": { "error": "#f7768e" }
 }
 ```
 
-Include an optional `css` string for [custom CSS](#custom-css). Write updates atomically (temp file + rename) so clients never read a partial file.
+| Command                         | What it does                                |
+| ------------------------------- | ------------------------------------------- |
+| `concordia theme set nightfall` | Makes it the default and switches all to it |
+| `concordia theme clear`         | Removes the default                         |
+| `concordia theme show`          | Lists the themes                            |
 
-### Background image
-
-Place a JPEG, PNG, or WebP file (up to 16 MB) next to a published theme file with the same base name (e.g. `nightfall.jpg` beside `nightfall.json`), or ask an agent to set one. Reference it in the theme's CSS:
+For a background image, put a JPEG, PNG or WebP of up to 16 MB beside the file, such as `nightfall.jpg`, and add this CSS to the theme:
 
 ```css
 [data-workspace-area="conversation"] {
   background: var(--theme-background-image) center / cover no-repeat;
 }
 ```
-
-Delete the image file to remove it.

@@ -8,6 +8,7 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ExternalLinkIcon,
+  FolderInputIcon,
   GitBranchIcon,
   MessageSquareIcon,
   XIcon,
@@ -17,6 +18,7 @@ import { useState } from "react";
 import {
   cloudAgentEnvironment,
   refreshCloudAgents,
+  useFollowStartedCloudAgent,
   type CloudAgentEntry,
 } from "../../state/cloudAgents";
 import { useEnvironmentQuery } from "../../state/query";
@@ -30,8 +32,10 @@ import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { CloudAgentGlyph, CloudAgentStatusText } from "./cloudAgentPresentation";
+import { CloudAgentPictures } from "./CloudAgentPictures";
 import { CloudAgentChatLink } from "./CloudAgentsPage";
 import { useArchiveCloudAgent } from "./useArchiveCloudAgent";
+import { useBringCloudAgentHere } from "./useBringCloudAgentHere";
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -95,15 +99,18 @@ export function CloudAgentDetail({
   );
   const send = useAtomCommand(cloudAgentEnvironment.send, { reportFailure: false });
   const archiving = useArchiveCloudAgent(agent);
+  const bringing = useBringCloudAgentHere(agent);
   const mayAct = useAtomValue(cloudAgentEnvironment.send.permissionAtom(agent.environmentId));
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [showTask, setShowTask] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
+  const [showPictures, setShowPictures] = useState(false);
 
   const title = agent.title || gt`Untitled`;
   const messages = conversation.data?.messages ?? [];
   const lastAnswer = messages.findLastIndex((message) => message.author === "agent");
+  useFollowStartedCloudAgent(agent, lastAnswer !== -1, conversation.refresh);
   // The last answer and what was written after it; the rest is a click away.
   const shownFrom = lastAnswer === -1 ? 0 : lastAnswer;
   const earlier = messages.slice(0, shownFrom);
@@ -210,6 +217,17 @@ export function CloudAgentDetail({
               <T>Open chat</T>
             </Button>
           ) : null}
+          {bringing.offered ? (
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              disabled={bringing.busy}
+              onClick={() => void bringing.bring()}
+            >
+              <FolderInputIcon />
+              {bringing.busy ? <T>Bringing it here…</T> : <T>Bring it here</T>}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="ghost-muted"
@@ -234,7 +252,11 @@ export function CloudAgentDetail({
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         {conversation.data === null ? (
-          conversation.error && !conversation.isPending ? (
+          agent.status === "starting" ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              <T>It starts now. What it writes shows up here.</T>
+            </p>
+          ) : conversation.error && !conversation.isPending ? (
             <div className="flex flex-col items-start gap-2 text-sm">
               <p>{conversation.error}</p>
               <Button size="sm" variant="outline" onClick={conversation.refresh}>
@@ -283,6 +305,19 @@ export function CloudAgentDetail({
                       <Message key={message.id} message={message} agent={agent} />
                     ))
                   : null}
+              </div>
+            ) : null}
+            {conversation.data.pictureCount ? (
+              <div className="flex flex-col gap-2">
+                <CollapsibleSectionHeader
+                  expanded={showPictures}
+                  onClick={() => setShowPictures(!showPictures)}
+                >
+                  <T>
+                    Pictures it took or opened: <Var>{conversation.data.pictureCount}</Var>
+                  </T>
+                </CollapsibleSectionHeader>
+                {showPictures ? <CloudAgentPictures agent={agent} /> : null}
               </div>
             ) : null}
             {latest.map((message) => (

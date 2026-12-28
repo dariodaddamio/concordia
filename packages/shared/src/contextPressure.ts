@@ -3,13 +3,17 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
+  ProviderDriverKind,
   ThreadTokenUsageSnapshot,
 } from "@concordia/contracts";
 
 import { getModelSelectionStringOptionValue } from "./model.ts";
 
-const FRESH_SESSION_WINDOW_SHARE = 0.8;
 const FRESH_SESSION_COMPACTION_SHARE = 0.9;
+/** Codex compacts here at the latest, cannot turn that off and does not report it. */
+const CODEX_COMPACTION_WINDOW_SHARE = 0.9;
+const URGENT_WINDOW_SHARE = 0.92;
+const URGENT_COMPACTION_SHARE = 1.035;
 
 type ContextUsage = {
   readonly usedTokens: number;
@@ -17,23 +21,53 @@ type ContextUsage = {
   readonly autoCompactThreshold?: ThreadTokenUsageSnapshot["autoCompactThreshold"] | null;
 };
 
-/**
- * How close a session is to needing a fresh one: 1 is nearly full, early enough for one more turn
- * and for a provider that compacts by itself. Zero when the provider reports no limit.
- */
-export function contextPressure(usage: ContextUsage | null | undefined): number {
-  if (usage == null) return 0;
-  const limit = Math.min(
-    usage.maxTokens == null ? Infinity : usage.maxTokens * FRESH_SESSION_WINDOW_SHARE,
-    usage.autoCompactThreshold == null
-      ? Infinity
-      : usage.autoCompactThreshold * FRESH_SESSION_COMPACTION_SHARE,
+/** Where the next message starts a fresh session, or undefined when no limit is known. */
+export function freshSessionTokens(
+  usage: Omit<ContextUsage, "usedTokens">,
+  /** `percent` is the setting `freshSessionPercent`. */
+  start: { readonly percent: number; readonly driver: ProviderDriverKind | null | undefined },
+): number | undefined {
+  const { maxTokens, autoCompactThreshold } = usage;
+  const compactsAt =
+    autoCompactThreshold ??
+    (start.driver === "codex" && maxTokens != null
+      ? maxTokens * CODEX_COMPACTION_WINDOW_SHARE
+      : undefined);
+  const tokens = Math.min(
+    maxTokens == null ? Infinity : (maxTokens * start.percent) / 100,
+    compactsAt === undefined ? Infinity : compactsAt * FRESH_SESSION_COMPACTION_SHARE,
   );
-  return usage.usedTokens / limit;
+  return tokens === Infinity ? undefined : tokens;
 }
 
-/** Past this pressure another turn may not fit, so a fresh session no longer waits for work. */
-export const CONTEXT_PRESSURE_URGENT = 1.15;
+/**
+ * Whether the next message starts a fresh session: early enough for one more turn, and before a
+ * provider compacts by itself.
+ */
+export function contextIsFull(
+  usage: ContextUsage | null | undefined,
+  start: Parameters<typeof freshSessionTokens>[1],
+): boolean {
+  const tokens = usage == null ? undefined : freshSessionTokens(usage, start);
+  return tokens !== undefined && usage!.usedTokens >= tokens;
+}
+
+/**
+ * Past this point another turn may not fit, so a fresh session no longer waits for work. It belongs
+ * to the real window: a lower chosen start must not end work any earlier.
+ */
+export function contextIsUrgent(usage: ContextUsage | null | undefined): boolean {
+  if (usage == null) return false;
+  return (
+    usage.usedTokens >=
+    Math.min(
+      usage.maxTokens == null ? Infinity : usage.maxTokens * URGENT_WINDOW_SHARE,
+      usage.autoCompactThreshold == null
+        ? Infinity
+        : usage.autoCompactThreshold * URGENT_COMPACTION_SHARE,
+    )
+  );
+}
 
 /** Undefined when the window is unknown or smaller than what was used, as after a model change. */
 export function contextUsedPercent(usage: ContextUsage | null | undefined): number | undefined {

@@ -891,6 +891,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("context full handoff map compaction new session automatic")],
   },
   {
+    id: "fresh-session-percent",
+    title: msg("Context counts as full at"),
+    to: "/settings/accounts",
+    scope: "environment-defaults",
+    searchTerms: [msg("context full percentage threshold limit window handoff map new session")],
+  },
+  {
     id: "compact-idle-threads",
     title: msg("Idle chats"),
     to: "/settings/accounts",

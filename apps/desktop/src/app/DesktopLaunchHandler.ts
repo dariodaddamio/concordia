@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
 
+import { DesktopAppStageLabelSchema } from "@concordia/contracts";
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@concordia/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -52,7 +53,7 @@ export class DesktopLaunchHandler extends Context.Service<
 
 const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   Schema.Struct({
-    stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+    stageLabel: DesktopAppStageLabelSchema,
     execPath: Schema.String,
   }),
 );
@@ -75,7 +76,7 @@ export const make = Effect.gen(function* () {
   const execPath =
     (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
     (yield* HostProcess.ExecutablePath);
-  const { baseName, stageLabel } = environment.branding;
+  const { stageLabel } = environment.branding;
   // Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
     yield* electronApp.quit;
@@ -128,7 +129,7 @@ export const make = Effect.gen(function* () {
           return false;
         if (channelSwitchPromptOpen) return true;
         channelSwitchPromptOpen = true;
-        const requestedApp = `${baseName} (${incoming.value.stageLabel})`;
+        const requestedApp = DesktopEnvironment.desktopAppDisplayName(incoming.value.stageLabel);
         const runningApp = environment.displayName;
         const targetExecPath = incoming.value.execPath;
         let switching = false;

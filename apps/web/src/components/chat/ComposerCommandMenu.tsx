@@ -19,6 +19,7 @@ import {
 import {
   BlocksIcon,
   FolderIcon,
+  ListChecksIcon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
@@ -35,6 +36,7 @@ import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BesideItemIcon } from "../beside/BesideChatIcon";
+import type { BoardMentionItem } from "../board/board.logic";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -43,6 +45,7 @@ import { IssueGlyph } from "../issue/issuePresentation";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
+  | BoardMentionItem
   | {
       id: string;
       type: "shown";
@@ -376,6 +379,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           aria-hidden="true"
           className="size-4 shrink-0 text-secondary-label"
         />
+      ) : null}
+      {props.item.type === "board" ? (
+        <ListChecksIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />

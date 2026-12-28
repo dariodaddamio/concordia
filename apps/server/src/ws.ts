@@ -2452,6 +2452,7 @@ export const layerServerConfigWsRpc = (options: {
           threadRecap: true,
           threadBoard: true,
           threadSkillUses: true,
+          boardMentions: true,
           boardEntryList: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
@@ -3698,6 +3699,9 @@ const layerWsRpc = (
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.cloudAgentsList]: (input) => cloudAgents.list(input),
           [WS_METHODS.cloudAgentsConversation]: (input) => cloudAgents.conversation(input),
+          [WS_METHODS.cloudAgentsPictures]: (input) => cloudAgents.pictures(input),
+          [WS_METHODS.cloudAgentsStart]: (input) => cloudAgents.start(input),
+          [WS_METHODS.cloudAgentsBringHere]: (input) => cloudAgents.bringHere(input),
           [WS_METHODS.cloudAgentsSend]: (input) => cloudAgents.send(input),
           [WS_METHODS.cloudAgentsSetArchived]: (input) => cloudAgents.setArchived(input),
           [WS_METHODS.issuesList]: (input) => issues.list(input),

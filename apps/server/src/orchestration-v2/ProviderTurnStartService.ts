@@ -4,8 +4,8 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import {
-  CONTEXT_PRESSURE_URGENT,
-  contextPressure,
+  contextIsFull,
+  contextIsUrgent,
   contextUsedPercent,
   sameContextWindow,
 } from "@concordia/shared/contextPressure";
@@ -2819,7 +2819,10 @@ export const layer: Layer.Layer<
           );
           // Measured against the model this turn runs on, which can have another window.
           const { handoffUsage } = handoffContextForThread(providerThread);
-          const pressure = contextPressure(handoffUsage);
+          const pastStart = contextIsFull(handoffUsage, {
+            percent: settings.freshSessionPercent,
+            driver: session.driver,
+          });
           const overflowed =
             previous?.status === "failed" &&
             sameContextWindow(previous.modelSelection, run.modelSelection) &&
@@ -2830,7 +2833,7 @@ export const layer: Layer.Layer<
               previous.id,
               previous.rootNodeId,
             )).some((item) => isContextOverflowMessage(item.failure.message));
-          const full = pressure >= 1 || overflowed;
+          const full = pastStart || overflowed;
           let quietFor: number | undefined;
           if (!full) {
             // Going on after the prompt cache expired reads the whole conversation at full price.
@@ -2862,7 +2865,7 @@ export const layer: Layer.Layer<
             quietFor = Math.floor((now - Date.parse(lastUsedAt!)) / 60_000);
           }
           // A turn that overflowed can leave an older, lower report behind.
-          fullContextPercent = pressure < 1 ? undefined : contextUsedPercent(handoffUsage);
+          fullContextPercent = pastStart ? contextUsedPercent(handoffUsage) : undefined;
           const { runtimeRequests } = yield* projectionStore.getThreadRecords(
             input.threadId,
             ["runtimeRequests"],
@@ -2876,7 +2879,7 @@ export const layer: Layer.Layer<
           if (!full) return "keep" as const;
           // A dev server can run for days. The map names what still runs, so an urgent move goes on
           // where that work survives it. Elsewhere the session is used until it takes no more.
-          const urgent = overflowed || pressure >= CONTEXT_PRESSURE_URGENT;
+          const urgent = overflowed || contextIsUrgent(handoffUsage);
           if (session.freshThreadKeepsBackgroundWork === true)
             return urgent ? ("move" as const) : ("keep" as const);
           if (session.endBackgroundWorkForThread === undefined)
@@ -3465,7 +3468,9 @@ export const layer: Layer.Layer<
           from: account(map.fromProviderInstanceId, fromModel),
           to: account(run.providerInstanceId, run.modelSelection.model),
           reason: contextFull
-            ? "the context was nearly full"
+            ? fullContextPercent === undefined
+              ? "the context was nearly full"
+              : `the context was ${fullContextPercent}% full`
             : quietMinutes !== undefined
               ? `the chat was quiet for ${quietDuration(quietMinutes)}`
               : map.sourceThreadId !== projection.thread.id
@@ -3477,6 +3482,7 @@ export const layer: Layer.Layer<
             thread: projection.thread,
             runs: projection.runs,
             cwd: resolvedRuntimePolicy.cwd,
+            recentTurns: map.recentTurns ?? [],
           })),
           ...(endedWork === undefined ? {} : { running: endedWork, runningEnded: true }),
         };

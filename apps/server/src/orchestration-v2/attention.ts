@@ -11,6 +11,9 @@ const MAX_PROMPT_LENGTH = 140;
 const MAX_CHOICE_OPTIONS = 4;
 const MAX_CHOICE_LABEL_LENGTH = 40;
 
+/** Longer ones are read and answered in the chat. */
+const MAX_REFUSED_COMMAND_LENGTH = 2_000;
+
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export function shortLine(text: string): string | undefined {
@@ -62,8 +65,18 @@ function plainChoice(
 export function pendingRequestDetail(
   item: OrchestrationV2TurnItem | null | undefined,
   requestId: RuntimeRequestId,
-): Pick<OrchestrationV2PendingRuntimeRequestSummary, "prompt" | "choice"> {
+): Pick<OrchestrationV2PendingRuntimeRequestSummary, "prompt" | "choice" | "refusedCommand"> {
   if (item?.type === "approval_request" && item.requestId === requestId) {
+    if (item.refusedCommand !== undefined) {
+      const { command, folder, reason } = item.refusedCommand;
+      const prompt = shortLine(command);
+      return {
+        ...(prompt === undefined ? {} : { prompt }),
+        ...(command.length + folder.length + reason.length > MAX_REFUSED_COMMAND_LENGTH
+          ? {}
+          : { refusedCommand: item.refusedCommand }),
+      };
+    }
     const prompt = shortLine(item.prompt ?? item.reason ?? "");
     return prompt === undefined ? {} : { prompt };
   }

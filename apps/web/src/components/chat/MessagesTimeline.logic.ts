@@ -66,6 +66,7 @@ import {
   compactionRequester,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type MessageId,
   type OrchestrationV2IdleCompaction,
   type WorktreeSetupSnapshot,
@@ -172,6 +173,8 @@ export function workEntryDisplayLabel(
   resolve: MessageResolver = mSource,
 ) {
   if (entry.itemType === "system_notice") return entry.label;
+  const item = entry.structuredPayload;
+  if (item?.type === "approval_request" && item.refusedCommand !== undefined) return entry.label;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
     return thought || entry.label;
@@ -204,7 +207,6 @@ export function workEntryDisplayLabel(
   }
   const providerRetry =
     entry.projectedItem?.item.type === "error" && entry.projectedItem.item.retry !== undefined;
-  const item = entry.structuredPayload;
   const title =
     item?.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -604,6 +606,7 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       snapshot: WorktreeSetupSnapshot;
       embedded: boolean;
+      errorHasOwnRow?: true;
     }
   | {
       kind: "work";
@@ -1079,6 +1082,10 @@ function liveSubagentCardEntryIds(entries: ReadonlyArray<TimelineEntry>): Readon
 
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
   if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (entry.kind === "work") {
+    const item = entry.entry.projectedItem?.item;
+    if (item?.type === "approval_request" && item.refusedCommand !== undefined) return null;
+  }
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -1830,7 +1837,8 @@ function workShownAsFinalAnswerOnly(
   const item = work.projectedItem?.item;
   return (
     (item?.type === "approval_request" &&
-      pendingApprovalRequestIds?.has(item.requestId) === true) ||
+      (item.refusedCommand !== undefined ||
+        pendingApprovalRequestIds?.has(item.requestId) === true)) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
@@ -2027,11 +2035,13 @@ export function deriveMessagesTimelineRows(
       embeddedResultRunIds.add(entry.runId);
     }
   }
-  const isPendingApproval = (entry: WorkLogEntry) => {
+  // What became of a refused command stays in sight, as the hook's own notice above it does.
+  const isShownApproval = (entry: WorkLogEntry) => {
     const item = entry.projectedItem?.item;
     return (
       item?.type === "approval_request" &&
-      input.pendingApprovalRequestIds?.has(item.requestId) === true
+      (item.refusedCommand !== undefined ||
+        input.pendingApprovalRequestIds?.has(item.requestId) === true)
     );
   };
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
@@ -2125,7 +2135,7 @@ export function deriveMessagesTimelineRows(
   }
   if (input.pendingApprovalRequestIds?.size) {
     for (const entry of timelineEntries) {
-      if (entry.kind === "work" && isPendingApproval(entry.entry)) {
+      if (entry.kind === "work" && isShownApproval(entry.entry)) {
         collapsedEntryIds.delete(entry.id);
         collapsedSupersededEntryIds.delete(entry.id);
       }
@@ -2236,7 +2246,7 @@ export function deriveMessagesTimelineRows(
         isStandaloneNotification(entry.entry) ||
         entry.entry.itemType === "todo_list" ||
         entry.entry.questionAnswer !== undefined ||
-        isPendingApproval(entry.entry) ||
+        isShownApproval(entry.entry) ||
         !runIdIsActiveResponse(entry.entry.runId) ||
         entry.entry.sourceActivityKind === "context-compaction" ||
         collapsedEntryIds.has(entry.id) ||
@@ -2587,7 +2597,7 @@ export function deriveMessagesTimelineRows(
 
     if (timelineEntry.kind === "work") {
       if (
-        isPendingApproval(timelineEntry.entry) ||
+        isShownApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
@@ -2625,7 +2635,7 @@ export function deriveMessagesTimelineRows(
             isStandaloneNotification(nextEntry.entry) ||
             nextEntry.entry.itemType === "todo_list" ||
             nextEntry.entry.questionAnswer !== undefined ||
-            isPendingApproval(nextEntry.entry) ||
+            isShownApproval(nextEntry.entry) ||
             activeWorkEntryIds.has(nextEntry.id) ||
             collapsedEntryIds.has(nextEntry.id) ||
             collapsedSupersededEntryIds.has(nextEntry.id) ||
@@ -2928,6 +2938,17 @@ export function deriveMessagesTimelineRows(
       createdAt: input.worktreeSetup.startedAt,
       snapshot: input.worktreeSetup,
       embedded: setupHandedOff,
+      ...(input.worktreeSetup.phase === "failed" &&
+      input.timelineEntries.some((entry) => {
+        const failed = timelineEntryFailedItem(entry);
+        return (
+          failed !== null &&
+          failed.runId === input.latestRun?.runId &&
+          failed.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
+        );
+      })
+        ? { errorHasOwnRow: true as const }
+        : {}),
     } as const;
     const userRows = nextRows.flatMap((row, index) =>
       row.kind === "message" && row.message.role === "user"
@@ -3393,7 +3414,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     }
     case "worktree-setup": {
       const bw = b as typeof a;
-      return a.snapshot === bw.snapshot && a.embedded === bw.embedded;
+      return (
+        a.snapshot === bw.snapshot &&
+        a.embedded === bw.embedded &&
+        a.errorHasOwnRow === bw.errorHasOwnRow
+      );
     }
 
     case "assistant-meta": {

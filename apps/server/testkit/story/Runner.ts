@@ -75,6 +75,7 @@ export interface StoryOptions extends Pick<
       ServerSettingsValue,
       | "backgroundCompactionEnabled"
       | "freshSessionWhenFull"
+      | "freshSessionPercent"
       | "accountSwitchOrder"
       | "accountRoles"
       | "accountSwitchAtLimit"

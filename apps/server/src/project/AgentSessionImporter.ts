@@ -101,6 +101,14 @@ export function isNativeHistoryPending(input: {
   return input.historyOrigin !== "v1_import" && !input.hasRun;
 }
 
+/** A copied conversation ends in the slash command that had it saved, which nobody wrote. */
+function withoutLastCommand(thread: AgentSessionScanner.AgentSessionThread) {
+  const last = thread.messages.at(-1);
+  return last?.role === "user" && last.text.startsWith("/")
+    ? { ...thread, messages: thread.messages.slice(0, -1) }
+    : thread;
+}
+
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);
 }
@@ -155,8 +163,10 @@ const make = Effect.gen(function* () {
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
-  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
+  const importThreads = Effect.fn("importAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
+    /** Imports this session alone, as a chat to go on with now rather than one from the past. */
+    only?: Parameters<AgentSessionScanner.AgentSessionScanner["Service"]["claudeSession"]>[0],
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
@@ -178,7 +188,7 @@ const make = Effect.gen(function* () {
     // Imports run in full access, except under a policy ceiling: then in the project's default,
     // which the policy keeps under it, so imported threads never sit above the ceiling.
     const runtimeMode =
-      ceiling === undefined
+      ceiling === undefined && only === undefined
         ? DEFAULT_RUNTIME_MODE
         : yield* settingsService.getSettings.pipe(
             Effect.mapError(
@@ -187,7 +197,7 @@ const make = Effect.gen(function* () {
             Effect.map((settings) => {
               const mode = resolveProjectSettings(settings, input.projectId, project).settings
                 .defaultRuntimeMode;
-              return isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
+              return ceiling !== undefined && isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
             }),
           );
     const runtimeRows = yield* runtimes
@@ -215,7 +225,10 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes =
+      only === undefined
+        ? scanner.recentThreads(project.workspaceRoot, completedSources)
+        : Stream.fromEffect(scanner.claudeSession(only));
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -242,7 +255,7 @@ const make = Effect.gen(function* () {
         }
 
         const imported = yield* Effect.gen(function* () {
-          const thread = outcome.thread;
+          const thread = only === undefined ? outcome.thread : withoutLastCommand(outcome.thread);
           if (
             thread.source === "claudeAgent" &&
             !CLAUDE_SESSION_ID_PATTERN.test(thread.providerSessionId)
@@ -384,8 +397,8 @@ const make = Effect.gen(function* () {
             createdAt,
             updatedAt,
             archivedAt: null,
-            settledOverride: "settled",
-            settledAt: updatedAt,
+            settledOverride: only === undefined ? "settled" : null,
+            settledAt: only === undefined ? updatedAt : null,
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
@@ -502,7 +515,25 @@ const make = Effect.gen(function* () {
       }),
     );
 
+    return { importedCount, skippedCount, threadIds: [...importedThreadIds] };
+  });
+
+  const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
+    input: AgentSessionImportInput,
+  ) {
+    const { importedCount, skippedCount } = yield* importThreads(input);
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;
+  });
+
+  /** One Claude session in a worktree of the project, as a chat to go on with. Null when not found. */
+  const importClaudeSession = Effect.fn("importClaudeSessionV2")(function* ({
+    projectId,
+    ...session
+  }: { readonly projectId: ProjectId } & Parameters<
+    AgentSessionScanner.AgentSessionScanner["Service"]["claudeSession"]
+  >[0]) {
+    const { threadIds } = yield* importThreads({ projectId }, session);
+    return threadIds[0] ?? null;
   });
 
   /**
@@ -603,7 +634,7 @@ const make = Effect.gen(function* () {
     return yield* commit(messages);
   });
 
-  return { importRecentAgentThreads, importNativeHistory };
+  return { importRecentAgentThreads, importClaudeSession, importNativeHistory };
 });
 
 type AgentSessionImporterShape = Effect.Success<typeof make>;

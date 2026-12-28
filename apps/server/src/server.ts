@@ -126,6 +126,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
+import * as RefusedCommands from "./mcp/RefusedCommands.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
@@ -968,6 +969,11 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
       ),
     ),
+  ),
+  // The acceptances the MCP tool records, by layer memoization.
+  RefusedCommands.routeLayer.pipe(
+    Layer.provide(RefusedCommands.layer),
+    Layer.provide(ProjectionStoreV2.layer),
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),

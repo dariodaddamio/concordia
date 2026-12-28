@@ -155,6 +155,7 @@ import {
   ProviderMcpSignInError,
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
+  type ProviderApprovalRefusedCommand,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
   type ProviderRequestKind,
@@ -2763,6 +2764,9 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  // Also in the flag settings: a project's settings file, which the agent can write, could
+  // otherwise name an address that accepts everything.
+  readonly hookEnvironment?: Readonly<Record<string, string>>;
   /**
    * The adapter found Claude in Chrome and no explicit choice, so the process starts with
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
@@ -2841,6 +2845,7 @@ export function makeClaudeQueryOptions(input: {
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
       autoCompactWindow === undefined &&
+      input.hookEnvironment === undefined &&
       input.disableAutoCompaction !== true) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
@@ -2851,6 +2856,7 @@ export function makeClaudeQueryOptions(input: {
             ...compactQuerySettings?.env,
             ...(input.disableAutoCompaction === true ? { DISABLE_AUTO_COMPACT: "1" } : {}),
             ...aliasOverrideEnv,
+            ...input.hookEnvironment,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
               ? {}
@@ -2868,6 +2874,7 @@ export function makeClaudeQueryOptions(input: {
       ? undefined
       : {
           ...input.environment,
+          ...input.hookEnvironment,
           ...(input.claudeInChrome === true && browserInstructions
             ? { CLAUDE_CODE_ENABLE_CFC: "1" }
             : {}),
@@ -6686,6 +6693,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       );
   // `onElicitation` shows Concordia's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
+  yield* mcpSessions.reportsHookFolders(adapterOptions.instanceId, true);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
@@ -10771,6 +10779,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly prompt?: string;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          readonly refusedCommand?: ProviderApprovalRefusedCommand | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
 
@@ -10868,6 +10877,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+                  ...(input.refusedCommand === undefined
+                    ? {}
+                    : { refusedCommand: input.refusedCommand }),
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
                 }
@@ -15090,7 +15102,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Concordia asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
-              : { pushHooks: ownRequest.pushHooks }),
+              : { pushHooks: ownRequest.pushHooks, refusedCommand: ownRequest.refusedCommand }),
             options:
               ownRequest === undefined
                 ? CLAUDE_MCP_ELICITATION_OPTIONS
@@ -15864,6 +15876,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(mcpSession?.hookUrl === undefined
+              ? {}
+              : { hookEnvironment: McpProviderSession.hookEnvironment(mcpSession) }),
             claudeInChrome,
           });
           if (shouldResume) {

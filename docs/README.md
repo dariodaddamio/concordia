@@ -6,7 +6,7 @@ New to Concordia? Start with the **[User Guide & Index](./user/README.md)** for 
 
 ### Essentials
 
-- [What Concordia is](./user/about-concordia.md) · [What happens behind the scenes](./user/behind-the-scenes.md) · [Status](./status.md)
+- [What happens behind the scenes](./user/behind-the-scenes.md) · [Status](./status.md)
 - [Install Concordia](./user/install.md) · [Welcome page](./user/welcome-page.md) · [FAQ](./user/faq.md)
 - [Accounts and switching](./user/accounts.md) · [Usage and limits](./user/usage.md) · [How a fresh chat gets its map](./user/portable-handoffs.md)
 - [Decision cards](./user/decision-cards.md) · [Cloud agents](./user/cloud-agents.md) · [Reviews](./user/reviews.md) · [Needs attention and recap](./user/needs-attention.md)
@@ -16,18 +16,18 @@ New to Concordia? Start with the **[User Guide & Index](./user/README.md)** for 
 
 ### Workspace tools & automation
 
-- [Built-in browser](./user/browser.md) ([import sessions](./user/browser-import.md) · [default browser](./user/default-browser.md)) · [Devices](./user/devices.md)
-- [Terminal](./user/terminal.md) · [What agents show you](./user/html-renders.md) · [SnapShots](./user/snap-shot.md) · [Voice input](./user/voice-input.md)
+- [Built-in browser](./user/browser.md) · [Devices](./user/devices.md)
+- [Terminal](./user/terminal.md) · [What agents show you](./user/html-renders.md) · [Voice input](./user/voice-input.md)
 - [Workflows](./user/workflows.md) · [Text generation models](./user/text-generation.md) · [Prompt links](./user/prompt-links.md) · [MCP servers and skills](./user/tools.md)
-- [Activity log](./user/activity-log.md) · [Appearance and themes](./user/appearance.md) · [Keybindings](./user/keybindings.md) · [Keyboard focus](./user/keyboard-focus.md)
+- [Appearance and themes](./user/appearance.md) · [Keybindings](./user/keybindings.md)
 
 ### Remote, security & operations
 
-- [Outside agents (MCP)](./user/outside-agents.md) · [Secrets](./user/secrets.md) ([1Password service account](./user/secrets-1password-service-account.md) · [1Password Connect](./user/secrets-1password-connect.md))
+- [Outside agents (MCP)](./user/outside-agents.md) · [Secrets](./user/secrets.md)
 
 ### Providers
 
-[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [Grok Build](./user/providers-grok.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md) · [ACP providers](./user/providers-acp.md)
+[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Grok Build, Kiro, Pi, Muse Code, fx and others](./user/providers-acp.md)
 
 ---
 

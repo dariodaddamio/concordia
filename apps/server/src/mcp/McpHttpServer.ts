@@ -29,6 +29,7 @@ import {
   managedCapabilityDenial,
   OrchestratorMcpFailure,
   PreviewAutomationError,
+  PreviewAutomationPageList,
   ProviderInteractionMode,
   type RunId,
   RuntimeMode,
@@ -124,6 +125,9 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as RefusedCommandHandlers from "./toolkits/refusedCommand/handlers.ts";
+import { RefusedCommandToolkit } from "./toolkits/refusedCommand/tools.ts";
+import * as RefusedCommands from "./RefusedCommands.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -676,6 +680,47 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   return { value: value(), text, omitted };
 };
 
+/** A first look stays light; `fromLine` asks for more on purpose and gets the full size. */
+const MAX_PAGE_LIST_BYTES = 12_000;
+/** Lines kept above the view when a list is too long and starts there. */
+const LIST_LINES_ABOVE_VIEW = 10;
+
+/** Keeps whole lines within the size agents read, from line `from` or else from what the tab shows. */
+const boundPageList = (page: PreviewAutomationPageList, from: number | undefined) => {
+  const { list, firstInView, omitted: missing, screenshot: _pixels, ...rest } = page;
+  const total = list.length;
+  const value = (start: number, end: number) => {
+    const above = start > 0 ? [`lines 1 to ${start} above (fromLine=1)`] : [];
+    const below = end < total ? [`lines ${end + 1} to ${total} below (fromLine=${end + 1})`] : [];
+    return {
+      ...rest,
+      url: cutText(rest.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+      title: cutText(rest.title, MAX_SNAPSHOT_LOG_TEXT_CHARS),
+      list: list.slice(start, end).join("\n"),
+      omitted: [...above, ...below, ...missing],
+    };
+  };
+  const limit = from === undefined ? MAX_PAGE_LIST_BYTES : MAX_SNAPSHOT_TEXT_BYTES;
+  const fits = (start: number, end: number) =>
+    utf8Length(encodeJsonText(value(start, end))) <= limit;
+  const start =
+    from !== undefined
+      ? Math.min(Math.max(0, from - 1), Math.max(0, total - 1))
+      : fits(0, total)
+        ? 0
+        : Math.max(0, firstInView - LIST_LINES_ABOVE_VIEW);
+  let low = Math.min(start + 1, total);
+  let high = total;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(start, middle)) low = middle;
+    else high = middle - 1;
+  }
+  return value(start, low);
+};
+
+const isPageList = Schema.is(PreviewAutomationPageList);
+
 export class PreviewScreenshotSaveError extends Schema.TaggedError<PreviewScreenshotSaveError>()(
   "PreviewScreenshotSaveError",
   { screenshotPath: Schema.String, cause: Schema.Defect() },
@@ -852,7 +897,8 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
             Effect.gen(function* () {
               const snapshot = encodedResult as SnapshotMetadata & {
                 readonly url: string;
-                readonly screenshot: {
+                // A page list has none unless pixels were asked for.
+                readonly screenshot?: {
                   readonly mimeType?: "image/png";
                   readonly data?: string;
                   readonly width: number;
@@ -863,14 +909,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
+              if (needsPixels && (screenshot?.mimeType !== "image/png" || !screenshot.data)) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
                   message: "Preview snapshot did not contain requested PNG pixels.",
                 });
               }
               const png =
-                needsPixels && screenshot.data
+                needsPixels && screenshot?.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
               const screenshotPath =
@@ -894,12 +940,35 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   content: [{ type: "text", text: encodeJsonText(saved) }],
                 });
               }
+              const identity = {
+                type: "text" as const,
+                text: encodeJsonText({ url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS) }),
+              };
+              const image =
+                includeImage && png
+                  ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
+                  : [];
+              if (isPageList(encodedResult)) {
+                const from = typeof payload?.fromLine === "number" ? payload.fromLine : undefined;
+                const page = {
+                  ...boundPageList(encodedResult, from),
+                  ...(image.length > 0 && screenshot
+                    ? { screenshot: { width: screenshot.width, height: screenshot.height } }
+                    : {}),
+                  ...(screenshotPath === undefined ? {} : { screenshotPath }),
+                };
+                return new McpSchema.CallToolResult({
+                  isError: false,
+                  structuredContent: page,
+                  content: [identity, { type: "text", text: encodeJsonText(page) }, ...image],
+                });
+              }
               const metadata = {
                 ...page,
                 screenshot: {
                   mimeType: "image/png" as const,
-                  width: screenshot.width,
-                  height: screenshot.height,
+                  width: screenshot?.width ?? 0,
+                  height: screenshot?.height ?? 0,
                 },
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
@@ -911,12 +980,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                     ? bounded.value
                     : { ...bounded.value, omitted: bounded.omitted },
                 content: [
-                  {
-                    type: "text",
-                    text: encodeJsonText({
-                      url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
-                    }),
-                  },
+                  identity,
                   { type: "text", text: bounded.text },
                   ...(bounded.omitted.length === 0
                     ? []
@@ -926,9 +990,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                           text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
                         },
                       ]),
-                  ...(includeImage && png
-                    ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
-                    : []),
+                  ...image,
                 ],
               });
             }),
@@ -1759,6 +1821,11 @@ export const layerPullRequestsToolkit = servedToolkitRegistration(
   PullRequestsHandlers.layer,
 ).pipe(Layer.provide(PullRequestWatchService.layer));
 
+const layerRefusedCommandToolkit = servedToolkitRegistration(
+  RefusedCommandToolkit,
+  RefusedCommandHandlers.layer,
+).pipe(Layer.provide(RefusedCommands.layer));
+
 const layerIssuesToolkit = servedToolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
@@ -1822,6 +1889,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
+  layerRefusedCommandToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerWebPageToolkit,

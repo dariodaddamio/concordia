@@ -70,6 +70,7 @@ export function ChatBoard({
     ? searchBoard(kept, query)
     : kept.filter((entry) => boardSectionOf(entry) === section);
   const removedHere = searching ? [] : removed.filter((entry) => boardSectionOf(entry) === section);
+  if (!showsRemoved && removedHere.some((entry) => entry.id === focusedId)) setShowsRemoved(true);
   const row = (entry: BoardEntry) => (
     <ChatBoardRow
       key={entry.id}

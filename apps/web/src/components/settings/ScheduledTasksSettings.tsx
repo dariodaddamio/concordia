@@ -82,6 +82,7 @@ import {
   type Msg,
 } from "gt-react";
 
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -957,6 +958,7 @@ function ScheduledTaskRow({
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
   const runStatus = reportedScheduledRunStatus(task);
+  const lastRun = useRelativeTimeState(task.lastRunAt);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -1034,6 +1036,9 @@ function ScheduledTaskRow({
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
           {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {runStatus === "failed" && lastRun.status === "relative" ? (
+            <span className="tabular-nums">{lastRun.label}</span>
+          ) : null}
         </div>
       }
       control={

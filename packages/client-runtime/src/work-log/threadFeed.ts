@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import { refusedCommandOutcome } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
@@ -738,7 +739,7 @@ function itemSummary(
     case "web_search":
       return resolve(msg("Searched the web"));
     case "approval_request":
-      return resolve(msg("Approval requested"));
+      return resolve(refusedCommandOutcome(item) ?? msg("Approval requested"));
     case "user_input_request":
       return resolve(msg("Input requested"));
     case "checkpoint":
@@ -807,7 +808,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "web_search":
       return item.patterns?.join(", ") ?? null;
     case "approval_request":
-      return item.prompt ?? null;
+      return item.refusedCommand?.command ?? item.prompt ?? null;
     case "user_input_request":
       return item.questions.map((question) => question.question).join(" · ") || null;
     case "checkpoint": {
@@ -924,7 +925,7 @@ function toWorkLogEntry(
     case "approval_request":
       return {
         ...common,
-        ...(item.prompt ? { detail: item.prompt } : {}),
+        ...(item.prompt ? { detail: item.refusedCommand?.command ?? item.prompt } : {}),
         requestKind: item.requestKind,
         toolData: item,
       };

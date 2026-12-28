@@ -75,6 +75,8 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  /** Where the next message starts a fresh session, while that is on. */
+  readonly freshSessionTokens?: number | undefined;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -348,8 +350,14 @@ function UsageAccessRow({
   );
 }
 
-/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+/** The thread's context window. The bar fills as context is used; the tick marks where a fresh session starts, or else auto-compaction. */
+export function ThreadDetailsContext({
+  usage,
+  freshSessionTokens,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly freshSessionTokens?: number | undefined;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -357,9 +365,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
   const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
+  const marked = freshSessionTokens ?? threshold;
   const tick =
-    maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
-      ? (threshold / maxTokens) * 100
+    maxTokens !== null && marked !== null && marked > 0 && marked < maxTokens
+      ? (marked / maxTokens) * 100
       : null;
   const gt = useGT();
   const m = useMessages();
@@ -407,6 +416,11 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               {outputTokens !== null ? (
                 <span className="text-muted-foreground">
                   {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
+                </span>
+              ) : null}
+              {freshSessionTokens !== undefined && tick !== null ? (
+                <span className="text-muted-foreground">
+                  {gt`A fresh session starts at ${{ percent: Math.round(tick) }}%`}
                 </span>
               ) : null}
               {threshold !== null && threshold > 0 ? (

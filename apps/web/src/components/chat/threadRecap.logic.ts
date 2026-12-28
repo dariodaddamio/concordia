@@ -5,7 +5,7 @@ import type { MessageId, OrchestrationV2ThreadRecap } from "@concordia/contracts
 
 /** Leaving the window for less than this is a glance elsewhere, not an absence. */
 export const MIN_WINDOW_ABSENCE_MS = 60_000;
-const MAX_RECAP_LINES = 5;
+const MAX_RECAP_LINES = 7;
 /** "Done." alone says nothing of what came out. */
 const MIN_OPENING_LENGTH = 16;
 
@@ -18,7 +18,19 @@ export type ThreadRecapLine =
       readonly kind: "pull-requests";
       readonly pullRequests: OrchestrationV2ThreadRecap["pullRequests"];
     }
-  | { readonly kind: "commits"; readonly commits: OrchestrationV2ThreadRecap["commits"] }
+  | {
+      readonly kind: "commits";
+      readonly commits: OrchestrationV2ThreadRecap["commits"];
+      /** They come on top of the ones that have a line of their own. */
+      readonly more: boolean;
+    }
+  | {
+      readonly kind: "commit";
+      readonly commit: NonNullable<OrchestrationV2ThreadRecap["commits"]["named"]>[number];
+      /** Its place among them; two can read the same and have no hash. */
+      readonly place: number;
+    }
+  | { readonly kind: "working"; readonly messageId: MessageId; readonly text: string }
   | { readonly kind: "files"; readonly files: OrchestrationV2ThreadRecap["files"] };
 
 export interface ThreadRecapResult {
@@ -153,6 +165,10 @@ export function threadRecapLines(
   resultCount: number,
 ): ReadonlyArray<ThreadRecapLine> {
   const lines: ThreadRecapLine[] = [];
+  const working = recap.working === undefined ? "" : replyPoint(recap.working.opening);
+  if (recap.working !== undefined && working !== "") {
+    lines.push({ kind: "working", messageId: recap.working.messageId, text: working });
+  }
   if (recap.failed !== null && waiting?.kind !== "limit") {
     lines.push({ kind: "failed", failed: recap.failed });
   }
@@ -162,17 +178,31 @@ export function threadRecapLines(
   if (recap.pullRequests.length > 0) {
     lines.push({ kind: "pull-requests", pullRequests: recap.pullRequests });
   }
-  if (recap.commits.count > 0) lines.push({ kind: "commits", commits: recap.commits });
-  if (recap.files.count > 0) lines.push({ kind: "files", files: recap.files });
-  if (
+  // The results already say what the commits are about.
+  const { subject, sha, messageId } = recap.commits;
+  const last = subject === null ? [] : [{ subject, sha, messageId }];
+  const named = resultCount === 0 ? (recap.commits.named ?? last) : [];
+  lines.push(...named.map((commit, place) => ({ kind: "commit" as const, commit, place })));
+  const unnamed = recap.commits.count - named.length;
+  const waits =
     waiting !== null &&
     waiting.kind !== "failed" &&
     waiting.kind !== "question" &&
     waiting.kind !== "approval"
-  ) {
-    const isNew = waiting.since !== null && Date.parse(waiting.since) > Date.parse(since);
-    if (lines.length > 0 || resultCount > 0 || isNew)
-      lines.unshift({ kind: "waiting", item: waiting });
+      ? waiting
+      : null;
+  const isNew =
+    waits !== null && waits.since !== null && Date.parse(waits.since) > Date.parse(since);
+  // How many commits or files there are says nothing on its own.
+  if (lines.length === 0 && resultCount === 0 && !isNew) return [];
+  if (unnamed > 0) {
+    lines.push({
+      kind: "commits",
+      commits: { ...recap.commits, count: unnamed },
+      more: named.length > 0,
+    });
   }
+  if (recap.files.count > 0) lines.push({ kind: "files", files: recap.files });
+  if (waits !== null) lines.unshift({ kind: "waiting", item: waits });
   return lines.slice(0, MAX_RECAP_LINES);
 }

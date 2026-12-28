@@ -14,7 +14,14 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@concordia/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@concordia/contracts";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  CloudIcon,
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  PlusIcon,
+  ScaleIcon,
+} from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -74,6 +81,7 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
+import { type CloudStartTarget, CloudWorkspaceItem } from "./chat/cloudStart";
 import { ComposerControl } from "./chat/ComposerControl";
 import {
   Menu,
@@ -171,6 +179,8 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** Offers to start a cloud agent instead of a chat. Absent where that is no choice. */
+  cloudTarget?: CloudStartTarget | undefined;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string, m: M) {
@@ -231,6 +241,7 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  cloudTarget: CloudStartTarget | undefined;
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -256,6 +267,7 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  cloudTarget,
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -275,18 +287,20 @@ const RunContextSelector = memo(function RunContextSelector({
   const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
   const WorkspaceIcon =
-    effectiveEnvMode === "worktree"
-      ? FolderGit2Icon
-      : activeWorktreePath && offersWorkspaceModes
-        ? FolderGitIcon
-        : FolderIcon;
+    effectiveEnvMode === "cloud"
+      ? CloudIcon
+      : effectiveEnvMode === "worktree"
+        ? FolderGit2Icon
+        : activeWorktreePath && offersWorkspaceModes
+          ? FolderGitIcon
+          : FolderIcon;
   const workspaceLabel = forceNewWorktree
     ? resolveEnvModeLabel("worktree", m)
     : envModeLocked
       ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
-      : effectiveEnvMode === "worktree"
-        ? resolveEnvModeLabel("worktree", m)
-        : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
+      : effectiveEnvMode === "local"
+        ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
+        : resolveEnvModeLabel(effectiveEnvMode, m);
   const isPanel = mode !== "toolbar";
   const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
   const showWorkspaceMenu =
@@ -416,7 +430,7 @@ const RunContextSelector = memo(function RunContextSelector({
         className={
           isPanel
             ? "w-(--anchor-width)"
-            : previousWorktreeLabel
+            : previousWorktreeLabel || cloudTarget
               ? "w-[min(21rem,calc(100vw-2rem))]"
               : undefined
         }
@@ -566,6 +580,15 @@ const RunContextSelector = memo(function RunContextSelector({
                 <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
                   <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
                 </MenuRadioItem>
+              ) : null}
+              {cloudTarget ? (
+                <CloudWorkspaceItem target={cloudTarget}>
+                  {(content, disabled) => (
+                    <MenuRadioItem disabled={envModeLocked || disabled} value="cloud" closeOnClick>
+                      {content}
+                    </MenuRadioItem>
+                  )}
+                </CloudWorkspaceItem>
               ) : null}
             </MenuRadioGroup>
           </MenuGroup>
@@ -767,6 +790,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   availableEnvironments,
   onEnvironmentChange,
   trailing,
+  cloudTarget: requestedCloudTarget,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -777,6 +801,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const activeProject = useProject(activeProjectRef);
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+  const cloudTarget = isServerThread || forceNewWorktree ? undefined : requestedCloudTarget;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
@@ -869,6 +894,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     onUsePreviousWorktree,
     addTargets,
     onAddToMachine,
+    cloudTarget,
   } satisfies RunContextSelectorProps;
 
   if (layout === "panel") {
@@ -903,7 +929,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             threadId={threadId}
             {...(draftId ? { draftId } : {})}
             envLocked={envLocked}
-            effectiveEnvModeOverride={effectiveEnvMode}
+            effectiveEnvModeOverride={effectiveEnvMode === "cloud" ? "local" : effectiveEnvMode}
             {...(activeThreadBranchOverride !== undefined ? { activeThreadBranchOverride } : {})}
             {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
             startFromOrigin={startFromOrigin}
@@ -967,6 +993,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               previousWorktreeLabel={previousWorktreeLabel}
               previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
               onUsePreviousWorktree={onUsePreviousWorktree}
+              cloudTarget={cloudTarget}
             />
           ) : null}
         </div>
@@ -1001,7 +1028,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           threadId={threadId}
           {...(draftId ? { draftId } : {})}
           envLocked={envLocked}
-          effectiveEnvModeOverride={effectiveEnvMode}
+          effectiveEnvModeOverride={effectiveEnvMode === "cloud" ? "local" : effectiveEnvMode}
           {...(activeThreadBranchOverride !== undefined ? { activeThreadBranchOverride } : {})}
           {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
           startFromOrigin={startFromOrigin}
@@ -1010,7 +1037,8 @@ export const BranchToolbar = memo(function BranchToolbar({
           {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
         />
       )}
-      {trailing}
+      {/* A cloud agent has the permissions of its own machine, not the chosen ones. */}
+      {effectiveEnvMode === "cloud" ? null : trailing}
     </ComposerSurface.ContextStrip>
   );
 });

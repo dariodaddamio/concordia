@@ -52,6 +52,8 @@ import {
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import { matchShownItems } from "../beside/besideChat.logic";
+import { matchBoardItems } from "../board/board.logic";
+import { useBoardSectionLabels } from "../board/BoardRow";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import {
   isPopupCommand,
@@ -71,6 +73,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { useBoardMentions } from "~/state/threadBoard";
 import { threadOpens } from "~/state/threadOpens";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
@@ -163,6 +166,14 @@ export function useComposerMenuItems({
       ? selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(threadRef))
       : null,
   );
+  // A side chat shows its parent's panel, so it points at the board that opens there. An answer to
+  // an agent's question carries thread links, not the board.
+  // The host registers after the first render, so it is read when the menu opens.
+  const boardThread = useRightPanelStore(() =>
+    isPathTrigger && questionAttachmentTarget === null ? rightPanelHostRef(threadRef) : null,
+  );
+  const board = useBoardMentions(boardThread, pathTriggerQuery !== "");
+  const boardSectionLabels = useBoardSectionLabels();
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -251,6 +262,16 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const boardItems = matchBoardItems(
+        {
+          threadRef: boardThread ?? threadRef,
+          board: board.summary,
+          entries: board.entries,
+          query: composerTrigger.query,
+          sectionLabels: boardSectionLabels,
+        },
+        messages,
+      );
       return [
         ...matchShownItems(
           {
@@ -299,6 +320,7 @@ export function useComposerMenuItems({
           pathKind: "directory" as const,
           searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
         })),
+        ...boardItems.named,
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
@@ -310,6 +332,7 @@ export function useComposerMenuItems({
             .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
             .normalize("NFC"),
         })),
+        ...boardItems.answered,
       ];
     }
     if (composerTrigger.kind === "slash-command") {
@@ -511,7 +534,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" && (workspaceEntries.isPending || board.isLoading)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

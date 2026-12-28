@@ -9,6 +9,7 @@ import { fileDisplayName } from "@concordia/shared/path";
 import {
   CircleDashedIcon,
   ImageIcon,
+  ListChecksIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   MonitorIcon,
@@ -25,6 +26,7 @@ import type {
   ComposerDraftContextRecords,
 } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { boardMentionLabel } from "../board/board.logic";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SavedSecretChip } from "./SavedSecretChip";
@@ -44,6 +46,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
+  board: () => <ListChecksIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
@@ -115,7 +118,9 @@ function renderSegments(
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null
                 ? m(msg("Voice"))
-                : segment.label
+                : entry.kind === "board"
+                  ? boardMentionLabel(entry.record, m)
+                  : segment.label
             }
           />
         ) : (

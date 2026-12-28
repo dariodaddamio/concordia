@@ -2883,8 +2883,18 @@ const make = Effect.gen(function* () {
 
   const scheduledTaskWorkspaceStrategy = Effect.fn(
     "OrchestratorMcpService.scheduledTaskWorkspaceStrategy",
-  )(function* (boundToThread: boolean, projectId: ProjectId) {
-    if (boundToThread) return { type: "root" as const };
+  )(function* (
+    boundToThread: boolean,
+    projectId: ProjectId,
+    asked: OrchestratorMcpScheduleTaskInput["workspaceStrategy"],
+  ) {
+    if (boundToThread && asked !== undefined) {
+      return yield* failure(
+        "invalid_request",
+        "workspaceStrategy is for new threads, and this task runs in an existing one. Pass bindToCurrentThread: false, or omit workspaceStrategy.",
+      );
+    }
+    if (boundToThread || asked?.type === "root") return { type: "root" as const };
     const { workspaceRoot } = yield* requireProject(projectId);
     return {
       type: "worktree" as const,
@@ -3322,7 +3332,11 @@ const make = Effect.gen(function* () {
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(
+          bindToCurrentThread,
+          projectId,
+          input.workspaceStrategy,
+        ),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
@@ -3418,9 +3432,14 @@ const make = Effect.gen(function* () {
         if (threadId === null || threadId !== parent?.thread.id) yield* requireHandsWorkOn(scope);
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
+          input.workspaceStrategy === undefined &&
           (threadId === null) === (existing.threadId === null)
             ? existing.workspaceStrategy
-            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+            : yield* scheduledTaskWorkspaceStrategy(
+                threadId !== null,
+                existing.projectId,
+                input.workspaceStrategy,
+              );
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,

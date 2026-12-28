@@ -133,7 +133,7 @@ describe("DesktopPreReadyPlatform", () => {
         );
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(identity.handler ?? "", "CONCORDIA_HOME='/home/alice/.t3-desktop'");
-        assert.include(identity.desktopEntry ?? "", "Name=Concordia (Beta)");
+        assert.include(identity.desktopEntry ?? "", "Name=Concordia\n");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/concordia;");
         assert.include(
           identity.desktopEntry ?? "",

@@ -1,8 +1,10 @@
-import type { EnvironmentId, ProjectId } from "@concordia/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@concordia/contracts";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
   environmentId: EnvironmentId | null;
+  /** The chat being written in. */
+  threadRef?: ScopedThreadRef | undefined;
   cwd?: string | undefined;
   projectId?: ProjectId | undefined;
   expandImage: (imageId: string) => void;

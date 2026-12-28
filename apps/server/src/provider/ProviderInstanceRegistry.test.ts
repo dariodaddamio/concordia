@@ -52,6 +52,7 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as NodePtyAdapter from "../terminal/NodePtyAdapter.ts";
 import * as SecretResolver from "@concordia/secret-provider-core/server/SecretResolver";
 import type { AnyProviderDriver, ProviderInstance } from "@concordia/provider-core/server/driver";
 
@@ -177,6 +178,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   const layerBaseInfra = Layer.mergeAll(
     NodeServices.layer,
     NodeCrypto.layer,
+    NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)),
     layerTestHttpClient,
     ModelManifest.layerTest,
     ServerSettings.layerTest({ enableProviderUpdateChecks: false }),

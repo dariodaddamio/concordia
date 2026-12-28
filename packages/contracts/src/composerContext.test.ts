@@ -139,6 +139,24 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
+  board: {
+    ...base,
+    kind: "board",
+    label: "Which port does it use?",
+    environmentId: "environment-1",
+    threadId: "thread-1",
+    entryId: "4",
+    entries: [
+      {
+        id: "4",
+        kind: "question",
+        text: "Which port does it use?",
+        askedAt: "2026-12-27T10:00:00.000Z",
+        settledAt: "2026-12-27T10:05:00.000Z",
+        answer: "Port 443.",
+      },
+    ],
+  },
 };
 
 describe("ComposerContextRecord", () => {

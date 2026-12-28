@@ -1,4 +1,5 @@
 import type { AttentionItem } from "@concordia/client-runtime/state/attention";
+import { REFUSED_COMMAND_QUESTION } from "@concordia/client-runtime/state/thread-requests";
 import type { TimestampFormat } from "@concordia/contracts/settings";
 import { msg, part, plural } from "gt-react";
 import {
@@ -45,6 +46,7 @@ export function attentionLine(
 ): string {
   switch (item.kind) {
     case "approval":
+      if (item.refusedCommand !== null) return resolve(REFUSED_COMMAND_QUESTION);
       return item.prompt === null
         ? resolve(msg("Approval needed"))
         : resolve(msg`Approve: ${{ request: item.prompt }}`);

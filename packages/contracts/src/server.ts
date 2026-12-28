@@ -1157,6 +1157,8 @@ export const ServerConfig = Schema.Struct({
   threadRecap: Schema.optionalKey(Schema.Boolean),
   threadBoard: Schema.optionalKey(Schema.Boolean),
   threadSkillUses: Schema.optionalKey(Schema.Boolean),
+  /** Messages may carry entries of a board; older servers drop them. */
+  boardMentions: Schema.optionalKey(Schema.Boolean),
   /** `listBoardEntries` reads the boards of every chat. */
   boardEntryList: Schema.optionalKey(Schema.Boolean),
   /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */

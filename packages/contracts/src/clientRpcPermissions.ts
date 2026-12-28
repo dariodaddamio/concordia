@@ -110,6 +110,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   // A message decides what an agent does next, as one to a thread does.
+  [WS_METHODS.cloudAgentsStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.cloudAgentsBringHere]: AuthOrchestrationOperateScope,
   [WS_METHODS.cloudAgentsSend]: AuthOrchestrationOperateScope,
   [WS_METHODS.cloudAgentsSetArchived]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsDelete]: AuthOrchestrationOperateScope,

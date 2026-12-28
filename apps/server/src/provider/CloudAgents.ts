@@ -3,11 +3,17 @@ import {
   type CloudAgent,
   type CloudAgentAccount,
   type CloudAgentArchiveInput,
+  type CloudAgentBringInput,
+  type CloudAgentBrought,
   type CloudAgentConversation,
   type CloudAgentList,
   CloudAgentListInput,
+  type CloudAgentPictures,
   type CloudAgentSendInput,
+  type CloudAgentStarted,
+  type CloudAgentStartInput,
   type CloudAgentTarget,
+  GitCommandError,
   type ProviderInstanceId,
 } from "@concordia/contracts";
 import type { ProviderInstance } from "@concordia/provider-core/server/driver";
@@ -18,6 +24,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import { makeCloudAgentStarters } from "./cloudAgentStarters.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
@@ -25,6 +35,8 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 const LIST_TTL = Duration.seconds(10);
 // Each one is a transcript to read. All accounts share them.
 const MAX_LATEST_MESSAGES = 12;
+
+const isGitCommandError = Schema.is(GitCommandError);
 
 const listKey = Schema.fromJsonString(CloudAgentListInput);
 const encodeListKey = Schema.encodeSync(listKey);
@@ -38,6 +50,20 @@ export class CloudAgents extends Context.Service<
     readonly conversation: (
       input: CloudAgentTarget,
     ) => Effect.Effect<CloudAgentConversation, CloudAgentError>;
+    readonly pictures: (
+      input: CloudAgentTarget,
+    ) => Effect.Effect<CloudAgentPictures, CloudAgentError>;
+    /** Starts an agent on this account, from the checkout's branch as GitHub has it. */
+    readonly start: (
+      input: CloudAgentStartInput,
+    ) => Effect.Effect<CloudAgentStarted, CloudAgentError>;
+    /**
+     * Copies an agent's conversation into a chat of this project, in a worktree on its branch. The
+     * agent itself goes on where it is.
+     */
+    readonly bringHere: (
+      input: CloudAgentBringInput,
+    ) => Effect.Effect<CloudAgentBrought, CloudAgentError>;
     readonly send: (input: CloudAgentSendInput) => Effect.Effect<void, CloudAgentError>;
     readonly setArchived: (input: CloudAgentArchiveInput) => Effect.Effect<void, CloudAgentError>;
   }
@@ -46,10 +72,12 @@ export class CloudAgents extends Context.Service<
 const readAccount = Effect.fn("CloudAgents.readAccount")(function* (
   instance: ProviderInstance,
   cloudAgents: NonNullable<ProviderInstance["cloudAgents"]>,
+  sharedWith: ReadonlyArray<ProviderInstanceId>,
   input: Parameters<typeof cloudAgents.list>[0],
 ) {
   const account = {
     instanceId: instance.instanceId,
+    ...(sharedWith.length > 0 ? { sharedWith } : {}),
     displayName: instance.displayName ?? instance.instanceId,
   };
   return yield* cloudAgents.list(input).pipe(
@@ -74,6 +102,11 @@ const readAccount = Effect.fn("CloudAgents.readAccount")(function* (
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+
+  const projects = yield* ProjectService.ProjectService;
+  const git = yield* GitWorkflowService.GitWorkflowService;
+  const importer = yield* AgentSessionImporter.AgentSessionImporter;
+  const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
 
   const startersOf = yield* makeCloudAgentStarters;
 
@@ -122,19 +155,26 @@ const make = Effect.gen(function* () {
       return yield* registry.listInstances.pipe(
         Effect.map((instances) => {
           // Two instances on one login would list every agent twice.
-          const seen = new Set<string>();
+          const seen = new Map<string, Array<ProviderInstanceId>>();
           return instances.flatMap((instance) => {
             if (startedBy && !startedBy.instanceIds.includes(instance.instanceId)) return [];
             const { continuationKey } = instance.continuationIdentity;
-            if (!instance.enabled || !instance.cloudAgents || seen.has(continuationKey)) return [];
-            seen.add(continuationKey);
-            return [{ instance, cloudAgents: instance.cloudAgents }];
+            if (!instance.enabled || !instance.cloudAgents) return [];
+            const known = seen.get(continuationKey);
+            if (known) {
+              known.push(instance.instanceId);
+              return [];
+            }
+            const sharedWith: Array<ProviderInstanceId> = [];
+            seen.set(continuationKey, sharedWith);
+            return [{ instance, cloudAgents: instance.cloudAgents, sharedWith }];
           });
         }),
         Effect.flatMap((accounts) =>
           Effect.forEach(
             accounts,
-            ({ instance, cloudAgents }) => readAccount(instance, cloudAgents, input),
+            ({ instance, cloudAgents, sharedWith }) =>
+              readAccount(instance, cloudAgents, sharedWith, input),
             { concurrency: 4 },
           ),
         ),
@@ -160,12 +200,106 @@ const make = Effect.gen(function* () {
     return instance.cloudAgents;
   });
 
+  const notBrought = (cause: unknown) => {
+    const detail = isGitCommandError(cause) ? cause.detail : undefined;
+    return new CloudAgentError({ reason: "notBrought", cause, ...(detail ? { detail } : {}) });
+  };
+
+  /** A worktree on the agent's branch, from what it pushed. */
+  const checkOutBranch = Effect.fn("CloudAgents.checkOutBranch")(function* (
+    cwd: string,
+    branch: string,
+  ) {
+    const remoteName = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.mapError(notBrought));
+    const onRemote = yield* git
+      .remoteBranchExists({ cwd, remoteName, refName: branch })
+      .pipe(Effect.mapError(notBrought));
+    if (!onRemote) return yield* new CloudAgentError({ reason: "noBranch" });
+    const known = yield* git.listLocalBranchNames(cwd).pipe(Effect.mapError(notBrought));
+    yield* git.fetchRemote({ cwd, remoteName, refName: branch }).pipe(Effect.mapError(notBrought));
+    const isNew = !known.includes(branch);
+    const { worktree } = yield* git
+      .createWorktree({
+        cwd,
+        path: null,
+        ...(isNew
+          ? { refName: `${remoteName}/${branch}`, newRefName: branch }
+          : { refName: branch }),
+      })
+      .pipe(
+        Effect.mapError((cause) =>
+          isNew ? notBrought(cause) : new CloudAgentError({ reason: "branchInUse", cause }),
+        ),
+      );
+    const undo = git
+      .removeWorktree({ cwd, path: worktree.path, force: true })
+      .pipe(
+        Effect.andThen(
+          isNew ? git.deleteLocalBranch({ cwd, refName: branch, force: true }) : Effect.void,
+        ),
+        Effect.ignoreCause({ log: true }),
+      );
+    return { path: worktree.path, undo };
+  });
+
+  const bringHere = Effect.fn("CloudAgents.bringHere")(function* ({
+    instanceId,
+    agentId,
+    projectId,
+  }: CloudAgentBringInput) {
+    const cloudAgents = yield* cloudAgentsOf(instanceId);
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(
+        Effect.mapError(notBrought),
+        Effect.flatMap(Effect.fromOption),
+        Effect.catchTags({ NoSuchElementError: (cause) => Effect.fail(notBrought(cause)) }),
+      );
+    const { agents } = yield* cloudAgents.list({ archived: false });
+    const branch = agents.find((agent) => agent.id === agentId)?.branch;
+    if (branch === undefined) return yield* new CloudAgentError({ reason: "noBranch" });
+    const checkout = yield* checkOutBranch(project.workspaceRoot, branch);
+    return yield* Effect.gen(function* () {
+      const { sessionId, notice } = yield* cloudAgents.copyTo(agentId, checkout.path);
+      const threadId = yield* importer
+        .importClaudeSession({
+          projectId,
+          instanceId,
+          sessionId,
+          worktree: { path: checkout.path, branch },
+        })
+        .pipe(Effect.mapError(notBrought));
+      if (threadId === null) {
+        return yield* new CloudAgentError({
+          reason: "notBrought",
+          detail: "Claude Code copied the conversation, but Concordia could not read the copy.",
+        });
+      }
+      yield* setupScripts
+        .runForThread({ threadId, projectId, worktreePath: checkout.path })
+        .pipe(Effect.ignoreCause({ log: true }));
+      return { threadId, ...(notice ? { notice } : {}) };
+      // Nothing refers to the worktree yet, and it would keep the next try from its branch.
+    }).pipe(Effect.onError(() => checkout.undo));
+  });
+
   return CloudAgents.of({
+    bringHere,
     list: Effect.fn("CloudAgents.list")(function* (input) {
       return yield* Cache.get(lists, encodeListKey(input));
     }),
     conversation: Effect.fn("CloudAgents.conversation")(function* (input) {
       return yield* (yield* cloudAgentsOf(input.instanceId)).conversation(input.agentId);
+    }),
+    pictures: Effect.fn("CloudAgents.pictures")(function* (input) {
+      return yield* (yield* cloudAgentsOf(input.instanceId)).pictures(input.agentId);
+    }),
+    start: Effect.fn("CloudAgents.start")(function* ({ instanceId, ...input }) {
+      const started = yield* (yield* cloudAgentsOf(instanceId)).start(input).pipe(
+        // An agent may have started without Concordia knowing, so the list is read anew either way.
+        Effect.ensuring(Cache.invalidateAll(lists)),
+      );
+      return started;
     }),
     send: Effect.fn("CloudAgents.send")(function* (input) {
       yield* (yield* cloudAgentsOf(input.instanceId)).send(input.agentId, input.text);
