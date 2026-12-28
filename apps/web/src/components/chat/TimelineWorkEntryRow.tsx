@@ -639,15 +639,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  const answerPreview = !workEntry.questionAnswer
-    ? null
-    : review
-      ? reviewVerdictSummary(review, m)
-      : getQuestionAnswerHistory(
-          workEntry.questionAnswer,
-          userInputRequestQuestions(workEntry.structuredPayload),
-          m,
-        ).preview;
+  const answerPreview =
+    !workEntry.questionAnswer || workEntry.answerHasOwnMessage
+      ? null
+      : review
+        ? reviewVerdictSummary(review, m)
+        : getQuestionAnswerHistory(
+            workEntry.questionAnswer,
+            userInputRequestQuestions(workEntry.structuredPayload),
+            m,
+          ).preview;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =

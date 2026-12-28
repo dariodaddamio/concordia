@@ -78,6 +78,7 @@ export type WorkLogToolLifecycleStatus =
 
 export interface WorkLogEntry {
   readonly questionAnswer?: import("@concordia/contracts").UserInputAttachmentAnswerPayload;
+  readonly answerHasOwnMessage?: true;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;
@@ -673,6 +674,15 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
+  const answeredByOwnMessage = new Set(
+    input.visibleTurnItems.flatMap(({ item }) => {
+      const requestId =
+        item.type === "user_message" ? decisionAnswerRequestId(item.messageId) : undefined;
+      return requestId !== undefined && foldedAnswerRunIdByRequestId.get(requestId) !== item.runId
+        ? [requestId]
+        : [];
+    }),
+  );
   const reviewByRequestId = new Map<string, OrchestrationV2TurnItem>(
     input.visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer && isReview(item.questions)
@@ -867,11 +877,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
+    const workEntry = projectedWorkEntry(row, input.resolve ?? mSource, input.locale);
+    const answerHasOwnMessage =
+      item.type === "user_input_request" && answeredByOwnMessage.has(item.requestId);
     entries.push({
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(row, input.resolve ?? mSource, input.locale),
+      entry: answerHasOwnMessage ? { ...workEntry, answerHasOwnMessage } : workEntry,
       ...attemptMetadata,
     });
 

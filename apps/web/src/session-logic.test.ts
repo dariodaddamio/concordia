@@ -1093,6 +1093,14 @@ describe("native provider presentation in the v2 timeline", () => {
       deriveTimelineEntriesFromVisibleTurnItems({ ...input, visibleTurnItems: [visible(reply)] })[0]
         ?.kind,
     ).toBe("message");
+
+    const laterReply = { ...reply, runId: RunId.make("a-later-run") };
+    const later = { ...input, visibleTurnItems: [visible(question), visible(laterReply)] };
+    const answered = deriveTimelineEntriesFromVisibleTurnItemsWithState(later, previous).entries;
+    expect(answered).toMatchObject([
+      { kind: "work", entry: { answerHasOwnMessage: true } },
+      { kind: "message" },
+    ]);
   });
 
   it("excludes checkpoint-only work from the timeline", () => {
