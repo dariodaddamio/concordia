@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as Electron from "electron";
 
@@ -128,6 +129,12 @@ const withIdentity = <A, E, R>(
     Effect.provide(
       DesktopAppIdentity.layer.pipe(
         Layer.provide(NodePath.layerPosix),
+        Layer.provide(
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.die("starts no process")),
+          ),
+        ),
         Layer.provideMerge(
           FileSystem.layerNoop({
             exists: (path) =>

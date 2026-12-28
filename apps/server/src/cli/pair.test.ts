@@ -172,6 +172,7 @@ describe("concordia pair", () => {
               runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(HostProcess.UserId, 0),
                 Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
                   if (String(input).startsWith(origin)) return fetch(input, init);
                   assert.equal(
