@@ -1,0 +1,50 @@
+import { expect } from "e2e";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+
+import { runPromise, test, WEB } from "./concordia.ts";
+
+test(
+  "Changes updates its breakdown when an edit moves from code to docs",
+  WEB,
+  async ({ concordia, app, browser, screen }) => {
+    const project = await concordia.project("demo", { "app.ts": "export {};\n" });
+    const thread = await concordia.thread({
+      project,
+      title: "Review changes",
+      messages: ["Start"],
+    });
+    const write = (file: string, contents: string) =>
+      runPromise(
+        Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          fs.writeFileString(`${project}/${file}`, contents),
+        ),
+      );
+    await write("app.ts", "export {};\n// Changed\n");
+    await concordia.open(thread, { threadDetailsItems: { gitActions: true } });
+
+    const changes = screen.getByRole("button", /^Changes\b/);
+    const changesLabel = changes.getByText("Changes", { exact: true });
+    // Each kind is followed by its counts in words, for screen readers.
+    const breakdown = browser.locator('[data-slot="tooltip-popup"]');
+    await changes.getByText("+1", { exact: true }).waitFor();
+    await changesLabel.hover({ timeout: 15_000 });
+    await breakdown.getByText(/^Code\b/).waitFor();
+
+    // Plain writes, not `git restore`: an index change could publish a clean status in between.
+    await write("app.ts", "export {};\n");
+    await write("README.md", "Updated documentation\n");
+    await screen.getByRole("button", "Git action options").tap();
+    await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
+    const commit = screen.getByRole("dialog", "Commit changes");
+    await commit.getByRole("button", "Open README.md in editor").waitFor();
+    await commit.getByRole("button", "Cancel", { exact: true }).tap();
+    await commit.waitFor({ state: "hidden" });
+
+    await changesLabel.hover({ timeout: 15_000 });
+    await breakdown.getByText(/^Total\b/).waitFor();
+    await app.screenshot("changes-after-replacing-file-edit");
+    await expect(breakdown.getByText(/^Docs\b/)).toBeVisible();
+    await expect(breakdown.getByText(/^Code\b/)).toBeHidden();
+  },
+);

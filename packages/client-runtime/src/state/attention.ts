@@ -1,0 +1,254 @@
+import {
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
+  restartLossFlagId,
+  type EnvironmentId,
+  type MessageId,
+  type OrchestrationV2PendingRuntimeRequestSummary,
+  type OrchestrationV2RestartLoss,
+  type ProjectId,
+  type RunId,
+  type RuntimeRequestId,
+  type ThreadId,
+} from "@concordia/contracts";
+import * as DateTime from "effect/DateTime";
+
+import { threadKey } from "./entities.ts";
+import { type ThreadLimitWait, threadLimitWait } from "./limitWait.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+
+interface AttentionItemBase {
+  /** Stable while the item waits. */
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  /** Since when it waits; null when the server does not say. */
+  readonly since: string | null;
+}
+
+/** One thing that waits for the user, read from a thread's own state. */
+export type AttentionItem = AttentionItemBase &
+  (
+    | { readonly kind: "approval"; readonly prompt: string | null }
+    | {
+        readonly kind: "question";
+        readonly prompt: string | null;
+        readonly requestId: RuntimeRequestId;
+        /** Set when the question can be answered from the list. */
+        readonly choice: NonNullable<OrchestrationV2PendingRuntimeRequestSummary["choice"]> | null;
+        /** The timeline card that asks, for secret and link requests. */
+        readonly cardId: string | null;
+      }
+    | { readonly kind: "action"; readonly prompt: string | null }
+    | { readonly kind: "guest"; readonly count: number }
+    | {
+        readonly kind: "flag";
+        readonly prompt: string;
+        readonly flagId: string;
+        readonly messageId: MessageId | null;
+      }
+    | ({
+        readonly kind: "limit";
+        /** Another agent's task: it still owes that agent its result, so it cannot be settled. */
+        readonly ofTask: boolean;
+        readonly runId: RunId;
+      } & ThreadLimitWait)
+    | { readonly kind: "restart"; readonly loss: OrchestrationV2RestartLoss }
+    | { readonly kind: "failed"; readonly prompt: string | null }
+  );
+
+const isTaskOfAnother = (thread: EnvironmentThreadShell) =>
+  thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
+function pendingRequestItem(
+  thread: EnvironmentThreadShell,
+  base: Omit<AttentionItemBase, "key" | "since">,
+): AttentionItem | null {
+  const request = thread.source.pendingRuntimeRequest;
+  if (request === null || request.kind === "auth_refresh") return null;
+  // A subagent's request ends with its run; only a card for the user outlives it.
+  if (
+    isTaskOfAnother(thread) &&
+    request.userOnly !== true &&
+    (thread.source.activityRunStatus ?? null) === null
+  ) {
+    return null;
+  }
+  const waiting = {
+    ...base,
+    key: `${threadKey(refOf(thread))}:${request.id}`,
+    since: DateTime.formatIso(request.createdAt),
+    prompt: request.prompt ?? null,
+  };
+  return request.kind === "user_input"
+    ? {
+        ...waiting,
+        kind: "question",
+        requestId: request.id,
+        choice: request.choice ?? null,
+        cardId: request.userOnly === true ? request.id : null,
+      }
+    : { ...waiting, kind: "approval" };
+}
+
+const refOf = (thread: EnvironmentThreadShell) => ({
+  environmentId: thread.environmentId,
+  threadId: thread.id,
+});
+
+function deriveThreadItems(thread: EnvironmentThreadShell): ReadonlyArray<AttentionItem> {
+  if (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.handoff?.state === "departed" ||
+    isProviderNativeSubagentThread(thread.source)
+  ) {
+    return NO_ITEMS;
+  }
+  const threadId = threadKey(refOf(thread));
+  const base = {
+    ...refOf(thread),
+    projectId: thread.projectId,
+    title: thread.title,
+  };
+  const items: AttentionItem[] = [];
+  const request = pendingRequestItem(thread, base);
+  if (request !== null) items.push(request);
+  for (const task of thread.pendingBackgroundTasks) {
+    if (task.needsUserAction !== true) continue;
+    items.push({
+      ...base,
+      key: `${threadId}:task:${task.taskId}`,
+      kind: "action",
+      since: task.needsUserActionAt ?? null,
+      prompt: task.description ?? null,
+    });
+  }
+  for (const flag of thread.source.attentionFlags ?? []) {
+    items.push({
+      ...base,
+      key: `${threadId}:flag:${flag.id}`,
+      kind: "flag",
+      since: flag.createdAt,
+      prompt: flag.text,
+      flagId: flag.id,
+      messageId: flag.messageId ?? null,
+    });
+  }
+  const loss = thread.source.restartLoss;
+  if (loss != null && !loss.goesOn) {
+    items.push({
+      ...base,
+      key: `${threadId}:${restartLossFlagId(loss)}`,
+      kind: "restart",
+      since: loss.at,
+      loss,
+    });
+  }
+  const guests = thread.pendingGuestMessageCount ?? 0;
+  if (guests > 0) {
+    items.push({ ...base, key: `${threadId}:guest`, kind: "guest", since: null, count: guests });
+  }
+  // The coordinator that started a task handles its failures, but not a task that waits for an
+  // account. Settling a chat closes its own.
+  const wait = threadLimitWait(thread.source);
+  if (
+    thread.runtime?.status === "failed" &&
+    thread.latestRun?.status === "failed" &&
+    thread.settledAt === null &&
+    thread.settledOverride !== "settled" &&
+    (isTaskOfAnother(thread)
+      ? wait?.autoResume === true
+      : isListedThreadLineage(thread.lineage) || thread.lineage.sideChat === true)
+  ) {
+    const failed = {
+      ...base,
+      key: `${threadId}:run:${thread.latestRun.runId}`,
+      since: thread.latestRun.completedAt,
+    };
+    items.push(
+      wait !== null
+        ? {
+            ...failed,
+            ...wait,
+            kind: "limit",
+            ofTask: isTaskOfAnother(thread),
+            runId: thread.latestRun.runId,
+          }
+        : { ...failed, kind: "failed", prompt: thread.runtime.lastError },
+    );
+  }
+  return items.length === 0 ? NO_ITEMS : items;
+}
+
+const NO_ITEMS: ReadonlyArray<AttentionItem> = [];
+
+// Shells are immutable, so a list of hundreds costs one lookup per unchanged thread.
+const itemsByShell = new WeakMap<EnvironmentThreadShell, ReadonlyArray<AttentionItem>>();
+
+function threadItems(thread: EnvironmentThreadShell): ReadonlyArray<AttentionItem> {
+  const cached = itemsByShell.get(thread);
+  if (cached !== undefined) return cached;
+  const items = deriveThreadItems(thread);
+  itemsByShell.set(thread, items);
+  return items;
+}
+
+function compareItems(left: AttentionItem, right: AttentionItem): number {
+  if ((left.kind === "failed") !== (right.kind === "failed"))
+    return left.kind === "failed" ? 1 : -1;
+  const waited =
+    (left.since === null ? Infinity : Date.parse(left.since)) -
+    (right.since === null ? Infinity : Date.parse(right.since));
+  return waited || (left.key < right.key ? -1 : 1);
+}
+
+export interface AttentionList {
+  readonly items: ReadonlyArray<AttentionItem>;
+  /** When the next snoozed thread with an item wakes, in epoch ms; null when none will. */
+  readonly nextWakeAt: number | null;
+}
+
+/** Everything in `threads` that waits for the user: failures last, then the longest wait first. */
+export function deriveAttentionList(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  nowMs: number,
+): AttentionList {
+  const now = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+  const items: AttentionItem[] = [];
+  let nextWakeAt: number | null = null;
+  let byKey: Map<string, EnvironmentThreadShell> | undefined;
+  const parentOf = (thread: EnvironmentThreadShell) => {
+    byKey ??= new Map(threads.map((candidate) => [threadKey(refOf(candidate)), candidate]));
+    const ref =
+      thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId !== null
+        ? { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId }
+        : (thread.delegatedFrom ?? null);
+    return ref === null ? undefined : byKey.get(threadKey(ref));
+  };
+  for (const thread of threads) {
+    const own = threadItems(thread);
+    if (own.length === 0) continue;
+    if (effectiveSnoozed(thread, { now })) {
+      const wakeAt = Date.parse(thread.snoozedUntil ?? "");
+      if (wakeAt > nowMs) nextWakeAt = Math.min(nextWakeAt ?? Infinity, wakeAt);
+      continue;
+    }
+    for (const item of own) {
+      // A coordinator answers its tasks' questions itself, until the parent's row asks for the user.
+      if (
+        item.kind === "question" &&
+        item.cardId === null &&
+        isTaskOfAnother(thread) &&
+        parentOf(thread)?.pendingSubagentRequest !== "user_input"
+      ) {
+        continue;
+      }
+      items.push(item);
+    }
+  }
+  return { items: items.length > 1 ? items.sort(compareItems) : items, nextWakeAt };
+}

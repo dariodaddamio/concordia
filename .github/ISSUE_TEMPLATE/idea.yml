@@ -1,0 +1,25 @@
+name: Idea
+description: Suggest something that Concordia should do or do differently.
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard today?
+      description: Tell what you wanted to do and what got in the way. Everything here is public.
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+
+  - type: input
+    id: upstream
+    attributes:
+      label: Does T3 Code have it?
+      description: Concordia is a fork. If T3 Code already does this, a link helps.

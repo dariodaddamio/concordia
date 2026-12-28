@@ -1,0 +1,21 @@
+name: Label feedback sent without write access
+
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  label:
+    if: contains(github.event.issue.body, '<!-- concordia-feedback:')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - run: gh issue edit "$NUMBER" --repo "$REPOSITORY" --add-label feedback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          REPOSITORY: ${{ github.repository }}

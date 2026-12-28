@@ -1,0 +1,50 @@
+{
+  "name": "@concordia/provider-testing",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./adapterContract": {
+      "types": "./src/adapterContract.ts",
+      "import": "./src/adapterContract.ts"
+    },
+    "./adapterHarness": {
+      "types": "./src/adapterHarness.ts",
+      "import": "./src/adapterHarness.ts"
+    },
+    "./fakeCli": {
+      "types": "./src/fakeCli.ts",
+      "import": "./src/fakeCli.ts"
+    },
+    "./replayGate": {
+      "types": "./src/replayGate.ts",
+      "import": "./src/replayGate.ts"
+    },
+    "./replayTranscript": {
+      "types": "./src/replayTranscript.ts",
+      "import": "./src/replayTranscript.ts"
+    },
+    "./replayWorkspace": {
+      "types": "./src/replayWorkspace.ts",
+      "import": "./src/replayWorkspace.ts"
+    },
+    "./TestProviderHost": {
+      "types": "./src/TestProviderHost.ts",
+      "import": "./src/TestProviderHost.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@concordia/contracts": "workspace:*",
+    "@concordia/provider-core": "workspace:*",
+    "@concordia/shared": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

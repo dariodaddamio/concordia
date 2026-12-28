@@ -1,0 +1,315 @@
+import { backgroundCompactionDescription } from "@concordia/client-runtime/contract-labels";
+import {
+  globalIdleCompaction,
+  IDLE_COMPACTION_MODES,
+  type IdleCompactionMode,
+} from "@concordia/contracts";
+import { DEFAULT_UNIFIED_SETTINGS } from "@concordia/contracts/settings";
+import { msg, type Msg, T, useGT, useMessages } from "gt-react";
+
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { ScopedSwitch } from "./ScopedSwitch";
+import { scopedIdleCompaction } from "./scopedSettings";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
+
+/** Fresh sessions replace every compaction that nobody asked for. */
+function useFreshSessionsReplaceCompaction() {
+  const mixed = useScopedSettingsMixed(["freshSessionWhenFull"]);
+  const freshSessionWhenFull = useScopedSettings((settings) => settings.freshSessionWhenFull);
+  return freshSessionWhenFull && !mixed;
+}
+
+export function FreshSessionWhenFullRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["freshSessionWhenFull"]}
+      {...setting("fresh-session-when-full")}
+      description={gt`When a chat's context is nearly full, your next message starts a fresh session with a short map of the chat. It never happens during a turn or while a question is open. New Claude, OpenCode and Pi sessions then no longer compact on their own, so a single turn that fills the whole context stops with an error. Codex compacts as late as it allows. All other providers, such as Grok Build and Kiro, have no switch for one session, so they may still compact during a long turn.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["freshSessionWhenFull"]}
+          checked={settings.freshSessionWhenFull}
+          onCheckedChange={(checked) => updateSettings({ freshSessionWhenFull: Boolean(checked) })}
+          aria-label={gt`Fresh session when the context is full`}
+        />
+      }
+    />
+  );
+}
+
+export function ShowUsageConsumedRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      devicePreference
+      {...setting("usage-limits-show-used")}
+      description={
+        <T>
+          Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.
+        </T>
+      }
+      resetAction={
+        settings.usageLimitsShowUsed !== DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset usage limit bar direction to default`}
+            onClick={() =>
+              updateSettings({
+                usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          checked={settings.usageLimitsShowUsed}
+          onCheckedChange={(checked) => updateSettings({ usageLimitsShowUsed: Boolean(checked) })}
+          aria-label={gt`Show usage consumed`}
+        />
+      }
+    />
+  );
+}
+
+export function SnoozeLimitedThreadsRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("snooze-limited-threads")}
+      description={gt`Snooze chats until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+      settingKeys={["snoozeLimitedThreads"]}
+      control={
+        <ScopedSwitch
+          settingKeys={["snoozeLimitedThreads"]}
+          checked={settings.snoozeLimitedThreads}
+          onCheckedChange={(checked) => updateSettings({ snoozeLimitedThreads: Boolean(checked) })}
+          aria-label={gt`Snooze until limits reset`}
+        />
+      }
+    />
+  );
+}
+
+export function AutoResumeLimitedThreadsRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("auto-resume-limited-threads")}
+      description={gt`Chats go on by themselves when their usage limits reset. Each chat says when, and you can stop it there.`}
+      settingKeys={["autoResumeLimitedThreads"]}
+      control={
+        <ScopedSwitch
+          settingKeys={["autoResumeLimitedThreads"]}
+          checked={settings.autoResumeLimitedThreads}
+          onCheckedChange={(checked) =>
+            updateSettings({ autoResumeLimitedThreads: Boolean(checked) })
+          }
+          aria-label={gt`Resume after usage limits`}
+        />
+      }
+    />
+  );
+}
+
+const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode, string | Msg> = {
+  onReturn: msg("When you return"),
+  beforeCacheExpires: msg("Before the cache expires (beta)"),
+  off: msg({ context: "idle thread compaction mode" })`Never`,
+};
+
+// Both kinds of compaction become the same fresh session, which needs no warm cache.
+const FRESH_SESSION_MODES = [
+  { value: "onReturn", label: msg("Start a fresh session") },
+  { value: "off", label: msg("Keep the session") },
+] as const;
+
+export function CompactIdleThreadsRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const messages = useMessages();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const { targets } = useSettingsScope();
+  const idleCompaction = scopedIdleCompaction(targets.length > 0 ? targets : [{ settings }]);
+  const replaced = useFreshSessionsReplaceCompaction();
+  const modes = replaced
+    ? FRESH_SESSION_MODES
+    : IDLE_COMPACTION_MODES.map(({ value }) => ({
+        value,
+        label: IDLE_COMPACTION_MODE_LABELS[value],
+      }));
+  const mode = globalIdleCompaction(settings);
+  const shownMode = replaced && mode !== "off" ? "onReturn" : mode;
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["idleCompaction", "compactIdleThreads"]}
+      mixed={idleCompaction.mixed}
+      {...setting("compact-idle-threads")}
+      description={
+        replaced
+          ? gt`What your next message does in a Claude chat over 200,000 tokens once its prompt cache has expired, usually after an hour: start a fresh session with a map, or read the whole chat again. Scheduled tasks do the same. Each Claude provider can override this.`
+          : gt`When to compact an idle Claude chat over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`
+      }
+      resetAction={
+        shownMode !== globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset idle chats to default`}
+            onClick={() =>
+              updateSettings({ idleCompaction: globalIdleCompaction(DEFAULT_UNIFIED_SETTINGS) })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={idleCompaction.mixed ? null : shownMode}
+          onValueChange={(value) => {
+            const chosen = modes.find((candidate) => candidate.value === value);
+            if (chosen) updateSettings({ idleCompaction: chosen.value });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Idle chats`}>
+            <SelectValue>
+              {(value: string | null) =>
+                value === null
+                  ? gt`Mixed`
+                  : messages(modes.find((candidate) => candidate.value === value)?.label)
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {modes.map(({ value, label }) => (
+              <SelectItem
+                hideIndicator
+                key={value}
+                value={value}
+                // A server from before modes has only the on/off switch, so it cannot store "Never".
+                disabled={value === "off" && !idleCompaction.neverAvailable}
+              >
+                {messages(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+export function BackgroundCompactionRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  const replaced = useFreshSessionsReplaceCompaction();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("background-compaction-beta")}
+      status={<T>Beta. It can change in any update.</T>}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={m(backgroundCompactionDescription)}
+      control={
+        <ScopedSwitch
+          settingKeys={["backgroundCompactionEnabled"]}
+          disabled={replaced}
+          checked={settings.backgroundCompactionEnabled && !replaced}
+          onCheckedChange={(checked) =>
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Background compaction`}
+        />
+      }
+    />
+  );
+}
+
+export function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      status={<T>Beta. It can change in any update.</T>}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt`Agents reach HTTP MCP servers through Concordia, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open chats switch over when their agent restarts.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt`MCP gateway`}
+        />
+      }
+    />
+  );
+}
+
+export function ProviderUpdateChecksRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["enableProviderUpdateChecks"]}
+      {...setting("provider-update-checks")}
+      description={gt`Check installed provider CLIs for newer available versions and fetch model catalog updates. When off, new models may not appear.`}
+      resetAction={
+        settings.enableProviderUpdateChecks !==
+        DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset provider update checks to default`}
+            onClick={() =>
+              updateSettings({
+                enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["enableProviderUpdateChecks"]}
+          checked={settings.enableProviderUpdateChecks}
+          onCheckedChange={(checked) =>
+            updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
+          }
+          aria-label={gt`Check provider versions`}
+        />
+      }
+    />
+  );
+}

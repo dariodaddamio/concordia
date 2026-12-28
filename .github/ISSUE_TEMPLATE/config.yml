@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/dariodaddamio/concordia/security/advisories/new
+    about: Report it privately, not as an issue.
+  - name: Guides
+    url: https://github.com/dariodaddamio/concordia/blob/main/docs/user/README.md
+    about: How to install and use Concordia.

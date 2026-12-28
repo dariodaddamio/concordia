@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--concordia-font-sans);
+  --font-mono: var(--concordia-font-mono);
+  --color-background: var(--concordia-background);
+  --color-foreground: var(--concordia-foreground);
+  --color-popover: var(--concordia-popover);
+  --color-popover-foreground: var(--concordia-popover-foreground);
+  --color-primary: var(--concordia-primary);
+  --color-primary-foreground: var(--concordia-primary-foreground);
+  --color-muted: var(--concordia-muted);
+  --color-muted-foreground: var(--concordia-muted-foreground);
+  --color-accent: var(--concordia-accent);
+  --color-accent-foreground: var(--concordia-accent-foreground);
+  --color-border: var(--concordia-border);
+  --color-input: var(--concordia-input);
+  --color-ring: var(--concordia-ring);
+  --radius-sm: calc(var(--concordia-radius) - 4px);
+  --radius-md: calc(var(--concordia-radius) - 2px);
+  --radius-lg: var(--concordia-radius);
+  --radius-xl: calc(var(--concordia-radius) + 4px);
+  --radius-2xl: calc(var(--concordia-radius) + 8px);
+}
+
+:host {
+  --concordia-font-sans:
+    "DM Sans Variable", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
+    sans-serif;
+  --concordia-font-mono:
+    "SF Mono", "SFMono-Regular", "JetBrains Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  --concordia-radius: 0.625rem;
+  --concordia-background: white;
+  --concordia-foreground: oklch(0.269 0 0);
+  --concordia-popover: white;
+  --concordia-popover-foreground: oklch(0.269 0 0);
+  --concordia-primary: oklch(0.488 0.217 264);
+  --concordia-primary-foreground: white;
+  --concordia-destructive: oklch(0.577 0.245 27.325);
+  --concordia-muted: rgb(0 0 0 / 4%);
+  --concordia-muted-foreground: oklch(0.556 0 0);
+  --concordia-accent: rgb(0 0 0 / 4%);
+  --concordia-accent-foreground: oklch(0.269 0 0);
+  --concordia-border: rgb(0 0 0 / 8%);
+  --concordia-input: rgb(0 0 0 / 10%);
+  --concordia-ring: oklch(0.488 0.217 264);
+  color: var(--concordia-foreground);
+  font-family: var(--concordia-font-sans);
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--concordia-border);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--concordia-ring) 72%, transparent);
+  outline-offset: -2px;
+}
+
+/* Utility display classes must not override the native hidden state. */
+[hidden] {
+  display: none !important;
+}

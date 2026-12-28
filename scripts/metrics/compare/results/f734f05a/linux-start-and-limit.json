@@ -1,0 +1,862 @@
+{
+  "machine": {
+    "platform": "linux",
+    "release": "6.18.44-fc-v5705",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "memoryGB": 16,
+    "node": "v26.14.0",
+    "git": "git version 2.43.0"
+  },
+  "t3Commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+  "concordiaCommit": "f734f05ad58fc50044cb30daa92913d9b4c1debb",
+  "short": false,
+  "rounds": {
+    "t3": [
+      {
+        "numbers": {
+          "start-to-typing": 2222.032958984375,
+          "limit.steps": 3,
+          "limit.ms": 999.18359375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.05,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:23:23.387Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2125.30615234375,
+          "limit.steps": 3,
+          "limit.ms": 978.734619140625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.17,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:26:50.156Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2098.39013671875,
+          "limit.steps": 3,
+          "limit.ms": 848.7158203125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.36,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:27:29.299Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2079.722900390625,
+          "limit.steps": 3,
+          "limit.ms": 1039.431640625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.76,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:30:58.768Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2081.474365234375,
+          "limit.steps": 3,
+          "limit.ms": 901.022216796875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.17,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:31:42.379Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2185.761962890625,
+          "limit.steps": 3,
+          "limit.ms": 955.95458984375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.39,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:35:15.758Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2174.7177734375,
+          "limit.steps": 3,
+          "limit.ms": 943.140625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.86,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:35:56.383Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2093.23828125,
+          "limit.steps": 3,
+          "limit.ms": 962.860107421875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.12,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:39:23.758Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2023.129638671875,
+          "limit.steps": 3,
+          "limit.ms": 913.1962890625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.94,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:40:03.973Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2309.732421875,
+          "limit.steps": 3,
+          "limit.ms": 1083.30908203125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.51,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:43:36.809Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2272.4248046875,
+          "limit.steps": 3,
+          "limit.ms": 1009.47509765625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.01,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:44:27.514Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2203.047607421875,
+          "limit.steps": 3,
+          "limit.ms": 1020.13232421875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 3.03,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:48:00.649Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2027.350830078125,
+          "limit.steps": 3,
+          "limit.ms": 862.202880859375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.36,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:48:41.863Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2139.26904296875,
+          "limit.steps": 3,
+          "limit.ms": 925.436279296875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.14,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:52:11.282Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2056.343994140625,
+          "limit.steps": 3,
+          "limit.ms": 976.06640625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.17,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:52:50.942Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2192.017578125,
+          "limit.steps": 3,
+          "limit.ms": 931.079833984375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.26,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:56:13.755Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2143.467529296875,
+          "limit.steps": 3,
+          "limit.ms": 918.759521484375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.07,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:56:55.142Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2210.776611328125,
+          "limit.steps": 3,
+          "limit.ms": 1005.6455078125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.37,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:00:30.185Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2134.775390625,
+          "limit.steps": 3,
+          "limit.ms": 934.661865234375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.33,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:01:10.458Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2609.377685546875,
+          "limit.steps": 3,
+          "limit.ms": 956.640625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.23,
+          "otherCpuCores": 0,
+          "minutes": 0.8
+        },
+        "at": "2026-12-24T19:04:44.845Z"
+      }
+    ],
+    "again": [
+      {
+        "numbers": {
+          "start-to-typing": 2090.72607421875,
+          "limit.steps": 3,
+          "limit.ms": 1009.771240234375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.53,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:24:04.939Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2114.42236328125,
+          "limit.steps": 3,
+          "limit.ms": 980.314453125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.78,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:26:07.320Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2052.597412109375,
+          "limit.steps": 3,
+          "limit.ms": 873.691162109375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.15,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:28:11.853Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2053.216796875,
+          "limit.steps": 3,
+          "limit.ms": 1008.4677734375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.76,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:30:17.756Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1971.724853515625,
+          "limit.steps": 3,
+          "limit.ms": 922.564208984375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.44,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:32:25.183Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2106.750732421875,
+          "limit.steps": 3,
+          "limit.ms": 943.44189453125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.94,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:34:32.861Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2215.686767578125,
+          "limit.steps": 3,
+          "limit.ms": 1013.421630859375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.86,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:36:39.492Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2208.631103515625,
+          "limit.steps": 3,
+          "limit.ms": 918.69384765625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.11,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:38:41.958Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2113.62451171875,
+          "limit.steps": 3,
+          "limit.ms": 971.810546875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.8,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:40:46.042Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2021.640625,
+          "limit.steps": 3,
+          "limit.ms": 1006.884033203125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.36,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:42:55.567Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2174.8837890625,
+          "limit.steps": 3,
+          "limit.ms": 928.60009765625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.01,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:45:08.368Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2138.00634765625,
+          "limit.steps": 3,
+          "limit.ms": 859.484375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.79,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:47:18.511Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1910.772705078125,
+          "limit.steps": 3,
+          "limit.ms": 980.40966796875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.14,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:49:20.878Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1896.85107421875,
+          "limit.steps": 3,
+          "limit.ms": 906.869140625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.37,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:51:27.859Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2256.469482421875,
+          "limit.steps": 3,
+          "limit.ms": 1091.25439453125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.91,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:53:31.390Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2035.157958984375,
+          "limit.steps": 3,
+          "limit.ms": 920.666015625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.22,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:55:34.168Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2114.483642578125,
+          "limit.steps": 3,
+          "limit.ms": 909.2421875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.42,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:57:38.966Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2089.958251953125,
+          "limit.steps": 3,
+          "limit.ms": 1046.842529296875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.37,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:59:49.260Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2083.635009765625,
+          "limit.steps": 3,
+          "limit.ms": 952.305908203125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.92,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:01:52.917Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2218.666259765625,
+          "limit.steps": 3,
+          "limit.ms": 972.7353515625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.74,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:03:59.686Z"
+      }
+    ],
+    "concordia": [
+      {
+        "numbers": {
+          "start-to-typing": 1923.372802734375,
+          "limit.steps": 0,
+          "limit.ms": 593.251708984375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.53,
+          "otherCpuCores": 0,
+          "minutes": 0.6
+        },
+        "at": "2026-12-24T18:24:42.841Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1981.670654296875,
+          "limit.steps": 0,
+          "limit.ms": 3856.7607421875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.57,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:25:27.060Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2090.919189453125,
+          "limit.steps": 0,
+          "limit.ms": 2299.515869140625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.12,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:28:54.704Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2071.6005859375,
+          "limit.steps": 0,
+          "limit.ms": 3948.258056640625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.79,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:29:38.213Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2066.9091796875,
+          "limit.steps": 0,
+          "limit.ms": 4874.760498046875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.44,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:33:08.396Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2138.21435546875,
+          "limit.steps": 0,
+          "limit.ms": 4351.642578125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.84,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:33:52.710Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2095.199462890625,
+          "limit.steps": 0,
+          "limit.ms": 638.072998046875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.69,
+          "otherCpuCores": 0,
+          "minutes": 0.6
+        },
+        "at": "2026-12-24T18:37:17.793Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1944.735595703125,
+          "limit.steps": 0,
+          "limit.ms": 1514.01611328125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.31,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:38:01.013Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2032.254638671875,
+          "limit.steps": 0,
+          "limit.ms": 3809.7587890625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.42,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:41:29.439Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2001.835693359375,
+          "limit.steps": 0,
+          "limit.ms": 2639.480712890625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.41,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:42:12.207Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2263.908447265625,
+          "limit.steps": 0,
+          "limit.ms": 3053.208740234375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.95,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:45:52.294Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2140.688232421875,
+          "limit.steps": 0,
+          "limit.ms": 2572.96630859375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.92,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:46:35.941Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1924.0185546875,
+          "limit.steps": 0,
+          "limit.ms": 2841.91650390625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.82,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:50:03.346Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 1932.641357421875,
+          "limit.steps": 0,
+          "limit.ms": 4274.0751953125
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.26,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:50:45.635Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2000.6416015625,
+          "limit.steps": 0,
+          "limit.ms": 610.434326171875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.85,
+          "otherCpuCores": 0,
+          "minutes": 0.6
+        },
+        "at": "2026-12-24T18:54:10.007Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2195.861572265625,
+          "limit.steps": 0,
+          "limit.ms": 2886.3779296875
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.67,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:54:54.046Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2075.369140625,
+          "limit.steps": 0,
+          "limit.ms": 1666.363037109375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.42,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:58:22.983Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2197.30322265625,
+          "limit.steps": 0,
+          "limit.ms": 5085.107666015625
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.77,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T18:59:07.249Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2108.2080078125,
+          "limit.steps": 0,
+          "limit.ms": 2698.361083984375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.72,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:02:35.964Z"
+      },
+      {
+        "numbers": {
+          "start-to-typing": 2045.046142578125,
+          "limit.steps": 0,
+          "limit.ms": 1516.659912109375
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.8,
+          "otherCpuCores": 0,
+          "minutes": 0.7
+        },
+        "at": "2026-12-24T19:03:19.071Z"
+      }
+    ]
+  }
+}

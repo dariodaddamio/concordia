@@ -1,0 +1,865 @@
+{
+  "machine": {
+    "platform": "linux",
+    "release": "6.18.44-fc-v5705",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memoryGB": 16,
+    "node": "v26.14.0",
+    "git": "git version 2.43.0"
+  },
+  "t3Commit": "7d83e0cad934e53da313b1e4e410695d9706669d",
+  "concordiaCommit": "634d08003f4c2c8396c5ed01bba685243bd56491",
+  "beforeCommit": "f734f05ad58fc50044cb30daa92913d9b4c1debb",
+  "short": false,
+  "rounds": {
+    "t3": [
+      {
+        "numbers": {
+          "cold-acp-used-typed": 340.159423828125,
+          "cold-acp-new-typed": 531.510498046875,
+          "cold-acp-used-pasted": 303.311279296875,
+          "cold-acp-new-pasted": 691.466064453125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 304.43798828125,
+          "cold-codex-new-typed": 643.3984375,
+          "cold-codex-used-pasted": 369.85595703125,
+          "cold-codex-new-pasted": 498.601318359375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 5.47,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T04:32:36.678Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 356.399658203125,
+          "cold-acp-new-typed": 467.480712890625,
+          "cold-acp-used-pasted": 392.305908203125,
+          "cold-acp-new-pasted": 552.532958984375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 322.26953125,
+          "cold-codex-new-typed": 646.191162109375,
+          "cold-codex-used-pasted": 401.475830078125,
+          "cold-codex-new-pasted": 617.2294921875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.45,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T04:55:02.906Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 390.92822265625,
+          "cold-acp-new-typed": 596.687744140625,
+          "cold-acp-used-pasted": 405.2255859375,
+          "cold-acp-new-pasted": 726.322021484375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 288.857666015625,
+          "cold-codex-new-typed": 666.38232421875,
+          "cold-codex-used-pasted": 379.91552734375,
+          "cold-codex-new-pasted": 687.10546875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.37,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T05:01:30.366Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 281.2890625,
+          "cold-acp-new-typed": 516.4072265625,
+          "cold-acp-used-pasted": 344.449951171875,
+          "cold-acp-new-pasted": 476.390380859375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 262.41796875,
+          "cold-codex-new-typed": 460.55908203125,
+          "cold-codex-used-pasted": 275.452392578125,
+          "cold-codex-new-pasted": 468.194091796875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.81,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:17:19.870Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 295.44775390625,
+          "cold-acp-new-typed": 430.581298828125,
+          "cold-acp-used-pasted": 357.105712890625,
+          "cold-acp-new-pasted": 430.879638671875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 232.862548828125,
+          "cold-codex-new-typed": 461.532958984375,
+          "cold-codex-used-pasted": 328.796142578125,
+          "cold-codex-new-pasted": 435.20751953125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.94,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:23:34.142Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 356.85302734375,
+          "cold-acp-new-typed": 472.97900390625,
+          "cold-acp-used-pasted": 280.1982421875,
+          "cold-acp-new-pasted": 456.484130859375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 343.173828125,
+          "cold-codex-new-typed": 596.713623046875,
+          "cold-codex-used-pasted": 300.1064453125,
+          "cold-codex-new-pasted": 571.747802734375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.29,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:45:33.213Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 257.19677734375,
+          "cold-acp-new-typed": 474.050048828125,
+          "cold-acp-used-pasted": 328.60302734375,
+          "cold-acp-new-pasted": 481.88232421875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 272.220458984375,
+          "cold-codex-new-typed": 538.783447265625,
+          "cold-codex-used-pasted": 342.920166015625,
+          "cold-codex-new-pasted": 403.07763671875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.79,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:51:54.323Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 267.958984375,
+          "cold-acp-new-typed": 503.012451171875,
+          "cold-acp-used-pasted": 264.1611328125,
+          "cold-acp-new-pasted": 573.2216796875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 289.818603515625,
+          "cold-codex-new-typed": 569.69482421875,
+          "cold-codex-used-pasted": 369.97607421875,
+          "cold-codex-new-pasted": 654.135986328125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.22,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:07:47.878Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 303.28173828125,
+          "cold-acp-new-typed": 555.076416015625,
+          "cold-acp-used-pasted": 262.39111328125,
+          "cold-acp-new-pasted": 538.868896484375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 338.38134765625,
+          "cold-codex-new-typed": 586.48828125,
+          "cold-codex-used-pasted": 317.599853515625,
+          "cold-codex-new-pasted": 611.55322265625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.02,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:14:08.235Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 383.67724609375,
+          "cold-acp-new-typed": 523.2783203125,
+          "cold-acp-used-pasted": 300.91748046875,
+          "cold-acp-new-pasted": 668.50146484375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 362.395751953125,
+          "cold-codex-new-typed": 582.6474609375,
+          "cold-codex-used-pasted": 377.4228515625,
+          "cold-codex-new-pasted": 589.04736328125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.84,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T06:36:22.806Z"
+      }
+    ],
+    "again": [
+      {
+        "numbers": {
+          "cold-acp-used-typed": 281.404541015625,
+          "cold-acp-new-typed": 450.91845703125,
+          "cold-acp-used-pasted": 276.518310546875,
+          "cold-acp-new-pasted": 622.141357421875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 349.391845703125,
+          "cold-codex-new-typed": 558.336181640625,
+          "cold-codex-used-pasted": 371.80615234375,
+          "cold-codex-new-pasted": 710.080078125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.08,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T04:38:57.453Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 293.662109375,
+          "cold-acp-new-typed": 500.700439453125,
+          "cold-acp-used-pasted": 259.357421875,
+          "cold-acp-new-pasted": 522.17626953125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 321.509033203125,
+          "cold-codex-new-typed": 631.6982421875,
+          "cold-codex-used-pasted": 384.407958984375,
+          "cold-codex-new-pasted": 599.72705078125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.56,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T04:48:33.866Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 465.015625,
+          "cold-acp-new-typed": 528.277099609375,
+          "cold-acp-used-pasted": 386.542236328125,
+          "cold-acp-new-pasted": 617.6533203125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 427.3330078125,
+          "cold-codex-new-typed": 616.7265625,
+          "cold-codex-used-pasted": 363.977294921875,
+          "cold-codex-new-pasted": 612.218994140625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.03,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T05:07:57.993Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 299.087646484375,
+          "cold-acp-new-typed": 506.5478515625,
+          "cold-acp-used-pasted": 336.02392578125,
+          "cold-acp-new-pasted": 571.0029296875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 292.226806640625,
+          "cold-codex-new-typed": 429.33251953125,
+          "cold-codex-used-pasted": 304.56103515625,
+          "cold-codex-new-pasted": 538.123046875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.91,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:11:07.561Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 254.98388671875,
+          "cold-acp-new-typed": 414.44091796875,
+          "cold-acp-used-pasted": 269.708251953125,
+          "cold-acp-new-pasted": 497.622802734375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 263.792724609375,
+          "cold-codex-new-typed": 463.2509765625,
+          "cold-codex-used-pasted": 260.508544921875,
+          "cold-codex-new-pasted": 416.708251953125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.75,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:29:46.084Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 282.044677734375,
+          "cold-acp-new-typed": 484.738525390625,
+          "cold-acp-used-pasted": 248.173095703125,
+          "cold-acp-new-pasted": 564.22607421875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 278.83056640625,
+          "cold-codex-new-typed": 524.778076171875,
+          "cold-codex-used-pasted": 323.967529296875,
+          "cold-codex-new-pasted": 482.685791015625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.45,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:39:17.739Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 375.26416015625,
+          "cold-acp-new-typed": 559.403564453125,
+          "cold-acp-used-pasted": 307.680908203125,
+          "cold-acp-new-pasted": 591.84033203125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 285.073486328125,
+          "cold-codex-new-typed": 606.643310546875,
+          "cold-codex-used-pasted": 315.087646484375,
+          "cold-codex-new-pasted": 597.674560546875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.09,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T05:58:13.172Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 264.65869140625,
+          "cold-acp-new-typed": 541.97021484375,
+          "cold-acp-used-pasted": 327.792236328125,
+          "cold-acp-new-pasted": 562.44873046875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 335.690673828125,
+          "cold-codex-new-typed": 583.974365234375,
+          "cold-codex-used-pasted": 366.8388671875,
+          "cold-codex-new-pasted": 496.463134765625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.34,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:01:23.788Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 292.3564453125,
+          "cold-acp-new-typed": 474.297607421875,
+          "cold-acp-used-pasted": 270.844970703125,
+          "cold-acp-new-pasted": 542.5048828125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 307.537109375,
+          "cold-codex-new-typed": 482.653564453125,
+          "cold-codex-used-pasted": 303.884765625,
+          "cold-codex-new-pasted": 492.22705078125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.02,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:20:27.523Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 399.8798828125,
+          "cold-acp-new-typed": 461.647705078125,
+          "cold-acp-used-pasted": 270.32421875,
+          "cold-acp-new-pasted": 517.667236328125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 382.60400390625,
+          "cold-codex-new-typed": 550.273193359375,
+          "cold-codex-used-pasted": 342.424072265625,
+          "cold-codex-new-pasted": 562.57568359375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.2,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:29:54.681Z"
+      }
+    ],
+    "before": [
+      {
+        "numbers": {
+          "cold-acp-used-typed": 411.394775390625,
+          "cold-acp-new-typed": 460.765625,
+          "cold-acp-used-pasted": 382.14599609375,
+          "cold-acp-new-pasted": 534.7958984375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 262.455078125,
+          "cold-codex-new-typed": 446.66455078125,
+          "cold-codex-used-pasted": 273.346435546875,
+          "cold-codex-new-pasted": 432.061767578125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.53,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T04:35:44.941Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 411.100830078125,
+          "cold-acp-new-typed": 578.982666015625,
+          "cold-acp-used-pasted": 370.01513671875,
+          "cold-acp-new-pasted": 597.130859375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 337.185791015625,
+          "cold-codex-new-typed": 454.837890625,
+          "cold-codex-used-pasted": 281.17724609375,
+          "cold-codex-new-pasted": 520.05224609375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.99,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T04:51:48.387Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 354.695556640625,
+          "cold-acp-new-typed": 554.0361328125,
+          "cold-acp-used-pasted": 389.91552734375,
+          "cold-acp-new-pasted": 505.41162109375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 304.517333984375,
+          "cold-codex-new-typed": 532.65478515625,
+          "cold-codex-used-pasted": 303.70654296875,
+          "cold-codex-new-pasted": 546.85693359375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.81,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T04:58:13.734Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 279.8447265625,
+          "cold-acp-new-typed": 395.59423828125,
+          "cold-acp-used-pasted": 302.795166015625,
+          "cold-acp-new-pasted": 430.89111328125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 260.048095703125,
+          "cold-codex-new-typed": 502.2255859375,
+          "cold-codex-used-pasted": 262.482421875,
+          "cold-codex-new-pasted": 519.8681640625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.58,
+          "otherCpuCores": 0,
+          "minutes": 2.7
+        },
+        "at": "2026-12-25T05:20:26.909Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 380.930419921875,
+          "cold-acp-new-typed": 401.000732421875,
+          "cold-acp-used-pasted": 316.79052734375,
+          "cold-acp-new-pasted": 535.947021484375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 248.9814453125,
+          "cold-codex-new-typed": 443.17138671875,
+          "cold-codex-used-pasted": 251.769775390625,
+          "cold-codex-new-pasted": 420.43017578125,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.93,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:26:40.099Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 353.652099609375,
+          "cold-acp-new-typed": 377.668212890625,
+          "cold-acp-used-pasted": 367.825927734375,
+          "cold-acp-new-pasted": 509.129150390625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 256.317626953125,
+          "cold-codex-new-typed": 459.5234375,
+          "cold-codex-used-pasted": 247.895751953125,
+          "cold-codex-new-pasted": 571.011962890625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.88,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:42:25.231Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 351.89013671875,
+          "cold-acp-new-typed": 521.516845703125,
+          "cold-acp-used-pasted": 366.364501953125,
+          "cold-acp-new-pasted": 493.094482421875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 287.83740234375,
+          "cold-codex-new-typed": 506.936279296875,
+          "cold-codex-used-pasted": 300.090087890625,
+          "cold-codex-new-pasted": 523.318603515625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.07,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:48:42.780Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 356.445068359375,
+          "cold-acp-new-typed": 433.8916015625,
+          "cold-acp-used-pasted": 353.112548828125,
+          "cold-acp-new-pasted": 470.80517578125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 284.554931640625,
+          "cold-codex-new-typed": 623.2568359375,
+          "cold-codex-used-pasted": 326.4013671875,
+          "cold-codex-new-pasted": 627.76171875,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.3,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:10:58.142Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 390.970703125,
+          "cold-acp-new-typed": 540.689453125,
+          "cold-acp-used-pasted": 320.423583984375,
+          "cold-acp-new-pasted": 470.281494140625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 250.894775390625,
+          "cold-codex-new-typed": 432.45947265625,
+          "cold-codex-used-pasted": 303.055419921875,
+          "cold-codex-new-pasted": 527.236572265625,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.05,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:17:17.432Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 382.008544921875,
+          "cold-acp-new-typed": 505.5146484375,
+          "cold-acp-used-pasted": 416.61865234375,
+          "cold-acp-new-pasted": 574.4892578125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 389.994140625,
+          "cold-codex-new-typed": 622.099365234375,
+          "cold-codex-used-pasted": 328.865234375,
+          "cold-codex-new-pasted": 563.275146484375,
+          "cold-codex-unsent-agents": 0
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.08,
+          "otherCpuCores": 0,
+          "minutes": 2.9
+        },
+        "at": "2026-12-25T06:33:08.127Z"
+      }
+    ],
+    "concordia": [
+      {
+        "numbers": {
+          "cold-acp-used-typed": 310.391357421875,
+          "cold-acp-new-typed": 439.60546875,
+          "cold-acp-used-pasted": 315.6875,
+          "cold-acp-new-pasted": 444.066650390625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 180.109130859375,
+          "cold-codex-new-typed": 441.4873046875,
+          "cold-codex-used-pasted": 232.032470703125,
+          "cold-codex-new-pasted": 417.596923828125,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.1,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T04:42:07.973Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 281.352294921875,
+          "cold-acp-new-typed": 438.39599609375,
+          "cold-acp-used-pasted": 310.6962890625,
+          "cold-acp-new-pasted": 435.32763671875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 176.77392578125,
+          "cold-codex-new-typed": 409.934326171875,
+          "cold-codex-used-pasted": 255.681640625,
+          "cold-codex-new-pasted": 463.256591796875,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.46,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T04:45:18.490Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 303.569091796875,
+          "cold-acp-new-typed": 442.341796875,
+          "cold-acp-used-pasted": 300.08447265625,
+          "cold-acp-new-pasted": 422.6220703125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 205.03759765625,
+          "cold-codex-new-typed": 480.2138671875,
+          "cold-codex-used-pasted": 268.841796875,
+          "cold-codex-new-pasted": 416.2255859375,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.14,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:04:43.180Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 279.09716796875,
+          "cold-acp-new-typed": 367.705810546875,
+          "cold-acp-used-pasted": 209.684326171875,
+          "cold-acp-new-pasted": 375.15234375,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 155.19970703125,
+          "cold-codex-new-typed": 431.434326171875,
+          "cold-codex-used-pasted": 226.056396484375,
+          "cold-codex-new-pasted": 450.82373046875,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 2.16,
+          "otherCpuCores": 0,
+          "minutes": 2.7
+        },
+        "at": "2026-12-25T05:14:12.811Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 234.338134765625,
+          "cold-acp-new-typed": 360.604248046875,
+          "cold-acp-used-pasted": 223.435302734375,
+          "cold-acp-new-pasted": 355.2041015625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 142.527587890625,
+          "cold-codex-new-typed": 372.83447265625,
+          "cold-codex-used-pasted": 216.297119140625,
+          "cold-codex-new-pasted": 361.239501953125,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.05,
+          "otherCpuCores": 0,
+          "minutes": 2.7
+        },
+        "at": "2026-12-25T05:32:49.716Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 251.016845703125,
+          "cold-acp-new-typed": 382.265380859375,
+          "cold-acp-used-pasted": 289.4033203125,
+          "cold-acp-new-pasted": 455.052001953125,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 187.9296875,
+          "cold-codex-new-typed": 438.166259765625,
+          "cold-codex-used-pasted": 210.59130859375,
+          "cold-codex-new-pasted": 387.38623046875,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.73,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:36:09.111Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 261.118408203125,
+          "cold-acp-new-typed": 369.6787109375,
+          "cold-acp-used-pasted": 247.853271484375,
+          "cold-acp-new-pasted": 406.623291015625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 168.5224609375,
+          "cold-codex-new-typed": 443.48828125,
+          "cold-codex-used-pasted": 240.462890625,
+          "cold-codex-new-pasted": 442.947509765625,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.81,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T05:55:00.983Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 321.825927734375,
+          "cold-acp-new-typed": 466.53857421875,
+          "cold-acp-used-pasted": 294.839599609375,
+          "cold-acp-new-pasted": 493.097900390625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 187.54541015625,
+          "cold-codex-new-typed": 461.37890625,
+          "cold-codex-used-pasted": 258.1396484375,
+          "cold-codex-new-pasted": 471.5380859375,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 1.72,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:04:34.140Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 250.864013671875,
+          "cold-acp-new-typed": 345.382568359375,
+          "cold-acp-used-pasted": 263.864013671875,
+          "cold-acp-new-pasted": 485.101806640625,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 178.298583984375,
+          "cold-codex-new-typed": 486.115966796875,
+          "cold-codex-used-pasted": 222.356201171875,
+          "cold-codex-new-pasted": 375.1484375,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.67,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:23:37.892Z"
+      },
+      {
+        "numbers": {
+          "cold-acp-used-typed": 297.812744140625,
+          "cold-acp-new-typed": 444.136962890625,
+          "cold-acp-used-pasted": 239.381103515625,
+          "cold-acp-new-pasted": 425.162841796875,
+          "cold-acp-unsent-agents": 0,
+          "cold-codex-used-typed": 159.3515625,
+          "cold-codex-new-typed": 381.08740234375,
+          "cold-codex-used-pasted": 214.700439453125,
+          "cold-codex-new-pasted": 358.3974609375,
+          "cold-codex-unsent-agents": 1
+        },
+        "failures": [],
+        "machine": {
+          "load1": 0.92,
+          "otherCpuCores": 0,
+          "minutes": 2.8
+        },
+        "at": "2026-12-25T06:26:44.014Z"
+      }
+    ]
+  }
+}

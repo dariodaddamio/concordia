@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.dariodaddamio.concordia</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Concordia</name>
+  <summary>Desktop GUI for coding agents</summary>
+  <developer id="io.github.dariodaddamio">
+    <name>Concordia maintainers</name>
+  </developer>
+  <description>
+    <p>
+      Concordia is an open-source desktop app for coding agents. Work with your
+      existing agent subscriptions, review code changes, and run commands in
+      your projects.
+    </p>
+    <p>
+      Open the web app over Tailscale to continue working remotely.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.dariodaddamio.concordia.desktop</launchable>
+  <icon type="stock">concordia</icon>
+  <provides>
+    <binary>concordia</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://github.com/dariodaddamio/concordia</url>
+  <url type="bugtracker">https://github.com/dariodaddamio/concordia/issues</url>
+  <url type="vcs-browser">https://github.com/dariodaddamio/concordia</url>
+</component>

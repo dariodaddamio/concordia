@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Mobile menu, after</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  body {
+    width: 800px;
+    height: 500px;
+    display: flex;
+    justify-content: center;
+    align-items: end;
+    font:
+      17px/1.45 Inter,
+      Arial,
+      sans-serif;
+    background: #dbe4f5;
+  }
+  main {
+    width: 420px;
+    height: 460px;
+    border-radius: 34px 34px 0 0;
+    overflow: hidden;
+    color: #111827;
+    background: #fff;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    padding: 24px 26px 14px;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  nav {
+    padding: 6px 26px;
+    background: #f3f6fd;
+  }
+  nav div {
+    padding: 11px 0;
+    border-bottom: 1px solid #dbe4f5;
+    font-weight: 600;
+  }
+  nav div:last-child {
+    border: 0;
+  }
+  h1 {
+    padding: 22px 26px 6px;
+    font-size: 28px;
+    line-height: 1.2;
+  }
+  p {
+    padding: 0 26px;
+    color: #6b7280;
+  }
+</style>
+<main>
+  <header><span>Acme Store</span><span>✕</span></header>
+  <nav>
+    <div>New in</div>
+    <div>Lamps</div>
+    <div>Paper</div>
+    <div>Your orders</div>
+  </nav>
+  <h1>Good things for your desk</h1>
+  <p>Free shipping from €50.</p>
+</main>

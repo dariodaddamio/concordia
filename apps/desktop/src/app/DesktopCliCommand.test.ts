@@ -1,0 +1,488 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- runs the installed launcher like a terminal would.
+import * as NodeChildProcess from "node:child_process";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@concordia/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Random from "effect/Random";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopCliCommand from "./DesktopCliCommand.ts";
+import * as DesktopCliShim from "./DesktopCliShim.ts";
+import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+
+const environmentFor = (
+  path: Path.Path,
+  input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
+) =>
+  DesktopEnvironment.DesktopEnvironment.of({
+    path,
+    platform: input.platform ?? "linux",
+    isPackaged: input.isPackaged ?? true,
+    homeDirectory: input.home,
+    baseDir: input.baseDir,
+    stateDir: path.join(input.baseDir, "userdata"),
+    desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
+    serverRoot: "/opt/Concordia/resources/app.asar",
+    appImagePath: Option.none(),
+  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+
+const commandIn = (
+  input: {
+    home: string;
+    baseDir?: string;
+    platform?: NodeJS.Platform;
+    isPackaged?: boolean;
+    env?: NodeJS.ProcessEnv;
+    /** Turns WSL-only mode on for this distro. */
+    wslOnly?: string;
+    localEnvironmentEnabled?: boolean;
+  },
+  spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  userPathStore?: DesktopCliCommand.WindowsUserPathStoreService,
+) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = input.baseDir ?? path.join(input.home, ".concordia");
+    yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+    const make = DesktopCliCommand.make.pipe(
+      Effect.provideService(
+        DesktopEnvironment.DesktopEnvironment,
+        environmentFor(path, { ...input, baseDir }),
+      ),
+      Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
+      Effect.provideService(DesktopCliCommand.WindowsUserPathStore, userPathStore),
+      Effect.provide(
+        Layer.mergeAll(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            ...(input.wslOnly === undefined
+              ? {}
+              : { wslOnly: true, wslBackendEnabled: true, wslDistro: input.wslOnly }),
+            localEnvironmentEnabled: input.localEnvironmentEnabled ?? true,
+          }),
+          DesktopWslEnvironment.layerTest({ isAvailable: true }),
+        ),
+      ),
+    );
+    return yield* spawner
+      ? make.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+      : make;
+  });
+
+/** `inherited` stands in for the app's own environment, which `extendEnv` passes on. */
+const fakePowerShell = (initial: string, inherited: Record<string, string> = {}) => {
+  const registry = {
+    path: initial,
+    failReads: false,
+    failAfterWrite: false,
+    failWrites: false,
+    writes: 0,
+  };
+  const spawner = ChildProcessSpawner.make((command) =>
+    Effect.sync(() => {
+      const { options } = command as unknown as {
+        readonly options: { readonly env?: Record<string, string>; readonly extendEnv?: boolean };
+      };
+      const env = { ...(options.extendEnv ? inherited : {}), ...options.env };
+      let exitCode = 0;
+      let stdout = "";
+      if (env.CONCORDIA_SET_USER_PATH === "1" && registry.failWrites) {
+        exitCode = 1;
+        registry.failReads = true;
+      } else if (env.CONCORDIA_SET_USER_PATH === "1") {
+        registry.path = env.CONCORDIA_USER_PATH ?? "";
+        registry.writes += 1;
+        if (registry.failAfterWrite) exitCode = 1;
+      } else if (registry.failReads) {
+        exitCode = 1;
+      } else {
+        stdout = Buffer.from(registry.path, "utf8").toString("base64");
+      }
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(exitCode),
+        }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(stdout)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+  return { registry, spawner };
+};
+
+const hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
+
+it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+  it.effect.skipIf(!hasPosixShell)("links the launcher onto PATH and removes only that link", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const command = yield* commandIn({ home, env });
+      const link = path.join(home, ".local", "bin", "concordia");
+
+      expect(yield* command.state).toEqual({
+        supported: true,
+        installedPath: null,
+        onPath: false,
+        launcherPath: null,
+      });
+      yield* command.installOnFirstLaunch;
+      expect((yield* command.state).installedPath).toBe(link);
+      const installed = yield* command.install;
+      expect(installed.installedPath).toBe(link);
+      expect(installed.launcherPath).toBe(path.join(home, ".concordia", "bin", "concordia"));
+      expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
+      expect(yield* fs.readLink(link)).toBe(path.join(home, ".concordia", "bin", "concordia"));
+      expect((yield* command.install).installedPath).toBe(link);
+
+      // Add to PATH appends one line, once, and keeps a final line with no newline intact.
+      const zshrc = path.join(home, ".zshrc");
+      yield* fs.writeFileString(zshrc, "# mine");
+      // A folder already on PATH needs nothing.
+      env.PATH = path.join(home, ".local", "bin");
+      yield* command.addToPath;
+      expect(yield* fs.readFileString(zshrc)).toBe("# mine");
+      env.PATH = "";
+      yield* Effect.all([command.addToPath, command.addToPath], { concurrency: "unbounded" });
+      expect((yield* command.addToPath).pathSetup).toEqual({ file: "~/.zshrc", added: true });
+      expect(yield* fs.readFileString(zshrc)).toBe(
+        '# mine\n# Added by Concordia\nexport PATH="$PATH:$HOME/.local/bin"\n',
+      );
+
+      expect((yield* command.uninstall).installedPath).toBeNull();
+      expect(yield* fs.exists(link)).toBe(false);
+      expect(yield* fs.exists(path.join(home, ".concordia", "bin", "concordia"))).toBe(true);
+      // Removed stays removed: first launch never installs again.
+      yield* command.installOnFirstLaunch;
+      expect(yield* fs.exists(link)).toBe(false);
+
+      // Also when first launch was put off (no shell PATH yet) and the user removed it meanwhile.
+      const laterHome = yield* fs.makeTempDirectoryScoped();
+      const later = yield* commandIn({ home: laterHome, env });
+      yield* later.install;
+      yield* later.uninstall;
+      yield* later.installOnFirstLaunch;
+      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "concordia"))).toBe(false);
+
+      // An app that ran before left its settings or launcher. Its user may have removed concordia or
+      // chosen another, so first launch leaves it to Settings, where Install still works.
+      for (const left of ["userdata/desktop-settings.json", "bin/concordia"]) {
+        const upgradedHome = yield* fs.makeTempDirectoryScoped();
+        const leftFile = path.join(upgradedHome, ".concordia", left);
+        yield* fs.makeDirectory(path.dirname(leftFile), { recursive: true });
+        yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
+        const upgraded = yield* commandIn({ home: upgradedHome, env });
+        yield* upgraded.installOnFirstLaunch;
+        const upgradedLink = path.join(upgradedHome, ".local", "bin", "concordia");
+        expect(yield* fs.exists(upgradedLink)).toBe(false);
+        expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
+      }
+    }),
+  );
+
+  it.effect.skipIf(!hasPosixShell)(
+    "never replaces or removes a concordia command it did not create",
+    () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const command = yield* commandIn({ home, env });
+        const theirs = path.join(home, ".local", "bin", "concordia");
+        yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
+        yield* fs.writeFileString(theirs, "npm's t3\n");
+        yield* fs.makeDirectory(path.join(home, "bin"), { recursive: true });
+        yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "concordia"));
+
+        const error = yield* Effect.flip(command.install);
+        expect(error.message).toContain("Another concordia command is already in");
+        yield* command.uninstall;
+        expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
+        expect(yield* fs.readLink(path.join(home, "bin", "concordia"))).toBe(
+          path.join(home, "gone"),
+        );
+
+        // A fresh install beside someone else's concordia (even off PATH or a dangling link) adds no second
+        // concordia in ~/bin.
+        for (const dangling of [false, true]) {
+          const besideHome = yield* fs.makeTempDirectoryScoped();
+          const other = path.join(besideHome, ".local", "bin", "concordia");
+          yield* fs.makeDirectory(path.dirname(other), { recursive: true });
+          yield* dangling
+            ? fs.symlink(path.join(besideHome, "gone"), other)
+            : fs.writeFileString(other, "npm's t3\n");
+          yield* (yield* commandIn({ home: besideHome })).installOnFirstLaunch;
+          expect(yield* fs.exists(path.join(besideHome, "bin", "concordia"))).toBe(false);
+        }
+
+        const launcher = path.join(home, ".concordia", "bin", "concordia");
+        yield* fs.writeFileString(launcher, "npm's t3\n", { mode: 0o755 });
+        env.PATH = path.dirname(launcher);
+        expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
+        expect(yield* command.install).toMatchObject({ shadowedBy: launcher });
+        yield* command.uninstall;
+        expect(yield* fs.readFileString(launcher)).toBe("npm's t3\n");
+      }),
+  );
+
+  it.effect("leaves the Windows PATH alone when it cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const userPath = "C:\\Users\\Me\\npm;%USERPROFILE%\\tools";
+      const { registry, spawner } = fakePowerShell(userPath);
+      const command = yield* commandIn({ home, platform: "win32" }, spawner);
+
+      registry.failReads = true;
+      const error = yield* Effect.flip(command.install);
+      expect(error.message).toContain("left unchanged");
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
+
+      registry.failReads = false;
+      const launcherDir = DesktopCliShim.launcherPath(
+        environmentFor(yield* Path.Path, {
+          home,
+          baseDir: `${home}/.concordia`,
+          platform: "win32",
+        }),
+      ).replace(/[\\/]concordia\.cmd$/, "");
+      yield* command.install;
+      expect(registry.path).toBe(`${userPath};${launcherDir}`);
+      yield* command.uninstall;
+      expect(registry.path).toBe(userPath);
+
+      // A `;` in the folder would split it into two PATH entries, so nothing is written.
+      const split = fakePowerShell(userPath);
+      const semicolon = yield* commandIn(
+        { home, baseDir: `${home}\\T3;Home`, platform: "win32" },
+        split.spawner,
+      );
+      expect((yield* Effect.flip(semicolon.install)).message).toContain('has a ";"');
+      expect(split.registry).toMatchObject({ path: userPath, writes: 0 });
+
+      // An inherited CONCORDIA_SET_USER_PATH=1 never turns a read into a write of the whole PATH.
+      const inherited = fakePowerShell(userPath, {
+        CONCORDIA_SET_USER_PATH: "1",
+        CONCORDIA_USER_PATH: "C:\\other",
+      });
+      const reader = yield* commandIn({ home, platform: "win32" }, inherited.spawner);
+      yield* reader.install;
+      expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
+    }),
+  );
+
+  it.effect("leaves Windows user PATH unchanged when a foreign command exists", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const foreignBin = path.join(home, "other", "bin");
+      const foreignCommand = path.join(foreignBin, "concordia.exe");
+      yield* fs.makeDirectory(foreignBin, { recursive: true });
+      yield* fs.writeFileString(foreignCommand, "external executable", { mode: 0o755 });
+      const userPath = "C:\\Tools;" + foreignBin;
+      const { registry, spawner } = fakePowerShell(userPath);
+      const command = yield* commandIn({ home, platform: "win32", env: {} }, spawner);
+
+      yield* command.installOnFirstLaunch;
+      expect(yield* command.install).toMatchObject({
+        installedPath: null,
+        shadowedBy: foreignCommand,
+      });
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
+      expect(yield* fs.readFileString(foreignCommand)).toBe("external executable");
+    }),
+  );
+
+  it.effect("uses the native user PATH store and falls back to PowerShell when it fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const launcherDir = DesktopCliShim.launcherPath(
+        environmentFor(path, { home, baseDir: `${home}/.concordia`, platform: "win32" }),
+      ).replace(/[\\/]concordia\.cmd$/, "");
+      const native = { path: "C:\\Tools", fail: false };
+      const store: DesktopCliCommand.WindowsUserPathStoreService = {
+        read: async () => {
+          if (native.fail) throw new Error("native read failed");
+          return native.path;
+        },
+        write: async (value) => {
+          if (native.fail) throw new Error("native write failed");
+          native.path = value;
+        },
+      };
+      const noSpawn = ChildProcessSpawner.make(() =>
+        Effect.die("PowerShell should not be spawned when the native store works"),
+      );
+      const command = yield* commandIn({ home, platform: "win32" }, noSpawn, store);
+      yield* command.install;
+      expect(native.path).toBe(`C:\\Tools;${launcherDir}`);
+      yield* command.uninstall;
+      expect(native.path).toBe("C:\\Tools");
+
+      native.fail = true;
+      const { registry, spawner } = fakePowerShell("C:\\Tools");
+      yield* (yield* commandIn({ home, platform: "win32" }, spawner, store)).install;
+      expect(registry).toMatchObject({ path: `C:\\Tools;${launcherDir}`, writes: 1 });
+    }),
+  );
+
+  it.effect("round-trips an unexpanded user PATH through the Win32 registry", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "win32") return;
+      // A throwaway HKCU subkey, never the real HKCU\Environment.
+      const subKey = `Software\\T3CodeCliPathTest_${yield* Random.nextIntBetween(0, 0xffffff)}`;
+      const koffi = yield* Effect.promise(() => import("koffi"));
+      const deleteKey = koffi
+        .load("advapi32.dll")
+        .func("__stdcall", "RegDeleteKeyW", "int32", ["intptr_t", "str16"]);
+      yield* Effect.addFinalizer(() => Effect.sync(() => deleteKey(-0x7fffffff, subKey)));
+      const store = DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi"), subKey);
+      expect(yield* Effect.promise(() => store.read())).toBe("");
+      yield* Effect.promise(() => store.write("C:\\Alpha;%USERPROFILE%\\Beta"));
+      expect(yield* Effect.promise(() => store.read())).toBe("C:\\Alpha;%USERPROFILE%\\Beta");
+    }),
+  );
+  it.effect.skipIf(!hasPosixShell)(
+    "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const linuxHome = yield* fs.makeTempDirectoryScoped();
+        const aliasDir = `${linuxHome}/alias`;
+        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
+        const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        for (const profile of [".profile", ".zprofile"]) {
+          yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
+        }
+        // Stands in for wsl.exe: the script runs in a real shell, and nothing else may be spawned.
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const wslArgs: Array<ReadonlyArray<unknown>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { command: file, args, options } = command as ChildProcess.StandardCommand;
+          if (file !== "wsl.exe") return Effect.die(`spawned ${file}`);
+          wslArgs.push(args);
+          return real.spawn(
+            ChildProcess.make("sh", ["-s"], { ...options, env: distroEnv, extendEnv: false }),
+          );
+        });
+        const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
+        const installed = `${linuxHome}/.local/bin/concordia`;
+        const runConcordia = () =>
+          NodeChildProcess.spawnSync(installed, ["--version"], {
+            env: distroEnv,
+            encoding: "utf8",
+          });
+
+        expect(yield* command.state).toEqual({
+          supported: true,
+          installedPath: null,
+          onPath: false,
+          launcherPath: null,
+          wslDistro: "Ubuntu",
+        });
+        expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
+        expect(wslArgs[0]).toEqual(["-d", "Ubuntu", "--exec", "sh", "-s"]);
+        expect(runConcordia()).toMatchObject({ status: 127 });
+
+        // A link to the launcher earlier on PATH is the launcher, not another t3.
+        yield* fs.makeDirectory(aliasDir);
+        yield* fs.symlink(installed, `${aliasDir}/t3`);
+        expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
+        expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
+        yield* fs.remove(aliasDir, { recursive: true });
+
+        // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
+        const runtimes = path.join(linuxHome, ".concordia", "wsl-runtime");
+        for (const id of ["sha256-old", "sha256-new"]) {
+          yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
+          yield* fs.writeFileString(
+            path.join(runtimes, id, "concordia"),
+            `#!/bin/sh\necho "$0 $* via $CONCORDIA_CLI_PATH"\n`,
+            { mode: 0o755 },
+          );
+          yield* fs.remove(path.join(runtimes, "current")).pipe(Effect.ignore);
+          yield* fs.symlink(id, path.join(runtimes, "current"));
+        }
+        yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
+        // Pruning spares a runtime only while a process names its real folder.
+        expect(runConcordia().stdout).toBe(
+          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "concordia")} --version via ${installed}\n`,
+        );
+
+        const theirs = path.join(linuxHome, "bin", "concordia");
+        yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
+        yield* fs.writeFileString(theirs, "npm's t3\n");
+        expect(yield* command.uninstall).toMatchObject({ installedPath: null, onPath: false });
+        expect(yield* fs.exists(installed)).toBe(false);
+        expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
+        // The launcher the Windows command uses is never written in WSL-only mode.
+        expect(yield* fs.exists(path.join(home, ".concordia", "bin", "concordia.cmd"))).toBe(false);
+      }),
+  );
+  it.effect.skipIf(!hasPosixShell)(
+    "in WSL-only mode keeps the Windows launcher when WSL is off or does not answer",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const launcher = path.join(home, ".concordia", "bin", "concordia.cmd");
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, "");
+        // A distro that fails to start prints nothing.
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawned: Array<string> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          spawned.push((command as ChildProcess.StandardCommand).command);
+          return real.spawn(ChildProcess.make("sh", ["-c", "exit 1"]));
+        });
+
+        const failing = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
+        expect(yield* failing.state).toEqual({
+          supported: false,
+          installedPath: null,
+          onPath: false,
+          launcherPath: launcher,
+        });
+        expect(spawned).toEqual(["wsl.exe"]);
+
+        // With the local environment off the app runs remote-only and manages the Windows command.
+        const remoteOnly = yield* commandIn(
+          { home, platform: "win32", wslOnly: "Ubuntu", localEnvironmentEnabled: false },
+          spawner,
+        );
+        expect(yield* remoteOnly.state).toMatchObject({ supported: true, launcherPath: launcher });
+        expect(spawned.filter((command) => command === "wsl.exe")).toHaveLength(1);
+      }),
+  );
+});

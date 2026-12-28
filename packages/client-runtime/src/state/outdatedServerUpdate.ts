@@ -1,0 +1,70 @@
+import type { EnvironmentId, ServerSelfUpdateInput } from "@concordia/contracts";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import type * as HttpClient from "effect/http/HttpClient";
+import type { Atom } from "effect/reactivity";
+import type * as Socket from "effect/socket/Socket";
+
+import { updateOutdatedHost } from "../connection/outdatedHostUpdate.ts";
+import type * as ConnectionResolver from "../connection/resolver.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
+import { createAtomCommandScheduler, createRuntimeCommand } from "./runtime.ts";
+import { serverUpdateFailure, serverUpdateStateAtom, type ServerUpdateStage } from "./server.ts";
+
+export interface OutdatedServerUpdateTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: ServerSelfUpdateInput;
+}
+
+export function createOutdatedServerUpdateCommand<E>(
+  runtime: Atom.AtomRuntime<
+    | EnvironmentRegistry.EnvironmentRegistry
+    | ConnectionResolver.ConnectionResolver
+    | Socket.WebSocketConstructor
+    | HttpClient.HttpClient,
+    E
+  >,
+) {
+  return createRuntimeCommand(runtime, {
+    label: "environment-data:server:update-outdated-server",
+    scheduler: createAtomCommandScheduler(),
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId }: OutdatedServerUpdateTarget) => environmentId,
+    },
+    execute: Effect.fn("ServerUpdate.updateOutdatedServer")(function (
+      target: OutdatedServerUpdateTarget,
+      atomRegistry,
+    ) {
+      const stateAtom = serverUpdateStateAtom(target.environmentId);
+      const targetVersion = target.input.targetVersion;
+      // An outdated host never delivers the config that would name its version.
+      const fromVersion = targetVersion;
+      let currentStage: ServerUpdateStage = "downloading";
+      const setStage = (stage: ServerUpdateStage) =>
+        Effect.sync(() => {
+          currentStage = stage;
+          atomRegistry.set(stateAtom, { status: "running", stage, fromVersion, targetVersion });
+        });
+      return setStage(currentStage).pipe(
+        Effect.andThen(updateOutdatedHost(target.environmentId, target.input, setStage)),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
+              atomRegistry.set(stateAtom, { status: "idle" });
+              return;
+            }
+            atomRegistry.set(stateAtom, {
+              status: "failed",
+              stage: currentStage,
+              fromVersion,
+              targetVersion,
+              ...serverUpdateFailure(Cause.squash(exit.cause)),
+            });
+          }),
+        ),
+      );
+    }),
+  });
+}

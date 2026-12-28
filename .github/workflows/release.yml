@@ -1,0 +1,247 @@
+name: Release
+
+# A version tag that the repository owner pushes, such as v0.2.0 or v0.3.0-alpha.1, builds the
+# installers, starts each of them once and puts them on a draft release. Nobody else sees a draft.
+# The owner publishes it on the releases page. See docs/operations/05_releases.md.
+#
+# Started by hand, it does the same for any branch and makes no release.
+#
+# There is no build cache, because a cache could carry files from another run into an installer.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Try out a build with this version, for example 0.2.0. Makes no release."
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the request
+    if: github.repository == 'dariodaddamio/concordia' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # A draft release is only visible with write access. This job runs no code from the repository.
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check the version and the branch
+        id: version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-alpha\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::The version must look like 0.2.0 or 0.3.0-alpha.1."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then exit 0; fi
+          position="$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq .status)"
+          if [[ "$position" != identical && "$position" != behind ]]; then
+            echo "::error::The tag is on a commit that is not in $DEFAULT_BRANCH."
+            exit 1
+          fi
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -qxF "v$version" <<< "$releases"; then
+            echo "::error::v$version has a release already. Delete its draft, or choose a new version."
+            exit 1
+          fi
+
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - name: Linux
+            platform: linux
+            script: dist:desktop:linux
+          # Built on Linux with MinGW, as described in docs/user/install.md.
+          - name: Windows
+            platform: win
+            script: dist:desktop:win:x64
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsecret-1-dev pkg-config imagemagick xvfb \
+            libnss3 libgtk-3-0t64 libgbm1 libasound2t64
+
+      - name: Install the Windows build tools
+        if: matrix.platform == 'win'
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Install packages
+        run: vp install --frozen-lockfile
+
+      - name: Build
+        env:
+          CONCORDIA_DESKTOP_VERSION: ${{ needs.check.outputs.version }}
+          # Turns on updates in the app and writes the latest*.yml files that it reads.
+          CONCORDIA_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+          CONCORDIA_DESKTOP_WINDOWS_RUST_ABI: gnu
+          SCRIPT: ${{ matrix.script }}
+        run: vp run "$SCRIPT"
+
+      - name: Collect the installers
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          if [[ "$PLATFORM" == linux ]]; then
+            cp release/Concordia-x86_64.AppImage "release/Concordia-$VERSION-amd64.deb" \
+              release/latest-linux.yml scripts/install.ps1 scripts/install.sh out/
+          else
+            cp "release/Concordia-$VERSION-x64.exe" release/latest.yml out/
+          fi
+          cd out
+          sha256sum -- * > "SHA256SUMS-$PLATFORM"
+          {
+            echo "### $PLATFORM, $VERSION, commit $GITHUB_SHA"
+            echo '```'
+            cat "SHA256SUMS-$PLATFORM"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start both Linux apps and open a chat
+        if: matrix.platform == 'linux'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          chmod +x out/Concordia-x86_64.AppImage
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/out/Concordia-x86_64.AppImage" --appimage-extract > /dev/null)
+          sudo chown root:root "$RUNNER_TEMP/squashfs-root/chrome-sandbox"
+          sudo chmod 4755 "$RUNNER_TEMP/squashfs-root/chrome-sandbox"
+          sudo apt-get install -y "./out/Concordia-$VERSION-amd64.deb"
+          for app in "$RUNNER_TEMP/squashfs-root/concordia" "$(dpkg -L concordia-app | grep '/concordia$')"; do
+            xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$app" --expect-version "$VERSION" \
+              --artifacts-dir "$RUNNER_TEMP/launch-check"
+          done
+
+      - name: Hand the installers to the next job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.platform }}
+          path: out
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    name: Install on Windows
+    needs: [check, build]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install what the check needs
+        run: vp install --frozen-lockfile --filter @concordia/scripts
+
+      - name: Download the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-win
+          path: installer
+
+      - name: Install it, start it and open a chat
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Resolve-Path "installer/Concordia-$env:VERSION-x64.exe"
+          $target = Join-Path $env:RUNNER_TEMP 'Concordia'
+          $install = Start-Process $setup -ArgumentList '/S', "/D=$target" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "The installer ended with code $($install.ExitCode)." }
+          $app = Get-ChildItem $target -Filter 'Concordia*.exe'
+          if (@($app).Count -ne 1) { throw 'Expected one Concordia program in the install folder.' }
+          node scripts/smoke-desktop-app.ts --executable $app.FullName --expect-version $env:VERSION --artifacts-dir "$env:RUNNER_TEMP\launch-check"
+          if ($LASTEXITCODE -ne 0) { throw 'The installed app did not start.' }
+
+  draft:
+    name: Make the draft release
+    needs: [check, build, windows]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The only job that can write. It runs no code from the repository or its packages.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: files
+          merge-multiple: true
+
+      - name: Check the checksums and make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd files
+          cat SHA256SUMS-linux SHA256SUMS-win > SHA256SUMS
+          rm SHA256SUMS-linux SHA256SUMS-win
+          sha256sum --check --strict SHA256SUMS
+          {
+            echo "Concordia is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc."
+            echo
+            echo "[How to install it](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/user/install.md) with one command. The installers are not signed, so Windows warns you before it starts one that you downloaded by hand. There is no Mac version."
+            echo
+            echo "SHA256SUMS holds the checksum of each file."
+          } > "$RUNNER_TEMP/notes.md"
+          kind=()
+          if [[ "$VERSION" == *-* ]]; then kind=(--prerelease); fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${kind[@]}" \
+            --title "Concordia $VERSION" --notes-file "$RUNNER_TEMP/notes.md" -- *
+          echo "The draft is on the releases page. Nobody else sees it until you publish it." >> "$GITHUB_STEP_SUMMARY"

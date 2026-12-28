@@ -1,0 +1,4 @@
+interface:
+  display_name: "Concordia App Testing"
+  short_description: "Test web and desktop in Concordia's Browser panel"
+  default_prompt: "Use $test-concordia-app to verify the affected web or desktop flow through Concordia's Browser panel."

@@ -1,0 +1,35 @@
+{
+  "name": "@concordia/source-control-github",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./shared/definition": {
+      "types": "./src/shared/definition.ts",
+      "import": "./src/shared/definition.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "generate": "graphqlgen"
+  },
+  "dependencies": {
+    "@concordia/contracts": "workspace:*",
+    "@concordia/provider-core": "workspace:*",
+    "@concordia/shared": "workspace:*",
+    "@concordia/source-control-core": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@concordia/source-control-testing": "workspace:*",
+    "@effect/graphql-generator": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

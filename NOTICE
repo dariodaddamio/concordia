@@ -1,0 +1,30 @@
+Concordia
+An unofficial fork based on the T3 Code source code.
+https://github.com/dariodaddamio/concordia
+
+T3 Code, Copyright (c) 2026 T3 Tools Inc., MIT license (LICENSE).
+https://github.com/pingdotgg/t3code
+Not affiliated with, endorsed by or maintained by T3 Tools, Inc.
+Concordia's own changes are under the same MIT license.
+
+Third-party work in this repository keeps its own license:
+
+- apps/web/src/components/files/office: adapted from opencode, MIT.
+  See LICENSE.opencode in that folder.
+- native/libghostty-vt and packages/terminal-ghostty/src/vendor: Ghostty, MIT.
+  See native/libghostty-vt/LICENSE.
+- packages/terminal-ghostty/src/fonts: Symbols Nerd Font Mono.
+  See LICENSE in that folder.
+- .agents/skills/launch-video/assets: Inter and JetBrains Mono, SIL Open Font License.
+  See OFL.txt in that folder.
+- infra/task-cache/vendor: vite-plus-remote-cache-cloudflare.
+  See LICENSE in that folder.
+- oxlint-plugin-concordia/rules: single rules adapted from anti-slop
+  (https://github.com/K-Mistele/anti-slop) and enfect
+  (https://github.com/mpsuesser/enfect), both MIT.
+- patches: changes to npm packages, each under the license of its package.
+
+The app contains many more packages. third-party-licenses.config.json and
+third-party-licenses hold the notices that are written by hand. The build adds
+the notice of every package, and the app shows all of them in
+Settings, Advanced, About, Open source licenses.

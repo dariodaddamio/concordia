@@ -1,0 +1,22 @@
+{
+  "name": "@concordia/source-control-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "dependencies": {
+    "@concordia/source-control-azure-devops": "workspace:*",
+    "@concordia/source-control-bitbucket": "workspace:*",
+    "@concordia/source-control-core": "workspace:*",
+    "@concordia/source-control-cursor-origin": "workspace:*",
+    "@concordia/source-control-forgejo": "workspace:*",
+    "@concordia/source-control-gitcafe": "workspace:*",
+    "@concordia/source-control-github": "workspace:*",
+    "@concordia/source-control-gitlab": "workspace:*",
+    "@concordia/source-control-tanstack-source": "workspace:*"
+  }
+}

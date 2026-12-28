@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Settings in dark mode</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+  }
+  body {
+    width: 800px;
+    height: 500px;
+    display: flex;
+    justify-content: center;
+    align-items: end;
+    font:
+      17px/1.45 Inter,
+      Arial,
+      sans-serif;
+    background: #334155;
+  }
+  main {
+    width: 420px;
+    height: 460px;
+    padding: 26px 24px;
+    border-radius: 34px 34px 0 0;
+    color: #f1f5f9;
+    background: #0b1120;
+  }
+  h1 {
+    margin-bottom: 18px;
+    font-size: 28px;
+  }
+  section {
+    border-radius: 16px;
+    background: #1a2438;
+  }
+  section div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 58px;
+    padding: 0 18px;
+    border-bottom: 1px solid #0b1120;
+  }
+  span {
+    color: #94a3b8;
+  }
+  i {
+    width: 46px;
+    height: 27px;
+    border: 3px solid #3b82f6;
+    border-radius: 14px;
+    background: radial-gradient(circle at 70% 50%, #fff 9px, transparent 10px) #3b82f6;
+  }
+</style>
+<main>
+  <h1>Settings</h1>
+  <section>
+    <div>Account<span>sam@example.com</span></div>
+    <div>Language<span>English</span></div>
+    <div>Dark mode<i></i></div>
+    <div>Notifications<i></i></div>
+    <div>Offline maps<span>1.2 GB</span></div>
+    <div>Help<span>›</span></div>
+  </section>
+</main>
