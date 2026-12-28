@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises Node HTTP and filesystem boundaries.
+import * as NodeDNSP from "node:dns/promises";
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -111,12 +112,12 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
-const hasIpv6Loopback = Object.values(NodeOS.networkInterfaces()).some((addresses) =>
-  addresses?.some(({ address }) => address === "::1"),
+const localhostHasIpv6 = (await NodeDNSP.lookup("localhost", { all: true })).some(
+  ({ address }) => address === "::1",
 );
 
 describe("concordia pair", () => {
-  it.effect.skipIf(!hasIpv6Loopback)(
+  it.effect.skipIf(!localhostHasIpv6)(
     "publishes an IPv6-only server through Tailscale Serve when pairing",
     () =>
       withDescriptorServer(
