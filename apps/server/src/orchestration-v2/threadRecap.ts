@@ -9,6 +9,7 @@ import {
 } from "@concordia/contracts";
 import { latestExecutedRun, runRanAfter } from "@concordia/shared/orchestrationV2ThreadError";
 import { replaceComposerContextReferences } from "@concordia/shared/composerContextReferences";
+import { questionReply } from "@concordia/shared/questionAnswers";
 import { visibleThreadPullRequests } from "@concordia/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -54,9 +55,14 @@ const ASKED_LIMIT = 200;
 const MAX_NAMED_COMMITS = 3;
 
 /** The user's own words for a turn; what an agent, a schedule or Concordia sent is not theirs. */
-function askedText(prompt: OrchestrationV2ConversationMessage | undefined): string {
+function askedText(
+  prompt: OrchestrationV2ConversationMessage | undefined,
+  requests: Parameters<typeof questionReply>[1],
+): string {
   if (prompt?.createdBy !== "user" || prompt.scheduledTaskId !== undefined) return "";
-  return replaceComposerContextReferences(prompt.text, () => " ")
+  const text =
+    questionReply({ messageId: prompt.id, text: prompt.text }, requests)?.text ?? prompt.text;
+  return replaceComposerContextReferences(text, () => " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, ASKED_LIMIT);
@@ -136,6 +142,8 @@ export function deriveThreadRecap(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   /** The prompts of the runs since; Concordia's own idle compactions are no news. */
   readonly prompts: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>;
+  /** The question cards those prompts can answer. */
+  readonly requests: Parameters<typeof questionReply>[1];
   readonly items: ReadonlyArray<ThreadRecapItem>;
   readonly since: number;
 }): OrchestrationV2ThreadRecap {
@@ -208,7 +216,7 @@ export function deriveThreadRecap(input: {
       results: finished.slice(-MAX_RESULTS).flatMap((run) => {
         const reply = lastReplies.get(run.id);
         if (reply === undefined) return [];
-        const asked = askedText(input.prompts.get(run.userMessageId));
+        const asked = askedText(input.prompts.get(run.userMessageId), input.requests);
         return [
           {
             messageId: reply.messageId,

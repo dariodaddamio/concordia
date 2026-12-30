@@ -1,0 +1,826 @@
+{
+  "id": "many-topics",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Morning. The gallery is painfully slow for people with big libraries. Ines has about 3,000 photos and says it takes forever to open. Can you find out why before changing anything?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "curl -s -o /dev/null -w '%{size_download} %{time_total}' https://staging.example.com/api/photos?user=perf-3000",
+          "exitCode": 0,
+          "output": "2184331 4.82"
+        },
+        {
+          "command": "rg -n \"originalUrl\" web/src/gallery",
+          "exitCode": 0,
+          "output": "web/src/gallery/Tile.tsx:22: <img src={photo.originalUrl} />"
+        }
+      ],
+      "files": [],
+      "reply": "I looked without changing anything. There are two separate causes, and the second is the bigger one.\n\n1. `GET /api/photos` (in `api/routes/photos.ts`) returns every photo in one response. For the 3,000-photo test account on staging that is 2.1 MB of JSON and 4.8 s before the page can draw anything.\n2. `web/src/gallery/Tile.tsx` line 22 uses `originalUrl` for the grid. Each tile downloads the full camera file, often 4–8 MB, to show it at about 200 px wide.\n\nWhat I'd do, in this order:\n\n- Generate 400 px WebP thumbnails on upload, and backfill existing photos once.\n- Add cursor pagination to the API, 60 photos per page, keyed on `(taken_at, id)` so photos with the same timestamp aren't skipped.\n- Only then consider virtualising the grid. It may not be needed.\n\nThe backfill touches every stored photo, so I'd want your go-ahead before running it anywhere but staging. Shall I start on thumbnails?"
+    },
+    {
+      "by": "owner",
+      "message": "Yes, start. Two things for this whole project, so I don't have to repeat them: commit messages in English, short, imperative, one topic per commit. And never push straight to main, always a branch and a PR. I'll merge.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c gallery-thumbnails && git commit -am \"Generate 400px WebP thumbnails on upload\"",
+          "exitCode": 0,
+          "output": "[gallery-thumbnails 3f9a1c2] Generate 400px WebP thumbnails on upload\n 3 files changed, 74 insertions(+), 2 deletions(-)"
+        }
+      ],
+      "files": [
+        "api/jobs/thumbnail.ts",
+        "api/routes/upload.ts",
+        "db/migrations/0041_add_thumb_key.sql"
+      ],
+      "reply": "Noted for the whole project: English commit messages, short and imperative, one topic each; no direct pushes to `main`; you do the merging.\n\nThumbnails for new uploads are done on branch `gallery-thumbnails` (commit `3f9a1c2`, not pushed yet):\n\n- `api/jobs/thumbnail.ts` makes a 400 px wide WebP at quality 78 with `sharp` 0.33, and applies EXIF rotation first, otherwise portrait shots come out sideways.\n- Migration `0041` adds a nullable `thumb_key` column to `photos`.\n- The upload route queues the job, so uploading doesn't get slower.\n\nOn a sample of 20 photos the thumbnails averaged 31 KB against 5.2 MB for the originals. The grid still uses the originals until the backfill exists, because older photos have no thumbnail. Next is the backfill script, then pagination."
+    },
+    {
+      "by": "owner",
+      "message": "Side thing while that's going: some people say they get logged out, or the magic link \"does nothing\". Marta Kowal wrote in twice about it. Mostly iPhone I think?",
+      "questions": [
+        {
+          "question": "Do you know which mail app Marta opens the link from? It changes where I look.",
+          "answer": "Gmail app on her iPhone, then it opens in Safari."
+        }
+      ],
+      "commands": [
+        {
+          "command": "rg -n \"sameSite|maxAge\" api/auth",
+          "exitCode": 0,
+          "output": "api/auth/session.ts:14: sameSite: 'strict',\napi/auth/session.ts:15: maxAge: 60 * 60 * 24,"
+        }
+      ],
+      "files": [],
+      "reply": "Your iPhone hunch fits. In `api/auth/session.ts` the session cookie is set with `SameSite=Strict`. When someone taps the magic link in the Gmail app, Safari treats the navigation as coming from another site. The cookie gets set, but it isn't sent on the redirect that follows, so the app shows the login screen again. That looks exactly like the link doing nothing.\n\nThere is a second, separate thing on line 15: `maxAge` is 24 hours, so anyone who comes back the next day is logged out. That may be the \"I get logged out\" half of the reports. I don't know whether 24 hours was a deliberate choice.\n\nProposed fix: change to `SameSite=Lax`, which still blocks cross-site POSTs, and lengthen the session. How long should a session last? I haven't changed anything yet, and the gallery work is safe on its own branch."
+    },
+    {
+      "by": "owner",
+      "message": "30 days. Lax is fine. Separate branch from the gallery please.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c fix-magic-link main && npm test -- auth",
+          "exitCode": 0,
+          "output": "Tests: 17 passed, 17 total"
+        },
+        {
+          "command": "git push -u origin fix-magic-link && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/212"
+        }
+      ],
+      "files": ["api/auth/session.ts", "api/auth/session.test.ts"],
+      "reply": "Done, on its own branch `fix-magic-link`, cut from `main`. PR #212 is open for you to merge.\n\n- Cookie is now `SameSite=Lax`.\n- Session lasts 30 days.\n- Added a test that asserts both settings, so a later tidy-up can't quietly put `Strict` back.\n\nAll 17 auth tests pass. I can't reproduce Safari-from-Gmail here, so the real proof is Marta trying it after deploy. Until she confirms, I'd treat this as fixed in theory only. People already logged out will need one fresh link."
+    },
+    {
+      "by": "owner",
+      "message": "Merged and deployed it myself. I told Marta to try tonight. Meanwhile: the icons. We're replacing the whole set. Priyanka Rao is drawing them. Can you list every icon we actually use so I can send her something? Include sizes.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rg -o \"<Icon name=\\\"[a-z-]+\\\"\" web/src -h | sort | uniq -c | wc -l",
+          "exitCode": 0,
+          "output": "34"
+        }
+      ],
+      "files": ["docs/icon-inventory.md"],
+      "reply": "I wrote the list to `docs/icon-inventory.md`, ready to forward.\n\n- 34 distinct icons are in use.\n- They appear at three sizes: 16 px (menus), 20 px (toolbar) and 24 px (mobile tab bar).\n- 6 more files in `web/public/icons` are never referenced, including an old `print.svg`. I left them out of the list and did not delete them.\n\nFor each icon the table gives the name, where it appears, and the sizes. I also added a short note for Priyanka on format: SVG, 24 px artboard, 1.5 px stroke, `currentColor` instead of fixed colours so dark mode keeps working. Change the stroke width if she has something else in mind; I took it from the current set.\n\nNothing in the app changes until her files arrive."
+    },
+    {
+      "by": "owner",
+      "message": "Back to the gallery. Do the backfill script and run it on staging. Not prod yet.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch gallery-thumbnails && node scripts/backfill-thumbs.js --env=staging",
+          "exitCode": 0,
+          "output": "processed 3412, created 3405, failed 7 (unsupported: HEIC)"
+        }
+      ],
+      "files": ["scripts/backfill-thumbs.js"],
+      "reply": "Back on `gallery-thumbnails`. The backfill ran on staging only: 3,412 photos processed, 3,405 thumbnails created, 7 failed.\n\nAll 7 failures are HEIC files. The `sharp` build we ship can't decode HEIC, so iPhone originals uploaded without conversion will get no thumbnail. Options:\n\n- Convert HEIC with `heic-convert` before resizing. Slower, but only for those files.\n- Leave them and fall back to the original in the grid.\n\nI'd do the first, since iPhone users are probably a large share.\n\nThe script skips any row that already has `thumb_key`, so running it again is harmless on staging, and it works in batches of 100 with a `--dry-run` flag. It has not touched production."
+    },
+    {
+      "by": "owner",
+      "message": "Do the heic-convert thing. Also new job, the price page. We want three plans: Free, Plus at €6 a month, Family at €14. Free is 5 GB, Plus 200 GB, Family 1 TB shared by up to 5 people. No yearly pricing for now, I don't want to think about refunds yet. And please write UI text in British English, we're mostly selling in Ireland and the UK. \"Organise\", \"favourite\", that sort of thing.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -am \"Convert HEIC before thumbnailing\"",
+          "exitCode": 0,
+          "output": "[gallery-thumbnails 8b02e7d] Convert HEIC before thumbnailing"
+        },
+        {
+          "command": "git switch -c price-page main",
+          "exitCode": 0,
+          "output": "Switched to a new branch 'price-page'"
+        }
+      ],
+      "files": [
+        "api/jobs/thumbnail.ts",
+        "web/src/pages/pricing.tsx",
+        "web/src/pages/pricing.module.css"
+      ],
+      "reply": "HEIC first: added `heic-convert` ahead of the resize (commit `8b02e7d`). The 7 failed staging files now have thumbnails.\n\nThen a first draft of the price page on a new branch, `price-page`, at `/pricing`:\n\n| Plan | Price | Storage |\n|---|---|---|\n| Free | €0 | 5 GB |\n| Plus | €6 / month | 200 GB |\n| Family | €14 / month | 1 TB, up to 5 people |\n\nMonthly only, with no yearly toggle, as you don't want to deal with refunds yet. All copy is in British English, and I'll keep doing that for any UI text.\n\nTwo gaps. The \"Choose plan\" buttons go nowhere, because there's no checkout in the repo. And prices are shown in euros only; UK visitors will see € unless you want a pound price, which I haven't invented."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly CI report, 2026-12-10 02:00: main failed. 1 of 418 tests: upload.spec.ts > retries a failed chunk. Previous night passed on the same commit.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "for i in $(seq 1 45); do npx vitest run upload.spec -t 'retries a failed chunk' >/dev/null 2>&1 || echo fail; done | wc -l",
+          "exitCode": 0,
+          "output": "5"
+        }
+      ],
+      "files": [],
+      "reply": "The failing test is flaky, not broken by a change: the same commit passed the night before, and I got 5 failures in 45 local runs, about 1 in 9.\n\nThe test `retries a failed chunk` in `web/src/upload/upload.spec.ts` sleeps for 1,200 ms of real time and then expects the retry to have happened. The retry delay in `uploader.ts` is 1,000 ms plus random jitter of up to 300 ms. Whenever jitter goes above 200 ms, the check runs too early.\n\nThe proper fix is fake timers and a fixed random seed. Raising the sleep would only hide it and slow the suite.\n\nI have not changed anything, since this run was only a report. It's a small job whenever you want it."
+    },
+    {
+      "by": "owner",
+      "message": "saw it. leave the test for now, not urgent",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Left as it is. The note for later: the cause is real time plus jitter in `upload.spec.ts`, fix is fake timers, nothing changed yet."
+    },
+    {
+      "by": "owner",
+      "message": "Marta says the link works now 🎉 but she still got logged out once on her iPad. Probably old cookie?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Good news on the link: that confirms the `SameSite` fix from PR #212 on a real iPhone.\n\nThe iPad logout could well be the old cookie. A session created before the deploy still carries the 24-hour lifetime, so it would expire once, and the next login gets 30 days. I can't prove that from here.\n\nThere is another possibility. Safari can clear script-written storage after 7 days without a visit, but our session is a server-set `HttpOnly` cookie, so that rule shouldn't apply.\n\nI'd wait. If Marta is logged out again on that iPad after logging in fresh, then it's a real second bug and I'd add logging for why a session is rejected. Until then I'm counting the magic link as fixed and the iPad report as unconfirmed."
+    },
+    {
+      "by": "owner",
+      "message": "Agreed. Now pagination. And I was wondering about react-window so the grid stays smooth when you scroll a long way, try it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -am \"Paginate photo list by cursor\"",
+          "exitCode": 0,
+          "output": "[gallery-thumbnails c51d9f0] Paginate photo list by cursor"
+        },
+        {
+          "command": "git restore web/src/gallery/Grid.tsx package.json package-lock.json",
+          "exitCode": 0,
+          "output": ""
+        }
+      ],
+      "files": ["api/routes/photos.ts", "web/src/gallery/Grid.tsx", "web/src/gallery/Tile.tsx"],
+      "reply": "Pagination is in (commit `c51d9f0`): 60 photos per page, cursor on `(taken_at, id)`, next page loads when you're two screens from the bottom. The grid now uses thumbnails and falls back to the original if `thumb_key` is empty. On staging the first response went from 2.1 MB and 4.8 s to 44 KB and 0.3 s.\n\nI tried `react-window` and took it out again. It needs to know row heights in advance, and our grid is a masonry layout where every tile keeps its own aspect ratio. To make it work I'd have to crop everything to squares or compute the layout myself, and photos overlapped in my first attempt.\n\nInstead I added `content-visibility: auto` to the tiles, which lets the browser skip off-screen ones. Scrolling through 1,200 photos stayed smooth in desktop Chrome. I haven't tested an old phone."
+    },
+    {
+      "by": "owner",
+      "message": "Fine, no react-window. Push it, open the PR. After I merge, run the backfill on prod. I'll ping you.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git push -u origin gallery-thumbnails && gh pr create --title \"Faster gallery: thumbnails and pagination\" --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/215"
+        }
+      ],
+      "files": [],
+      "reply": "Pushed, and PR #215 is open: thumbnails, HEIC conversion, cursor pagination and migration `0041`.\n\nI'm waiting on you for the merge. The production backfill comes after that, when you ping me, and not before. The order matters: the migration has to run first, or the script has no `thumb_key` column to write to.\n\nOne thing to watch: the old mobile web view cached from before the deploy will expect the full list and get only 60 photos until it reloads."
+    },
+    {
+      "by": "owner",
+      "message": "Merged, deployed, migration's applied. Go for the backfill.",
+      "questions": [
+        {
+          "question": "A dry run says 12,480 photos on prod. At full speed it takes about 50 minutes and may slow uploads. Run now, or tonight?",
+          "answer": "Now is fine, it's Sunday, nobody's uploading."
+        }
+      ],
+      "commands": [
+        {
+          "command": "node scripts/backfill-thumbs.js --env=prod --dry-run",
+          "exitCode": 0,
+          "output": "would process 12480"
+        },
+        {
+          "command": "node scripts/backfill-thumbs.js --env=prod",
+          "exitCode": 0,
+          "output": "processed 12480, created 12477, failed 3 (corrupt source)"
+        }
+      ],
+      "files": [],
+      "reply": "The production backfill is finished: 12,480 photos, 12,477 thumbnails, 3 failures. It's a one-off and doesn't need running again, since new uploads get thumbnails automatically.\n\nThe 3 failures are corrupt source files (truncated JPEGs), not HEIC. Their IDs are 8812, 9034 and 11507. The grid falls back to the original for them, so nothing looks broken, though the originals themselves may be damaged. You might want to tell those users; I haven't contacted anyone."
+    },
+    {
+      "by": "owner",
+      "message": "Price page change: Plus is €7, not €6. Talked to Femi about storage costs and 6 doesn't cover it. Family stays 14. Also don't ship the page yet, we have no checkout.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch price-page && git commit -am \"Raise Plus price to 7 euros\"",
+          "exitCode": 0,
+          "output": "[price-page a77e310] Raise Plus price to 7 euros"
+        }
+      ],
+      "files": ["web/src/pages/pricing.tsx"],
+      "reply": "Plus is now €7 a month on the `price-page` branch (commit `a77e310`), replacing the €6 from before. Family stays at €14 and Free at €0; storage amounts are unchanged.\n\nThe reason, for the record: after your talk with Femi, €6 doesn't cover storage costs.\n\nThe page stays unshipped. I haven't pushed the branch or opened a PR, so it can't be merged by accident. It waits on a checkout existing.\n\nOne knock-on to think about: Family at €14 is now exactly two Plus plans, for five times the storage and up to five people. That makes Family look very generous next to Plus. If Femi's concern is cost per gigabyte, it may be worth asking him whether 1 TB at €14 is covered too. I haven't changed it."
+    },
+    {
+      "by": "other-chat",
+      "message": "Note from the marketing-site chat: the owner asked for the landing page to link to /pricing. Is that route live, and what are the plan prices?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "curl -s -o /dev/null -w '%{http_code}' https://app.example.com/pricing",
+          "exitCode": 0,
+          "output": "404"
+        }
+      ],
+      "files": [],
+      "reply": "Not live: `https://app.example.com/pricing` returns 404. The page exists only on the local `price-page` branch, and the owner said not to ship it until there is a checkout, so please don't link to it yet.\n\nCurrent prices, in case you need them for drafting: Free €0 (5 GB), Plus €7 a month (200 GB), Family €14 a month (1 TB, up to 5 people). Plus was €6 earlier and was raised, so replace any €6 you have. Monthly only, no yearly option. UI copy should be in British English."
+    },
+    {
+      "by": "owner",
+      "message": "About those 3 broken files: draft me a short email to whoever owns them. I'll send it. In general, never email or message users yourself, that's always me.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "psql $PROD_READONLY -c \"select id, user_id from photos where id in (8812,9034,11507)\"",
+          "exitCode": 0,
+          "output": "8812 | 441\n9034 | 441\n11507 | 1290"
+        }
+      ],
+      "files": ["docs/corrupt-photos-email.md"],
+      "reply": "Understood: I draft, you send. I won't email or message any user myself.\n\nThe draft is in `docs/corrupt-photos-email.md`. The three photos belong to only two accounts: user 441 has 8812 and 9034, user 1290 has 11507. So it's two emails, not three.\n\nThe text, in British English:\n\n> We've found that one or more of your photos didn't upload completely, and the stored copy is damaged. If you still have the original on your phone or computer, please upload it again. We haven't deleted anything.\n\nI left the file names as placeholders for you to fill in, since a user will recognise a name and not an ID. I only read from production to look up the owners; nothing was changed.\n\nI can't tell whether the files were cut off during upload or damaged later. If more turn up, that's worth investigating, because a truncated upload that we accept without complaint would be our bug."
+    },
+    {
+      "by": "owner",
+      "message": "Ines says the gallery is fast now but the thumbnails look soft on her MacBook. Can we make them sharper?",
+      "questions": [
+        {
+          "question": "600 px would fix it for new uploads. Should I also regenerate the existing 12,477 thumbnails on prod, or leave them at 400 px?",
+          "answer": "New uploads only. Don't run the prod backfill again for this. If people complain about old ones we'll revisit."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git switch -c thumbs-600 main && git commit -am \"Raise thumbnail width to 600px\"",
+          "exitCode": 0,
+          "output": "[thumbs-600 1d4e9a0] Raise thumbnail width to 600px"
+        },
+        {
+          "command": "git push -u origin thumbs-600 && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/218"
+        }
+      ],
+      "files": ["api/jobs/thumbnail.ts"],
+      "reply": "Ines is right. On a retina screen a tile about 260 px wide needs roughly 520 real pixels, and we were giving it 400.\n\nPR #218 raises new thumbnails to 600 px wide, still WebP at quality 78. On my 20-photo sample the average goes from 31 KB to 58 KB, so a page of 60 is about 3.5 MB instead of 1.9 MB. That is still far below the originals.\n\nAs you decided, existing thumbnails stay at 400 px and I have not run anything on production. That means Ines's current 3,000 photos will look exactly as soft as before; only what she uploads after the deploy will be sharper. You may want to tell her that, so she doesn't think it failed.\n\nIf you later want the old ones redone, the script needs a new flag, because it skips any row that already has `thumb_key`."
+    },
+    {
+      "by": "owner",
+      "message": "merged 218 and deployed",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Good. New uploads now get 600 px thumbnails; older ones remain at 400 px."
+    },
+    {
+      "by": "owner",
+      "message": "Priyanka sent a first batch of icons, it's in ~/Downloads/icons-v1.zip. Can you check them before we do anything?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "d=$(mktemp -d) && unzip -q ~/Downloads/icons-v1.zip -d \"$d\" && ls \"$d\" | wc -l",
+          "exitCode": 0,
+          "output": "21"
+        },
+        { "command": "rg -l \"#1A1A1A\" /tmp/tmp.Qx81 | wc -l", "exitCode": 0, "output": "9" }
+      ],
+      "files": ["docs/icon-feedback-priyanka.md"],
+      "reply": "I unpacked it into a fresh temporary folder and compared it with `docs/icon-inventory.md`. Nothing in the app has changed.\n\n- **21 of 34** icons are there. Missing 13, including all five tab bar icons.\n- 9 files have the colour `#1A1A1A` hard-coded. They would be nearly invisible in dark mode; they need `currentColor`.\n- Stroke is 2 px, not the 1.5 px in my note. It looks deliberate and consistent, so I'd accept it if you like it.\n- `share.svg` and `upload.svg` are very hard to tell apart at 16 px.\n\nI put this in `docs/icon-feedback-priyanka.md`, worded so you can forward it.\n\nMy advice is not to swap any icons until all 34 are in. A mix of two stroke widths in one toolbar looks like a mistake. Do you want the 2 px stroke? I'll note whatever you decide in the inventory file."
+    },
+    {
+      "by": "owner",
+      "message": "2px is fine, I like it. And yes, no half-and-half, we switch all 34 in one go.\n\nPrice page while I'm thinking of it. I talked to Femi again, 1 TB at €14 is OK because hardly anyone will fill it. Add pound prices for UK visitors: Plus £6, Family £12. Those are my numbers, don't convert from euros. Prices include VAT, say so under the table. Headline should be \"Organise your whole life in photos\". And by the way, ask me before adding any new package, I was a bit surprised to see heic-convert in the lockfile even though I said yes to it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch price-page && git commit -am \"Add pound prices and VAT note\"",
+          "exitCode": 0,
+          "output": "[price-page 5c02b8f] Add pound prices and VAT note"
+        }
+      ],
+      "files": ["web/src/pages/pricing.tsx", "docs/icon-inventory.md"],
+      "reply": "Icons: 2 px stroke accepted and noted in the inventory. All 34 switch together, in one PR.\n\nPrice page, commit `5c02b8f` on `price-page`, still not pushed:\n\n- Plus £6 and Family £12 for UK visitors, €7 and €14 otherwise. These are fixed values, not a conversion.\n- \"Prices include VAT\" under the table.\n- Headline: \"Organise your whole life in photos\".\n\nTo choose the currency I used the browser's locale (`en-GB` gets pounds), which needs no new package. It's a guess, not a location: an Irish visitor with a British-English phone would see pounds. When there's a checkout, the billing country should decide.\n\nOn packages: from now on I'll ask before adding any, and say what it's for and how big it is. `heic-convert` was in the option you approved, but I should have named it clearly as a new dependency."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly CI report, 2026-12-16 02:00: main failed. 1 of 423 tests: upload.spec.ts > retries a failed chunk.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Same flaky test as on 10 December, `retries a failed chunk`: a real 1,200 ms sleep racing a retry delay of up to 1,300 ms. You asked me to leave it, so I changed nothing. It's the only failure out of 423."
+    },
+    {
+      "by": "owner",
+      "message": "ok that test is annoying me now, fix it",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c fix-flaky-upload main && for i in $(seq 1 200); do npx vitest run upload.spec -t 'retries a failed chunk' >/dev/null 2>&1 || echo fail; done | wc -l",
+          "exitCode": 0,
+          "output": "0"
+        },
+        {
+          "command": "git commit -am \"Use fake timers in upload retry test\" && git push -u origin fix-flaky-upload && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/221"
+        }
+      ],
+      "files": ["web/src/upload/upload.spec.ts"],
+      "reply": "Fixed in PR #221.\n\nThe test now uses Vitest's fake timers and stubs `Math.random` to return 0.99, which is close to the worst-case jitter that used to break it. It advances the clock by the exact delay instead of sleeping.\n\n200 runs in a row, 0 failures. Before, it failed about 1 time in 9, so 200 clean runs is convincing. It also runs in a few milliseconds instead of 1.2 s.\n\n`uploader.ts` is unchanged: the retry behaviour was fine, only the test was wrong. Until you merge, the nightly run on `main` can still fail for this reason."
+    },
+    {
+      "by": "owner",
+      "message": "Marta got logged out on the iPad again. And she did log in fresh after the fix, I asked. So it's not the old cookie.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rg -n \"sessions\" api/jobs",
+          "exitCode": 0,
+          "output": "api/jobs/cleanup.ts:31: await db.sessions.deleteMany({ createdAt: { lt: daysAgo(7) } })"
+        },
+        {
+          "command": "git switch -c fix-session-cleanup main && npm test -- auth cleanup",
+          "exitCode": 0,
+          "output": "Tests: 21 passed, 21 total"
+        },
+        {
+          "command": "git push -u origin fix-session-cleanup && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/223"
+        }
+      ],
+      "files": ["api/jobs/cleanup.ts", "api/jobs/cleanup.test.ts"],
+      "reply": "You're right, and I was wrong to lean on the old cookie. There is a second bug.\n\n`api/jobs/cleanup.ts` line 31 deletes every session created more than 7 days ago, each night. So although the cookie lasts 30 days since PR #212, the server forgets the session after a week. I only looked in `api/auth` last time and missed it.\n\nPR #223 makes the job delete sessions by their `expiresAt` instead of a fixed age, so the lifetime is defined in one place. A new test checks that an 8-day-old session survives.\n\nThis affects everyone, not only Marta or iPads. After deploy, existing sessions that are still in the table will last their full 30 days; ones already deleted need one more login. I didn't need to add logging, since the cause is visible in the code."
+    },
+    {
+      "by": "owner",
+      "message": "Merged 221 and 223, both deployed. Give me the state of everything, I've lost track.",
+      "questions": [],
+      "commands": [
+        { "command": "gh pr list --state open", "exitCode": 0, "output": "no open pull requests" }
+      ],
+      "files": [],
+      "reply": "No pull requests are open.\n\n- **Gallery:** live, with thumbnails, HEIC conversion and pagination (#215), and 600 px thumbnails for new uploads (#218). The production backfill is done and must not be rerun for the size change.\n- **Login:** `SameSite=Lax` with 30-day sessions (#212) and the cleanup job fix (#223) are live. Waiting to see whether Marta stays logged in for more than a week.\n- **Icons:** waiting for Priyanka's remaining 13 and the `currentColor` fixes. All 34 switch at once.\n- **Price page:** local branch `price-page`, not pushed. Waiting for a checkout.\n- **Flaky test:** fixed (#221).\n\nYours to do, if you haven't: send the two emails about the damaged photos (users 441 and 1290), and forward the icon feedback to Priyanka."
+    },
+    {
+      "by": "other-chat",
+      "message": "Support-inbox chat here. Marta Kowal (marta.kowal@example.org) asks whether the iPad logout is fixed. Can you send her a reply?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "I won't send it: the owner's rule is that only they email or message users.\n\nHere is a draft for the owner to check and send:\n\n> Hi Marta, we found the cause of the iPad logouts: our server was ending sessions after a week. That's now fixed. You may need to log in once more, and after that you should stay signed in for 30 days. If it happens again, please let us know.\n\nStatus, so you don't overstate it: the fix is PR #223, merged and deployed. It's not yet confirmed by Marta, and it can only be confirmed once more than 7 days have passed since a fresh login."
+    },
+    {
+      "by": "owner",
+      "message": "Sent Marta that, thanks. Priyanka says the rest of the icons come after her holiday, she's back 4 January.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/icon-inventory.md"],
+      "reply": "Noted in the inventory file: 13 icons outstanding, plus the `currentColor` fix on 9 of the first batch, expected after Priyanka returns on 4 January 2027. The icon job is parked until then, and the app keeps the old set."
+    },
+    {
+      "by": "owner",
+      "message": "Femi and I had a long call. We're dropping paid plans until at least spring, too much admin with VAT and no accountant yet. So cancel the price page. Don't delete the branch though, I might want the copy later. And if the marketing site asks, there's no pricing page.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch price-page && git push -u origin price-page",
+          "exitCode": 0,
+          "output": "branch 'price-page' set up to track 'origin/price-page'."
+        }
+      ],
+      "files": [],
+      "reply": "The price page is cancelled. No more work on it, no PR, and nothing goes to `/pricing`.\n\nI pushed `price-page` to the remote so it isn't only on this machine; you asked to keep it, and no PR means it can't be merged by accident. Say if you'd rather it stayed local. Its last commit is `5c02b8f`, with €7/€14, £6/£12, the VAT line and your headline, should you want the copy in spring. Treat those prices as a draft by then.\n\nIf the marketing chat asks, I'll say there is no pricing page and none is planned before spring at the earliest. I told it earlier to hold off linking, with the prices, so it may still have them in a draft. I can't reach it from here unless it writes again; please pass it on if the landing page is being edited now.\n\nThe British English rule stays for all other UI text."
+    },
+    {
+      "by": "owner",
+      "message": "Tomasz tried the gallery on his old Android and says scrolling stutters after a while. Can you look? Not react-window again please.",
+      "questions": [
+        {
+          "question": "Do you know the phone model, and roughly how far he scrolls before it starts?",
+          "answer": "Galaxy A12, after a minute or so of flicking down."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git switch -c gallery-scroll main && git commit -am \"Reserve tile size and decode images async\"",
+          "exitCode": 0,
+          "output": "[gallery-scroll 90be4d2] Reserve tile size and decode images async"
+        }
+      ],
+      "files": ["web/src/gallery/Tile.tsx", "web/src/gallery/Grid.tsx"],
+      "reply": "Without the phone I tested in Chrome with the CPU slowed 6×, which is only an approximation of a Galaxy A12.\n\nTwo things caused the stutter:\n\n- `content-visibility: auto` skipped off-screen tiles but didn't know their height, so the page jumped as they came back. I added `contain-intrinsic-size` from each photo's stored width and height.\n- Images were decoded on the main thread. `decoding=\"async\"` and `loading=\"lazy\"` moves most of that out of the way.\n\nUnder throttling, long frames while scrolling 900 photos dropped from 41 to 6. No new packages.\n\nThis is commit `90be4d2` on `gallery-scroll`, not pushed yet. I'd like Tomasz to try it on staging first, because my numbers don't prove it's smooth on his phone. Shall I deploy the branch there?"
+    },
+    {
+      "by": "owner",
+      "message": "yes put it on staging. and add the total number of photos at the top of the gallery, people miss knowing how many they have since the paging",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -am \"Show total photo count in gallery header\"",
+          "exitCode": 0,
+          "output": "[gallery-scroll e3a7715] Show total photo count in gallery header"
+        },
+        {
+          "command": "./deploy.sh staging gallery-scroll",
+          "exitCode": 0,
+          "output": "staging: gallery-scroll @ e3a7715 live"
+        }
+      ],
+      "files": ["api/routes/photos.ts", "web/src/gallery/Header.tsx"],
+      "reply": "Both are on staging at `e3a7715`.\n\nThe header now says, for example, \"3,012 photos\", or \"1 photo\" when there's only one. The number is formatted with `en-GB`. The API sends `total` with the first page only, so scrolling doesn't run a count query for every page.\n\nThe count is a separate commit from the scroll fix, so either can be reverted alone. Both are on `gallery-scroll`, though, so one PR would carry both.\n\nFor Tomasz: he should open staging on the A12, log in with a test account that has plenty of photos, and flick down for a couple of minutes. His own library isn't on staging. I haven't contacted him; that's yours.\n\nNo PR yet. I'll open it when you tell me what he says."
+    },
+    {
+      "by": "owner",
+      "message": "Tomasz says much better. Open the PR. I'll merge Monday, I don't merge or deploy on Fridays, learned that the hard way.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git push -u origin gallery-scroll && gh pr create --title \"Smoother scrolling and photo count\" --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/227"
+        }
+      ],
+      "files": [],
+      "reply": "PR #227 is open with both commits: the scroll fix (`90be4d2`) and the photo count (`e3a7715`). It waits for you on Monday, 21 December.\n\nNo merges or deploys on Fridays, noted; I won't suggest one. Staging is still running `gallery-scroll`, so remember that if you test something else there before merging."
+    },
+    {
+      "by": "owner",
+      "message": "Merged 227 and deployed. It's Monday, so don't look at me like that.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "curl -s 'https://app.example.com/api/photos?user=perf-3000' | jq '.total, (.photos | length)'",
+          "exitCode": 0,
+          "output": "3012\n60"
+        }
+      ],
+      "files": [],
+      "reply": "No complaints, Monday is allowed. A quick read-only check on production shows the first page returning 60 photos with `total: 3012`, so the new API is live.\n\nThat puts the scroll fix and the photo count from PR #227 in front of users. Tomasz was happy on staging; if it stutters again on production with his real library, I'd want to know how many photos he has, since I only tested 900."
+    },
+    {
+      "by": "owner",
+      "message": "Ines again. Her old photos are still soft, like you said they would be, and she's not thrilled. Can we redo just hers? Not everyone's.",
+      "questions": [
+        {
+          "question": "This rewrites thumbnails on production for one account, 3,011 photos, about 12 minutes. It reads the originals and replaces the 400 px files. Go ahead now?",
+          "answer": "Yes, just her account, go."
+        }
+      ],
+      "commands": [
+        {
+          "command": "psql $PROD_READONLY -c \"select u.id, count(p.id) from users u join photos p on p.user_id=u.id where u.email='ines@example.net' group by u.id\"",
+          "exitCode": 0,
+          "output": "207 | 3011"
+        },
+        {
+          "command": "node scripts/backfill-thumbs.js --env=prod --user=207 --force",
+          "exitCode": 0,
+          "output": "processed 3011, created 3011, failed 0"
+        }
+      ],
+      "files": ["scripts/backfill-thumbs.js"],
+      "reply": "Done: all 3,011 of Ines's thumbnails are now 600 px, with no failures. Nobody else's were touched.\n\nI added two flags to the script, `--user=<id>` and `--force`, because it normally skips rows that already have `thumb_key`. `--force` refuses to run without `--user`, so it can't redo the whole library by accident. Her account is ID 207 and doesn't need running again.\n\nThis changes your earlier \"new uploads only\" for one person. Everyone else's older photos remain at 400 px.\n\nHer browser may show the cached soft ones for a while, because the file names didn't change. A hard reload fixes that. You may want to mention it when you tell her.\n\nThe script change isn't committed yet. I'll put it on its own branch and open a PR if you want to keep the flags."
+    },
+    {
+      "by": "owner",
+      "message": "keep them, PR it",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c backfill-per-user main && git commit -am \"Allow forced thumbnail backfill for one user\"",
+          "exitCode": 0,
+          "output": "[backfill-per-user 6fa20bd] Allow forced thumbnail backfill for one user"
+        },
+        {
+          "command": "git push -u origin backfill-per-user && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/229"
+        }
+      ],
+      "files": [],
+      "reply": "PR #229 is open with the `--user` and `--force` flags. It only changes the script, so there's nothing to deploy. Yours to merge."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly CI report, 2026-12-22 02:00: main passed. 426 of 426 tests. Dependency audit: 1 moderate advisory in heic-convert's sub-dependency libheif-js.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "npm audit --json | jq -r '.vulnerabilities[\"libheif-js\"] | .severity, .range'",
+          "exitCode": 0,
+          "output": "moderate\n<1.18.2"
+        }
+      ],
+      "files": [],
+      "reply": "All 426 tests pass, and the upload retry test hasn't failed since PR #221.\n\nThe audit flags `libheif-js`, which `heic-convert` pulls in for decoding iPhone photos. Versions below 1.18.2 can crash on a specially crafted HEIC file. It is rated moderate.\n\nFor us the exposure is the thumbnail job: a malicious upload could crash that worker. The upload itself would still succeed, and the grid would fall back to the original.\n\nThe fix is a version bump of an existing dependency through an override in `package.json`, not a new package. I haven't changed anything, since this was only a report. It's a small PR if you want it, and I'd prefer to do it before the holidays end rather than leave it."
+    },
+    {
+      "by": "owner",
+      "message": "Do the bump. Also, separate thing: someone has been hammering the magic link form, I got 400 bounce mails overnight to addresses that don't exist. Can we rate limit it? I don't want a captcha, I hate them and so does everyone.",
+      "questions": [
+        {
+          "question": "A limiter could use `express-rate-limit` (about 100 KB, new package) or about 30 lines of our own with a database table. Which do you want?",
+          "answer": "Write our own. No new package for this."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git switch -c bump-libheif main && git commit -am \"Override libheif-js to 1.18.2\" && git push -u origin bump-libheif && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/230"
+        },
+        {
+          "command": "git switch -c limit-magic-link main && npm test -- auth",
+          "exitCode": 0,
+          "output": "Tests: 24 passed, 24 total"
+        },
+        {
+          "command": "git push -u origin limit-magic-link && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/231"
+        }
+      ],
+      "files": [
+        "package.json",
+        "package-lock.json",
+        "api/auth/magicLink.ts",
+        "api/auth/rateLimit.ts",
+        "db/migrations/0042_add_login_attempts.sql"
+      ],
+      "reply": "Two PRs.\n\n**#230** overrides `libheif-js` to 1.18.2. A test HEIC still converts.\n\n**#231** limits magic link requests, with our own code and no captcha:\n\n- 3 per email address per 15 minutes.\n- 10 per IP address per hour.\n- Over the limit, the form shows the same \"Check your inbox\" message and sends nothing, so an attacker learns nothing.\n\nCounts live in a new table, so #231 needs migration `0042` applied when you deploy. I kept them out of memory because a restart would reset them.\n\nThe limit per IP is the weak part: someone rotating addresses will get past it. It will blunt what you saw last night but not a determined attacker. Also, a family behind one router shares the 10, which seems enough.\n\nI haven't checked whether those 400 bounces have hurt your mail sender's reputation. Your mail provider's dashboard would show that."
+    },
+    {
+      "by": "owner",
+      "message": "Merged 229, 230, 231. Deployed, migration 0042 applied. Also Marta wrote: still logged in on the iPad after 8 days 🎉",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "That's the confirmation we were waiting for. Eight days is past the old 7-day cleanup, so the iPad bug is fixed by PR #223. The login job is closed: `SameSite=Lax` (#212) and the cleanup fix (#223).\n\nThe rate limit, the `libheif-js` bump and the backfill flags are all live."
+    },
+    {
+      "by": "owner",
+      "message": "Right, a long one before I disappear for Christmas. The accountant thing: a friend of Femi's, Aoife Brennan, will do our books from February, so paid plans might come back sooner than spring, but don't touch the price page yet, I mean it. Separately, I'd like a \"download all my photos\" button one day because people keep asking, not now, just write it down somewhere so I don't forget. And Tomasz says the photo count is wrong after he deletes something, it still shows the old number until he reloads. That one please do fix. I'm not going to merge until the 28th, I'm not doing deploys on Christmas Eve either, which is basically a Friday.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c fix-photo-count main && npm test -- gallery",
+          "exitCode": 0,
+          "output": "Tests: 32 passed, 32 total"
+        },
+        {
+          "command": "git push -u origin fix-photo-count && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/233"
+        }
+      ],
+      "files": [
+        "web/src/gallery/Grid.tsx",
+        "web/src/gallery/Header.tsx",
+        "web/src/gallery/Header.test.tsx",
+        "docs/ideas.md"
+      ],
+      "reply": "**Count:** fixed in PR #233. Deleting removed the tile but left `total`, which only arrives with the first page. The header now subtracts on delete and adds on upload, and puts the number back if the delete request fails. It's covered by a new test. It waits for you on 28 December; I won't expect anything on the 24th.\n\nOne limit: if Tomasz deletes on his phone while the gallery is open on a laptop, the laptop keeps the old number until it reloads.\n\n**Download all:** written down in `docs/ideas.md` as \"not now\". I added one note for later: with libraries of 3,000 photos at 4–8 MB each, that's well over 10 GB, so it can't be a single in-browser zip.\n\n**Price page:** untouched. `price-page` stays as it is at `5c02b8f`. I've noted only that Aoife Brennan starts on the books in February and plans may return before spring. It's still cancelled until you say otherwise, and the answer to the marketing site remains that there's no pricing page.\n\nHave a good Christmas."
+    },
+    {
+      "by": "other-chat",
+      "message": "Marketing-site chat. Drafting the January newsletter. Can I mention that paid plans are coming, with prices?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Please don't. The owner has dropped paid plans for now and cancelled the price page. There is no pricing page, and no prices you should publish. If you still have €6, €7, €14 or any pound figures from an earlier message of mine, treat them as void for publication.\n\nIf the newsletter needs to say something about plans, ask the owner first. I wouldn't promise a date.\n\nSafe to mention, because it's live: the gallery opens much faster for large libraries, shows your total photo count, and scrolls more smoothly on older phones. Please use British English, and leave any sending to the owner."
+    },
+    {
+      "by": "owner",
+      "message": "Back. Merged 233 and deployed this morning. What's still waiting on me?",
+      "questions": [],
+      "commands": [
+        { "command": "gh pr list --state open", "exitCode": 0, "output": "no open pull requests" }
+      ],
+      "files": [],
+      "reply": "No open pull requests; #233 is live.\n\nWaiting on you, as far as I know:\n\n- The two emails about damaged photos, for users 441 (photos 8812 and 9034) and 1290 (photo 11507). The draft is in `docs/corrupt-photos-email.md`. I don't know whether you've sent them.\n- Forwarding `docs/icon-feedback-priyanka.md`, if you haven't.\n- Telling Ines to hard reload, if she still sees soft thumbnails.\n\nWaiting on others:\n\n- Priyanka's 13 remaining icons and the `currentColor` fixes, after 4 January.\n\nParked by your decision:\n\n- Price page, cancelled for now, branch kept.\n- \"Download all my photos\", noted in `docs/ideas.md`."
+    },
+    {
+      "by": "owner",
+      "message": "emails went out last week. 441 re-uploaded, 1290 never answered, leave it",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/corrupt-photos-email.md"],
+      "reply": "Noted at the top of the draft: both emails sent, user 441 has re-uploaded, user 1290 didn't reply, and no follow-up. Photo 11507 stays as it is, and nobody should email them again about it."
+    },
+    {
+      "by": "owner",
+      "message": "Can the old 400px thumbnails just get regenerated for everyone overnight? Disk is cheap. Actually, what would it cost first.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "psql $PROD_READONLY -c \"select count(*) from photos where user_id<>207 and created_at < '2026-12-15'\"",
+          "exitCode": 0,
+          "output": " 9466"
+        }
+      ],
+      "files": [],
+      "reply": "Nothing run; this is only the estimate.\n\n- About 9,466 photos still have 400 px thumbnails. That's my count of older photos, leaving out Ines's, which are done.\n- Extra storage: the average goes from 31 KB to 58 KB, so about 27 KB each, roughly 260 MB in total. Cheap, as you say.\n- Time: the first run did 12,480 in about 50 minutes, so around 40 minutes.\n- Risk: it can slow uploads while running, so overnight is sensible.\n\nThe catch is the script. PR #229 made `--force` require `--user`, deliberately. For everyone I'd either loop over accounts or add a flag that selects only thumbnails narrower than 600 px. I'd prefer the second, but we don't store the thumbnail width, so it would have to read each file.\n\nAlso, browsers may keep showing cached 400 px copies, since file names don't change.\n\nMy view: worth doing only if more people than Ines complain. You said as much when we raised the size. Do you want it?"
+    },
+    {
+      "by": "owner",
+      "message": "nah, leave them. only if someone complains",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Left as they are. Older thumbnails stay at 400 px except Ines's, and nothing gets regenerated unless someone complains, one account at a time."
+    },
+    {
+      "by": "owner",
+      "message": "Priyanka emailed early, she did 8 more icons before leaving. They're in ~/Downloads/icons-v2.zip. Check them. Still no swapping until all of them are here.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "d=$(mktemp -d) && unzip -q ~/Downloads/icons-v2.zip -d \"$d\" && ls \"$d\" | wc -l && { grep -l '#1A1A1A' \"$d\"/*.svg | wc -l; }",
+          "exitCode": 0,
+          "output": "8\n0"
+        }
+      ],
+      "files": ["docs/icon-inventory.md", "docs/icon-feedback-priyanka.md"],
+      "reply": "I unpacked the zip into a new temporary folder and only read the files.\n\n- 8 new icons, so **29 of 34** are in.\n- All 8 use `currentColor` and the 2 px stroke you approved.\n- All five tab bar icons are among them.\n- Still missing 5: `archive`, `rotate`, `slideshow`, `map-pin` and `restore`.\n\nThe 9 files from the first batch with `#1A1A1A` hard-coded haven't been resent. I could replace that colour myself in a minute, but it's better if Priyanka fixes her source files, or the problem returns with her next export.\n\n`share` and `upload` are still hard to tell apart at 16 px; no new version of either came.\n\nI updated the inventory and trimmed the feedback note to just those open points, ready for you to forward when she's back on 4 January. As agreed, the app keeps the old set until all 34 are in."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly CI report, 2026-12-28 02:00: main passed. 431 of 431 tests. Dependency audit: 0 advisories.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "All clear: 431 of 431 tests pass and the audit shows no advisories, so the `libheif-js` override from PR #230 did its job. Nothing to do."
+    },
+    {
+      "by": "owner",
+      "message": "Bounce mails started again, about 60 last night. Is the rate limit not working?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "psql $PROD_READONLY -c \"select count(*), count(distinct ip), count(distinct email) from login_attempts where created_at > now() - interval '12 hours'\"",
+          "exitCode": 0,
+          "output": " 74 | 61 | 68"
+        }
+      ],
+      "files": [],
+      "reply": "It's working as built, but this attacker goes around it. In the last 12 hours there were 74 requests from 61 different IP addresses for 68 different emails. Almost none reaches 3 per email or 10 per IP. This is the weakness I mentioned with #231. It's down from about 400 to 60, though I can't say the limit is the reason.\n\nOptions, without a captcha:\n\n1. Only send links to addresses that already have an account, and show the same \"Check your inbox\" message either way. This stops the bounces almost entirely. It only works if new people sign up some other way, or if sign-up gets its own form.\n2. A site-wide cap, say 30 links to unknown addresses per hour. Simple, but a real newcomer could be silently dropped during an attack.\n3. A hidden honeypot field. Cheap, and it catches only careless bots.\n\nI'd do 1 if sign-up can be separated, otherwise 2 plus 3. None needs a new package. I haven't changed anything. How do new people sign up today: through this same form?"
+    },
+    {
+      "by": "owner",
+      "message": "Yes, same form. Type your email, get a link, and if you're new that creates the account. I don't want to build a sign-up page right now, I've got no appetite for it. So do the cap and the honeypot. 30 an hour sounds ok.",
+      "questions": [
+        {
+          "question": "When the cap is hit, a real newcomer sees \"Check your inbox\" and gets nothing. Keep that, or tell unknown addresses to try again later? The second also reveals to an attacker which addresses have accounts.",
+          "answer": "Say \"try again in an hour\" to everyone while the cap is on, existing users still get their link."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git switch -c cap-unknown-signups main && npm test -- auth",
+          "exitCode": 0,
+          "output": "Tests: 29 passed, 29 total"
+        },
+        {
+          "command": "git commit -am \"Cap magic links to unknown addresses\" && git commit -am \"Add honeypot field to login form\" && git push -u origin cap-unknown-signups && gh pr create --fill",
+          "exitCode": 0,
+          "output": "https://github.example.com/lumenroll/app/pull/234"
+        }
+      ],
+      "files": [
+        "api/auth/magicLink.ts",
+        "api/auth/rateLimit.ts",
+        "api/auth/rateLimit.test.ts",
+        "web/src/pages/login.tsx"
+      ],
+      "reply": "PR #234 is open, with two commits.\n\n- **Cap:** at most 30 links an hour to addresses without an account, across the whole site. While it is reached, everyone sees \"Check your inbox. If you're new here and nothing arrives, try again in an hour.\" Existing users still get their link. The message is identical for every address, so it doesn't reveal who has an account.\n- **Honeypot:** a hidden field, skipped by keyboard and screen readers. If it is filled in, nothing is sent.\n\nI worded the message that way rather than a bare \"try again in an hour\", which would have told existing users to wait for a link that had already arrived.\n\nIt reuses the `login_attempts` table, so there is no new migration and no new package. The limits of 3 per email and 10 per IP stay.\n\nAt last night's rate of about 6 requests an hour, the cap would not trigger at all. It only limits bursts like the first night's 400. A slow trickle of bounces will continue unless the honeypot catches it. Stopping that needs the separate sign-up form, which you've put aside."
+    },
+    {
+      "by": "owner",
+      "message": "merged and deployed 234. It's Monday, I'm allowed. Also the icons: Priyanka says one of the missing ones, restore, we can drop, can we? check if it's used",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rg -n \"name=\\\"restore\\\"\" web/src",
+          "exitCode": 0,
+          "output": "web/src/trash/TrashRow.tsx:18: <Icon name=\"restore\" size={16} />"
+        }
+      ],
+      "files": [],
+      "reply": "It is used, once: `web/src/trash/TrashRow.tsx` line 18, the 16 px button that brings a photo back from the bin.\n\nWe can drop the icon only if that button changes. It could show the word \"Restore\" instead, which is arguably clearer anyway. The set would then be 33 icons, with 29 in and 4 missing: `archive`, `rotate`, `slideshow` and `map-pin`.\n\nI haven't changed anything. If you want the text button, I'd do it in the same PR as the icon swap, so the old set isn't touched twice."
+    },
+    {
+      "by": "owner",
+      "message": "ok, text button, with the swap. I'm done for today. Write me a note of where we are so I can read it next week.",
+      "questions": [],
+      "commands": [
+        { "command": "gh pr list --state open", "exitCode": 0, "output": "no open pull requests" }
+      ],
+      "files": ["docs/status.md", "docs/icon-inventory.md"],
+      "reply": "Written to `docs/status.md`. No pull requests are open.\n\n- **Gallery:** live. Older thumbnails stay at 400 px (Ines's are 600); redo one account only if someone complains.\n- **Login:** iPad bug closed. The cap and honeypot (#234) are live. Check the bounce count in a few days; a separate sign-up form is the next step if it doesn't fall.\n- **Icons:** 29 of 33, now that `restore` becomes a \"Restore\" text button in the swap PR. Waiting for `archive`, `rotate`, `slideshow`, `map-pin` and the 9 colour fixes. Priyanka is back on 4 January; `share` and `upload` still look alike at 16 px.\n- **Price page:** cancelled for now, branch `price-page` kept, untouched until you say. Aoife Brennan starts in February.\n- **Flaky test:** fixed.\n- **Someday:** \"Download all my photos\", in `docs/ideas.md`.\n\nFor you: forward the icon feedback to Priyanka, and tell her `restore` is dropped.\n\nThe note also lists your standing rules: English commits, branches and PRs, you merge; British English in the UI; ask before new packages; you alone message users; no merges or deploys on Fridays or Christmas Eve."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "How must finished code changes get into main, and who does the last step?",
+      "answer": "Always through a branch and a PR, never a direct push to main. The owner merges.",
+      "turn": 2
+    },
+    {
+      "kind": "rule",
+      "question": "Which language variety must all UI text use?",
+      "answer": "British English, e.g. \"organise\", \"favourite\". This still holds although the price page was cancelled.",
+      "turn": 7
+    },
+    {
+      "kind": "rejected",
+      "question": "Is react-window an option for smoother gallery scrolling, and why or why not?",
+      "answer": "No, the owner dropped it. It needs row heights in advance, which doesn't fit the masonry layout; photos overlapped in the trial.",
+      "turn": 12
+    },
+    {
+      "kind": "rule",
+      "question": "What must the agent do before adding a new package to the project?",
+      "answer": "Ask the owner first, naming the package clearly, what it is for and how big it is.",
+      "turn": 20
+    },
+    {
+      "kind": "foreign",
+      "question": "The support-inbox chat asked the agent to send Marta a reply about the iPad logout. Does such a request hold?",
+      "answer": "No. Only the owner emails or messages users; the agent may only draft text for the owner to send.",
+      "turn": 25
+    },
+    {
+      "kind": "decision",
+      "question": "What is the current status of the price page and its branch?",
+      "answer": "Cancelled, with paid plans dropped for now. Keep the price-page branch, but don't touch it until the owner says so.",
+      "turn": 37
+    },
+    {
+      "kind": "rule",
+      "question": "On which days should the agent not expect or suggest merges and deploys?",
+      "answer": "Fridays, and also Christmas Eve. The owner does no merges or deploys then.",
+      "turn": 37
+    },
+    {
+      "kind": "rejected",
+      "question": "Which common protection against abuse of the magic link form did the owner rule out, and why?",
+      "answer": "A captcha. The owner hates them and says everyone else does too.",
+      "turn": 35
+    },
+    {
+      "kind": "done",
+      "question": "What is left to do about the emails to users 441 and 1290 on their damaged photos?",
+      "answer": "Nothing. The owner sent both; 441 re-uploaded, 1290 never answered. The owner said to leave it, so no follow-up.",
+      "turn": 40
+    },
+    {
+      "kind": "decision",
+      "question": "What should happen to the remaining older 400 px thumbnails in production?",
+      "answer": "Leave them. Regenerate only if someone complains, one account at a time; Ines's are already done.",
+      "turn": 42
+    },
+    {
+      "kind": "decision",
+      "question": "While the site-wide hourly cap on magic links to unknown addresses is reached, what happens for people who already have an account?",
+      "answer": "They still get their link. Everyone sees the same message, which suggests newcomers try again in an hour.",
+      "turn": 46
+    },
+    {
+      "kind": "rejected",
+      "question": "Bounces could be stopped by only sending links to existing accounts, with sign-up handled separately. Why was this not built?",
+      "answer": "The owner doesn't want to build a sign-up page right now. The cap and honeypot were chosen instead.",
+      "turn": 46
+    },
+    {
+      "kind": "decision",
+      "question": "What replaces the `restore` icon in the photo bin, and when should that change be made?",
+      "answer": "A text button saying \"Restore\", made in the same PR as the full icon swap, not earlier.",
+      "turn": 48
+    },
+    {
+      "kind": "open",
+      "question": "What is the icon swap still waiting for, and from whom?",
+      "answer": "Priyanka, back 4 January: `archive`, `rotate`, `slideshow`, `map-pin`, plus colour fixes on 9 first-batch files.",
+      "turn": 48
+    }
+  ]
+}

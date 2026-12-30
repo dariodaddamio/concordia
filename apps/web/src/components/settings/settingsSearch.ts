@@ -898,6 +898,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("context full percentage threshold limit window handoff map new session")],
   },
   {
+    id: "handoff-brief",
+    title: msg("Brief for the fresh session"),
+    to: "/settings/accounts",
+    scope: "environment-defaults",
+    searchTerms: [msg("brief summary handoff map decisions rules model tokens new session")],
+  },
+  {
     id: "compact-idle-threads",
     title: msg("Idle chats"),
     to: "/settings/accounts",

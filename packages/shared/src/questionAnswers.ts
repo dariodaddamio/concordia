@@ -1,9 +1,13 @@
-import type {
-  OrchestrationV2UserInputQuestion,
-  UserInputAttachmentAnswerPayload,
+import {
+  decisionAnswerRequestId,
+  isDecisionReplyMessage,
+  type MessageId,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type UserInputAttachmentAnswerPayload,
 } from "@concordia/contracts";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
-import { entryById } from "./reviewCard.ts";
+import { entryById, isReview } from "./reviewCard.ts";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -74,4 +78,190 @@ export function questionAnswerEntries(
       attachments,
     };
   });
+}
+
+interface AnsweredOptions {
+  readonly options: ReadonlyArray<{
+    readonly label: string;
+    readonly value?: string | undefined;
+  }>;
+}
+
+/** Whether an answer is the user's own text, not an option or a skip. */
+export const isTypedAnswer = (question: AnsweredOptions, entry: string) =>
+  entry !== SKIPPED_QUESTION_ANSWER &&
+  !question.options.some((option) => option.label === entry || option.value === entry);
+
+/** What the agent reads for a question whose options were all left out. */
+export const NONE_SELECTED_ANSWER = "None selected";
+
+/** One answer as it stands below its question in the message the agent reads. */
+export function formatQuestionReplyText(
+  question: AnsweredOptions,
+  answer: string | ReadonlyArray<string>,
+): string {
+  const resolve = (entry: string) =>
+    question.options.find((option) => option.value === entry)?.label ?? entry;
+  if (typeof answer === "string") return resolve(answer).trim();
+  // Typed text gets a line of its own, so its commas do not read as more options.
+  return [
+    answer
+      .filter((entry) => !isTypedAnswer(question, entry))
+      .map(resolve)
+      .join(", "),
+  ]
+    .concat(answer.filter((entry) => isTypedAnswer(question, entry)))
+    .filter((part) => part.length > 0)
+    .join("\n")
+    .trim();
+}
+
+type UserInputRequest = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+
+/** What stands around the follow-up question a user sends from a card, for the agent to read. */
+export function clarificationReplyFrame(
+  request: Pick<UserInputRequest, "questions" | "requestId">,
+  questionId: string,
+) {
+  if (isReview(request.questions)) {
+    const header = request.questions.find((question) => question.id === questionId)?.header;
+    return {
+      before: `Question about review item "${header ?? questionId}" (id: ${questionId}):\n`,
+      after:
+        "\n\nReply in chat. The review stays open and its answers will arrive here, so do not send it again.",
+    };
+  }
+  return {
+    before:
+      "The user has not answered these questions:\n" +
+      request.questions.map((question) => question.question).join("\n") +
+      "\n\nClarification from the user:\n",
+    after:
+      "\n\nReply in chat. To repeat the decision, call ask_question with the same question text and option labels, afterClarification " +
+      request.requestId +
+      ", and a fresh clientRequestId.",
+  };
+}
+
+interface ReplyPart {
+  readonly question: string;
+  /** Empty when only files answered the question. */
+  readonly text: string;
+}
+
+function sentReplyParts({ questions, questionAnswer }: UserInputRequest): ReadonlyArray<ReplyPart> {
+  if (questionAnswer === undefined) return [];
+  return questions.flatMap((question) => {
+    const value = entryById(questionAnswer.answers, question.id);
+    const files = entryById(questionAnswer.attachmentsByQuestionId, question.id) ?? [];
+    const part = (text: string) => [{ question: question.question, text }];
+    if (Array.isArray(value) && value.length === 0 && question.multiSelect && !question.required) {
+      return part(NONE_SELECTED_ANSWER);
+    }
+    const text =
+      typeof value === "string" || Array.isArray(value)
+        ? formatQuestionReplyText(question, value as string | ReadonlyArray<string>)
+        : "";
+    return text === "" && files.length === 0 ? [] : part(text);
+  });
+}
+
+const replyPartText = ({ question, text }: ReplyPart) =>
+  text === "" ? question : `${question}\n${text}`;
+
+/**
+ * The answers in a reply, without the questions above them. Undefined where the questions do not
+ * stand in the text exactly as the request asked them, so nothing the user typed can be lost.
+ */
+function answersWithoutQuestions(
+  text: string,
+  parts: ReadonlyArray<ReplyPart>,
+): ReadonlyArray<string> | undefined {
+  if (parts.length === 0) return undefined;
+  if (parts.map(replyPartText).join("\n\n") === text) return parts.map((part) => part.text);
+  // An older version joined an answer in another way, or the message was edited while it waited.
+  const answers: string[] = [];
+  let position = 0;
+  for (const [index, { question }] of parts.entries()) {
+    if (!text.startsWith(question, position)) return undefined;
+    position += question.length;
+    const next = parts[index + 1];
+    const separator = next === undefined ? undefined : `\n\n${next.question}`;
+    const end = separator === undefined ? text.length : text.indexOf(separator, position);
+    if (end === -1 || (separator !== undefined && text.includes(separator, end + 1))) {
+      return undefined;
+    }
+    const answer = text.slice(position, end);
+    if (answer !== "" && !answer.startsWith("\n")) return undefined;
+    answers.push(answer.slice(1));
+    position = end + 2;
+  }
+  return answers;
+}
+
+const ENGLISH_COPY = { skipped: "Skipped", noneSelected: NONE_SELECTED_ANSWER };
+
+const joinAnswers = (answers: ReadonlyArray<string>, copy: typeof ENGLISH_COPY) =>
+  answers
+    .map((answer) =>
+      answer === SKIPPED_QUESTION_ANSWER
+        ? copy.skipped
+        : answer === NONE_SELECTED_ANSWER
+          ? copy.noneSelected
+          : answer,
+    )
+    .filter((answer) => answer !== "")
+    .join("\n\n");
+
+/** What `questionReply` will read once the server has stored the answers on the card. */
+export const answeredRequestText = (request: UserInputRequest, copy = ENGLISH_COPY) =>
+  joinAnswers(
+    sentReplyParts(request).map((part) => part.text),
+    copy,
+  );
+
+/** The question cards among some items, for `questionReply`. */
+export const questionRequestsById = (
+  items: Iterable<OrchestrationV2TurnItem>,
+): ReadonlyMap<string, UserInputRequest> => {
+  const requests = new Map<string, UserInputRequest>();
+  for (const item of items) {
+    if (item.type === "user_input_request") requests.set(item.requestId, item);
+  }
+  return requests;
+};
+
+/**
+ * The question card a user message replies to and the user's own words in it. The stored text
+ * also holds the questions, which the agent needs and a reader sees elsewhere. Undefined for any
+ * other message, and for a reply that no given request explains.
+ */
+export function questionReply(
+  message: { readonly messageId: MessageId; readonly text: string },
+  requests: ReadonlyMap<string, UserInputRequest>,
+  copy = ENGLISH_COPY,
+): { readonly request: UserInputRequest; readonly text: string } | undefined {
+  const { messageId, text } = message;
+  if (!isDecisionReplyMessage(messageId)) return undefined;
+  const requestId = decisionAnswerRequestId(messageId);
+  if (requestId === undefined) {
+    for (const request of requests.values()) {
+      for (const { id } of request.questions) {
+        const { before, after } = clarificationReplyFrame(request, id);
+        if (
+          text.length >= before.length + after.length &&
+          text.startsWith(before) &&
+          text.endsWith(after)
+        ) {
+          return { request, text: text.slice(before.length, -after.length) };
+        }
+      }
+    }
+    return undefined;
+  }
+  const request = requests.get(requestId);
+  if (request === undefined) return undefined;
+  const answers = answersWithoutQuestions(text, sentReplyParts(request));
+  if (answers === undefined) return undefined;
+  return { request, text: joinAnswers(answers, copy) };
 }

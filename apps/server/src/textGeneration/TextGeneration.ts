@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@concordia/contracts";
 import * as DateTime from "effect/DateTime";
+import { paidByPlan } from "@concordia/shared/accountSwitch";
 import { exhaustedUsageWindow } from "@concordia/shared/usageLimits";
 import { resolveAccountTextModel, resolveModelOnAccount } from "@concordia/shared/accountTextModel";
 import { resolveProjectSettings } from "@concordia/shared/projectSettings";
@@ -24,6 +25,8 @@ export type {
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
   CommitMessageGenerationResult,
+  HandoffBriefGenerationInput,
+  HandoffBriefGenerationResult,
   PrContentGenerationInput,
   PrContentGenerationResult,
   ReviewGuideGenerationInput,
@@ -70,6 +73,12 @@ export const noTextModel = (operation: TextGenerationOp) =>
       : "The chat's own account cannot write this text now, and Concordia does not send it to another provider. Pick a text generation model in Settings → Chats → Models and names.",
   );
 
+const briefCostsExtra = () =>
+  notSent(
+    "generateHandoffBrief",
+    "The account for this text can cost extra, so no brief was written.",
+  );
+
 const REVIEW_GUIDE_NEEDS_AGENT =
   "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Projects & code.";
 
@@ -79,6 +88,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
+  | "generateHandoffBrief"
   | "generateTranscriptionPostProcessing";
 
 const resolveInstance = (
@@ -121,6 +131,8 @@ export const make = Effect.gen(function* () {
     const chosen = input.modelSelection;
     const textGenerator =
       chosen === null ? undefined : yield* textGenerators.runner(chosen.instanceId);
+    const job = operation === "generateHandoffBrief" ? "brief" : "short";
+    if (job === "brief" && textGenerator !== undefined) return yield* briefCostsExtra();
     if (chosen !== null && textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
@@ -145,6 +157,7 @@ export const make = Effect.gen(function* () {
         providers: snapshots,
         chat: input.chatModelSelection ?? null,
         now,
+        job,
       });
     } else {
       const provider = snapshots.find((candidate) => candidate.instanceId === chosen.instanceId);
@@ -156,7 +169,7 @@ export const make = Effect.gen(function* () {
       }
       // A limit can cover one model only; the same account's other models are still the person's pick.
       if (exhaustedUsageWindow(provider, now, chosen.model)) {
-        selection = resolveModelOnAccount(chosen, snapshots, now);
+        selection = resolveModelOnAccount(chosen, snapshots, now, job);
         if (selection === null) {
           return yield* notSent(
             operation,
@@ -167,6 +180,11 @@ export const make = Effect.gen(function* () {
     }
     if (selection === null) return yield* noTextModel(operation);
     const { instanceId } = selection;
+    if (job === "brief") {
+      // Nobody asked for this text at this moment, so it may never add to a bill.
+      const account = snapshots.find((candidate) => candidate.instanceId === instanceId);
+      if (account === undefined || !paidByPlan(account)) return yield* briefCostsExtra();
+    }
     const investigates = instances.some(
       (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
     );
@@ -200,6 +218,11 @@ export const make = Effect.gen(function* () {
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate("generateReviewGuide", input, (service, modelSelection) =>
         service.generateReviewGuide({ ...input, modelSelection }),
+      );
+    }),
+    generateHandoffBrief: Effect.fn("TextGeneration.generateHandoffBrief")(function (input) {
+      return generate("generateHandoffBrief", input, (service, modelSelection) =>
+        service.generateHandoffBrief({ ...input, modelSelection }),
       );
     }),
     generateTranscriptionPostProcessing: Effect.fn(

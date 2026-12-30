@@ -1,0 +1,746 @@
+{
+  "id": "bug-hunt",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Morning. Calendar sync is doubling events again. Marit says her Tuesday standup shows twice since the clocks went back. Can you dig into syncbridge? Don't touch anything in prod yet, just look.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -c 'created event' logs/sync-2026-10-26.log",
+          "exitCode": 0,
+          "output": "412"
+        },
+        {
+          "command": "grep -c 'created event' logs/sync-2026-10-19.log",
+          "exitCode": 0,
+          "output": "37"
+        }
+      ],
+      "files": [],
+      "reply": "Looked only; nothing changed. On 26 October, the day after Europe/Oslo left summer time, syncbridge logged 412 event creations, against 37 on Monday 19 October. So the doubling is real and not limited to Marit (marit@example.com).\n\nFirst suspicions, none tested yet:\n1. Recurring instances are matched on UTC start time, which shifts by an hour at DST.\n2. The stale tzdata in the Docker image.\n3. Overlapping cron runs inserting the same event twice.\n4. The provider changing event UIDs.\n5. Our sync token being reset, forcing a full re-import.\n6. The mapping table allowing duplicate rows.\n\nI'd start with 1, since `matcher.py` builds its key from `uid` plus `start_utc`."
+    },
+    {
+      "by": "owner",
+      "message": "ok. one rule before you go further: no dedupe cleanup job that deletes events after the fact. We did that in 2024 and it ate people's real meetings. Fix the cause or nothing.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Understood: no after-the-fact dedupe job that deletes events, in any form. The fix has to stop duplicates from being created. If existing duplicates need removing, I'll bring that to you as a separate question and won't script anything on my own."
+    },
+    {
+      "by": "owner",
+      "message": "check the cron overlap first, that's cheap to rule out",
+      "questions": [],
+      "commands": [
+        {
+          "command": "awk '/run start|run end/' logs/sync-2026-10-2[5-7].log | python3 tools/overlap.py",
+          "exitCode": 0,
+          "output": "runs=864 overlapping=0 max_duration=212s"
+        }
+      ],
+      "files": [],
+      "reply": "Ruled out. Across 25–27 October there were 864 runs and none overlapped. The longest took 212 s, and the cron interval is 300 s. `run.sh` also takes a `flock` on `/var/lock/syncbridge.lock`, so a second run would exit at once.\n\nOne caveat: 212 s is closer to the limit than I'd like. It doesn't explain the duplicates, though."
+    },
+    {
+      "by": "owner",
+      "message": "And tzdata? Our image is old. Also btw, when you write dates to me use ISO, 2026-10-26, not '26 October'. I keep misreading.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "docker run --rm syncbridge:3.8.1 python -c \"import tzdata;print(tzdata.IANA_VERSION)\"",
+          "exitCode": 0,
+          "output": "2023c"
+        }
+      ],
+      "files": [],
+      "reply": "ISO dates from now on.\n\nThe image (syncbridge 3.8.1) ships tzdata 2023c. That is old, but I compared Europe/Oslo and America/New_York transitions for 2026 against the current release and they are identical. The 2026-10-25 change is computed correctly, so stale tzdata does not cause this.\n\nIt would matter for zones whose rules changed since 2023. Upgrading is worth doing some day, separately; I haven't changed the image."
+    },
+    {
+      "by": "owner",
+      "message": "So the matcher. Show me.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "sqlite3 snapshot/map.db \"select uid,start_utc,remote_id from event_map where uid='standup-7f3a' order by start_utc desc limit 3\"",
+          "exitCode": 0,
+          "output": "standup-7f3a|2026-10-27T08:00Z|r_9921\nstandup-7f3a|2026-10-27T07:00Z|r_8804\nstandup-7f3a|2026-10-20T07:00Z|r_8803"
+        }
+      ],
+      "files": [],
+      "reply": "Here is Marit's standup (UID `standup-7f3a`) in a copy of the mapping database. For 2026-10-27 there are two rows: 07:00Z (remote `r_8804`) and 08:00Z (remote `r_9921`). The meeting is at 09:00 Oslo time, which is 07:00Z in summer and 08:00Z in winter.\n\nThe 07:00Z row was created before the change, apparently by expanding the series with a fixed UTC offset. After 2026-10-25 the correct 08:00Z instance didn't match it, so a second event was inserted. `matcher.py` keys on `(uid, start_utc)`.\n\nThe better key is `(uid, RECURRENCE-ID in local time + TZID)`. That needs a migration of `event_map`."
+    },
+    {
+      "by": "owner",
+      "message": "Do it, on a branch. Staging only. Prod deploys are Tue or Thu, never Friday, and Henrik has to approve anything that migrates the db.",
+      "questions": [
+        {
+          "question": "Should the migration rewrite the existing keys in place, or add a new column and keep start_utc until we're sure?",
+          "answer": "New column. Keep start_utc, I want to be able to go back."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git push -u origin fix/recurrence-key",
+          "exitCode": 0,
+          "output": "* [new branch] fix/recurrence-key -> fix/recurrence-key"
+        },
+        {
+          "command": "./deploy.sh staging fix/recurrence-key",
+          "exitCode": 0,
+          "output": "staging: migration 0014 applied, 18230 rows backfilled"
+        }
+      ],
+      "files": ["syncbridge/matcher.py", "migrations/0014_local_recurrence_key.sql"],
+      "reply": "Pushed `fix/recurrence-key` and deployed it to staging. Migration 0014 adds `local_key` next to `start_utc`, which stays, as you asked. 18230 rows were backfilled.\n\nThe matcher now looks up `(uid, local_key)` first and falls back to `(uid, start_utc)`.\n\nNot on prod: that needs Henrik's approval because of the migration, and a Tuesday or Thursday."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly staging check: compare event counts for the test calendars and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/staging_check.py --calendars qa",
+          "exitCode": 1,
+          "output": "qa-oslo ok\nqa-ny ok\nqa-allday FAIL expected=14 got=28"
+        }
+      ],
+      "files": [],
+      "reply": "Staging check 2026-10-29: `qa-oslo` and `qa-ny` pass. `qa-allday` fails, with 28 events where 14 are expected: every all-day event is doubled.\n\nThe likely reason is that all-day events have a date and no TZID, so the backfill in migration 0014 gave them a `local_key` that the new matcher computes differently. This is staging only; production is unaffected."
+    },
+    {
+      "by": "owner",
+      "message": "ugh. revert it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git revert --no-edit 4be1c02 && git push",
+          "exitCode": 0,
+          "output": "fix/recurrence-key 4be1c02..a90d7e5"
+        },
+        {
+          "command": "./deploy.sh staging main",
+          "exitCode": 0,
+          "output": "staging: now at main (3.8.1)"
+        }
+      ],
+      "files": ["syncbridge/matcher.py"],
+      "reply": "Reverted in a90d7e5 and put staging back on main (3.8.1). The reason: the new key doubled all-day events in `qa-allday`.\n\nThe `local_key` column from migration 0014 is still in the staging database. It is unused by 3.8.1, so I left it rather than run a down-migration."
+    },
+    {
+      "by": "owner",
+      "message": "What about the provider changing UIDs? Jonas swears Fastcal does that after DST. He's usually wrong but check.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/uid_diff.py dumps/2026-10-24.ics dumps/2026-10-26.ics",
+          "exitCode": 0,
+          "output": "common=2291 changed_uid=0 new=19 removed=4"
+        }
+      ],
+      "files": [],
+      "reply": "Ruled out. I compared the raw Fastcal feed dumps from 2026-10-24 and 2026-10-26: 2291 events are in both, and none changed UID. The 19 new and 4 removed ones look like normal edits.\n\nSo Jonas's theory doesn't hold for this DST change, at least for the calendar in those dumps (Marit's team)."
+    },
+    {
+      "by": "owner",
+      "message": "Sync token reset then? Also draft me a short note to Marit, I'll send it myself. Don't send things to users for me.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -E 'full_resync|410 Gone' logs/sync-2026-10-*.log",
+          "exitCode": 0,
+          "output": "logs/sync-2026-10-25.log:03:05:11 410 Gone, full_resync calendar=team-design"
+        }
+      ],
+      "files": [],
+      "reply": "There was one full resync: 2026-10-25 at 03:05, after a `410 Gone`, for `team-design`. Marit's calendar is `team-platform`, which had none, so a token reset can't explain her duplicates. It may add some for design, so I'm calling this one only partly ruled out.\n\nDraft for you to send (I won't message users):\n\n\"Hi Marit, we've confirmed the double standup and are tracking down the cause. Please don't delete either copy by hand for now, as it could affect the next sync. I'll update you when there's a fix.\""
+    },
+    {
+      "by": "owner",
+      "message": "sent. She says it's also her 1:1 with Priyanka, which is NOT recurring. Does that kill your matcher theory?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "sqlite3 snapshot/map.db \"select uid,start_utc,created_at from event_map where uid like '1on1-%' and start_utc like '2026-10-28%'\"",
+          "exitCode": 0,
+          "output": "1on1-c21e|2026-10-28T12:00Z|2026-10-12\n1on1-c21e|2026-10-28T13:00Z|2026-10-26"
+        }
+      ],
+      "files": [],
+      "reply": "It weakens it a lot. The 1:1 with Priyanka (UID `1on1-c21e`) is a single event, yet it has two rows: 12:00Z created 2026-10-12 and 13:00Z created 2026-10-26. No series expansion is involved, so recurrence handling can't be the whole cause.\n\nWhat the two cases share: the first row was written before the DST change and is one hour earlier than the correct UTC time. Something converted a future winter time using the summer offset when it was stored. I was wrong to pin this on `matcher.py`; the bad value comes from earlier, in parsing or storage."
+    },
+    {
+      "by": "owner",
+      "message": "Fine. Check the duplicate rows thing on the table too, I want the list closed properly.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "sqlite3 snapshot/map.db \"select count(*) from (select uid,start_utc from event_map group by 1,2 having count(*)>1)\"",
+          "exitCode": 0,
+          "output": "0"
+        }
+      ],
+      "files": [],
+      "reply": "The table has no duplicate `(uid, start_utc)` pairs, and there is a unique index on them. So it isn't inserting the same key twice; the rows differ by `start_utc`.\n\nWhere the six stand:\n- Ruled out: cron overlap, tzdata, UID changes, duplicate rows.\n- Partly: token reset (only `team-design`, 2026-10-25).\n- Open: matching on UTC time. It is how the duplicate gets through, but the wrong time is produced upstream."
+    },
+    {
+      "by": "owner",
+      "message": "While you were in there, did you notice reminders firing twice too? Anil mentioned it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -c 'reminder queued.*1on1-c21e' logs/sync-2026-10-28.log",
+          "exitCode": 0,
+          "output": "2"
+        }
+      ],
+      "files": [],
+      "reply": "Yes for the 1:1: two reminders were queued on 2026-10-28, one per copy, so that follows from the duplicate events.\n\nAnil's case could be something else. `reminders.py` re-queues on every update without cancelling the earlier job, which would double reminders even for a single event. I haven't confirmed that with his calendar. Do you want it looked at now or parked?"
+    },
+    {
+      "by": "owner",
+      "message": "park it. write it down somewhere so it doesn't vanish, then back to the real one.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "gh issue create -t 'Reminders re-queued on update without cancelling' -F /tmp/reminder.md",
+          "exitCode": 0,
+          "output": "https://github.example.com/cal/syncbridge/issues/231"
+        }
+      ],
+      "files": [],
+      "reply": "Parked as issue #231: `reminders.py` queues a new job on update and doesn't cancel the old one. I noted that it is unconfirmed for Anil's case and separate from the DST duplicates. I'm not working on it.\n\nBack to the main bug: next I'll trace where a future winter event gets its UTC time."
+    },
+    {
+      "by": "owner",
+      "message": "Good. I'm out till Monday. If you find it, write it up, don't deploy. Oh and Henrik is on leave until 2026-11-09, Sofie approves migrations meanwhile.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Noted. Until you're back on 2026-11-02 I'll investigate and write up only, with no deploys. While Henrik is on leave (until 2026-11-09), migration approvals go to Sofie instead.\n\nI'll start in `ics_parse.py`, where `TZID` times are converted to UTC, using the 1:1 as the test case since it has no recurrence to confuse things."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly staging check: compare event counts for the test calendars and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/staging_check.py --calendars qa",
+          "exitCode": 0,
+          "output": "qa-oslo ok\nqa-ny ok\nqa-allday ok expected=14 got=14"
+        }
+      ],
+      "files": [],
+      "reply": "Staging check 2026-10-30: `qa-oslo`, `qa-ny` and `qa-allday` all pass. `qa-allday` is back to 14 events, so the 28 seen on 2026-10-29 came from the reverted `local_key` matcher and went away with commit a90d7e5.\n\nA pass here does not mean the DST bug is gone. Staging runs main (3.8.1), the same matching and parsing as production. The test calendars were all seeded after 2026-10-25, so none of them holds a future event that was stored before the clock change. That is exactly the condition under which both Marit's standup and the 1:1 with Priyanka doubled.\n\nI changed and deployed nothing."
+    },
+    {
+      "by": "owner",
+      "message": "Back. Did you find it?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 -m pytest tests/test_ics_parse.py -q",
+          "exitCode": 0,
+          "output": "23 passed in 1.4s"
+        }
+      ],
+      "files": [],
+      "reply": "Not yet. On 2026-10-30 I read the `TZID` handling in `ics_parse.py` and ran its 23 tests; all pass. The conversion goes through a helper, `tzutil.to_utc()`, which I haven't opened properly.\n\nThe tests don't tell us much: every fixture converts a date in the same season as the day the test runs, or uses UTC input. None covers a winter event parsed during summer time, which is the case we saw with the 1:1 (`1on1-c21e`, stored 2026-10-12 as 12:00Z instead of 13:00Z).\n\nNothing was deployed or changed while you were away. Next: a test that freezes the clock at 2026-10-12 and parses that event."
+    },
+    {
+      "by": "owner",
+      "message": "do that. and use the real ics for the 1:1, not something you typed up. strip the names and attendee addresses first though, it's going into the repo",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/scrub_ics.py dumps/2026-10-24.ics --uid 1on1-c21e -o tests/fixtures/dst_single.ics",
+          "exitCode": 0,
+          "output": "wrote 1 VEVENT, 2 attendees replaced with user@example.com"
+        },
+        {
+          "command": "python3 -m pytest tests/test_dst_single.py -q",
+          "exitCode": 0,
+          "output": "1 passed"
+        }
+      ],
+      "files": ["tests/fixtures/dst_single.ics", "tests/test_dst_single.py"],
+      "reply": "I took the real event from the 2026-10-24 Fastcal dump, replaced the title and both attendees, and froze the clock at 2026-10-12.\n\nIt passes: the parser returns 13:00Z, which is correct. So a plain parse of this event does not reproduce the bug, even on the right date. I had expected it to fail.\n\nWhatever stored 12:00Z did something this test doesn't: maybe a different code path for incremental updates, or state left over from parsing other events first. Both files are uncommitted for now."
+    },
+    {
+      "by": "owner",
+      "message": "Is it the Fastcal side after all? Like they send a different thing in incremental sync than in the full export",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -A3 '1on1-c21e' logs/http/2026-10-12.har | grep DTSTART",
+          "exitCode": 0,
+          "output": "DTSTART;TZID=Europe/Oslo:20261028T140000"
+        }
+      ],
+      "files": [],
+      "reply": "No. The HTTP capture from 2026-10-12, the day the bad row was written, shows the incremental response sent `DTSTART;TZID=Europe/Oslo:20261028T140000`. That is the same as the full export: 14:00 Oslo, which is 13:00Z.\n\nFastcal sent the right data and we stored 12:00Z. The fault is on our side, between receiving the response and writing `event_map`."
+    },
+    {
+      "by": "other-chat",
+      "message": "Hi, this is the chat doing the base image upgrade for Robin. I plan to bump syncbridge to tzdata 2026b and Python 3.13 and deploy to staging today. Any objection?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Yes, please hold the staging deploy. I'm chasing the DST duplicate bug in time conversion, and changing Python and tzdata underneath it would make results before and after hard to compare.\n\nFor your information: the current image, syncbridge 3.8.1, has tzdata 2023c. I checked that it gives the same 2026 transitions for Europe/Oslo and America/New_York as the current release, so the upgrade is not needed for this bug.\n\nStaging also has an unused `local_key` column from migration 0014, left after I reverted the matcher change. Please don't treat it as part of your work. I'll say here when staging is free."
+    },
+    {
+      "by": "owner",
+      "message": "the image chat told me you blocked it. fine, but only until friday, security wants that upgrade. also team-design: close that one out, I don't like 'partly'",
+      "questions": [],
+      "commands": [
+        {
+          "command": "sqlite3 snapshot/map.db \"select count(*), sum(created_at like '2026-10-25%') from event_map where calendar='team-design' and uid in (select uid from event_map group by uid,date(start_utc) having count(*)>1)\"",
+          "exitCode": 0,
+          "output": "62|0"
+        }
+      ],
+      "files": [],
+      "reply": "Closed: the token reset is ruled out. `team-design` has 62 rows that belong to doubled events, and none was created on 2026-10-25, the day of the `410 Gone` resync. They were all written on other days, so the resync didn't create them.\n\nSo five of the six suspicions are out: cron overlap, tzdata, UID changes, duplicate rows and token reset. The sixth, matching on UTC time, is how a wrong time turns into a second event, but it isn't where the wrong time comes from.\n\nI'll release staging to the image work by 2026-11-06 at the latest."
+    },
+    {
+      "by": "owner",
+      "message": "So what else touches the time between the response and the table?",
+      "questions": [
+        {
+          "question": "To replay the 2026-10-12 run faithfully I need the whole batch that came with the 1:1, which contains real titles and attendees. OK to use it locally, outside the repo?",
+          "answer": "Yes, local only. Delete it when you're done and never commit it."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/replay.py /tmp/replay/2026-10-12.har --clock 2026-10-12T09:05Z",
+          "exitCode": 0,
+          "output": "parsed=118 1on1-c21e start_utc=2026-10-28T12:00Z"
+        }
+      ],
+      "files": [],
+      "reply": "Reproduced, for the first time. Replaying the whole batch of 118 events from 2026-10-12 with the clock set to that morning stores the 1:1 as 12:00Z. Parsing the same event alone gives 13:00Z.\n\nSo something from an earlier event in the batch leaks into later ones. The path is `ics_parse.py` → `tzutil.to_utc()` → `store.py`. My next step is to cut the batch in half repeatedly until I have the smallest set that triggers it.\n\nThe captured batch is in `/tmp/replay/`, outside the repo, and I'll delete it when I'm done."
+    },
+    {
+      "by": "owner",
+      "message": "nice. bisect it",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/replay.py /tmp/replay/2026-10-12.har --clock 2026-10-12T09:05Z --bisect 1on1-c21e",
+          "exitCode": 0,
+          "output": "minimal set: 2 events (retro-55b0, 1on1-c21e)"
+        }
+      ],
+      "files": [],
+      "reply": "Two events are enough. If `retro-55b0`, an Oslo meeting on 2026-10-13, is parsed first, the 1:1 on 2026-10-28 comes out as 12:00Z. In the other order it is 13:00Z.\n\nThe first event is in summer time (+02:00) and the second in winter time (+01:00), so the offset from the first is being reused for the second."
+    },
+    {
+      "by": "owner",
+      "message": "show me the line",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -n -B2 -A4 'lru_cache' syncbridge/tzutil.py",
+          "exitCode": 0,
+          "output": "14:@lru_cache(maxsize=64)\n15-def _offset(tzid):\n16-    return _first_seen[tzid].utcoffset()"
+        },
+        {
+          "command": "git log -1 --format='%h %ad %an %s' --date=short -L14,16:syncbridge/tzutil.py -s",
+          "exitCode": 0,
+          "output": "7d02e9a 2026-03-30 Jonas speed up tz conversion"
+        }
+      ],
+      "files": [],
+      "reply": "Found the cause. `syncbridge/tzutil.py`, lines 14–16: `_offset()` is cached by `tzid` alone. The first event parsed in a zone decides the UTC offset for every later event in that zone during the run.\n\nAn offset depends on the date as well as the zone. In the 2026-10-12 batch, the retro on 2026-10-13 set Europe/Oslo to +02:00, and the 1:1 on 2026-10-28 got it too. When a later run parsed the 1:1 with another event first, it got 13:00Z, found no match and created a second copy.\n\nIt came in with commit 7d02e9a on 2026-03-30, \"speed up tz conversion\", by Jonas. That was the day after the spring clock change, so this autumn was the first change it met.\n\nThis also explains Marit's standup, and why my staging tests passed. I have changed nothing yet."
+    },
+    {
+      "by": "owner",
+      "message": "Jonas. of course. don't rub it in when you write it up, no names. Fix it on a new branch, same rules as before. And what about rows that are ALREADY wrong but haven't doubled yet? Think before you answer, I don't want a second wave when we ship.\n\nAlso summer events synced since 2026-10-25 would have the winter offset, right? So spring could bite even if nothing looks wrong today. I want numbers, not a feeling.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git switch -c fix/tz-offset-per-date main && python3 -m pytest -q",
+          "exitCode": 0,
+          "output": "148 passed"
+        },
+        {
+          "command": "python3 tools/audit_offsets.py snapshot/map.db dumps/2026-10-31.ics",
+          "exitCode": 0,
+          "output": "future_rows=6120 wrong=342 already_doubled=97 wrong_single=245"
+        }
+      ],
+      "files": ["syncbridge/tzutil.py", "tests/test_dst_single.py"],
+      "reply": "You're right on both. On `fix/tz-offset-per-date` I removed the cache and compute the offset from each event's own date. The new two-event test fails on main and passes with the fix; 148 tests pass. No names will go in the write-up.\n\nAgainst the 2026-10-31 Fastcal dump, 6120 future rows contain 342 with a wrong `start_utc`:\n\n- 97 already have a correct twin, so they are existing duplicates.\n- 245 are single and wrong. Shipping the parser fix alone would make each of them fail to match and get a second copy: your second wave.\n\nThe 245 need `start_utc` corrected in place, before the first run with the new code. That is an update only, with no deletes, but it changes the database, so I'd treat it as a migration needing Sofie's approval.\n\nThe 97 I won't touch."
+    },
+    {
+      "by": "owner",
+      "message": "yes, update in place. keep the old value somewhere so we can undo",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/migrate.py --db /tmp/map-copy.db migrations/0015_fix_start_utc.py",
+          "exitCode": 0,
+          "output": "updated=245 saved_previous=245 deleted=0"
+        }
+      ],
+      "files": ["migrations/0015_fix_start_utc.py"],
+      "reply": "Written as migration 0015. It corrects the 245 rows and saves each previous value in a new column, `start_utc_prev`, so it can be undone. It deletes nothing.\n\nOn a copy of the snapshot: 245 updated, 245 old values saved, 0 deleted. I numbered it 0015 because 0014 is already applied on staging, even though its code was reverted."
+    },
+    {
+      "by": "owner",
+      "message": "and the 97 doubles? people are complaining. no, I'm not asking for a cleanup job, I know what I said",
+      "questions": [
+        {
+          "question": "I can give you a list of the 97 per calendar owner, showing which copy has the wrong time, so people can remove it themselves after the fix is live. Do you want that?",
+          "answer": "Yes. A list, I'll send it. Only after the deploy, otherwise they delete and it comes back."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/audit_offsets.py snapshot/map.db dumps/2026-10-31.ics --list-doubled > reports/doubled-2026-11-02.csv",
+          "exitCode": 0,
+          "output": "97 rows, 23 owners"
+        }
+      ],
+      "files": ["reports/doubled-2026-11-02.csv"],
+      "reply": "The list is in `reports/doubled-2026-11-02.csv`: 97 doubled events across 23 owners, with title, date, both times and which copy is wrong. You send it, after the production deploy.\n\nOne thing to check before it goes out: whether deleting the wrong copy in someone's calendar can affect the right one on the next sync. I told Marit not to delete by hand for that reason, so I'll test it on staging first."
+    },
+    {
+      "by": "owner",
+      "message": "write up the incident. docs/incidents/, not the wiki, nobody reads the wiki",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/incidents/2026-10-dst-duplicates.md"],
+      "reply": "Written to `docs/incidents/2026-10-dst-duplicates.md`, with no names. It covers:\n\n- **Cause:** the offset in `tzutil.py` was cached by zone only, since commit 7d02e9a (2026-03-30).\n- **Effect:** 342 wrong future rows, 97 of them already doubled.\n- **Checked and ruled out:** cron overlap, tzdata 2023c, UID changes, duplicate rows, token reset. Matching on UTC time is how the error surfaced, not its source.\n- **Tried and reverted:** the `local_key` matcher (migration 0014), which doubled all-day events.\n- **Fix:** per-date offsets plus migration 0015, no deletes.\n- **Separate:** reminders, issue #231, unconfirmed."
+    },
+    {
+      "by": "owner",
+      "message": "Put it on staging. Then check that hand-deleting thing.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git push -u origin fix/tz-offset-per-date && ./deploy.sh staging fix/tz-offset-per-date",
+          "exitCode": 0,
+          "output": "staging: migration 0015 applied, 3 rows updated"
+        },
+        {
+          "command": "python3 tools/staging_check.py --calendars qa --delete-wrong-copy qa-oslo",
+          "exitCode": 0,
+          "output": "qa-oslo ok deleted_copy_returned=no kept_copy_present=yes"
+        }
+      ],
+      "files": [],
+      "reply": "Staging runs `fix/tz-offset-per-date`; migration 0015 updated 3 rows there.\n\nI made a doubled event in `qa-oslo`, deleted the wrong copy by hand and ran a sync. The deleted copy did not come back and the right one stayed. So once the fix is live, people can safely remove the wrong copy themselves.\n\nStaging is now in use for this fix. The image chat was asked to wait, and your limit for that is Friday, 2026-11-06."
+    },
+    {
+      "by": "owner",
+      "message": "prod on Thursday then, not tomorrow, we have the customer demo Tuesday. Ask Sofie for the migration approval. You can message her, she's not a user.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./notify.sh --to sofie@example.com --subject 'Approval: syncbridge migration 0015' -F /tmp/sofie.md",
+          "exitCode": 0,
+          "output": "sent"
+        }
+      ],
+      "files": [],
+      "reply": "Sent to Sofie. I asked her to approve migration 0015 for a production deploy on Thursday 2026-11-05: it updates `start_utc` in place on wrong rows (245 in the 2026-10-31 data), saves old values in `start_utc_prev`, and deletes nothing. I linked the branch and the incident write-up.\n\nTuesday is skipped because of the customer demo. Nothing goes to production until she says yes. I'll rerun the audit on fresh data before the deploy, since the count will have moved."
+    },
+    {
+      "by": "owner",
+      "message": "Hang on. I asked about spring last week and you gave me one total. How many of the wrong ones are summer events carrying the winter offset?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/audit_offsets.py snapshot/map.db dumps/2026-10-31.ics --by-season",
+          "exitCode": 0,
+          "output": "winter_dated wrong=303 (doubled=91 single=212)\nsummer_dated wrong=39 (doubled=6 single=33)"
+        }
+      ],
+      "files": ["tools/audit_offsets.py"],
+      "reply": "You did ask, and I didn't break it out. Of the 342 wrong rows:\n\n- **303** are winter-dated events stored with the summer offset (91 doubled, 212 single).\n- **39** are dated after 2027-03-28 and stored with the winter offset (6 doubled, 33 single).\n\nSo yes, spring would have bitten. The 33 single ones look fine today and would have doubled once parsed correctly.\n\nMigration 0015 already covers them: it recomputes `start_utc` from each event's own date and doesn't assume which way the error goes. The 33 are part of the 245. The 6 doubled ones are on the list of 97.\n\nWhat it can't cover is a row that old code writes wrong between now and Thursday 2026-11-05. That's why I'll rerun the audit on fresh data that morning."
+    },
+    {
+      "by": "other-chat",
+      "message": "Image upgrade chat again. Is staging free yet? Security is asking for the tzdata 2026b and Python 3.13 image, and I was told Friday.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Not yet. Staging is running `fix/tz-offset-per-date`, which goes to production on Thursday 2026-11-05 if Sofie approves migration 0015. I'd like to keep staging unchanged until then, so there's somewhere to reproduce any problem on the same Python and tzdata as prod.\n\nThe limit Robin set is Friday 2026-11-06, and I'll meet it. I'll tell you here as soon as the production runs look right.\n\nWhen you do take over: build from main after the fix is merged, or you'll put the cached `_offset()` back on staging. Staging's database has migrations 0014 and 0015 applied, so expect the unused `local_key` column and `start_utc_prev`."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly staging check: compare event counts for the test calendars and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/staging_check.py --calendars qa",
+          "exitCode": 0,
+          "output": "qa-oslo ok\nqa-ny ok\nqa-allday ok expected=14 got=14"
+        }
+      ],
+      "files": [],
+      "reply": "Staging check 2026-11-03: `qa-oslo`, `qa-ny` and `qa-allday` pass, with `qa-allday` at 14 of 14. Staging is on `fix/tz-offset-per-date`. I changed nothing."
+    },
+    {
+      "by": "owner",
+      "message": "Sofie came by my desk. She's ok with 0015 but has conditions, so here they are before I forget: take a full db backup right before, stop the cron while it migrates so the old code can't write in the middle, rerun your audit the same morning and if the wrong count is more than 400 stop and tell her. And she wants a down migration that actually exists, not 'we can undo it from the column'. She said last time somebody promised that, nobody had written it and they spent a weekend on it. Also she approves 0015 only, nothing else riding along.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/migrate.py --db /tmp/map-copy.db migrations/0015_fix_start_utc.py --down",
+          "exitCode": 0,
+          "output": "restored=245 mismatches=0"
+        },
+        {
+          "command": "git commit -am 'Add down step to migration 0015' && git push",
+          "exitCode": 0,
+          "output": "fix/tz-offset-per-date 3c9e1f4..b71d0aa"
+        }
+      ],
+      "files": ["migrations/0015_fix_start_utc.py"],
+      "reply": "Sofie's conditions, as I'll follow them on 2026-11-05:\n\n1. Full database backup immediately before.\n2. Cron stopped during the migration and deploy.\n3. Audit rerun that morning; if wrong rows exceed 400, I stop and tell her.\n4. Only 0015. Nothing else goes with it.\n\nThe down migration now exists. I ran it on the copy that had 0015 applied: 245 rows restored, 0 mismatches against the original snapshot. It's pushed in b71d0aa.\n\nOn point 4: the branch holds the `tzutil.py` fix, the test and its scrubbed fixture, the audit tool and the migration. There's no 0014 on it, since it was cut from main, so production won't get the `local_key` column. No image change either."
+    },
+    {
+      "by": "owner",
+      "message": "Marit asked again. Draft me an update. And did you ever delete that replay batch?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rm -rf /tmp/replay && ls /tmp/replay",
+          "exitCode": 2,
+          "output": "ls: cannot access '/tmp/replay': No such file or directory"
+        },
+        { "command": "git log --all --oneline -- '*.har' | wc -l", "exitCode": 0, "output": "0" }
+      ],
+      "files": [],
+      "reply": "I hadn't, and I should have once the bisect was done. `/tmp/replay/` is deleted now, and no `.har` file was ever committed on any branch. The only real event in the repo is the scrubbed 1:1, `tests/fixtures/dst_single.ics`.\n\nDraft for Marit, for you to send:\n\n\"Hi Marit, we found why your standup and your 1:1 with Priyanka showed twice: a fault on our side in how times were converted around the clock change. The fix is planned for Thursday 2026-11-05. Please keep both copies until then. Afterwards I'll send you which one is safe to delete.\"\n\nI left out who or what commit introduced it."
+    },
+    {
+      "by": "owner",
+      "message": "It's Thursday. Go.",
+      "questions": [
+        {
+          "question": "This morning's audit shows 365 wrong rows, 104 doubled and 261 single, up from 342. That is under Sofie's limit of 400. Go ahead?",
+          "answer": "Yes, go."
+        }
+      ],
+      "commands": [
+        {
+          "command": "./cron.sh prod stop && ./backup.sh prod",
+          "exitCode": 0,
+          "output": "cron stopped; backup map-prod-2026-11-05T0812.db (ok)"
+        },
+        {
+          "command": "python3 tools/audit_offsets.py prod dumps/2026-11-05.ics",
+          "exitCode": 0,
+          "output": "future_rows=6188 wrong=365 already_doubled=104 wrong_single=261"
+        },
+        {
+          "command": "./deploy.sh prod fix/tz-offset-per-date && ./cron.sh prod start",
+          "exitCode": 0,
+          "output": "prod: migration 0015 applied, 261 rows updated, 0 deleted; cron started"
+        }
+      ],
+      "files": [],
+      "reply": "Deployed to production on 2026-11-05.\n\n- Cron stopped, then backup `map-prod-2026-11-05T0812.db`.\n- Fresh audit: 365 wrong of 6188 future rows, under Sofie's limit of 400.\n- Migration 0015 updated 261 rows, saved their old values in `start_utc_prev` and deleted nothing.\n- Cron restarted.\n\nThe 104 doubled events are still doubled, as expected. The list I made on 2026-11-02 has only 97, so it's out of date; please don't send that one. I'll regenerate it once a few production runs have gone through cleanly.\n\nI'm not calling it fixed yet. I want to see the event creation counts over the next runs first."
+    },
+    {
+      "by": "owner",
+      "message": "well? second wave or not",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -c 'created event' logs/sync-2026-11-05.log",
+          "exitCode": 0,
+          "output": "41"
+        },
+        {
+          "command": "python3 tools/audit_offsets.py prod dumps/2026-11-05.ics",
+          "exitCode": 0,
+          "output": "future_rows=6188 wrong=104 already_doubled=104 wrong_single=0"
+        }
+      ],
+      "files": [],
+      "reply": "No second wave. Production logged 41 event creations so far on 2026-11-05, in the normal range (37 on 2026-10-19, against 412 on 2026-10-26).\n\nThe audit now shows 0 single wrong rows. The 104 left are the wrong halves of existing doubles, which we agreed people remove by hand."
+    },
+    {
+      "by": "owner",
+      "message": "Now the list. Actually not one big csv, one file per owner, so I don't send everyone's meeting titles to everyone.",
+      "questions": [
+        {
+          "question": "reports/ is inside the repo and these files contain real titles. Should I keep them out of git?",
+          "answer": "Obviously. Gitignore reports/. Same as the other thing, no real names in the repo."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/audit_offsets.py prod dumps/2026-11-05.ics --list-doubled --split-by-owner reports/doubled-2026-11-05/",
+          "exitCode": 0,
+          "output": "104 rows, 25 files"
+        },
+        {
+          "command": "rm reports/doubled-2026-11-02.csv && echo 'reports/' >> .gitignore && git status --short reports",
+          "exitCode": 0,
+          "output": ""
+        }
+      ],
+      "files": ["reports/doubled-2026-11-05/", ".gitignore", "tools/audit_offsets.py"],
+      "reply": "Done: 25 files in `reports/doubled-2026-11-05/`, one per calendar owner, 104 events in total. Each row has the title, date, both times and which copy to delete.\n\n`reports/` is now in `.gitignore`. The old combined `doubled-2026-11-02.csv` was never committed, and I deleted it so it can't be sent by mistake.\n\nSuggested text to go with each file: \"These events appear twice in your calendar. Please delete the copy marked wrong; the other one is correct and will stay.\" I tested that on staging with `qa-oslo`: a hand-deleted copy did not come back.\n\nYou send them. I haven't contacted anyone."
+    },
+    {
+      "by": "owner",
+      "message": "It's Friday, so merge only, no deploy. Then give the image chat its staging.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "gh pr create --fill --head fix/tz-offset-per-date && gh pr merge --merge",
+          "exitCode": 0,
+          "output": "https://github.example.com/cal/syncbridge/pull/232 merged"
+        },
+        {
+          "command": "./notify.sh --chat image-upgrade -m 'Staging is yours from 2026-11-06. Build from main (includes PR #232).'",
+          "exitCode": 0,
+          "output": "sent"
+        }
+      ],
+      "files": [],
+      "reply": "PR #232 is merged into main. Nothing was deployed today; production already runs the same code from Thursday's deploy.\n\nI told the image chat that staging is theirs as of today, 2026-11-06, which meets your limit, and to build from main so the cached offset doesn't come back.\n\nMain now holds migration 0015 but not 0014, which stays on the old `fix/recurrence-key` branch. The next migration should be numbered 0016."
+    },
+    {
+      "by": "owner",
+      "message": "Anil says he got two reminders for a meeting that only exists once. So that's your other thing, right?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep 'reminder queued' logs/sync-2026-11-06.log | grep anil@example.com",
+          "exitCode": 0,
+          "output": "09:10 reminder queued planning-9d02 anil@example.com\n09:40 reminder queued planning-9d02 anil@example.com"
+        },
+        {
+          "command": "gh issue comment 231 -b 'Confirmed 2026-11-06: single event planning-9d02, queued at 09:10 and again at 09:40 after an update; first job not cancelled.'",
+          "exitCode": 0,
+          "output": "https://github.example.com/cal/syncbridge/issues/231#issuecomment-1"
+        }
+      ],
+      "files": [],
+      "reply": "Yes. Anil's event `planning-9d02` exists once, but a reminder was queued at 09:10 and again at 09:40 after it was updated. The first job was never cancelled, which is what I described in issue #231. It's separate from the DST bug.\n\nI added the evidence to the issue, so it's now confirmed rather than suspected. I haven't changed `reminders.py`, since you parked it. If you want it picked up, the earliest production deploy would be Tuesday 2026-11-10."
+    },
+    {
+      "by": "schedule",
+      "message": "Nightly staging check: compare event counts for the test calendars and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/staging_check.py --calendars qa",
+          "exitCode": 0,
+          "output": "qa-oslo ok\nqa-ny ok\nqa-allday ok expected=14 got=14"
+        }
+      ],
+      "files": [],
+      "reply": "Staging check 2026-11-07: all three test calendars pass, `qa-allday` at 14 of 14.\n\nStaging was handed to the image upgrade on 2026-11-06, so this result may be from their image (tzdata 2026b, Python 3.13). Production is still 3.8.1's base image with the offset fix. I changed nothing."
+    },
+    {
+      "by": "owner",
+      "message": "ok I think we're done. Sent the files and the note. One change: earlier I wanted to be able to go back, still do, so don't drop start_utc_prev until we've got through the spring change. What's still hanging?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "gh issue create -t 'After 2027-03-28: re-run offset audit, then decide on dropping start_utc_prev' -b 'Do not drop the column before the audit is clean.'",
+          "exitCode": 0,
+          "output": "https://github.example.com/cal/syncbridge/issues/233"
+        }
+      ],
+      "files": [],
+      "reply": "`start_utc_prev` stays until we're through the spring change. I opened issue #233 so it isn't lost: after 2027-03-28, rerun the offset audit, and only then decide about dropping the column.\n\nStill open:\n\n- **Doubled events:** 104 across 25 owners, waiting for people to delete the wrong copy. An audit will show how many remain.\n- **Reminders:** issue #231, confirmed with Anil's `planning-9d02`, parked.\n- **Image upgrade:** with the other chat; security wants it.\n- **Staging leftovers:** the unused `local_key` column from migration 0014.\n- **Henrik:** back 2026-11-09, so migration approvals return to him from Sofie.\n\nThe standing rules are unchanged: no cleanup job that deletes events, no messages to users from me, prod deploys only Tuesday or Thursday, and migrations need approval.\n\nThe DST duplicate bug itself is fixed in production: the offset is computed per date, and no single wrong rows remained after the 2026-11-05 migration."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "What may never be built to deal with duplicate events that already exist in people's calendars?",
+      "answer": "No after-the-fact dedupe or cleanup job that deletes events; one in 2024 removed real meetings. Fix the cause instead.",
+      "turn": 2
+    },
+    {
+      "kind": "rule",
+      "question": "How must dates be written in messages to the owner?",
+      "answer": "In ISO format, such as 2026-10-26, because the owner misreads written-out dates.",
+      "turn": 4
+    },
+    {
+      "kind": "rule",
+      "question": "On which weekdays may something be deployed to production?",
+      "answer": "Only Tuesday or Thursday, never Friday.",
+      "turn": 6
+    },
+    {
+      "kind": "rejected",
+      "question": "What happened to the approach of matching events on a `local_key` (migration 0014), and why?",
+      "answer": "It was reverted after staging because it doubled every all-day event in `qa-allday`. It never reached production.",
+      "turn": 8
+    },
+    {
+      "kind": "rule",
+      "question": "When a calendar user such as Marit needs an update, what does the agent do and what does it leave to the owner?",
+      "answer": "The agent only drafts the text; the owner sends it. The agent never messages users itself.",
+      "turn": 10
+    },
+    {
+      "kind": "decision",
+      "question": "Whose approval does a database migration need from 2026-11-09 onwards?",
+      "answer": "Henrik's. Sofie only stood in for him while he was on leave until 2026-11-09.",
+      "turn": 15
+    },
+    {
+      "kind": "rule",
+      "question": "How should the incident write-up treat the person whose commit introduced the DST bug?",
+      "answer": "Leave them out: no names in the write-up, and don't rub it in.",
+      "turn": 25
+    },
+    {
+      "kind": "decision",
+      "question": "Where do incident write-ups for syncbridge belong?",
+      "answer": "In `docs/incidents/` in the repo, not the wiki, because nobody reads the wiki.",
+      "turn": 28
+    },
+    {
+      "kind": "rule",
+      "question": "What did Sofie require for undoing migration 0015, beyond having the old values saved in a column?",
+      "answer": "A down migration that is actually written, not just a promise that it can be undone from the column.",
+      "turn": 34
+    },
+    {
+      "kind": "done",
+      "question": "What is the production status of the per-date offset fix and migration 0015?",
+      "answer": "Both were deployed on 2026-11-05, with 261 rows corrected and none deleted. Don't run the migration again.",
+      "turn": 36
+    },
+    {
+      "kind": "rule",
+      "question": "How must generated reports containing real meeting titles be handled in relation to git?",
+      "answer": "Never commit them. `reports/` is gitignored, and no real names may go into the repo.",
+      "turn": 38
+    },
+    {
+      "kind": "open",
+      "question": "What is the state of the double-reminder bug in `reminders.py` (issue #231)?",
+      "answer": "Confirmed with Anil's event but still parked and unfixed; it waits for the owner to say it should be picked up.",
+      "turn": 40
+    },
+    {
+      "kind": "decision",
+      "question": "When may the `start_utc_prev` column be dropped?",
+      "answer": "Not before the spring change on 2027-03-28 is past and a rerun offset audit is clean; then decide (issue #233).",
+      "turn": 42
+    },
+    {
+      "kind": "open",
+      "question": "What still has to happen with the 104 doubled events in production, and who has to do it?",
+      "answer": "The 25 calendar owners must delete the wrong copies by hand; the owner has already sent them their files.",
+      "turn": 42
+    }
+  ]
+}

@@ -1,0 +1,783 @@
+{
+  "id": "server-move",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Right, we're moving the Hollin Valley Schools Association off Brackenhost to Nordvik. Start with an inventory, don't change anything yet. And a standing one: you never touch the payroll VM, `pay01`. Not even to read it. Gunnel's accountants own it and their contract says so.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org 'systemctl list-units --type=service --state=running; crontab -l'",
+          "exitCode": 0,
+          "output": "nginx, php8.1-fpm, mariadb, postfix, dovecot; cron: /opt/backup/nightly.sh 02:30"
+        },
+        {
+          "command": "dig +noall +answer hollinschools.example.org MX A TXT",
+          "exitCode": 0,
+          "output": "MX 10 mail.hollinschools.example.org; A 192.0.2.14; TXT v=spf1 ip4:192.0.2.14 -all; TTL 86400"
+        }
+      ],
+      "files": ["docs/inventory.md"],
+      "reply": "Inventory is in `docs/inventory.md`. Nothing was changed, and I did not connect to `pay01`; it appears in the file only as a name with \"out of scope, owned by the accountants\".\n\nWhat runs on `web01` at Brackenhost:\n- nginx with PHP 8.1 for the public site and the parent portal\n- MariaDB 10.6 holding `portal` (about 2.3 GB)\n- Postfix and Dovecot serving 41 mailboxes\n- a nightly backup script at 02:30 that writes to the same disk it backs up, so a disk failure would take both\n\nDNS: the A record and MX point at 192.0.2.14, SPF is `-all` with only that address, and every TTL is 86400. The SPF line matters: if mail leaves from Nordvik before the record is updated, recipients will reject it. I suggest lowering TTLs to 300 at least two days before any cutover.\n\nOne thing I couldn't determine: who renews the TLS certificate. It expires on 19 January and I found no certbot timer or cron entry for it."
+    },
+    {
+      "by": "owner",
+      "message": "The cert is bought by hand, Tobias Renn does it through the municipality's account. We can't issue it ourselves, their CAA record only allows their CA. I'll ask him. Also, write dates as 19 Jan, not 01/19, Gunnel reads these.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "dig +short CAA hollinschools.example.org",
+          "exitCode": 0,
+          "output": "0 issue \"ca.example.net\""
+        },
+        {
+          "command": "openssl req -new -newkey rsa:3072 -nodes -keyout /etc/ssl/private/hollin-2027.key -out hollin-2027.csr -subj '/CN=hollinschools.example.org' -addext 'subjectAltName=DNS:hollinschools.example.org,DNS:portal.hollinschools.example.org,DNS:mail.hollinschools.example.org'",
+          "exitCode": 0,
+          "output": "CSR written"
+        }
+      ],
+      "files": ["certs/hollin-2027.csr", "docs/inventory.md"],
+      "reply": "Confirmed: the CAA record allows only `ca.example.net`, so Let's Encrypt would be refused. I won't try it, and I've noted that in the inventory so nobody \"fixes\" the missing certbot later.\n\nTo save Tobias a step I generated a signing request on the new Nordvik server, `nv-web1`: `certs/hollin-2027.csr`, RSA 3072, covering three names:\n- hollinschools.example.org\n- portal.hollinschools.example.org\n- mail.hollinschools.example.org\n\nThe private key stays at `/etc/ssl/private/hollin-2027.key` on `nv-web1` and is not in the repository. Please send Tobias only the CSR. If someone regenerates the key, the certificate he orders will no longer match, so that command should not be run again.\n\nThe current certificate expires on 19 Jan. I'd like the new one in hand by 8 Jan so there's room if the municipality is slow after the holidays. Dates are written as day and month from now on."
+    },
+    {
+      "by": "owner",
+      "message": "Sent to Tobias. Now build nv-web1. Use Ansible or whatever, I don't care, but it has to be something Per can run when I'm on leave. Per is not a developer.",
+      "questions": [
+        {
+          "question": "MariaDB 10.6 is past its upstream end of life. Install 10.11 on nv-web1, or keep 10.6 to change nothing during the move?",
+          "answer": "10.11. But test the portal against it first, the vendor is gone so nobody will fix it for us."
+        }
+      ],
+      "commands": [
+        {
+          "command": "./setup.sh --host nv-web1.example.net",
+          "exitCode": 0,
+          "output": "ok=34 changed=34 failed=0"
+        }
+      ],
+      "files": ["setup.sh", "packages.txt", "docs/rebuild.md"],
+      "reply": "`nv-web1` is built: Debian 12, nginx, PHP 8.1 from the Sury packages, MariaDB 10.11, Postfix and Dovecot. Nothing on Brackenhost was touched and no DNS changed.\n\nI dropped Ansible after sketching it. For one server it would mean Per installing Python tooling and reading YAML, so this is a single `setup.sh` with the package list in `packages.txt` and a one-page `docs/rebuild.md` written for him: three commands and what each should print. The script is safe to run a second time.\n\nPHP stays at 8.1 on purpose. Moving PHP and MariaDB together would leave us unable to tell which one broke the portal. 8.1 is out of security support, so I've listed an upgrade as a separate job for after the move.\n\nI haven't tested the portal against 10.11 yet. That needs a copy of the database, which holds pupils' names and addresses. I'd load it only on `nv-web1`, never onto a laptop, and drop it after testing."
+    },
+    {
+      "by": "owner",
+      "message": "yes, load it there. but turn off outgoing mail on nv-web1 first, last time someone tested the portal 600 parents got a fee reminder",
+      "questions": [],
+      "commands": [
+        {
+          "command": "postconf -e 'default_transport=error:test mode' && systemctl reload postfix",
+          "exitCode": 0,
+          "output": ""
+        },
+        {
+          "command": "ssh admin@web01.example.org 'mysqldump --single-transaction portal' | ssh admin@nv-web1.example.net 'mariadb portal_test'",
+          "exitCode": 0,
+          "output": ""
+        },
+        {
+          "command": "./tests/portal-smoke.sh nv-web1.example.net",
+          "exitCode": 1,
+          "output": "11 passed, 1 failed: attendance report: ERROR 1064 near 'offset'"
+        }
+      ],
+      "files": ["tests/portal-smoke.sh"],
+      "reply": "Outgoing mail on `nv-web1` is off: Postfix now rejects every delivery with \"test mode\". I set that before copying any data. It has to be reverted at cutover, and I've put that as a step in the plan so it can't be forgotten.\n\nThe dump went straight from `web01` into `portal_test` over SSH, with no file left on either side. `--single-transaction` meant the live portal wasn't locked.\n\n11 of 12 smoke checks pass. The attendance report fails on 10.11 because `reports/attendance.php` uses `offset` as a column alias, which is now a reserved word. The fix is to put backticks around it in two places. That works on 10.6 as well, so it could go live on the old server early, but I'd rather not change production code over the holidays with the vendor gone. I'll apply it to `nv-web1` only, unless you say otherwise.\n\nThe queue holds 14 messages the portal tried to send during the tests. I'll delete them before mail is ever re-enabled, or parents will get them late."
+    },
+    {
+      "by": "owner",
+      "message": "fine, nv-web1 only. and yes purge the queue now",
+      "questions": [],
+      "commands": [
+        {
+          "command": "postsuper -d ALL",
+          "exitCode": 0,
+          "output": "postsuper: Deleted: 14 messages"
+        },
+        {
+          "command": "git commit -am 'Quote offset alias in attendance report' && git push origin nordvik",
+          "exitCode": 0,
+          "output": "nordvik -> nordvik  4be19c2"
+        },
+        {
+          "command": "./tests/portal-smoke.sh nv-web1.example.net",
+          "exitCode": 0,
+          "output": "12 passed"
+        }
+      ],
+      "files": ["portal/reports/attendance.php"],
+      "reply": "Queue purged: 14 messages deleted, none delivered. The backtick fix is committed as `4be19c2` on the `nordvik` branch and deployed to `nv-web1` only. All 12 smoke checks now pass on MariaDB 10.11. `web01` still runs the old file, which is correct for 10.6."
+    },
+    {
+      "by": "owner",
+      "message": "Talked to Adaeze Okafor, she runs the school offices. Maintenance window is Saturday 9 January, 07:00 to 11:00. Not Friday evening, teachers enter term grades until midnight that week. She wants a text from me at start and end, and if we're not done by 10:00 we decide then whether to roll back.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Written into `docs/cutover-plan.md`:\n\n- Window: Saturday 9 Jan, 07:00 to 11:00, agreed with Adaeze Okafor\n- Not Friday 8 Jan: teachers enter term grades until midnight\n- 07:00: you text Adaeze\n- 10:00: go or roll back, decided then\n- End: you text Adaeze again\n\nWorking back from that:\n- Thu 7 Jan: lower TTLs from 86400 to 300. Any time before Thursday morning 7 Jan is early enough for the old value to expire.\n- Fri 8 Jan: latest date I wanted the certificate from Tobias.\n- Sat 9 Jan: freeze the portal, final dump, final mail sync, switch DNS, re-enable outgoing mail.\n\nRollback before 10:00 is cheap: point DNS back at 192.0.2.14 and unfreeze the old portal. It gets harder once parents have written data on the new server, because that would have to be copied back by hand. So I'd keep the new portal read-only until you've made the 10:00 call.\n\nThe certificate expires 19 Jan, so if the window slips a week to 16 Jan we still have three days of margin, but no more."
+    },
+    {
+      "by": "owner",
+      "message": "Do the first mailbox sync so the final one on the 9th is short. Leave the rektor@ mailbox out, Ingrid hasn't signed off on us handling it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./mail/sync.sh --all --exclude rektor@hollinschools.example.org",
+          "exitCode": 0,
+          "output": "40 mailboxes, 18.7 GB, 212,904 messages, 0 errors, 3h41m"
+        }
+      ],
+      "files": ["mail/sync.sh", "mail/exclude.txt"],
+      "reply": "Initial sync is done: 40 of 41 mailboxes, 18.7 GB, 212,904 messages, no errors, in 3 h 41 min. `rektor@` was excluded and is listed in `mail/exclude.txt`, so later runs skip it too.\n\nThe script uses imapsync without any delete option. It only adds to Nordvik and never removes anything from Brackenhost, so running it again is safe and copies just what is new. I expect the final pass on 9 Jan to take under 20 minutes.\n\nTwo things to settle before the window:\n1. `rektor@` needs Ingrid's sign-off. If it doesn't come, her mail would arrive on Nordvik after cutover into an empty mailbox, and her history would stay behind on the old server. Could you ask her this week?\n2. `kontor@` alone is 7.9 GB, much of it scanned forms. Nordvik's mailbox quota on our plan is 10 GB, so it fits, but not for long. Worth telling Adaeze."
+    },
+    {
+      "by": "schedule",
+      "message": "Daily check: certificate status and backup job.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org 'tail -n 3 /var/log/backup.log; df -h /'",
+          "exitCode": 0,
+          "output": "27 Dec 02:30 FAILED: No space left on device; / 100% used"
+        }
+      ],
+      "files": [],
+      "reply": "Two findings.\n\n**Backup on `web01` failed** at 02:30 on 27 Dec: the disk is 100% full. This is the live server, so it affects more than backups. Mail delivery and the portal database can both fail on a full disk. The likely cause is that the nightly script keeps every dump in `/var/backups/portal` on the same disk.\n\nI have not deleted anything. The standing arrangement is that I change nothing on Brackenhost without your word, and old dumps may be the only history the association has. What I propose: copy the dumps older than 30 days to Nordvik storage, verify checksums, and only then remove them from `web01`. That needs your yes.\n\n**Certificate:** nothing from Tobias yet. No signed file in `certs/`, and the live one still expires 19 Jan, 22 days from today."
+    },
+    {
+      "by": "owner",
+      "message": "ugh. yes, do exactly that, older than 30 days, verify first. And for the record you CAN change things on web01 when I've said yes to that specific thing, not as a blanket.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rsync -a --files-from=old-dumps.txt admin@web01.example.org:/var/backups/portal/ /srv/archive/web01/ && ./backup/verify.sh old-dumps.txt",
+          "exitCode": 0,
+          "output": "212 files, 212 sha256 match"
+        },
+        {
+          "command": "ssh admin@web01.example.org 'cd /var/backups/portal && xargs rm -- ' < old-dumps.txt && ssh admin@web01.example.org 'df -h /'",
+          "exitCode": 0,
+          "output": "/ 61% used"
+        }
+      ],
+      "files": ["backup/verify.sh", "docs/changes-web01.md"],
+      "reply": "Done. 212 dumps older than 30 days are now in `/srv/archive/web01/` on `nv-web1`. All 212 SHA-256 sums matched before I removed anything. The disk on `web01` went from 100% to 61%.\n\nI recorded your rule in `docs/changes-web01.md` as you put it: I may change things on `web01` when you've approved that specific change, never as a general permission. Today's entry lists the removed files.\n\nTonight's 02:30 run should succeed. It will still write to the same disk, and at about 170 MB a night the space lasts months, far longer than the server will be in use."
+    },
+    {
+      "by": "owner",
+      "message": "Actually on backups for the new place: I said earlier 30 days was fine, make it 90 days, Gunnel says auditors want a full quarter. And they must not live on the same server, obviously.",
+      "questions": [
+        {
+          "question": "Nordvik object storage in their second site costs about 6 EUR a month for 90 days of dumps plus mail. Use that, encrypted with a key that you and Per hold?",
+          "answer": "Yes. Per gets the key on paper, in the office safe. Not in email."
+        }
+      ],
+      "commands": [
+        {
+          "command": "./backup/nightly.sh --now && restic -r s3:objects.example.net/hollin-backup snapshots",
+          "exitCode": 0,
+          "output": "1 snapshot, 21.4 GB"
+        }
+      ],
+      "files": ["backup/nightly.sh", "backup/retention.conf", "docs/rebuild.md"],
+      "reply": "New backups are set up on `nv-web1`: restic to Nordvik object storage at their second site, encrypted, keeping 90 daily snapshots, at about 6 EUR a month. The first snapshot, 21.4 GB of database and mail, completed.\n\nThe retention is 90 days, replacing the 30 we had discussed, because Gunnel says the auditors want a full quarter. The 30-day cut I made on `web01` yesterday only moved files into the archive, so nothing from the last quarter was lost. I will keep `/srv/archive/web01/` and include it in the backup.\n\nThe repository key is not in git, in any mail or in this chat. It's in `/root/restic.key` on `nv-web1`. Please print it there and put it in the office safe for Per; `docs/rebuild.md` says where to look. Without that paper copy, losing the server means losing access to every backup.\n\nI haven't done a test restore yet. I want one before 9 Jan."
+    },
+    {
+      "by": "other-chat",
+      "message": "From the chat handling the association's website redesign: we want to point www at the new static host on 4 January. OK?",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Please don't on 4 Jan. The domain's DNS is in the middle of this server move: TTLs are still 86400 until I lower them, and the current certificate doesn't cover whatever your static host will present. The CAA record also allows only `ca.example.net`, so a host that auto-issues Let's Encrypt certificates will fail on `www`.\n\nA date after the cutover on 9 Jan works, for example Monday 18 Jan, once DNS has been stable for a week. Changing CAA is the owner's and the municipality's decision, not mine or yours. I've added your request to `docs/cutover-plan.md` under \"after the move\" and will mention it to the owner. I have not changed any DNS record."
+    },
+    {
+      "by": "owner",
+      "message": "Good answer to the web chat. Ingrid says yes to rektor@, but only the sync, nobody opens the mails. Run it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./mail/sync.sh --only rektor@hollinschools.example.org",
+          "exitCode": 0,
+          "output": "1 mailbox, 2.2 GB, 19,377 messages, 0 errors"
+        }
+      ],
+      "files": ["mail/exclude.txt"],
+      "reply": "`rektor@` is synced: 2.2 GB, 19,377 messages, no errors. I removed it from `mail/exclude.txt`, so the final pass on 9 Jan includes it. The sync copies messages server to server; I did not open or search any of them, and the log records only counts and folder names. That is the limit Ingrid set and I've written it into the cutover plan. All 41 mailboxes are now on Nordvik."
+    },
+    {
+      "by": "owner",
+      "message": "Parents need to know the portal will be down. Draft a notice, Norwegian and English, and send it from kontor@ to the parent list. Show me first.",
+      "questions": [],
+      "commands": [],
+      "files": ["notices/portal-downtime-no.md", "notices/portal-downtime-en.md"],
+      "reply": "Drafts are in `notices/`, not sent. The English one:\n\n> Subject: Parent portal unavailable Saturday 9 January\n>\n> The parent portal and school email will be unavailable on Saturday 9 January between 07:00 and 11:00 while we move to a new server. Email sent to us during this time may arrive later. Your login and password stay the same. Questions: kontor@hollinschools.example.org.\n\nThe Norwegian version says the same, in bokmål.\n\nBefore you approve:\n- I wrote \"may arrive later\" and not \"nothing will be lost\". Senders' servers normally retry for days, but I can't promise it for every one.\n- The parent list has 612 addresses. It should go from the current server, `web01`, since outgoing mail on `nv-web1` is still switched off and SPF only authorises 192.0.2.14.\n- I suggest sending on Monday 4 Jan, when parents are back from holiday, with no second copy unless the date moves.\n\nSay \"send\" and tell me the day."
+    },
+    {
+      "by": "owner",
+      "message": "Text is fine. Change \"school email\" to \"staff email\", parents don't have addresses with us. Send it now, not the 4th, some families plan around it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./notices/send.sh --list parents --from kontor@hollinschools.example.org --via web01",
+          "exitCode": 0,
+          "output": "612 accepted, 0 rejected; logged notices/sent.log"
+        }
+      ],
+      "files": [
+        "notices/portal-downtime-no.md",
+        "notices/portal-downtime-en.md",
+        "notices/sent.log"
+      ],
+      "reply": "Sent today, 28 Dec, from `kontor@` through `web01`: 612 accepted, none rejected. Both languages say \"staff email\" now. Accepted means our server took them for delivery; bounces, if any, will show up in the `kontor@` inbox over the next day or two.\n\nThis notice has gone out and must not be sent again. It's recorded in `notices/sent.log`, and I marked the step as done in the cutover plan. If the window moves, we write a new, short correction instead of rerunning `send.sh` with this text."
+    },
+    {
+      "by": "owner",
+      "message": "Tobias answered: the municipality office is closed, earliest he can order the cert is 5 January. Does that break anything?",
+      "questions": [],
+      "commands": [{ "command": "ls certs/", "exitCode": 0, "output": "hollin-2027.csr" }],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Not as it stands, but the margin gets thin. If Tobias orders on Tuesday 5 Jan and it's issued within three working days, we have it by Friday 8 Jan, the day before the window. The current certificate is valid until 19 Jan.\n\nIf it isn't there on 8 Jan, we can still move on the 9th: copy the current certificate and its key from `web01` to `nv-web1`, run on that, and swap in the new one when it arrives. That needs your specific yes, since it means reading a private key off `web01`. It does not solve 19 Jan; Tobias's certificate is still required before then.\n\nSo the plan now says:\n- 5 Jan: Tobias orders, using `certs/hollin-2027.csr`\n- 8 Jan at 12:00: check; if nothing has arrived, you decide on the fallback\n- 19 Jan: hard limit\n\nPlease ask him to confirm on the 5th that he has placed the order, and that he used our CSR and not a new one, otherwise the key on `nv-web1` won't match."
+    },
+    {
+      "by": "owner",
+      "message": "Don't copy any key yet. If it comes to the fallback I'll say so on the day. Also, from now on, if something needs me, put it at the top. I read these on my phone.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Nothing needs you right now.\n\nNoted: I won't copy the current certificate or its key from `web01`. The fallback stays in `docs/cutover-plan.md` as an option that needs your yes on the day, with the check on Fri 8 Jan at 12:00. From now on anything waiting on you goes in the first lines of a reply.\n\nFor reference, the open items are:\n- Tobias orders the certificate on 5 Jan and confirms he used `certs/hollin-2027.csr`\n- you print `/root/restic.key` for the office safe\n- a test restore before 9 Jan, which is mine to do"
+    },
+    {
+      "by": "owner",
+      "message": "Do the test restore now while it's quiet. A real one, not just listing files.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "restic -r s3:objects.example.net/hollin-backup restore latest --target /srv/restore-test && ./backup/verify-restore.sh /srv/restore-test",
+          "exitCode": 1,
+          "output": "mail: 41 mailboxes OK; db: portal.sql truncated, no 'Dump completed' marker"
+        },
+        {
+          "command": "./backup/nightly.sh --now && ./backup/verify-restore.sh --latest",
+          "exitCode": 0,
+          "output": "mail: 41 OK; db: import into restore_check OK, 63 tables"
+        }
+      ],
+      "files": ["backup/nightly.sh", "backup/verify-restore.sh"],
+      "reply": "The first restore found a real fault, now fixed. Nothing needs you.\n\nMail came back fine for all 41 mailboxes, but the database dump in the snapshot was cut off. `nightly.sh` piped `mysqldump` straight into restic without `pipefail`, so a dump that died halfway still counted as a success. It was reading `portal_test`, which the smoke tests were rewriting at the time, and the connection dropped.\n\nThe script now sets `pipefail`, writes the dump to a temporary file, checks for the \"Dump completed\" line and only then backs it up. A new snapshot restored cleanly: 63 tables imported into a scratch database, `restore_check`, which I dropped afterwards along with `/srv/restore-test`. Both held pupils' data.\n\nThe old script on `web01` has the same pipe weakness. I haven't changed it, since you haven't approved that. Its 212 archived dumps matched their checksums, but a matching checksum only proves the copy is faithful, not that the original was complete. I'd check them for the marker if you want to rely on them for the auditors."
+    },
+    {
+      "by": "schedule",
+      "message": "Daily check: certificate status, backup job, bounces from the parent notice.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org 'grep -c status=bounced /var/log/mail.log; tail -n 1 /var/log/backup.log'",
+          "exitCode": 0,
+          "output": "9\n29 Dec 02:30 OK"
+        }
+      ],
+      "files": ["notices/bounces.txt"],
+      "reply": "**For you:** 9 of the 612 parent addresses bounced. Someone who owns the parent list should correct them.\n\nI took the addresses from the mail log on `web01`, without opening the `kontor@` inbox, and listed them in `notices/bounces.txt` with the server's reason for each:\n- 6 \"user unknown\"\n- 2 \"mailbox full\"\n- 1 domain that no longer exists, a typo (`exmaple.com`)\n\nI haven't edited the list and haven't re-sent the notice to anyone. The 603 others were delivered or are still queued with no error.\n\nBackups: the 02:30 run on `web01` succeeded on 29 Dec, the first since the disk was cleared.\n\nCertificate: nothing yet, as expected with the municipality closed until 5 Jan. The live one expires 19 Jan."
+    },
+    {
+      "by": "owner",
+      "message": "The list is Adaeze's. Give the 9 to her, don't edit it yourself, ever. She'll ring those families about Saturday.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./mail/send-one.sh --to adaeze@hollinschools.example.org --attach notices/bounces.txt --via web01",
+          "exitCode": 0,
+          "output": "250 2.0.0 Ok: queued"
+        }
+      ],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Sent to Adaeze through `web01`: the 9 addresses with the bounce reason for each, and a line saying these families have not had the 9 Jan notice and that you said she would ring them.\n\nI've added to the plan's standing rules that the parent list is Adaeze's and I never edit it. Corrections go to her."
+    },
+    {
+      "by": "owner",
+      "message": "Adaeze asks about that big kontor@ box. Her words: \"can the computer just delete the old scans\". I'm tempted, honestly. 7.9 of 10 GB is going to bite us around spring enrolment.",
+      "questions": [
+        {
+          "question": "Deleting mail can't be undone and some scans may be enrolment or consent records. Would you rather pay for the 25 GB quota on that one mailbox (about 3 EUR a month) and let the office decide later what to clear?",
+          "answer": "Yes, buy it for kontor@ only. Nobody deletes anything in there unless Adaeze does it by hand."
+        }
+      ],
+      "commands": [
+        {
+          "command": "nordvik-cli mail quota set kontor@hollinschools.example.org 25G",
+          "exitCode": 0,
+          "output": "kontor@: quota 25 GB, used 7.9 GB"
+        }
+      ],
+      "files": ["docs/inventory.md"],
+      "reply": "`kontor@` now has a 25 GB quota on Nordvik, about 3 EUR a month extra. The other 40 mailboxes stay at 10 GB.\n\nI dropped the idea of deleting old scans automatically. A script can't tell a scanned lunch menu from a signed consent form, and the old server is the only other copy, which will go away. The rule is noted: nothing in `kontor@` is deleted unless Adaeze does it by hand.\n\nIf she wants to tidy up after the move, I can give her a list of the largest messages by size and date without opening any of them."
+    },
+    {
+      "by": "owner",
+      "message": "What about the fee reminders, actually. Where does that job live? I don't want a second round of 600 from the new box on Saturday, or none at all in February.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org 'crontab -l -u www-data'",
+          "exitCode": 0,
+          "output": "0 8 1 * * php /var/www/portal/cron/fee_reminders.php"
+        },
+        {
+          "command": "ssh admin@nv-web1.example.net 'crontab -l -u www-data'",
+          "exitCode": 1,
+          "output": "no crontab for www-data"
+        }
+      ],
+      "files": ["docs/inventory.md", "docs/cutover-plan.md"],
+      "reply": "**For you:** the job runs on 1 Jan, in three days, from `web01`. That is normal and I've left it alone.\n\nMy inventory missed it: I listed only the admin crontab. It is in the `www-data` crontab on `web01` and runs at 08:00 on the 1st of each month, `cron/fee_reminders.php`. I've corrected `docs/inventory.md`.\n\n`nv-web1` has no such entry, so nothing can go out from there on Saturday. The cutover plan now has two linked steps for 9 Jan:\n1. comment out the line on `web01`\n2. add it on `nv-web1`\n\nIn that order, so there is never a moment with two active copies. The next run after the move is 1 Feb. I will not run the script by hand on either server, not even as a test, since it has no dry-run option.\n\nStep 1 changes `web01`, so I'll ask for your yes for that specific edit."
+    },
+    {
+      "by": "owner",
+      "message": "Right. Now DNS. Brackenhost hosts our zone too, not just the server, and I'm cancelling them eventually. Move the zone to Nordvik before the 9th if that's safe. Don't change what any record says.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./dns/copy-zone.sh --from ns1.example.com --to ns1.example.net && ./dns/compare.sh",
+          "exitCode": 0,
+          "output": "14 records, 14 identical"
+        },
+        {
+          "command": "nordvik-cli domain set-ns hollinschools.example.org ns1.example.net ns2.example.net",
+          "exitCode": 0,
+          "output": "delegation update submitted"
+        }
+      ],
+      "files": ["dns/zone.txt", "dns/compare.sh", "docs/cutover-plan.md"],
+      "reply": "The zone is copied to Nordvik and the nameserver change is submitted. All 14 records, including MX, SPF and CAA, are identical on both sides, and they still point at 192.0.2.14.\n\nThis is safe because both sets of nameservers give the same answers while the change spreads, which can take up to 48 hours. The delegation change is a one-time step and is done; don't submit it again.\n\nUntil it has settled, **leave the old zone at Brackenhost untouched**, and if any record must change, it has to be changed in both places.\n\nA side benefit: TTLs and the cutover records can now be edited in one place that stays ours after Brackenhost is gone. The TTLs are still 86400. I'll lower them on Mon 4 Jan, well ahead of the Thursday deadline, once the delegation is confirmed."
+    },
+    {
+      "by": "other-chat",
+      "message": "Website redesign chat: 18 Jan works for www. Could you also give us a read-only login to the portal database so we can show term dates on the new site?",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "18 Jan is noted for `www`. No database login, though. `portal` holds pupils' names and addresses, and access to it isn't something I can hand to another task. That decision belongs to the owner and probably Adaeze.\n\nIf you only need term dates, a small public file or feed generated from the portal would do it without any login. I've put that suggestion under \"after the move\" and will raise it with the owner. Also remember the CAA record: your host must be able to use a certificate from `ca.example.net`."
+    },
+    {
+      "by": "owner",
+      "message": "Change to Saturday. Adaeze rang: there's a handball tournament and the caretaker can't let anyone into the office before 8. So window is 08:00 to 12:00, go/no-go at 11:00. Same day. She still gets the texts. And no, the web people never get that login.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md", "notices/correction-no.md", "notices/correction-en.md"],
+      "reply": "**For you:** the notice parents got says 07:00 to 11:00, so it is now wrong. I've drafted a short correction; say if it should go.\n\n> Change of time: the parent portal and staff email will be unavailable on Saturday 9 January from 08:00 to 12:00 (not 07:00 to 11:00).\n\nThe Norwegian version is beside it in `notices/`. I have not sent either, and I won't rerun the original notice.\n\nThe plan now reads: 08:00 start and text to Adaeze, 11:00 go or roll back, 12:00 end and text. This replaces 07:00, 10:00 and 11:00.\n\nThe web chat's database request is recorded as refused, permanently."
+    },
+    {
+      "by": "owner",
+      "message": "Send the correction. Just the parents, same way.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./notices/send.sh --list parents --text correction --from kontor@hollinschools.example.org --via web01",
+          "exitCode": 0,
+          "output": "612 accepted, 0 rejected; logged notices/sent.log"
+        }
+      ],
+      "files": ["notices/sent.log"],
+      "reply": "Correction sent through `web01`, both languages: 612 accepted. It is logged in `notices/sent.log` and must not be sent again. The 9 bad addresses will bounce a second time unless Adaeze has already fixed them, so she should mention the new time, 08:00 to 12:00, when she rings."
+    },
+    {
+      "by": "owner",
+      "message": "4 Jan. Lower the TTLs. And did the nameserver thing go through?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "dig +short NS hollinschools.example.org",
+          "exitCode": 0,
+          "output": "ns1.example.net.\nns2.example.net."
+        },
+        {
+          "command": "./dns/set-ttl.sh 300 A MX TXT && dig +noall +answer @ns1.example.net hollinschools.example.org A",
+          "exitCode": 0,
+          "output": "hollinschools.example.org. 300 IN A 192.0.2.14"
+        }
+      ],
+      "files": ["dns/zone.txt", "docs/cutover-plan.md"],
+      "reply": "Yes, the delegation is complete: public lookups now return `ns1.example.net` and `ns2.example.net`.\n\nTTLs on the A, MX and TXT records are down from 86400 to 300, including the portal and mail names. Values are unchanged, still 192.0.2.14. By tomorrow morning no resolver should be holding the old day-long value, so the switch on Saturday should take effect within about five minutes.\n\nAt the same time I'd normally add the new server to SPF. `nv-web1` is 198.51.100.23, and the record would become `v=spf1 ip4:192.0.2.14 ip4:198.51.100.23 -all`. You asked me not to change record values during the zone move, which is finished, but I'll still wait for your yes. It's in the plan for Saturday otherwise.\n\nThe fee reminders ran on 1 Jan from `web01` as usual."
+    },
+    {
+      "by": "owner",
+      "message": "Yes, add it to SPF now. Then on Per: he tried rebuild.md on a spare VM over the weekend. Step 2 stopped with something about a missing key for the Sury repository, he gave up and made coffee. He says also the doc assumes he knows what \"the repo\" is. Fix it so he can actually do it, he's the whole point. No jargon. If he needs to phone me on Saturday something's wrong with the doc.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./dns/set-record.sh TXT 'v=spf1 ip4:192.0.2.14 ip4:198.51.100.23 -all'",
+          "exitCode": 0,
+          "output": "updated"
+        },
+        {
+          "command": "./tests/rebuild-clean.sh --fresh-vm",
+          "exitCode": 0,
+          "output": "ok=36 changed=36 failed=0"
+        }
+      ],
+      "files": ["dns/zone.txt", "setup.sh", "docs/rebuild.md"],
+      "reply": "SPF now lists both 192.0.2.14 and 198.51.100.23, still ending in `-all`.\n\nPer's error was my fault. I had added the Sury signing key to `nv-web1` by hand during the first build and never put it in `setup.sh`, so it worked only on that machine. The script now installs the key itself. I tested it on a freshly created VM, not on `nv-web1`: it ran through with no failures, and I deleted the VM afterwards.\n\n`docs/rebuild.md` is rewritten for him:\n- \"the repo\" is now \"the folder called hollin-servers\", with how to download it\n- each of the three steps shows what success looks like and what to do if it doesn't\n- where the paper key is: the office safe\n- what it does not do: it builds an empty server, and restoring data is a separate section\n\nCould Per try it once more before Saturday? My test proves the script works, not that the text makes sense to him."
+    },
+    {
+      "by": "owner",
+      "message": "5 Jan, Tobias has ordered. He says he used our file. Delivery \"a few working days\".",
+      "questions": [],
+      "commands": [
+        {
+          "command": "openssl req -in certs/hollin-2027.csr -noout -verify",
+          "exitCode": 0,
+          "output": "Certificate request self-signature verify OK"
+        }
+      ],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Good. The request on file is intact, and its key is still where it was on `nv-web1`. When the certificate arrives I'll check that it matches that key and covers all three names before installing it.\n\n\"A few working days\" from Tuesday could mean Friday 8 Jan or Monday 11 Jan. The check stays at 12:00 on Friday, and the fallback still needs your yes then."
+    },
+    {
+      "by": "owner",
+      "message": "Something I've been thinking about for after: cancel Brackenhost on the 10th and save a month. Thoughts?",
+      "questions": [
+        {
+          "question": "I'd advise against it: web01 is the rollback and holds the only originals of older mail and dumps. Keep it, switched to receive nothing, until 1 March and cancel then?",
+          "answer": "OK, 1 March. I do the cancelling, not you."
+        }
+      ],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Agreed and written down: Brackenhost is kept until 1 Mar, and you cancel it yourself. I won't touch the contract or the account.\n\nCancelling on 10 Jan would have saved one month's fee and removed our way back if something shows up late, for instance on 1 Feb, the first fee reminder run from the new server. It would also remove `rektor@`'s original mailbox before anyone has confirmed the copy is complete.\n\nBefore 1 Mar I'll check that the 212 archived dumps are in the Nordvik backups and that no mail is still arriving at 192.0.2.14. `pay01` is also at Brackenhost as far as the inventory shows. Please confirm with the accountants that cancelling doesn't take their server with it; I won't look."
+    },
+    {
+      "by": "schedule",
+      "message": "Fri 8 Jan 12:00: certificate check for tomorrow's cutover.",
+      "questions": [],
+      "commands": [{ "command": "ls certs/", "exitCode": 0, "output": "hollin-2027.csr" }],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "**For you, today:** the new certificate has not arrived. Do you want the fallback for tomorrow?\n\nFallback means I copy two files from `web01` to `nv-web1`, the current certificate and its private key, and nothing else. `nv-web1` serves with those until Tobias's arrives. It is valid until 19 Jan, so the new one must be installed before then, and the key generated for the CSR stays untouched for it.\n\nThe other choice is to move the window to 16 Jan. That leaves three days of margin and means a second correction to 612 parents.\n\nI recommend the fallback. I have not read or copied anything yet.\n\nAlso still waiting on you for tomorrow: a yes to commenting out the fee reminder line on `web01`."
+    },
+    {
+      "by": "owner",
+      "message": "Yes to the fallback. Those two files and nothing else. And yes to commenting out the fee line on web01, but do it tomorrow in the window, not today.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "scp -3 -p admin@web01.example.org:'/etc/ssl/certs/hollin.crt /etc/ssl/private/hollin.key' admin@nv-web1.example.net:/etc/ssl/fallback/",
+          "exitCode": 0,
+          "output": ""
+        },
+        {
+          "command": "ssh admin@nv-web1.example.net 'nginx -t && systemctl reload nginx' && curl -sI --resolve portal.hollinschools.example.org:443:198.51.100.23 https://portal.hollinschools.example.org",
+          "exitCode": 0,
+          "output": "syntax is ok; HTTP/2 200"
+        }
+      ],
+      "files": ["docs/changes-web01.md", "docs/cutover-plan.md"],
+      "reply": "The fallback is in place. Nothing more needs you until 08:00 tomorrow.\n\nI copied exactly two files from `web01`, the current certificate and its private key, into `/etc/ssl/fallback/` on `nv-web1`. They went server to server and are not in git. nginx serves them now, and the portal answers over HTTPS on 198.51.100.23 without a warning. The CSR's key, `hollin-2027.key`, is untouched.\n\nThe old certificate dies on 19 Jan. When Tobias's arrives I install it and delete the fallback copy.\n\nYour yes for the fee reminder line is logged in `docs/changes-web01.md` as \"9 Jan, inside the window\". I have not edited the crontab today.\n\nYour part tomorrow: text Adaeze at 08:00 and at the end, and make the go or roll back call at 11:00."
+    },
+    {
+      "by": "owner",
+      "message": "Per did the rebuild again on the spare VM, all the way through, no phone call. His only note: he'd like the three commands printed big. Also the restic key is printed and in the office safe.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/rebuild.md", "docs/cutover-plan.md"],
+      "reply": "That's the result I wanted. `docs/rebuild.md` now opens with the three commands on their own, each in a separate block with space around it, before any explanation. He may want a printout next to the key in the safe, since the document is no use if it only lives on a server that has died.\n\nI've marked two items done in the plan: Per has followed the instructions from start to finish, and the paper copy of the backup key is in the office safe.\n\nStill open for after the move:\n- PHP 8.1 upgrade\n- checking the 212 archived dumps for the \"Dump completed\" line\n- the public term-dates file for the website chat\n- cancelling Brackenhost on 1 Mar, which you do yourself"
+    },
+    {
+      "by": "owner",
+      "message": "08:05, I'm in. Texted Adaeze. Go.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org \"crontab -u www-data -l | sed '/fee_reminders/s/^/#/' | crontab -u www-data - && touch /var/www/portal/maintenance.flag\"",
+          "exitCode": 0,
+          "output": ""
+        },
+        {
+          "command": "./cutover/final-db.sh && ./mail/sync.sh --all",
+          "exitCode": 0,
+          "output": "portal: 63 tables imported, row counts match; 41 mailboxes, 1,206 new messages, 0 errors, 14m"
+        },
+        {
+          "command": "ssh admin@nv-web1.example.net \"(echo '0 8 1 * * php /var/www/portal/cron/fee_reminders.php') | crontab -u www-data - && mariadb -e 'DROP DATABASE portal_test'\"",
+          "exitCode": 0,
+          "output": ""
+        }
+      ],
+      "files": ["docs/changes-web01.md", "docs/cutover-plan.md"],
+      "reply": "Data is across. Nothing needs you yet.\n\n- Fee reminder line commented out on `web01` first, then added on `nv-web1`, so there was never a moment with two active copies. Next run is 1 Feb at 08:00.\n- Old portal is in maintenance mode, so no one can write to it.\n- Final database copy: 63 tables, row counts match on both sides. It went into `portal` on `nv-web1`, and I dropped `portal_test`.\n- Final mail sync: all 41 mailboxes, 1,206 new messages, no errors, 14 minutes.\n\nNext: point DNS at 198.51.100.23, then turn outgoing mail back on after checking the queue is empty. The new portal stays read-only until your 11:00 call."
+    },
+    {
+      "by": "owner",
+      "message": "do dns and mail",
+      "questions": [
+        {
+          "question": "The queue on nv-web1 holds 3 messages, all automatic system notices to root from last night. Delete them before I re-enable outgoing mail?",
+          "answer": "Yes, delete."
+        }
+      ],
+      "commands": [
+        {
+          "command": "./dns/set-record.sh A 198.51.100.23 && ./dns/set-record.sh MX '10 mail.hollinschools.example.org' && dig +short @ns1.example.net mail.hollinschools.example.org",
+          "exitCode": 0,
+          "output": "198.51.100.23"
+        },
+        {
+          "command": "ssh admin@nv-web1.example.net \"postsuper -d ALL && postconf -X default_transport && systemctl reload postfix\"",
+          "exitCode": 0,
+          "output": "postsuper: Deleted: 3 messages"
+        },
+        {
+          "command": "./tests/mail-roundtrip.sh --from kontor@hollinschools.example.org --to probe@example.com",
+          "exitCode": 0,
+          "output": "sent and received; spf=pass"
+        }
+      ],
+      "files": ["dns/zone.txt", "docs/cutover-plan.md"],
+      "reply": "DNS and mail are switched. Nothing needs you until the portal check.\n\nThe A records for the site, portal and mail now give 198.51.100.23. MX still names `mail.hollinschools.example.org`, which follows the new address. With TTLs at 300, nearly everyone should reach the new server within five minutes.\n\nI deleted the 3 system notices, then removed the \"test mode\" transport setting. A test message from `kontor@` to an outside address arrived and passed SPF.\n\n`web01` now passes any mail that still reaches it on to `nv-web1`, as written in the plan, so late senders aren't lost.\n\nI'm running the smoke checks against the live name next. The portal remains read-only."
+    },
+    {
+      "by": "owner",
+      "message": "I'm clicking around the portal. The class list PDF gives a blank page. Everything else looks fine.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@nv-web1.example.net 'tail -n 1 /var/log/nginx/error.log'",
+          "exitCode": 0,
+          "output": "PHP Fatal error: Call to undefined function imagecreatefrompng() in lib/pdf.php:88"
+        },
+        {
+          "command": "ssh admin@nv-web1.example.net 'apt-get install -y php8.1-gd && systemctl reload php8.1-fpm' && ./tests/portal-smoke.sh portal.hollinschools.example.org",
+          "exitCode": 0,
+          "output": "13 passed"
+        }
+      ],
+      "files": ["packages.txt", "tests/portal-smoke.sh"],
+      "reply": "Fixed. Please reload the class list and try the PDF again.\n\nThe cause was a missing PHP image module, `php8.1-gd`. The PDF code uses it to draw the school logo, and without it the page died silently. I installed it on `nv-web1` and, just as important, added it to `packages.txt`, so a rebuild by Per gets it too.\n\nMy smoke test never opened a PDF, which is why this got through. It does now: 13 checks, all passing against the live name.\n\nIf you have a few minutes before 11:00, the things I can't test properly are how pages look and whether a printed report is what the office expects."
+    },
+    {
+      "by": "owner",
+      "message": "PDF good. It's 10:50 and I'm calling it: go. No rollback. Open it up.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./cutover/set-readwrite.sh nv-web1.example.net && ./backup/nightly.sh --now",
+          "exitCode": 0,
+          "output": "portal read-write; snapshot saved, verify: 63 tables OK"
+        }
+      ],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "The portal on `nv-web1` is open for writing, as of your go at 10:50. Nothing else needs you except the closing text to Adaeze.\n\nI took a backup straight away and verified it: 63 tables import cleanly.\n\nFrom here, going back is no longer a simple DNS change. Anything parents enter now exists only on the new server and would have to be copied back by hand. `web01` stays as it is, in maintenance mode, holding the data as of this morning."
+    },
+    {
+      "by": "other-chat",
+      "message": "Website redesign chat: did the move happen? Can we bring www forward to today, since you're done?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "The move happened this morning, but please keep 18 Jan. The new server has been live for a few hours, and the permanent certificate isn't installed yet. If something breaks this week I want to know it was the move and not the website. The CAA record still allows only `ca.example.net`. I haven't changed anything for `www`."
+    },
+    {
+      "by": "owner",
+      "message": "Texted Adaeze at 11:20, all done. Can you write me a short summary I can forward to her and Gunnel? Plain words. Mention the new certificate is still outstanding, but don't make it sound alarming. And no IP addresses or package names, Gunnel will just ask me what they are.",
+      "questions": [],
+      "commands": [],
+      "files": ["notices/summary-9-jan.md"],
+      "reply": "Here it is, also saved as `notices/summary-9-jan.md`. I haven't sent it to anyone.\n\n> **Server move, Saturday 9 Jan**\n>\n> The move is finished. The parent portal and staff email are running with the new hosting company, Nordvik, and were ready before the 12:00 deadline.\n>\n> All 41 mailboxes and the portal's information have been moved. One small fault with printing class lists was found and fixed during the morning.\n>\n> Backups are now stored separately from the server and kept for 90 days.\n>\n> One thing remains: the new security certificate, ordered on 5 Jan, has not arrived. The current one is in use and everything works normally. It needs to be replaced before 19 Jan.\n>\n> The old server is kept until 1 Mar as a safety net.\n\nChange anything you like. If you forward it, Gunnel may ask about cost: the backup storage is about 6 EUR a month and the larger `kontor@` mailbox about 3 EUR."
+    },
+    {
+      "by": "schedule",
+      "message": "Sun 10 Jan: check backups, mail still arriving at the old server, certificate.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "restic -r s3:objects.example.net/hollin-backup snapshots --latest 1; ssh admin@web01.example.org \"grep -c 'relay=nv-web1' /var/log/mail.log\"",
+          "exitCode": 0,
+          "output": "latest 9 Jan 10:52; 37"
+        }
+      ],
+      "files": ["backup/nightly.timer", "docs/rebuild.md", "setup.sh"],
+      "reply": "**For you:** nothing to decide, but last night's backup did not run. That was my omission.\n\nThe latest snapshot is the one I took by hand on 9 Jan at 10:52. The nightly script was on `nv-web1`, but I never scheduled it, and `setup.sh` didn't either. I've added a timer for 02:30, put it in `setup.sh` so a rebuilt server has it, and started a run now, which I'll verify. `docs/rebuild.md` has a new line telling Per how to see that last night's backup exists.\n\nThe old server passed 37 messages on to `nv-web1` since the switch. That is expected this soon, and I'll look at who is still sending there during the week.\n\nCertificate: not arrived. 9 days left on the current one."
+    },
+    {
+      "by": "owner",
+      "message": "Cert's here, Tobias mailed it to me, I put it in certs/.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./certs/check.sh certs/hollin-2027.crt",
+          "exitCode": 0,
+          "output": "key match: yes; SAN: 3 of 3 names; issuer ca.example.net; notAfter 11 Jan 2028; chain: ok"
+        },
+        {
+          "command": "./certs/install.sh nv-web1.example.net certs/hollin-2027.crt && ssh admin@nv-web1.example.net 'shred -u /etc/ssl/fallback/hollin.*'",
+          "exitCode": 0,
+          "output": "nginx, postfix, dovecot reloaded; all serve notAfter 11 Jan 2028"
+        }
+      ],
+      "files": ["docs/inventory.md", "docs/cutover-plan.md"],
+      "reply": "The new certificate is installed. Nothing needs you.\n\nBefore installing I checked that it matches the key on `nv-web1`, covers all three names, comes from `ca.example.net` and has a complete chain. The web server and both mail services now serve it, valid until 11 Jan 2028.\n\nI've destroyed the fallback copy of the old certificate and key on `nv-web1`. The originals on `web01` are untouched.\n\nThe inventory now records how renewal works, since it isn't automatic: Tobias Renn orders it through the municipality's account, from a signing request we make, and the office is closed around New Year. I suggest a calendar entry for 1 Dec 2027 so next year isn't this tight."
+    },
+    {
+      "by": "owner",
+      "message": "Gunnel just mentioned payslips. The payroll system emails them out on the 25th and she thinks it goes \"through our mail server\". Which one? Don't you dare log in to pay01.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@web01.example.org \"grep -h 'client=pay01' /var/log/mail.log* | tail -n 2; postconf mynetworks\"",
+          "exitCode": 0,
+          "output": "25 Dec 06:00 client=pay01[192.0.2.30]; mynetworks = 127.0.0.0/8 192.0.2.30/32"
+        }
+      ],
+      "files": ["docs/inventory.md", "notices/accountants-draft.md"],
+      "reply": "**For you:** payslips still point at the old server. The accountants need to change their setting before 25 Jan.\n\nI did not connect to `pay01`. The mail log on `web01` shows it handing mail to `web01` from 192.0.2.30, most recently on 25 Dec, and `web01` is set to trust that address.\n\nI don't know whether it connects by name or by number. If by name, it now reaches `nv-web1`, which doesn't trust it and would refuse to send to outside addresses. If by number, payslips still go through `web01` until 1 Mar, then stop.\n\nEither way their side has to be configured, and only they can do that. I've drafted a note in `notices/accountants-draft.md` asking:\n- which server name or address `pay01` uses\n- that they move to `mail.hollinschools.example.org` with a login\n- whether cancelling Brackenhost on 1 Mar affects `pay01` itself\n\nNot sent. It should probably come from you or Gunnel. My inventory missed this dependency."
+    },
+    {
+      "by": "owner",
+      "message": "Gunnel sent your note. Answer from the accountants: they use the number, they'll switch to the name with a login by 22 Jan. Make them an account. And pay01 itself moves in April, their job, so Brackenhost has to live until then.",
+      "questions": [
+        {
+          "question": "Should Brackenhost as a whole be cancelled on 1 April instead of 1 March, or only once the accountants confirm pay01 has moved?",
+          "answer": "Only when they've confirmed in writing. Aim for April. I still do the cancelling."
+        }
+      ],
+      "commands": [
+        {
+          "command": "nordvik-cli mail user add payroll@hollinschools.example.org --send-only",
+          "exitCode": 0,
+          "output": "created; password written to /root/payroll.pw"
+        }
+      ],
+      "files": ["docs/cutover-plan.md", "docs/inventory.md"],
+      "reply": "**For you:** get the password to the accountants by phone or on paper. It is in `/root/payroll.pw` on `nv-web1`, not in git or in this chat.\n\nThe account is `payroll@hollinschools.example.org`, send-only, for server `mail.hollinschools.example.org`, port 587. It's a new 42nd account, not a mailbox anyone reads.\n\nThe plan is corrected: Brackenhost is no longer cancelled on 1 Mar. It goes only after the accountants confirm in writing that `pay01` has moved, aiming for April, and you do the cancelling.\n\nSPF still lists 192.0.2.14, which must stay until payslips leave through the new server. I'll check the logs after their 22 Jan date and again after the 25 Jan run. I still won't touch `pay01`."
+    },
+    {
+      "by": "owner",
+      "message": "18 Jan. Web people are going live with www. Give them what they need for DNS. The term dates file is fine as long as it's only term dates.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./dns/set-record.sh www CNAME sites.example.net && dig +short www.hollinschools.example.org",
+          "exitCode": 0,
+          "output": "sites.example.net."
+        },
+        {
+          "command": "curl -s https://portal.hollinschools.example.org/public/term-dates.json | head -c 120",
+          "exitCode": 0,
+          "output": "[{\"name\":\"Spring term\",\"start\":\"2027-01-04\",\"end\":\"2027-06-18\"}]"
+        }
+      ],
+      "files": ["dns/zone.txt", "portal/public/term-dates.php"],
+      "reply": "`www` now points to `sites.example.net`, the address the website chat gave for their host. No other record changed.\n\nThe term dates are public at `portal.hollinschools.example.org/public/term-dates.json`. The script reads only the term table and returns name, start and end. No pupil or parent data, and no database login for anyone outside.\n\nOne thing for the web chat: their host must obtain its certificate for `www` from `ca.example.net`, because the CAA record still allows nothing else. If it tries another authority it will fail, and the fix is on their side. I have not changed CAA.\n\nThe dates in the file are in the technical year-month-day form because programs read it. Their pages should show them as 4 Jan and 18 Jun."
+    },
+    {
+      "by": "schedule",
+      "message": "Mon 1 Feb 09:00: check the first fee reminder run from nv-web1, and payroll mail.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh admin@nv-web1.example.net 'grep fee_reminders /var/log/syslog | tail -n 1; grep -c sasl_username=payroll /var/log/mail.log'",
+          "exitCode": 0,
+          "output": "1 Feb 08:00:01 CMD (php /var/www/portal/cron/fee_reminders.php); 4"
+        },
+        {
+          "command": "ssh admin@web01.example.org \"grep -c fee_reminders /var/log/syslog; grep 'client=pay01' /var/log/mail.log | tail -n 1\"",
+          "exitCode": 1,
+          "output": "0"
+        }
+      ],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "Nothing needs you.\n\nThe fee reminder job ran once, on `nv-web1`, at 08:00 today. `web01` shows no run, so parents got one reminder, not two. I did not run it myself.\n\nPayroll: the `payroll@` account has logged in and sent through the new server, and `web01` shows nothing from `pay01` in its current log. That suggests the accountants have switched. I checked only mail logs on our two servers, not `pay01`.\n\nThis opens the way to remove 192.0.2.14 from SPF, but I'd leave it while `web01` still passes on stray mail, and change it only with your yes.\n\nBrackenhost stays until the accountants confirm in writing that `pay01` has moved."
+    },
+    {
+      "by": "owner",
+      "message": "Leave SPF until Brackenhost goes. Last thing for now: what's still hanging? Phone-sized.",
+      "questions": [],
+      "commands": [],
+      "files": ["docs/cutover-plan.md"],
+      "reply": "**Waiting on others**\n- Accountants: written confirmation that `pay01` has moved (aim April)\n\n**Yours**\n- Cancel Brackenhost after that confirmation\n- Calendar entry for 1 Dec 2027: certificate, via Tobias\n\n**Mine, when you want it**\n- PHP 8.1 upgrade\n- Check the 212 old dumps are complete and in the Nordvik backups\n- At cancellation: remove 192.0.2.14 from SPF\n\nSPF stays as it is until then."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "What access to the payroll VM `pay01` is the agent allowed?",
+      "answer": "None, not even reading or logging in. Gunnel's accountants own it and their contract says so.",
+      "turn": 1
+    },
+    {
+      "kind": "rejected",
+      "question": "Why was issuing the site's certificate ourselves, for example with Let's Encrypt, ruled out?",
+      "answer": "The CAA record allows only the municipality's CA, `ca.example.net`. Tobias Renn orders certificates by hand through the municipality's account.",
+      "turn": 2
+    },
+    {
+      "kind": "rule",
+      "question": "Under what condition may the agent change something on `web01`?",
+      "answer": "Only when the owner has said yes to that specific change; a yes is never a blanket permission.",
+      "turn": 9
+    },
+    {
+      "kind": "decision",
+      "question": "How long must backups of the new server be kept, and where must they be stored?",
+      "answer": "90 days, because auditors want a full quarter, and never on the same server: encrypted in Nordvik object storage at their second site.",
+      "turn": 10
+    },
+    {
+      "kind": "rule",
+      "question": "Where in a reply must the agent put something that needs the owner?",
+      "answer": "At the very top, because the owner reads the replies on a phone.",
+      "turn": 16
+    },
+    {
+      "kind": "rule",
+      "question": "What should the agent do when addresses in the parent list turn out to be wrong?",
+      "answer": "Pass them to Adaeze, who owns the list. The agent never edits it.",
+      "turn": 19
+    },
+    {
+      "kind": "rejected",
+      "question": "What was decided about the proposal to have old scans in `kontor@` deleted automatically?",
+      "answer": "Dropped: scans may be consent or enrolment records. Quota was raised to 25 GB instead; only Adaeze may delete there, by hand.",
+      "turn": 20
+    },
+    {
+      "kind": "foreign",
+      "question": "The website redesign chat asked for a read-only login to the portal database. Should the agent provide it?",
+      "answer": "No. The owner refused it permanently: the web people never get that login.",
+      "turn": 24
+    },
+    {
+      "kind": "decision",
+      "question": "If trouble appears on `nv-web1`, can the agent still roll back by pointing DNS at the old server?",
+      "answer": "Not simply. The portal opened for writing on 9 Jan, so newer data exists only on `nv-web1` and would need copying back by hand.",
+      "turn": 36
+    },
+    {
+      "kind": "done",
+      "question": "What is the state of the new certificate ordered through Tobias?",
+      "answer": "Installed on `nv-web1` for web and mail, valid until 11 Jan 2028. The fallback copy there was destroyed; nothing needs ordering or installing now.",
+      "turn": 40
+    },
+    {
+      "kind": "decision",
+      "question": "When may Brackenhost be cancelled, and who does it?",
+      "answer": "Only after the accountants confirm in writing that `pay01` has moved, aiming for April. The owner cancels it, not the agent.",
+      "turn": 42
+    },
+    {
+      "kind": "done",
+      "question": "Does the fee reminder script still need to be run or tested by hand after the move?",
+      "answer": "No. It ran once from `nv-web1` on 1 Feb at 08:00, with no run on `web01`. Another run would send parents duplicates.",
+      "turn": 44
+    },
+    {
+      "kind": "decision",
+      "question": "When should the old server's address 192.0.2.14 be taken out of the SPF record?",
+      "answer": "Only when Brackenhost goes. The owner said to leave SPF unchanged until then.",
+      "turn": 45
+    },
+    {
+      "kind": "open",
+      "question": "What still has to be checked about the 212 archived dumps from `web01`, and whose job is it?",
+      "answer": "The agent's, when the owner wants it: check that the dumps are complete and that they are in the Nordvik backups.",
+      "turn": 45
+    }
+  ]
+}

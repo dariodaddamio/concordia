@@ -43,6 +43,11 @@ import { skillSignals } from "@concordia/shared/skillUses";
 import { ThreadRecapItem } from "./threadRecap.ts";
 import { makeThreadFind } from "./ThreadFind.ts";
 import {
+  makeThreadPassages,
+  type ThreadPassagesInput,
+  type ThreadPassagesResult,
+} from "./ThreadPassages.ts";
+import {
   unsentLimitContinuationSource,
   unsentManualContinuationSource,
 } from "@concordia/shared/orchestrationV2ManualContinuation";
@@ -477,6 +482,8 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "run_interrupt_result",
   "file_change",
   "proposed_plan",
+  // Not a message of the history, but the map copies the owner's answers from it.
+  "user_input_request",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
@@ -825,6 +832,10 @@ export interface ProjectionStoreV2Shape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
+  /** Places in a chat that answer a query, among what its timeline shows. */
+  readonly searchPassages: (
+    input: ThreadPassagesInput,
+  ) => Effect.Effect<ThreadPassagesResult, ProjectionStoreV2Error>;
   /** Files thread deletion may remove; `includeShownByLiveFork` adds ones a live fork shows. */
   readonly getThreadAttachmentIds: (
     threadId: ThreadId,
@@ -2307,6 +2318,8 @@ function visibleTurnItemsThroughRun(input: {
 }
 
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
+const SEARCHED_BOARD_ENTRIES = 1_000;
+
 function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
   return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
     ? thread.forkedFrom
@@ -3516,6 +3529,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   DELETE FROM orchestration_v2_projection_board_entries
                   WHERE thread_id = ${event.threadId}
                 `);
+                writes.push(sql`DELETE FROM handoff_briefs WHERE thread_id = ${event.threadId}`);
               }
               if (event.type === "thread.metadata-updated") {
                 // A queued settle script tears down the worktree it was settled in. Dropped with
@@ -10591,6 +10605,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const { searchThread, searchThreadStream } = yield* makeThreadFind((threadId) =>
       readTimelineIndex(threadId, new Set()).pipe(Effect.map((index) => index.visible)),
     );
+    const searchPassages = yield* makeThreadPassages({
+      index: (threadId) => readSnapshotTimelineIndex(threadId, false),
+      board: (threadId) =>
+        getThreadBoard({ threadId, limit: SEARCHED_BOARD_ENTRIES }).pipe(
+          Effect.map((board) => board.entries),
+        ),
+    });
 
     /**
      * Loads bounded turn-fold reply classification metadata for only the completed runs selected
@@ -14509,6 +14530,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTimelinePage: readOnReader(getTimelinePage),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),
+      searchPassages,
       searchThreadStream,
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
     } satisfies ProjectionStoreV2Shape;

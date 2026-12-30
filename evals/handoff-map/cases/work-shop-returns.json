@@ -1,0 +1,510 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "git status -sb && ls . shop && grep -iE '^(django|celery|psycopg)' requirements.txt",
+      "exitCode": 0,
+      "output": "## main...origin/main\n.:\ndeploy.sh  drafts  manage.py  requirements.txt  scripts  shop  templates\n\nshop:\n__init__.py  accounts  catalog  celery.py  orders  payments  settings.py  shipping  urls.py  wsgi.py\ncelery==5.4.0\nDjango==5.1.4\npsycopg[binary]==3.2.3"
+    },
+    {
+      "turn": 1,
+      "command": "grep -nE 'shipped_at|delivered|_ore|gift' shop/orders/models.py",
+      "exitCode": 0,
+      "output": "33:    total_ore = models.PositiveIntegerField()\n34:    shipping_fee_ore = models.PositiveIntegerField(default=0)\n35:    gift_wrap_fee_ore = models.PositiveIntegerField(default=0)\n36:    gift_card_ore = models.PositiveIntegerField(default=0)\n39:    shipped_at = models.DateTimeField(null=True)\n41:    refunded_at = models.DateTimeField(null=True)\n58:    unit_price_ore = models.PositiveIntegerField()\n59:    discount_percent = models.PositiveSmallIntegerField(default=0)"
+    },
+    {
+      "turn": 1,
+      "command": "grep -n '^def \\|^class ' shop/shipping/posthaste.py; grep -rn 'paylane.refund\\|refund(' shop/ --include=*.py",
+      "exitCode": 0,
+      "output": "9:class PostHasteError(Exception):\n18:def _client():\n27:def book_shipment(order):\n64:def get_tracking(tracking_number):\n81:def service_points(postcode):\nshop/payments/paylane.py:88:def refund(charge_id, amount_ore):\n\n(no call sites for refund outside its definition)"
+    },
+    {
+      "turn": 2,
+      "command": "git switch -c returns-feature && python manage.py startapp returns shop/returns",
+      "exitCode": 1,
+      "output": "Switched to a new branch 'returns-feature'\nCommandError: '/home/user/papperslyktan/shop/returns' does not exist. Django's startapp needs the destination directory to exist before it can write the app into it when a path is given as the second argument."
+    },
+    {
+      "turn": 2,
+      "command": "mkdir -p shop/returns && python manage.py startapp returns shop/returns && sed -i \"s/name = 'returns'/name = 'shop.returns'/\" shop/returns/apps.py && grep -n 'name' shop/returns/apps.py && ls shop/returns",
+      "exitCode": 0,
+      "output": "4:class ReturnsConfig(AppConfig):\n5:    default_auto_field = 'django.db.models.BigAutoField'\n6:    name = 'shop.returns'\n__init__.py  admin.py  apps.py  migrations  models.py  tests.py  views.py"
+    },
+    {
+      "turn": 2,
+      "command": "python manage.py makemigrations returns && python manage.py migrate returns && python manage.py showmigrations returns",
+      "exitCode": 0,
+      "output": "Migrations for 'returns':\n  shop/returns/migrations/0001_initial.py\n    + Create model ReturnRequest\n    + Create model ReturnLine\nOperations to perform:\n  Apply all migrations: returns\nRunning migrations:\n  Applying returns.0001_initial... OK\nreturns\n [X] 0001_initial"
+    },
+    {
+      "turn": 4,
+      "command": "grep -oE '^PH_[A-Z_]+' .env; grep -rn 'PH_' shop/settings.py",
+      "exitCode": 0,
+      "output": "PH_SANDBOX_KEY\nPH_SANDBOX_URL\nshop/settings.py:142:PH_API_KEY = os.environ.get('PH_LIVE_KEY') or os.environ.get('PH_SANDBOX_KEY')\nshop/settings.py:143:PH_BASE_URL = os.environ.get('PH_BASE_URL', 'https://api.posthaste.example.com')\n\nNote: local .env has only sandbox entries; base URL defaults to the live host unless PH_BASE_URL is set."
+    },
+    {
+      "turn": 4,
+      "command": "python scripts/try_label.py --sandbox --count 1",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/papperslyktan/scripts/try_label.py\", line 22, in <module>\n    label = posthaste.create_return_label(order, key='ret-try-1')\n  File \"/home/user/papperslyktan/shop/shipping/posthaste.py\", line 97, in create_return_label\n    raise PostHasteError(r.status_code, r.text)\nshop.shipping.posthaste.PostHasteError: (401, '{\"error\":\"key_environment_mismatch\",\"detail\":\"sandbox key used against live host\"}')"
+    },
+    {
+      "turn": 4,
+      "command": "set -a; . ./.env; set +a; PH_BASE_URL=$PH_SANDBOX_URL python scripts/try_label.py --sandbox --count 1",
+      "exitCode": 0,
+      "output": "base_url=https://sandbox.posthaste.example.com\nkey=PH_SANDBOX_KEY\nPOST /v1/returns/labels  Idempotency-Key: ret-try-1\n201 Created in 7.9s\ntracking: PHSBX0000417\nlabel: /tmp/ret-try-1.pdf (48 KB, 1 page)\nrepeat with same key: 200, same tracking PHSBX0000417 (no second label)"
+    },
+    {
+      "turn": 5,
+      "command": "grep -rnE '\\b14\\b' shop/returns templates/pages",
+      "exitCode": 0,
+      "output": "shop/returns/rules.py:7:RETURN_WINDOW_DAYS = 14\nshop/returns/tests/test_rules.py:31:    def test_day_14_is_accepted(self):\nshop/returns/tests/test_rules.py:36:    def test_day_15_is_refused(self):\ntemplates/pages/kopvillkor.html:58:  <p>Du har 14 dagars ångerrätt från den dag du tar emot varan.</p>\ntemplates/pages/kopvillkor.html:74:  <p>You have 14 days to withdraw from your purchase from the day you receive it.</p>"
+    },
+    {
+      "turn": 5,
+      "command": "sed -i 's/^RETURN_WINDOW_DAYS = 14/RETURN_WINDOW_DAYS = 30/' shop/returns/rules.py && python manage.py test shop.returns.tests.test_rules",
+      "exitCode": 1,
+      "output": "Found 9 test(s).\n......F..\n======================================================================\nFAIL: test_day_15_is_refused (shop.returns.tests.test_rules.WindowTests)\n----------------------------------------------------------------------\n  File \"/home/user/papperslyktan/shop/returns/tests/test_rules.py\", line 39, in test_day_15_is_refused\n    self.assertFalse(is_within_window(order, day(15)))\nAssertionError: True is not false\n\nRan 9 tests in 0.214s\nFAILED (failures=1)"
+    },
+    {
+      "turn": 6,
+      "command": "python manage.py makemigrations returns --name reason && python manage.py migrate returns",
+      "exitCode": 0,
+      "output": "Migrations for 'returns':\n  shop/returns/migrations/0002_reason.py\n    + Add field reason to returnrequest\n    + Add field photo to returnrequest\nOperations to perform:\n  Apply all migrations: returns\nRunning migrations:\n  Applying returns.0002_reason... OK"
+    },
+    {
+      "turn": 6,
+      "command": "grep -nE 'MEDIA_(ROOT|URL)' shop/settings.py; grep -n 'media' shop/urls.py; python -c 'import PIL; print(\"Pillow\", PIL.__version__)'",
+      "exitCode": 0,
+      "output": "shop/settings.py:118:MEDIA_URL = '/media/'\nshop/settings.py:119:MEDIA_ROOT = BASE_DIR / 'media'\nshop/urls.py:24:# product images under /media/ are served by nginx in staging and production\nshop/urls.py:25:if settings.DEBUG:\nshop/urls.py:26:    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)\nPillow 11.0.0"
+    },
+    {
+      "turn": 7,
+      "command": "python scripts/try_refund.py --sandbox --split --full",
+      "exitCode": 0,
+      "output": "order: total 54900  gift_card 20000  card 34900\nPOST /v2/charges -> 201 ch_sbx_7Qd2\nPOST /v2/refunds amount=54900 -> 201 re_sbx_1Ha9 status=succeeded\n  card:      34900\n  gift_card: 20000\nfull refund on split tender: OK"
+    },
+    {
+      "turn": 7,
+      "command": "grep -rn 'gift_card' shop/payments/ shop/orders/models.py | head",
+      "exitCode": 0,
+      "output": "shop/payments/giftcard.py:14:class GiftCard(models.Model):\nshop/payments/giftcard.py:19:    balance_ore = models.PositiveIntegerField()\nshop/payments/giftcard.py:41:def credit(card, amount_ore, reference):\nshop/payments/paylane.py:52:    if order.gift_card_ore:\nshop/payments/paylane.py:53:        payload['tenders'] = [{'type': 'gift_card', 'amount': order.gift_card_ore},\nshop/orders/models.py:36:    gift_card_ore = models.PositiveIntegerField(default=0)"
+    },
+    {
+      "turn": 8,
+      "command": "python manage.py makemigrations returns --name manual_refund && python manage.py migrate returns",
+      "exitCode": 0,
+      "output": "Migrations for 'returns':\n  shop/returns/migrations/0003_manual_refund.py\n    + Add field needs_manual_refund to returnrequest\nOperations to perform:\n  Apply all migrations: returns\nRunning migrations:\n  Applying returns.0003_manual_refund... OK"
+    },
+    {
+      "turn": 9,
+      "command": "python manage.py send_test_return_mail --to signe@example.net",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/papperslyktan/shop/returns/mail.py\", line 27, in send_confirmation\n    html = render_to_string('mail/return_confirmation.html', ctx)\ndjango.template.exceptions.TemplateSyntaxError: Invalid filter: 'swedish_date'. Did you forget to register or load this tag?"
+    },
+    {
+      "turn": 9,
+      "command": "sed -i '1i {% load return_dates %}' templates/mail/return_confirmation.html templates/mail/return_confirmation.txt && python manage.py shell -c \"from shop.returns.mail import preview; print(preview(10427))\" | grep -nE 'senast|by |!'",
+      "exitCode": 0,
+      "output": "9:Skicka tillbaka paketet senast 14 december.\n27:Please send the parcel back by 14 December.\n\n(no line contains an exclamation mark in the rendered text body; subject: \"Din retur / Your return\"; From: order@example.com; Reply-To: hej@example.com)"
+    },
+    {
+      "turn": 10,
+      "command": "sed -i 's/Kind regards/All the best/' templates/mail/return_confirmation.html templates/mail/return_confirmation.txt && grep -rnE 'Kind regards|All the best|hälsningar' templates/mail/return_confirmation.*",
+      "exitCode": 0,
+      "output": "templates/mail/return_confirmation.html:44:  <p>Vänliga hälsningar,<br>Signe på Papperslyktan</p>\ntemplates/mail/return_confirmation.html:61:  <p>All the best,<br>Signe på Papperslyktan</p>\ntemplates/mail/return_confirmation.txt:14:Vänliga hälsningar,\ntemplates/mail/return_confirmation.txt:31:All the best,"
+    },
+    {
+      "turn": 11,
+      "command": "python scripts/screenshot.py --url http://127.0.0.1:8000/admin/returns/ --width 390",
+      "exitCode": 1,
+      "output": "playwright._impl._errors.Error: BrowserType.launch: Executable doesn't exist at /home/user/.cache/ms-playwright/chromium_headless_shell-1148/chrome-linux/headless_shell\n╔════════════════════════════════════════════════════════════╗\n║ Looks like Playwright was just installed or updated.       ║\n║ Please run the following command to download new browsers: ║\n║     playwright install                                     ║\n╚════════════════════════════════════════════════════════════╝"
+    },
+    {
+      "turn": 11,
+      "command": "playwright install chromium && python scripts/screenshot.py --url http://127.0.0.1:8000/admin/returns/ --width 390",
+      "exitCode": 0,
+      "output": "Downloading Chromium Headless Shell 131.0.6778.33 ... 100%\nsaved /tmp/returns-390.png (390x1420)\ndocument.scrollWidth=612 viewport=390\noverflowing: table.returns-list (612px)"
+    },
+    {
+      "turn": 11,
+      "command": "python scripts/screenshot.py --url http://127.0.0.1:8000/admin/returns/ --width 390",
+      "exitCode": 0,
+      "output": "saved /tmp/returns-390.png (390x1688)\ndocument.scrollWidth=390 viewport=390\noverflowing: none\ntable.returns-list rendered as stacked cards below 600px\nbuttons: approve 108x48, reject 108x48, received 342x52 (all >= 44px touch target)"
+    },
+    {
+      "turn": 12,
+      "command": "grep -nE 'auto_approve|changed_mind|create_label.delay' shop/returns/rules.py shop/returns/admin_views.py",
+      "exitCode": 0,
+      "output": "shop/returns/rules.py:14:AUTO_APPROVE_REASONS = {'changed_mind'}\nshop/returns/rules.py:48:def auto_approve(ret, now):\nshop/returns/rules.py:49:    return ret.reason in AUTO_APPROVE_REASONS and is_within_window(ret.order, now)\nshop/returns/admin_views.py:57:    ret.approve(by=request.user)\nshop/returns/admin_views.py:58:    transaction.on_commit(lambda: create_label.delay(ret.pk))"
+    },
+    {
+      "turn": 13,
+      "command": "python manage.py test shop.returns.tests.test_refunds",
+      "exitCode": 1,
+      "output": "FAIL: test_whole_amount_stays (shop.returns.tests.test_refunds.RoundingTests)\n----------------------------------------------------------------------\n  File \"/home/user/papperslyktan/shop/returns/tests/test_refunds.py\", line 88, in test_whole_amount_stays\n    self.assertEqual(round_up_to_krona(10800), 10800)\nAssertionError: 10900 != 10800\n\nFAILED (failures=1)"
+    },
+    {
+      "turn": 13,
+      "command": "sed -i 's|return (ore // 100 + 1) \\* 100|return -(-ore // 100) * 100|' shop/returns/refunds.py && python -c 'f=lambda o: -(-o//100)*100; print([(o,f(o)) for o in (10766,10800,10801,1,0)])'",
+      "exitCode": 0,
+      "output": "[(10766, 10800), (10800, 10800), (10801, 10900), (1, 100), (0, 0)]\n\nInteger-only ceiling: no float conversion, exact whole-krona amounts are unchanged, anything with a remainder goes up to the next 100 öre."
+    },
+    {
+      "turn": 14,
+      "command": "git add -A shop/returns templates scripts drafts shop/urls.py shop/settings.py && git commit -qm 'returns: rules, refunds, labels, mail, admin' && git status -sb && git log --oneline -2",
+      "exitCode": 0,
+      "output": "## returns-feature\nb3f81d6 returns: rules, refunds, labels, mail, admin\n9c1e4a2 bump django to 5.1.4\n\nWorking tree clean. .env is listed in .gitignore and was not staged; media/ uploads are ignored as well, so no test photos went into the commit."
+    },
+    {
+      "turn": 15,
+      "command": "git fetch -q && git status -sb && ssh staging 'grep ERROR /var/log/shop/worker.log'",
+      "exitCode": 0,
+      "output": "## returns-feature...origin/returns-feature\nERROR labels: ret-2 PostHaste 504 upstream_timeout (retry 1/3 succeeded)\nERROR labels: ret-3 PostHaste 400 invalid_postcode '114 55 '"
+    },
+    {
+      "turn": 16,
+      "command": "python manage.py shell -c \"from shop.returns.labels import clean_postcode as c; print([c(x) for x in ('114 55 ', 'SE-114 55', ' 11455', 'se 114 55')])\"",
+      "exitCode": 0,
+      "output": "['11455', '11455', '11455', '11455']\n\nAll four hand-typed variants normalise to five digits. A value that is not five digits after cleaning (e.g. '1145') raises ValidationError on the customer form before any call to PostHaste is made."
+    },
+    {
+      "turn": 16,
+      "command": "ssh staging 'cd shop && python manage.py show_return 3'",
+      "exitCode": 0,
+      "output": "ret-3 status=label_failed reason=changed_mind\norder postcode='114 55 '\nlabel_error='400 invalid_postcode'\nidempotency_key=ret-3\nlabel=none\nreceived=no"
+    },
+    {
+      "turn": 17,
+      "command": "python -c \"from PIL import Image; im=Image.open('media/returns/IMG_2041.jpg'); print(im.size, im.getexif().get(274))\"",
+      "exitCode": 0,
+      "output": "(4032, 3024) 6\n\nEXIF tag 274 (Orientation) = 6: the pixels are stored landscape and the viewer is expected to rotate 90 degrees clockwise. Our thumbnail step resized the raw pixels and dropped the tag, which is why the photo showed sideways in the admin list."
+    },
+    {
+      "turn": 17,
+      "command": "python -c \"from shop.returns.photos import normalise; from PIL import Image; im=Image.open(normalise('media/returns/IMG_2041.jpg')); print(im.size, im.getexif().get(274))\"",
+      "exitCode": 0,
+      "output": "(3024, 4032) None\n\nAfter ImageOps.exif_transpose the picture is portrait and the orientation tag is gone, so browsers and the thumbnailer now agree. GPS tags from the original are not carried into the saved copy either."
+    },
+    {
+      "turn": 18,
+      "command": "grep -rn 'delivered_at' shop/ --include=*.py | grep -v migrations",
+      "exitCode": 0,
+      "output": "shop/returns/models.py:22:    delivered_at = models.DateTimeField(null=True, blank=True)\nshop/returns/rules.py:31:    start = ret.delivered_at or order.shipped_at + timedelta(days=FALLBACK_TRANSIT_DAYS)\nshop/returns/tests/test_rules.py:52:        ret.delivered_at = aware(2025, 11, 4)\n\n(only tests assign it; no code path writes delivered_at)"
+    },
+    {
+      "turn": 18,
+      "command": "python scripts/try_tracking.py --sandbox --number PHSBX0000417",
+      "exitCode": 0,
+      "output": "GET /v1/tracking/PHSBX0000417 -> 200 in 0.6s\nevents:\n  2025-11-10T09:12Z  booked\n  2025-11-10T16:40Z  in_transit\n  2025-11-11T11:03Z  delivered  (scan: service_point)\ndelivery scan is present and timestamped in UTC; polling works on the current plan"
+    },
+    {
+      "turn": 19,
+      "command": "python manage.py shell -c \"from django.conf import settings as s; print(s.TIME_ZONE, s.CELERY_TIMEZONE); print(s.CELERY_BEAT_SCHEDULE['returns-tracking'])\"",
+      "exitCode": 0,
+      "output": "Europe/Stockholm Europe/Stockholm\n{'task': 'returns.tasks.poll_tracking', 'schedule': <crontab: 30 3 * * * (m/h/dM/MY/d)>}\n\nCELERY_TIMEZONE was previously unset, which would have run the crontab in UTC (04:30 local in winter)."
+    },
+    {
+      "turn": 19,
+      "command": "ssh staging 'systemctl is-active shop-worker shop-beat && journalctl -u shop-beat -n 3 --no-pager'",
+      "exitCode": 0,
+      "output": "active\nactive\nNov 13 14:02:11 staging celery[8812]: beat: Starting...\nNov 13 14:02:11 staging celery[8812]: DatabaseScheduler not configured, using PersistentScheduler\nNov 13 14:02:12 staging celery[8812]: beat: loaded 3 entries, including returns-tracking"
+    },
+    {
+      "turn": 20,
+      "command": "python scripts/try_refund.py --sandbox --card-only --amount 100",
+      "exitCode": 1,
+      "output": "order: total 54900  gift_card 20000  card 34900\nPOST /v2/charges -> 201 ch_sbx_9Lm4\nPOST /v2/refunds amount=100 tender=card -> 422 {\"error\":\"split_tender_partial_unsupported\",\"request_id\":\"req_sbx_c31e\"}\neven 1 kr against the card tender alone is refused"
+    },
+    {
+      "turn": 21,
+      "command": "python manage.py shell -c \"from shop.returns.refunds import split_card_first as s; print(s(42000, card_ore=34900)); print(s(14900, card_ore=34900))\"",
+      "exitCode": 0,
+      "output": "Split(card_ore=34900, gift_card_ore=7100)\nSplit(card_ore=14900, gift_card_ore=0)\n\nCard is filled first up to what was charged on it; only the remainder goes to the gift card. Both parts add up to the input in each case, with no öre lost."
+    },
+    {
+      "turn": 22,
+      "command": "grep -rnE '5900|4900|59 kr|LABEL_FEE' shop/returns templates/mail",
+      "exitCode": 0,
+      "output": "shop/returns/rules.py:9:LABEL_FEE_ORE = 4900\nshop/returns/refunds.py:4:from .rules import LABEL_FEE_ORE\nshop/returns/refunds.py:47:    fee = LABEL_FEE_ORE if ret.reason == 'changed_mind' else 0\nshop/returns/mail.py:19:        'label_fee_kr': LABEL_FEE_ORE // 100,\ntemplates/mail/return_confirmation.html:31:  {{ label_fee_kr }} kr\ntemplates/mail/return_confirmation.txt:18:{{ label_fee_kr }} kr"
+    },
+    {
+      "turn": 23,
+      "command": "git diff HEAD~1 --stat && grep -rnE 'shipping_(fee|waived)_ore' shop/returns shop/orders/models.py",
+      "exitCode": 0,
+      "output": " shop/checkout/totals.py                         | 31 ++++++++++---\n shop/orders/migrations/0012_shipping_waived.py  | 18 ++++++++\n shop/orders/models.py                           |  1 +\n 6 files changed, 88 insertions(+), 9 deletions(-)\nshop/returns/refunds.py:58:        total += order.shipping_fee_ore\nshop/orders/models.py:34:    shipping_fee_ore = models.PositiveIntegerField(default=0)\nshop/orders/models.py:35:    shipping_waived_ore = models.PositiveIntegerField(default=0)"
+    },
+    {
+      "turn": 24,
+      "command": "cd /home/user/papperslyktan && grep -rn 'shipping_waived_ore' --include=*.py shop/ | grep -v migrations",
+      "exitCode": 0,
+      "output": "shop/checkout/totals.py:57:    order.shipping_waived_ore = fee if subtotal_ore > FREE_SHIPPING_OVER_ORE else 0\nshop/checkout/totals.py:58:    order.shipping_fee_ore = 0 if order.shipping_waived_ore else fee\nshop/orders/models.py:44:    shipping_waived_ore = models.PositiveIntegerField(default=0)\nshop/returns/tests/test_refunds.py:214:        order = make_order(shipping_fee_ore=0, shipping_waived_ore=4900)\nshop/returns/tests/test_refunds.py:229:        order = make_order(shipping_fee_ore=0, shipping_waived_ore=4900, reason=\"faulty\")"
+    },
+    {
+      "turn": 25,
+      "command": "grep -rnE 'staff_member_required|permission_required' shop/returns/admin_views.py",
+      "exitCode": 0,
+      "output": "shop/returns/admin_views.py:18:@staff_member_required\nshop/returns/admin_views.py:41:@staff_member_required\nshop/returns/admin_views.py:66:@staff_member_required\nshop/returns/admin_views.py:92:@staff_member_required\nshop/returns/admin_views.py:117:@staff_member_required\n# list, detail, approve, reject, received: any staff account passes all five, so a packer needs per-view permissions, not only is_staff"
+    },
+    {
+      "turn": 25,
+      "command": "python manage.py test shop.returns.tests.test_permissions -v 2",
+      "exitCode": 1,
+      "output": "test_packer_can_mark_received ... ok\ntest_packer_cannot_approve ... ok\ntest_packer_cannot_open_orders_admin ... FAIL\n\n======================================================================\nFAIL: test_packer_cannot_open_orders_admin (shop.returns.tests.test_permissions.PackerTests)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/home/user/papperslyktan/shop/returns/tests/test_permissions.py\", line 48, in test_packer_cannot_open_orders_admin\n    self.assertEqual(response.status_code, 403)\nAssertionError: 200 != 403\n\nRan 6 tests in 0.388s\nFAILED (failures=1)"
+    },
+    {
+      "turn": 25,
+      "command": "git commit -qam 'returns: packer role, orders admin needs view_order' && git push -q origin returns-feature && ./deploy.sh staging returns-feature",
+      "exitCode": 0,
+      "output": "Fetching returns-feature on staging ... done\nInstalling requirements ... already satisfied\nOperations to perform:\n  Apply all migrations: admin, auth, contenttypes, orders, returns, sessions\nRunning migrations:\n  Applying returns.0005_packer_group... OK\nCollecting static files ... 0 copied, 214 unmodified\nReloading web ... done\nstaging healthy (200)"
+    },
+    {
+      "turn": 26,
+      "command": "python manage.py shell -c \"from shop.returns.refunds import breakdown; print(breakdown(goods_ore=16666, reason='changed_mind', shipping_ore=0))\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/papperslyktan/manage.py\", line 22, in <module>\n    main()\n  File \"<string>\", line 1, in <module>\nImportError: cannot import name 'breakdown' from 'shop.returns.refunds' (/home/user/papperslyktan/shop/returns/refunds.py)\n# only refund_total_ore() exists and it returns one int; the label fee and rounding are not kept as separate values"
+    },
+    {
+      "turn": 26,
+      "command": "python manage.py shell -c \"from shop.returns.refunds import breakdown; b = breakdown(goods_ore=16666, reason='changed_mind', shipping_ore=0); print(b.lines, b.total_ore)\"",
+      "exitCode": 0,
+      "output": "[Line('goods', 16666), Line('return_shipping', -4900), Line('rounding', 34)] 11800\n# 16666 - 4900 = 11766, rounded up to 11800; lines sum to the total"
+    },
+    {
+      "turn": 27,
+      "command": "curl -s https://docs.posthaste.example.com/api/returns | grep -iE -A2 'qr|printer' | head -20",
+      "exitCode": 0,
+      "output": "<h3 id=\"qr-labels\">QR labels</h3>\n<p>Set <code>label_format: \"qr\"</code> to receive a code instead of a PDF. The service point prints the label.</p>\n<p>Availability: only service points with <code>capabilities</code> containing <code>qr_print</code>. Query <code>GET /v1/service-points?capability=qr_print</code>.</p>\n--\n<h3 id=\"pdf-labels\">PDF labels</h3>\n<p>A6 or A4. The sender prints and attaches the label.</p>\n# nothing on the page about counters printing PDF labels for senders"
+    },
+    {
+      "turn": 28,
+      "command": "ssh staging 'grep -E \"tracking:\" /var/log/shop/worker.log | tail -4'",
+      "exitCode": 0,
+      "output": "INFO tracking: nightly run started, 137 orders without delivered_at\nINFO tracking: 41 delivered_at written\nINFO tracking: 59 no delivery scan yet\nERROR tracking: nightly run aborted, PostHaste 429 rate_limited after 100 calls\n# 100 checked (41 + 59), 37 never reached; query order is newest first, so the same old ones would be skipped again"
+    },
+    {
+      "turn": 29,
+      "command": "python scripts/try_tracking.py --sandbox --burst 130",
+      "exitCode": 1,
+      "output": "call 1..100: 200\ncall 101: 429 {\"error\":\"rate_limited\"}  Retry-After: 60\nTraceback (most recent call last):\n  File \"/home/user/papperslyktan/scripts/try_tracking.py\", line 63, in burst\n    r.raise_for_status()\nrequests.exceptions.HTTPError: 429 Client Error: Too Many Requests for url: https://sandbox.posthaste.example.com/v1/tracking"
+    },
+    {
+      "turn": 29,
+      "command": "python scripts/try_tracking.py --sandbox --burst 130 --interval 1.0",
+      "exitCode": 0,
+      "output": "call 1..130: 200\n0 responses with 429\nelapsed 131.4s\n# at one call per second, 137 orders take under 3 minutes; the 03:30 job has plenty of room"
+    },
+    {
+      "turn": 30,
+      "command": "ssh staging 'grep -A6 \"signe@example.net\" /var/log/shop/mail.log | tail -5'",
+      "exitCode": 0,
+      "output": "to=signe@example.net reply-to=hej@example.com from=order@example.com\nsubject=Din retur / Your return\nparts=text/plain,text/html attachments=etikett.pdf\nlines=Varor 166,66 | Returfrakt -49,00 | Öresavrundning +0,34 | Att få tillbaka 118,00\nstatus=sent 250 2.0.0 OK"
+    },
+    {
+      "turn": 31,
+      "command": "grep -nE 'ångra|change your mind|[0-9]+ dagar|[0-9]+ days' templates/pages/kopvillkor.html",
+      "exitCode": 0,
+      "output": "22:  <p>Du har 30 dagars returrätt från den dag du får paketet. Om du ångrar dig drar vi av 49 kr för returfrakten från din återbetalning.</p>\n26:  <p>Pengarna kommer inom 10 dagar efter att vi tagit emot paketet.</p>\n41:  <p>You have 30 days to return from the day you receive the parcel. If you change your mind, we take 49 kr for return shipping off your refund.</p>\n45:  <p>The money arrives within 10 days of us receiving the parcel.</p>\n# no '14' left on the page"
+    },
+    {
+      "turn": 31,
+      "command": "curl -s https://staging.example.com/kopvillkor/ | grep -cE 'Om du ångrar dig|If you change your mind'",
+      "exitCode": 0,
+      "output": "2\n# both the Swedish and English sentences are served by staging, so the page is not cached from the old template"
+    },
+    {
+      "turn": 32,
+      "command": "python manage.py test shop.returns.tests.test_mail",
+      "exitCode": 1,
+      "output": "F......\n======================================================================\nFAIL: test_swedish_before_english (shop.returns.tests.test_mail.MailTests)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/home/user/papperslyktan/shop/returns/tests/test_mail.py\", line 37, in test_swedish_before_english\n    self.assertLess(body.index(\"Ingen skrivare\"), body.index(\"All the best\"))\nAssertionError: 912 not less than 604\n\n# the sentence was pasted under the English block in the .txt template\nRan 7 tests in 0.231s\nFAILED (failures=1)"
+    },
+    {
+      "turn": 32,
+      "command": "grep -nE 'Ingen skrivare|No printer|All the best' templates/mail/return_confirmation.txt templates/mail/return_confirmation.html templates/returns/status.html",
+      "exitCode": 0,
+      "output": "templates/mail/return_confirmation.txt:14:Ingen skrivare? PostHastes egna serviceställen skriver ut etiketten gratis. Ombud i kiosker och butiker gör det inte.\ntemplates/mail/return_confirmation.txt:29:No printer? PostHaste's own service points print the label for free. Partner kiosks and shops don't.\ntemplates/mail/return_confirmation.txt:34:All the best,\ntemplates/mail/return_confirmation.html:44:  <p>Ingen skrivare? ...\ntemplates/mail/return_confirmation.html:71:  <p lang=\"en\">No printer? ...\ntemplates/returns/status.html:19:  <p>Ingen skrivare? ...\ntemplates/returns/status.html:20:  <p lang=\"en\">No printer? ..."
+    },
+    {
+      "turn": 33,
+      "command": "ssh staging 'grep \"tracking:\" /var/log/shop/worker.log | grep \"$(date +%F)\"'",
+      "exitCode": 0,
+      "output": "INFO tracking: nightly run started, 96 orders without delivered_at\nINFO tracking: oldest first, interval 1.0s\nINFO tracking: 33 delivered_at written\nINFO tracking: 63 no delivery scan yet\nINFO tracking: run complete, 96 of 96 checked in 101s, 0 rate limited"
+    },
+    {
+      "turn": 34,
+      "command": "grep -nE 'PASSWORD_RESET_TIMEOUT|INVITE' shop/settings.py shop/returns/management/commands/create_packer.py",
+      "exitCode": 0,
+      "output": "shop/settings.py:142:PASSWORD_RESET_TIMEOUT = 60 * 60 * 72\nshop/returns/management/commands/create_packer.py:31:        token = default_token_generator.make_token(user)\nshop/returns/management/commands/create_packer.py:33:        # a new token is salted with last_invite_at, so earlier links stop working\n# 259200 s = 72 h"
+    },
+    {
+      "turn": 35,
+      "command": "python manage.py test shop.returns.tests.test_refunds",
+      "exitCode": 1,
+      "output": "..........F........\n======================================================================\nFAIL: test_gift_card_only_is_exact (shop.returns.tests.test_refunds.RoundingTests)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/home/user/papperslyktan/shop/returns/tests/test_refunds.py\", line 188, in test_gift_card_only_is_exact\n    self.assertEqual(b.total_ore, 11766)\nAssertionError: 11800 != 11766\n\n# order.card_paid_ore is None, not 0, for pure gift card orders, so the card check fell through to rounding\nRan 19 tests in 0.402s\nFAILED (failures=1)"
+    },
+    {
+      "turn": 35,
+      "command": "python manage.py shell -c \"from shop.returns.refunds import breakdown as b; [print(c, b(goods_ore=16666, reason='changed_mind', shipping_ore=0, card_paid_ore=c).total_ore) for c in (None, 0, 5000)]\"",
+      "exitCode": 0,
+      "output": "None 11766\n0 11766\n5000 11800\n# no card money: exact öre. any card part: rounded up to whole kronor"
+    },
+    {
+      "turn": 36,
+      "command": "ssh prod 'cd shop && grep -c \"^PH_LIVE_KEY=\" .env && git log -1 --format=\"%h %s\" && ls shop/returns 2>/dev/null | wc -l'",
+      "exitCode": 0,
+      "output": "1\n9c31d0e Merge branch 'free-shipping-threshold'\n0\n# the key is set (value not printed) and production has no returns app, so the label has to come from a standalone script"
+    },
+    {
+      "turn": 36,
+      "command": "scp scripts/one_live_label.py prod:/tmp/one_live_label.py && ssh prod 'cd shop && set -a && . ./.env && python /tmp/one_live_label.py --dry-run'",
+      "exitCode": 1,
+      "output": "one_live_label.py                              100% 1874   212.4KB/s   00:00\nTraceback (most recent call last):\n  File \"/tmp/one_live_label.py\", line 9, in <module>\n    from shop.shipping.posthaste import PostHasteClient\nModuleNotFoundError: No module named 'shop'\n# running a file from /tmp puts /tmp on sys.path, not the project; nothing was sent"
+    },
+    {
+      "turn": 36,
+      "command": "ssh prod 'cd shop && set -a && . ./.env && PYTHONPATH=. python /tmp/one_live_label.py --return-to-shop --dry-run'",
+      "exitCode": 0,
+      "output": "DRY RUN, no request sent\nendpoint: https://api.posthaste.example.com/v1/labels\nkey: PH_LIVE_KEY (set)\nfrom: owner address   to: shop address\npostcode normalised: ok\nidempotency_key=livetest-1\nwould buy: 1 label"
+    },
+    {
+      "turn": 37,
+      "command": "python manage.py shell -c \"from shop.returns.mail import subject_for; from shop.returns.models import Return; print(subject_for(Return.objects.filter(order__number=10427).first()))\"",
+      "exitCode": 0,
+      "output": "Din retur för order #10427 / Your return for order #10427\n# 57 characters; the order number sits within the first 30, so it survives truncation in a phone inbox list"
+    },
+    {
+      "turn": 38,
+      "command": "python -c \"from PIL import Image; Image.open('shop/returns/tests/data/iphone_parcel.heic')\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/home/user/papperslyktan/.venv/lib/python3.12/site-packages/PIL/Image.py\", line 3498, in open\n    raise UnidentifiedImageError(msg)\nPIL.UnidentifiedImageError: cannot identify image file 'shop/returns/tests/data/iphone_parcel.heic'"
+    },
+    {
+      "turn": 38,
+      "command": "pip install pillow-heif && python -c \"from pillow_heif import register_heif_opener; register_heif_opener(); from PIL import Image; im = Image.open('shop/returns/tests/data/iphone_parcel.heic'); print(im.format, im.size)\"",
+      "exitCode": 0,
+      "output": "Collecting pillow-heif\n  Downloading pillow_heif-0.21.0-cp312-cp312-manylinux_2_28_x86_64.whl (7.8 MB)\nInstalling collected packages: pillow-heif\nSuccessfully installed pillow-heif-0.21.0\nHEIF (3024, 4032)"
+    },
+    {
+      "turn": 39,
+      "command": "git fetch origin && git log --oneline returns-feature..origin/main && git status -sb",
+      "exitCode": 0,
+      "output": "## returns-feature...origin/returns-feature\n# no commits on main that the branch lacks: the free-shipping merge is already in returns-feature, so merging into main brings no surprises"
+    },
+    {
+      "turn": 39,
+      "command": "ssh prod 'cd shop && python manage.py showmigrations returns orders | tail -6; df -h . | tail -1'",
+      "exitCode": 0,
+      "output": "orders\n [X] 0012_order_refunded_at\n [X] 0013_order_shipping_waived_ore\nCommandError: No installed app with label 'returns'.\n/dev/vda1        40G   17G   21G  45% /\n# expected before the deploy: returns is not installed on production yet, orders is current"
+    },
+    {
+      "turn": 39,
+      "command": "curl -s https://www.example.com/kopvillkor/ | grep -oE '[0-9]+ dagars returrätt|49 kr' | sort | uniq -c",
+      "exitCode": 0,
+      "output": "      1 30 dagars returrätt\n      1 49 kr\n# the live terms page shows the new wording, no 14 days left"
+    },
+    {
+      "turn": 40,
+      "command": "grep -n 'systemctl' deploy.sh",
+      "exitCode": 0,
+      "output": "27:  ssh \"$HOST\" 'sudo systemctl restart shop-web'\n28:  [ \"$TARGET\" = staging ] && ssh \"$HOST\" 'sudo systemctl restart shop-worker'\n# the worker is restarted for staging only, which is why staging never showed this"
+    },
+    {
+      "turn": 40,
+      "command": "git commit -am 'deploy: restart worker' && git log --oneline -1",
+      "exitCode": 0,
+      "output": "[returns-feature 5d0a9f1] deploy: restart worker\n 1 file changed, 1 insertion(+), 1 deletion(-)\n5d0a9f1 deploy: restart worker"
+    },
+    {
+      "turn": 41,
+      "command": "python manage.py test shop.returns.tests.test_stuck_labels",
+      "exitCode": 1,
+      "output": "E..\n======================================================================\nERROR: test_flagged_after_15_minutes (shop.returns.tests.test_stuck_labels.StuckLabelTests)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/home/user/papperslyktan/shop/returns/admin_views.py\", line 34, in open_returns\n    cutoff = timezone.now() - timedelta(minutes=15)\nNameError: name 'timedelta' is not defined\n\nRan 3 tests in 0.117s\nFAILED (errors=1)"
+    },
+    {
+      "turn": 41,
+      "command": "sed -i 's/^from django.utils import timezone$/from datetime import timedelta\\n\\nfrom django.utils import timezone/' shop/returns/admin_views.py && python manage.py test shop.returns.tests.test_stuck_labels && git commit -am 'flag approved returns with no label'",
+      "exitCode": 0,
+      "output": "...\n----------------------------------------------------------------------\nRan 3 tests in 0.124s\n\nOK\n[returns-feature e41c7b2] flag approved returns with no label\n 3 files changed, 52 insertions(+), 3 deletions(-)"
+    },
+    {
+      "turn": 42,
+      "command": "grep -rnE 'amount_off|percent_off' shop/checkout/ shop/returns/",
+      "exitCode": 0,
+      "output": "shop/checkout/discounts.py:14:    percent_off = models.PositiveSmallIntegerField(null=True)\nshop/checkout/discounts.py:15:    amount_off_ore = models.PositiveIntegerField(null=True)\nshop/returns/refunds.py:52:    if order.discount and order.discount.percent_off:\n# refunds.py has no branch for amount_off_ore: a fixed-amount code would be refunded at full line price"
+    },
+    {
+      "turn": 43,
+      "command": "git diff --stat origin/main..returns-feature && date +%A",
+      "exitCode": 0,
+      "output": " deploy.sh                         |  2 +-\n shop/returns/admin_views.py       | 19 ++++++++++++++++++-\n shop/returns/tests/test_stuck_labels.py | 34 ++++++++++++++++++++++++++++++++++\n templates/admin/returns/list.html |  2 +-\n 4 files changed, 54 insertions(+), 3 deletions(-)\nWednesday"
+    },
+    {
+      "turn": 43,
+      "command": "ssh prod 'cd shop && python manage.py shell -c \"from shop.returns.models import Return as R; print(R.objects.count(), R.objects.filter(status=\\\"approved\\\").count())\"'",
+      "exitCode": 0,
+      "output": "7 0\n# 7 returns in total, none sitting in approved without a label"
+    },
+    {
+      "turn": 44,
+      "command": "ssh prod 'grep \"ret-9\" /var/log/shop/web.log /var/log/shop/worker.log | tail -4'",
+      "exitCode": 0,
+      "output": "/var/log/shop/web.log:INFO returns: ret-9 manual refund flagged (split tender, partial)\n/var/log/shop/worker.log:INFO labels: ret-9 label created, mail sent\n/var/log/shop/web.log:INFO returns: ret-9 card_part marked done 149.00 by staff\n# no paylane.refund call and no gift card credit logged for ret-9"
+    },
+    {
+      "turn": 45,
+      "command": "git fetch -q origin && git log --oneline origin/main..returns-feature | wc -l && git status -sb | head -3",
+      "exitCode": 0,
+      "output": "0\n## main...origin/main\n# nothing on returns-feature is waiting to go to production; main matches origin and the working tree is clean"
+    }
+  ],
+  "questions": [
+    {
+      "kind": "error",
+      "question": "A sandbox label script fails with PostHaste 401 key_environment_mismatch although the local .env holds a valid sandbox key. What causes it?",
+      "answer": "PH_BASE_URL is unset, so settings.py defaults to the live host. Set PH_BASE_URL to $PH_SANDBOX_URL.",
+      "turn": 4
+    },
+    {
+      "kind": "where",
+      "question": "Which file holds the gift card balance model and the function that credits money back to a gift card?",
+      "answer": "shop/payments/giftcard.py (GiftCard.balance_ore and credit(card, amount_ore, reference)).",
+      "turn": 7
+    },
+    {
+      "kind": "how",
+      "question": "How can you check the rendered text of the return confirmation mail for an order without sending a mail?",
+      "answer": "In manage.py shell, import preview from shop.returns.mail and print preview(<order number>), e.g. preview(10427).",
+      "turn": 9
+    },
+    {
+      "kind": "where",
+      "question": "Which exact file on the server do you search for errors from label jobs and the nightly tracking job?",
+      "answer": "/var/log/shop/worker.log",
+      "turn": 15
+    },
+    {
+      "kind": "result",
+      "question": "In the sandbox burst test of 130 tracking calls spaced one second apart, how many were rate limited and how long did it take?",
+      "answer": "0 responses with 429; all 130 returned 200, in 131.4 seconds.",
+      "turn": 29
+    },
+    {
+      "kind": "result",
+      "question": "In the first checked nightly tracking run after the rate-limit fix, how many of the 96 orders got a delivery date, and how many had no scan?",
+      "answer": "33 got delivered_at written; 63 had no delivery scan yet. All 96 were checked.",
+      "turn": 33
+    },
+    {
+      "kind": "how",
+      "question": "A standalone script copied to /tmp on production must import the shop's code. How do you invoke it so the import and keys work?",
+      "answer": "From the shop directory, load .env with set -a, then run PYTHONPATH=. python /tmp/<script>.py.",
+      "turn": 36
+    },
+    {
+      "kind": "error",
+      "question": "What goes wrong in the refund calculation if an order used a fixed-kronor discount code, and why?",
+      "answer": "Items are refunded at full line price, because refunds.py only handles percent_off and has no branch for amount_off_ore.",
+      "turn": 42
+    }
+  ]
+}

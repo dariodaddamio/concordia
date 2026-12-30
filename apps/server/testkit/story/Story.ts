@@ -27,6 +27,7 @@ export const Story = {
   browserFocus: Step.browserFocus,
   resumeQueuedRuns: Step.resumeQueuedRuns,
   sweepLimits: Step.sweepLimits,
+  briefSaved: Step.briefSaved,
   account: Step.account,
   nextUsageCheck: Step.nextUsageCheck,
   settings: Step.settings,

@@ -60,6 +60,15 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **A search inside a chat may never see more than `thread_read`.**
+  [`ThreadPassages`](../../apps/server/src/orchestration-v2/ThreadPassages.ts) takes its rows from
+  the timeline index that `thread_read` pages through, so a rule that hides rows belongs there and
+  nowhere else. Text is redacted before its words are counted: redacting only the answer would let an
+  agent confirm a key by searching for it. A handoff map hides credentials through the same
+  [`historyRedaction`](../../apps/server/src/orchestration-v2/historyRedaction.ts), so neither shows
+  what the other withholds. The words live in memory only. The stored message index
+  leaves out commands, side chats and subagents, and one that held them would be a second copy of
+  every output on disk.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `concordia.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

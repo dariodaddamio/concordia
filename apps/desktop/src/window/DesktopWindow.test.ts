@@ -364,6 +364,8 @@ function layerTest(input: {
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
           showItemInFolder: () => Effect.void,
+          readShortcutLink: () => Effect.succeedNone,
+          writeShortcutLink: () => Effect.succeed(false),
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,
         layerElectronWindow,

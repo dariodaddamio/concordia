@@ -56,6 +56,8 @@ export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
+  /** A lower share than all of it finds a window that is close to its limit. */
+  usedPercent = 100,
 ) {
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
@@ -65,7 +67,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      (window.usedPercent ?? 0) >= 100 &&
+      (window.usedPercent ?? 0) >= usedPercent &&
       (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model == null ||
         window.providerIds === undefined ||

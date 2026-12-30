@@ -373,6 +373,31 @@ describe("V2 thread find", () => {
       ]);
       for (const query of ["zorblatt", "quixmorn"])
         assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+
+      // An answer that started a later run is a bubble without its question.
+      yield* putItems(
+        [
+          {
+            ...item(
+              "async-answer:question",
+              2,
+              "Which zorblatt should I use?\nquixmorn please",
+              "user_message",
+            ),
+            runId: RunId.make("later-run"),
+          },
+        ],
+        "later",
+      );
+      for (const [query, matches] of [
+        ["zorblatt", 1],
+        ["quixmorn", 2],
+      ] as const)
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query })).totalMatches,
+          matches,
+          query,
+        );
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -18,8 +18,7 @@ test(
     const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
     await threadRow.waitFor({ timeout: 120_000 });
     await screen.getByRole("button", "Pull requests", { exact: true }).click();
-    await screen.getByRole("button", "Back", { exact: true }).waitFor();
-    // The sidebar offers Back before the page has loaded; only a page that was open is left again.
+    // Only a page that was open is left again.
     await screen.getByRole("heading", "Pull requests", { exact: true }).waitFor();
 
     await screen.getByRole("combobox", "Projects", { exact: true }).click();

@@ -11,6 +11,7 @@ import {
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ScopedThreadRef,
   ThreadId,
 } from "@concordia/contracts";
 import { scopeThreadRef } from "@concordia/client-runtime/environment";
@@ -18,8 +19,10 @@ import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@concordia/client-runtime/user-message";
-import { Link } from "@tanstack/react-router";
-import { useQuietThreadShellSelector } from "../../state/entities";
+import type { MessageAnswerTo } from "@concordia/client-runtime/work-log/user-input";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { openTimelineEntry, sideChatParentId } from "../../lib/assistantCitationNavigation";
+import { readThreadShell, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -48,6 +51,7 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
+  CornerUpLeftIcon,
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
@@ -1169,6 +1173,9 @@ function UserTimelineRow({
           unread={row.projectedItem?.item.status === "pending"}
         />
       ) : null}
+      {row.answeredQuestion ? (
+        <AnsweredQuestionLine answerTo={row.answeredQuestion} threadRef={ctx.threadRef} />
+      ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1392,6 +1399,75 @@ function UserTimelineRow({
         footerActions
       )}
     </div>
+  );
+}
+
+const ANSWERED_QUESTION_CLASS_NAME =
+  "me-1 flex max-w-[80%] min-w-0 items-center gap-1 text-xs text-muted-foreground";
+
+/** Names the question above its answer where the question's own row is folded or far away. */
+function AnsweredQuestionLine({
+  answerTo,
+  threadRef,
+}: {
+  readonly answerTo: MessageAnswerTo;
+  /** Null where the thread has no page of its own to go to, as for a guest. */
+  readonly threadRef: ScopedThreadRef | null;
+}) {
+  const content = (
+    <>
+      <CornerUpLeftIcon aria-hidden="true" className="size-3 shrink-0" />
+      <span className="truncate" dir={textDirection(answerTo.question)}>
+        {answerTo.question}
+      </span>
+    </>
+  );
+  return threadRef === null ? (
+    <div className={ANSWERED_QUESTION_CLASS_NAME} data-answered-question data-thread-find-ignore>
+      {content}
+    </div>
+  ) : (
+    <AnsweredQuestionLink answerTo={answerTo} threadRef={threadRef}>
+      {content}
+    </AnsweredQuestionLink>
+  );
+}
+
+function AnsweredQuestionLink({
+  answerTo,
+  threadRef,
+  children,
+}: {
+  readonly answerTo: MessageAnswerTo;
+  readonly threadRef: ScopedThreadRef;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { workGroupViewState } = use(TimelineRowCtx);
+  return (
+    <button
+      type="button"
+      aria-label={gt`Go to the question: ${{ question: answerTo.question }}`}
+      className={cn(
+        ANSWERED_QUESTION_CLASS_NAME,
+        "cursor-pointer rounded-sm hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+      )}
+      data-answered-question
+      data-thread-find-ignore
+      onClick={() => {
+        // A mounted row opens by the jump itself.
+        workGroupViewState.expandedEntries.add(answerTo.itemId);
+        openTimelineEntry(
+          navigate,
+          threadRef,
+          answerTo.itemId,
+          sideChatParentId(readThreadShell(threadRef)),
+        );
+      }}
+    >
+      {children}
+    </button>
   );
 }
 

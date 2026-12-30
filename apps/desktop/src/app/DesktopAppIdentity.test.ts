@@ -11,6 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Electron from "electron";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -149,6 +150,7 @@ const withIdentity = <A, E, R>(
         ),
         Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none())),
         Layer.provideMerge(layerElectronApp(calls)),
+        Layer.provide(ElectronShell.layer),
         Layer.provideMerge(layerEnvironment(input.environment)),
       ),
     ),

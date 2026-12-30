@@ -20,7 +20,13 @@ import {
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
-import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
+import {
+  getQuestionAnswerHistory,
+  getQuestionTextPreview,
+  type MessageAnswerTo,
+  readMessageAnswer,
+} from "./userInput.ts";
+import { questionRequestsById } from "@concordia/shared/questionAnswers";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -165,6 +171,8 @@ export interface ThreadFeedMessage {
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  /** Set when `text` leaves out the question the message answers. */
+  readonly answerTo?: MessageAnswerTo;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -3419,6 +3427,8 @@ export function buildThreadFeed(
     }
   }
 
+  const requests = questionRequestsById(visibleTurnItems.map(({ item }) => item));
+
   let restartIndex = -1;
   if (
     previous !== null &&
@@ -3472,8 +3482,19 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const answer =
+      item.type === "user_message" ? readMessageAnswer(item, requests, resolve) : undefined;
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    const cachedMessage = cached?.entries[0];
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      // The card a reply belongs to can load after the reply.
+      (item.type !== "user_message" ||
+        (cachedMessage?.type === "message" &&
+          cachedMessage.message.answerTo?.itemId === answer?.answerTo.itemId &&
+          cachedMessage.message.text === (answer?.text ?? item.text)))
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3546,6 +3567,7 @@ export function buildThreadFeed(
           id: item.messageId,
           role: item.type === "user_message" ? "user" : "assistant",
           text: item.text,
+          ...answer,
           ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
           attachments: item.attachments ?? [],
           ...(item.type === "assistant_message" && item.mediaSizes

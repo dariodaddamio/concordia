@@ -1,3 +1,4 @@
+import * as HostProcess from "@concordia/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,10 +10,12 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import { registerNotificationSender } from "./windowsNotificationSender.ts";
+import { ensureStartMenuShortcut } from "./windowsStartMenuShortcut.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
 const COMMIT_HASH_DISPLAY_LENGTH = 12;
@@ -48,6 +51,10 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const userDataContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const shortcutContext = yield* Effect.context<
+    ElectronShell.ElectronShell | FileSystem.FileSystem | Path.Path
+  >();
+  const executablePath = yield* HostProcess.ExecutablePath;
   const commitHashCache = yield* Ref.make<Option.Option<Option.Option<string>>>(Option.none());
 
   const resolveEmbeddedCommitHash = Effect.gen(function* () {
@@ -115,6 +122,16 @@ export const make = Effect.gen(function* () {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.forkDetach,
       );
+      // The installer makes the shortcut of the packaged app.
+      if (!environment.isPackaged && Option.isSome(ico)) {
+        yield* ensureStartMenuShortcut({
+          appDataDirectory: environment.appDataDirectory,
+          appUserModelId: environment.appUserModelId,
+          executablePath,
+          iconPath: ico.value,
+          name: environment.displayName,
+        }).pipe(Effect.provideContext(shortcutContext), Effect.forkDetach);
+      }
     }
 
     // Packaged bundles carry their icon in Info.plist; setting it again overwrites the user's custom icon.

@@ -17,6 +17,8 @@ import {
 } from "@concordia/provider-core/server/handoffMap";
 import { ProviderInstanceId } from "@concordia/contracts";
 
+import { historyRedaction } from "../src/orchestration-v2/historyRedaction.ts";
+import { saysSettled, sentencesOf } from "../src/orchestration-v2/passageRanking.ts";
 import { buildHandoffChat, HANDOFF_CHATS } from "../testkit/HandoffMapChats.ts";
 
 type Chat = ReturnType<typeof buildHandoffChat>;
@@ -40,7 +42,8 @@ function mapOf(chat: Chat) {
     fromProviderInstanceId: ProviderInstanceId.make("claude-work"),
     items: chat.items,
     runs: chat.runs,
-    redact: (text) => text,
+    redact: historyRedaction,
+    settledIn: (text) => sentencesOf(text).filter(saysSettled),
   });
   return renderHandoffMap({ facts, live, budget: 64_000, finish: (text) => text })!;
 }

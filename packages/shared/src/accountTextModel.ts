@@ -22,6 +22,8 @@ const EFFORT_OPTIONS: ReadonlySet<string> = new Set([
   "variant",
 ]);
 
+type TextJob = "short" | "brief";
+
 /** The account's cheap default, if it stays with the company the chat's model already talks to. */
 function cheapModel(provider: ServerProvider, chatModel: string): string | undefined {
   const cheap = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver];
@@ -60,6 +62,7 @@ export function resolveModelOnAccount(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
   now: number,
+  job: TextJob = "short",
 ): ModelSelection | null {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   if (
@@ -69,7 +72,11 @@ export function resolveModelOnAccount(
   ) {
     return null;
   }
-  const model = [provider.smallModel, cheapModel(provider, selection.model), selection.model].find(
+  const model = [
+    provider.smallModel,
+    cheapModel(provider, selection.model),
+    job === "short" ? selection.model : undefined,
+  ].find(
     (slug) =>
       slug !== undefined &&
       provider.models.find((candidate) => candidate.slug === slug)?.supportsTextGeneration !==
@@ -92,13 +99,14 @@ export function resolveAccountTextModel(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly chat: ModelSelection | null;
   readonly now: number;
+  readonly job?: TextJob | undefined;
 }): ModelSelection | null {
   const isEnabled = (instanceId: ServerProvider["instanceId"]) =>
     resolveProjectProviderInstanceEnabled(input.settings, input.projectId, instanceId);
   const picked = input.chat ?? input.settings.defaultModelSelection;
   if (picked !== null) {
     return isEnabled(picked.instanceId)
-      ? resolveModelOnAccount(picked, input.providers, input.now)
+      ? resolveModelOnAccount(picked, input.providers, input.now, input.job)
       : null;
   }
   // With one account ready there is nothing to choose between, unless it reaches many companies.
@@ -119,5 +127,10 @@ export function resolveAccountTextModel(input: {
       DEFAULT_MODEL_BY_PROVIDER[only.driver]);
   return model === undefined
     ? null
-    : resolveModelOnAccount({ instanceId: only.instanceId, model }, input.providers, input.now);
+    : resolveModelOnAccount(
+        { instanceId: only.instanceId, model },
+        input.providers,
+        input.now,
+        input.job,
+      );
 }

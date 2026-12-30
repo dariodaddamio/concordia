@@ -1849,6 +1849,7 @@ export default function ChatView(props: ChatViewProps) {
     onAskActivePendingUserInput,
     waitingQuestions,
     onMoveBetweenPendingQuestions,
+    unconfirmedAnswers,
   } = usePendingThreadRequests({
     environmentId,
     activeThreadId,
@@ -1859,6 +1860,15 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
     setThreadError,
+    turnRunning: phase === "running" || phase === "connecting",
+    showSentMessage: (message) => {
+      optimisticBlobPreviews.track(threadId, message);
+      setOptimisticUserMessages((existing) => [...existing, message]);
+    },
+    takeBackSentMessage: (message) => {
+      setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== message.id));
+      optimisticBlobPreviews.release(threadId, message);
+    },
   });
   const clarificationWindow = activePendingUserInput?.clarificationWindow;
   const pendingQuestionContext = activePendingUserInput?.previousClarification
@@ -2092,6 +2102,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const timelineEntriesInput = {
     optimisticMessages: optimisticUserMessages,
+    sentAnswers: unconfirmedAnswers,
     anchoredMessages: anchoredTimelineMessages,
     attachmentUrlById: timelineAttachmentUrlById,
     ...(serverProjection === null

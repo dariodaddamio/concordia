@@ -10,10 +10,12 @@ import {
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@concordia/shared/git";
 import { extractJsonObject } from "@concordia/shared/schemaJson";
 
+import { type HandoffBrief, isEmptyBrief, limitHandoffBrief } from "./handoffBrief.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
+  buildHandoffBriefPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
@@ -122,6 +124,18 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
+export const generatedHandoffBrief = (raw: HandoffBrief) => {
+  const brief = limitHandoffBrief(raw);
+  return isEmptyBrief(brief)
+    ? Effect.fail(
+        new TextGenerationError({
+          operation: "generateHandoffBrief",
+          detail: "The model returned an empty brief.",
+        }),
+      )
+    : Effect.succeed(brief);
+};
+
 export function fromRunner(
   name: string,
   runner: Runner,
@@ -223,6 +237,20 @@ export function fromRunner(
     };
   });
 
+  const generateHandoffBrief: ProviderTextGeneration["generateHandoffBrief"] = Effect.fn(
+    `${name}.generateHandoffBrief`,
+  )(function* (input) {
+    const brief = yield* generatedHandoffBrief(
+      yield* run({
+        operation: "generateHandoffBrief",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        ...buildHandoffBriefPrompt(input),
+      }),
+    );
+    return { brief, modelSelection: input.modelSelection };
+  });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn(`${name}.generateTranscriptionPostProcessing`)(function* (input) {
       return yield* run({
@@ -254,6 +282,7 @@ export function fromRunner(
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
+    generateHandoffBrief,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 }

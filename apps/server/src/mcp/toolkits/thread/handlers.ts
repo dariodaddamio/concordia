@@ -20,6 +20,7 @@ import { topOfPinnedRunOrderKey } from "@concordia/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -255,10 +256,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  thread_search: McpToolAccess.readsHistory((input) =>
+  thread_search: McpToolAccess.readsHistory(({ threadId, ...input }) =>
     Effect.gen(function* () {
-      const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (threadId !== undefined) {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.searchThread(scope, { threadId, query: input.query });
+      }
+      const { caller } = yield* readCaller();
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const { matches } = yield* threadSearch
         .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })

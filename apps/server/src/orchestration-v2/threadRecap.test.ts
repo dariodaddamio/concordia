@@ -36,7 +36,15 @@ const recap = (
   items: ReadonlyArray<ThreadRecapItem>,
   since = 5,
   prompts: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage> = new Map(),
-) => deriveThreadRecap({ thread: {}, runs, prompts, items, since: Date.parse(at(since)) });
+) =>
+  deriveThreadRecap({
+    thread: {},
+    runs,
+    prompts,
+    requests: new Map(),
+    items,
+    since: Date.parse(at(since)),
+  });
 
 it.each([
   ["git commit -m x", "[main 1a2b3c4] One\n[main 2b3c4d5] Two", ["One", "Two"]],
@@ -120,7 +128,12 @@ it("counts an amended commit once, by its last subject", () => {
 
 it("puts the user's own words beside a result, and nobody else's", () => {
   const prompt = (createdBy: string) =>
-    ({ role: "user", text: "Fix the\n\nexport", createdBy }) as OrchestrationV2ConversationMessage;
+    ({
+      id: "prompt-1",
+      role: "user",
+      text: "Fix the\n\nexport",
+      createdBy,
+    }) as OrchestrationV2ConversationMessage;
   const reply = item(1, 1, 7, { type: "assistant_message", messageId: "reply", opening: "Fixed." });
   const asked = (createdBy: string) =>
     recap(

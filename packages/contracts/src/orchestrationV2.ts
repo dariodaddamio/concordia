@@ -1694,6 +1694,16 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
       }),
     ),
   ),
+  /** Sentences that may still bind the next agent, oldest first. Absent in older handoffs. */
+  settled: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        turn: Schema.NullOr(PositiveInt),
+        by: Schema.Literals(["owner", "answer", "agent"]),
+        text: Schema.String,
+      }),
+    ),
+  ),
   index: Schema.Array(
     Schema.Struct({
       turn: Schema.NullOr(PositiveInt),
@@ -1706,6 +1716,8 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
       status: Schema.optional(Schema.String),
       /** Its words mark a decision, a changed requirement or a dead end. */
       turning: Schema.optional(Schema.Literal(true)),
+      /** Not started by the owner. */
+      automatic: Schema.optional(Schema.Literal(true)),
     }),
   ),
   /** Position in `index` after which turns are left out, and how many. */

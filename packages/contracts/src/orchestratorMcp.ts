@@ -654,6 +654,30 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+export const OrchestratorMcpThreadPassage = Schema.Struct({
+  /** null for history from before the thread's first turn. */
+  turn: Schema.NullOr(PositiveInt),
+  /** Who wrote it: only "user" and "user, ..." are the person's own words. */
+  by: Schema.String,
+  /** Passed to thread_read, it starts the page at this passage. */
+  afterPosition: Schema.optional(Schema.Int),
+  /** The turn number is one of the thread this one was forked from. */
+  fromParent: Schema.optional(Schema.Literal(true)),
+  /** With `textOffset`: where a passage from inside a long text stands. */
+  itemId: Schema.optional(TurnItemId),
+  textOffset: Schema.optional(NonNegativeInt),
+  text: Schema.String,
+});
+export type OrchestratorMcpThreadPassage = typeof OrchestratorMcpThreadPassage.Type;
+
+export const OrchestratorMcpThreadPassagesResult = Schema.Struct({
+  threadId: ThreadId,
+  note: Schema.String,
+  passages: Schema.Array(OrchestratorMcpThreadPassage),
+  alreadySettled: Schema.Array(OrchestratorMcpThreadPassage),
+});
+export type OrchestratorMcpThreadPassagesResult = typeof OrchestratorMcpThreadPassagesResult.Type;
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,

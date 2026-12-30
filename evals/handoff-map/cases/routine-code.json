@@ -1,0 +1,610 @@
+{
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Can you take a look at how full the disks are on this server?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "df -h",
+          "exitCode": 0,
+          "output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/vda1        80G   31G   46G  41% /\n/dev/vdb1       200G   88G  103G  47% /srv\ntmpfs           3.9G  1.2M  3.9G   1% /run\ntmpfs           3.9G     0  3.9G   0% /dev/shm"
+        }
+      ],
+      "files": [],
+      "reply": "I checked the mounted filesystems with a disk usage report, and there is plenty of room everywhere.\n\nThe root filesystem, on the first virtual disk, is 80G in size with 31G used and 46G available, which works out to 41 percent. The operating system, installed packages, system logs and home directories would normally live here, since none of them appear as separate mounts.\n\nThe second disk is mounted at /srv. It is the larger one at 200G, with 88G used and 103G free, or 47 percent. That is the conventional place for data served by the machine, although I did not open the directory to see what it holds.\n\nThe other two entries are memory-backed filesystems rather than real disks. The one at /run holds runtime state such as process ID files and sockets, and is using only 1.2M of 3.9G. The one at /dev/shm is used for shared memory between processes and is currently empty. Both are cleared on reboot, and their listed sizes are upper limits, not memory that has been reserved.\n\nYou may notice that used plus available does not quite add up to the total on the two real disks. That is expected: many filesystems set aside a share of blocks for the administrator and spend some space on their own metadata, so those blocks show in neither column.\n\nNothing is close to full. This report covers space only, not inodes, which are a separate limit."
+    },
+    {
+      "by": "owner",
+      "message": "What is the memory situation on this box right now?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "free -h",
+          "exitCode": 0,
+          "output": "               total        used        free      shared  buff/cache   available\nMem:           7.8Gi       2.9Gi       0.6Gi        41Mi       4.3Gi       4.6Gi\nSwap:          2.0Gi          0B       2.0Gi"
+        }
+      ],
+      "files": [],
+      "reply": "Memory looks comfortable. I took a single snapshot of physical memory and swap.\n\nThe machine has 7.8Gi of memory in total. Of that, 2.9Gi is in use by running programs and the kernel, and 0.6Gi is completely untouched. The largest portion, 4.3Gi, is counted as buffers and cache.\n\nThe small free figure can look alarming at first, but it is normal on a system that has been running for a while. The kernel keeps recently read file data in otherwise idle memory so that later reads do not have to go to disk. When a program asks for more memory, much of that cache can be dropped immediately.\n\nThe more useful number is the one labelled available, which is 4.6Gi. It is the kernel's estimate of how much memory new programs could claim without pushing anything out to swap. It is larger than the free figure because it includes the reclaimable part of the cache, and smaller than free plus cache because some cached pages cannot easily be released.\n\nShared memory is only 41Mi, so memory-backed filesystems and shared segments are not taking up anything significant.\n\nSwap is configured at 2.0Gi and none of it is used. That suggests memory has not been under real pressure since the last boot, or that anything swapped out earlier has since been freed or read back.\n\nThis is one moment in time, so it says nothing about peaks during heavier periods."
+    },
+    {
+      "by": "owner",
+      "message": "Could you show me which ports are listening on this machine?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ss -ltn",
+          "exitCode": 0,
+          "output": "State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\nLISTEN 0      128          0.0.0.0:22         0.0.0.0:*\nLISTEN 0      511          0.0.0.0:80         0.0.0.0:*\nLISTEN 0      511          0.0.0.0:443        0.0.0.0:*\nLISTEN 0      244        127.0.0.1:5432       0.0.0.0:*\nLISTEN 0      511        127.0.0.1:6379       0.0.0.0:*"
+        }
+      ],
+      "files": [],
+      "reply": "I listed the listening TCP sockets with numeric addresses. There are five, and they fall into two groups.\n\nThree are bound to 0.0.0.0, meaning they accept connections on every IPv4 interface. Port 22 is the usual secure shell port for remote logins. Ports 80 and 443 are the standard ports for plain and encrypted web traffic, so a web server or reverse proxy is evidently running here.\n\nThe other two are bound to 127.0.0.1, the loopback address, so only processes on this machine can connect to them. Port 5432 is conventionally used by a relational database, and port 6379 by an in-memory key-value store. Those are inferences from the port numbers, since this command does not show which process owns each socket.\n\nFor listening sockets, the two queue columns have a special meaning. Recv-Q is the number of connections that have arrived but have not yet been accepted by the program, and Send-Q is the maximum length of that backlog. Every Recv-Q is zero, so each service is keeping up with incoming connections at this moment.\n\nThe view has limits. It covers TCP only, so anything listening over UDP, such as a name resolver or a time service, would not appear. It also shows no IPv6 listeners. Finally, a socket listening on all interfaces is not necessarily reachable from outside, because firewall rules are applied separately and I did not inspect them."
+    },
+    {
+      "by": "owner",
+      "message": "How busy is the server at the moment? A quick look is fine.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "uptime",
+          "exitCode": 0,
+          "output": " up 37 days,  4:12,  1 user,  load average: 0.42, 0.55, 0.61"
+        },
+        { "command": "nproc", "exitCode": 0, "output": "4" }
+      ],
+      "files": [],
+      "reply": "The server is lightly loaded. I looked at the uptime summary and the number of processors available.\n\nThe load averages are 0.42 over the last minute, 0.55 over the last five minutes and 0.61 over the last fifteen. There are four processors, so a load of around 4 would mean that, on average, every processor had something to do. Current figures are roughly a tenth to a sixth of that.\n\nThe ordering of the three numbers gives a rough trend. The one-minute value is the lowest and the fifteen-minute value the highest, so activity has been easing off slightly over the past quarter of an hour. The differences are small, though, and well within ordinary variation.\n\nIt helps to remember what load measures on Linux. It counts tasks that are running or waiting for a processor, and also tasks in uninterruptible sleep, which usually means they are waiting on disk or network storage. A high load therefore does not always mean the processors are busy. Here the values are low enough that neither kind of waiting is a concern.\n\nThe machine has been up for a little over 37 days, so there has been no recent restart, and there is one user session logged in at the moment.\n\nThis does not break the work down by process. It only shows the overall level of demand, which is modest, and says nothing about short bursts that average out over a minute."
+    },
+    {
+      "by": "owner",
+      "message": "Would you look at which name servers this host uses for lookups?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/resolv.conf",
+          "exitCode": 0,
+          "output": "nameserver 127.0.0.53\noptions edns0 trust-ad\nsearch internal.example"
+        }
+      ],
+      "files": [],
+      "reply": "I read the resolver configuration file. The host sends its lookups to a single address, 127.0.0.53.\n\nThat address is on the loopback network, so queries do not go straight to an outside name server. They go to a small resolver running on this machine, which caches answers and forwards anything it does not know to upstream servers. The address is the one conventionally used by the system's local stub resolver. The upstream servers are therefore not listed in this file and are configured in that service instead, which I did not inspect.\n\nTwo options are set. The first, edns0, enables the extension mechanism for the protocol, which allows larger responses over UDP and carries additional flags. The second, trust-ad, tells the C library to pass along the authenticated data flag from the resolver. That flag indicates that the resolver reports having validated the answer. Trusting it is reasonable for a resolver on the same host, because the reply never crosses a network.\n\nThere is also a search domain, internal.example. When a program asks for a short name with no dots, the resolver library can append that suffix and try the longer form. This is why a bare hostname may resolve here but fail on a machine without the same entry.\n\nOne point worth knowing is that files like this are often generated automatically. If it is a link managed by the resolver service, manual edits would be overwritten. I only read the contents and did not check whether it is a link."
+    },
+    {
+      "by": "owner",
+      "message": "Can you check the swap settings and tell me how eagerly it swaps?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "swapon --show",
+          "exitCode": 0,
+          "output": "NAME      TYPE SIZE USED PRIO\n/swapfile file   2G   0B   -2"
+        },
+        { "command": "cat /proc/sys/vm/swappiness", "exitCode": 0, "output": "60" }
+      ],
+      "files": [],
+      "reply": "I looked at the active swap areas and the kernel's swappiness value. The setup is a plain, typical one.\n\nThere is one swap area, a file at /swapfile, 2G in size. It is a regular file on a filesystem and not a dedicated partition. On current kernels the performance of the two is very similar, and a file has the advantage that it can be resized without repartitioning. None of it is in use.\n\nThe priority shown is -2. Priority only matters when there is more than one swap area, in which case higher numbers are filled first. Negative values are what the kernel assigns automatically when no priority is given, so this one was added without a specific setting.\n\nSwappiness is 60, which is the usual default. The name can be misleading. It is not a percentage of memory at which swapping starts. It is a weighting that tells the kernel, when it needs to reclaim memory, how to balance pushing out anonymous pages, such as program heaps, against dropping file cache. Lower values favour keeping program memory resident and giving up cache first. Higher values make the kernel more willing to swap idle program pages so that more file data can stay cached.\n\nSince no swap is currently occupied, the setting is having no visible effect right now. It would come into play under memory pressure.\n\nI read the running value only. I did not search the configuration directories to see whether it is set explicitly or simply left at the default."
+    },
+    {
+      "by": "owner",
+      "message": "Take a look at the inode usage on the main filesystem, please.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "df -i /",
+          "exitCode": 0,
+          "output": "Filesystem      Inodes  IUsed   IFree IUse% Mounted on\n/dev/vda1      5242880 412317 4830563    8% /"
+        }
+      ],
+      "files": [],
+      "reply": "Inode usage on the root filesystem is very low, at 8 percent.\n\nThe filesystem has 5,242,880 inodes in total, of which 412,317 are in use and 4,830,563 are free. An inode is the record that describes one file, directory or symbolic link: its owner, permissions, timestamps and where its data sits. Each object on the filesystem consumes one, regardless of how large or small it is, apart from hard links, which share the inode of the original.\n\nThis matters because it is a second limit alongside disk space. A directory filled with millions of tiny files, such as session files, mail queues or unpacked package caches, can use up every inode while plenty of space remains. Programs then report that no space is left on the device, which is confusing if you only look at the usual size report.\n\nOn several common filesystem types the number of inodes is fixed when the filesystem is created and cannot be raised afterwards without rebuilding it. Others allocate them as needed, so the total shown can change over time. I did not check which type this is.\n\nWith fewer than half a million in use and several million spare, there is a wide margin here. The figure covers only the root filesystem, because that is what I passed to the command. The second disk and the memory-backed mounts keep their own separate inode counts, and I did not look at those in this check."
+    },
+    {
+      "by": "owner",
+      "message": "Could you have a look at how log rotation is set up here?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/logrotate.conf",
+          "exitCode": 0,
+          "output": "weekly\nrotate 4\ncreate\n#compress\ninclude /etc/logrotate.d"
+        }
+      ],
+      "files": [],
+      "reply": "I read the main log rotation configuration. It is short and sets general defaults, with the details left to separate files.\n\nThe first line, weekly, means each log is due for rotation once a week unless a more specific entry says otherwise. The next, rotate 4, keeps four old copies. Once a fifth would be created, the oldest is removed, so by default roughly a month of history is retained in addition to the file currently being written.\n\nThe create directive means that after the old log is renamed, a new empty file is made in its place. This lets the program that writes the log continue with a fresh file, although many programs also need to be told to reopen it. That is usually handled by a post-rotation script in the entry for that particular service.\n\nThe compress line begins with a hash, so it is commented out. Old logs are therefore stored uncompressed unless an individual entry turns compression on. Many service entries do enable it for themselves.\n\nThe last line pulls in every file in the /etc/logrotate.d directory. Packages normally drop their own rules there, and those settings override the global ones for the files they name. For example, a web server entry might rotate daily and keep two weeks of history.\n\nI only read the main file, so I cannot say what the individual entries contain. The effective behaviour for any particular log depends on whether one of those files mentions it, and also on the scheduled job that runs the rotation tool."
+    },
+    {
+      "by": "owner",
+      "message": "What does the hosts file on this machine contain?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/hosts",
+          "exitCode": 0,
+          "output": "127.0.0.1 localhost\n127.0.1.1 appbox\n::1 localhost ip6-localhost ip6-loopback\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters"
+        }
+      ],
+      "files": [],
+      "reply": "The hosts file holds only the standard local entries. There are no custom mappings for other machines.\n\nThe first line maps 127.0.0.1 to localhost, the ordinary IPv4 loopback name. The second maps 127.0.1.1 to appbox, which appears to be this machine's own hostname. Some distributions add this line so that the hostname always resolves, even when the network is down or has no fixed address. The whole 127 block is loopback, so using a second address there keeps the hostname separate from the localhost entry.\n\nThe third line is the IPv6 loopback address, ::1, with three names attached: localhost, ip6-localhost and ip6-loopback. Because localhost appears for both address families, a program connecting to that name may try either one. That occasionally explains a connection failing when a service listens only on IPv4.\n\nThe last two lines name IPv6 multicast groups. The first refers to all nodes on the local link and the second to all routers on it. They are conventional entries included by default and are rarely used directly.\n\nOn most Linux systems this file is consulted before the name servers, with the order controlled by the name service switch configuration. Any name listed here would therefore take precedence over what the network says. Since nothing beyond the defaults is present, lookups for other hosts go through the resolver in the normal way.\n\nI read the file as it stands and did not test any of the names."
+    },
+    {
+      "by": "owner",
+      "message": "Can you check who owns the web root and what its permissions are?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -ld /var/www /var/www/html",
+          "exitCode": 0,
+          "output": "drwxr-xr-x 3 root     root     4096 /var/www\ndrwxr-xr-x 2 root     root     4096 /var/www/html"
+        }
+      ],
+      "files": [],
+      "reply": "Both directories are owned by the root user and root group, with the same permissions.\n\nThe mode string is drwxr-xr-x, which is 755 in numeric form. The leading d marks a directory. The owner, root, can list the contents, create and delete entries, and enter the directory. The group and everyone else can list and enter it, but cannot create, rename or remove anything inside.\n\nFor a directory, the execute bit does not mean running anything. It grants permission to pass through, which is needed to open any file underneath, even if you already know its name. Every parent directory along the path needs it for the account doing the reading.\n\nThe practical effect is that a web server running under its own unprivileged account can serve what is here, because the permissions for others allow reading and traversal, while it cannot modify the directory itself. That is a sensible arrangement for static content, since a flaw in the server or an application would not let it plant new files there.\n\nThe link counts fit the layout. The outer directory shows 3, which corresponds to its entry in the parent, its own self reference, and one subdirectory. The inner one shows 2, so it has no subdirectories, although it may well contain ordinary files.\n\nI checked only the two directories themselves. Individual files can carry different owners or modes from the folder they sit in, and access control lists, if any were set, would usually be flagged by a plus sign, which is absent here."
+    },
+    {
+      "by": "owner",
+      "message": "How many open files is a process allowed here by default?",
+      "questions": [],
+      "commands": [
+        { "command": "ulimit -Sn; ulimit -Hn", "exitCode": 0, "output": "1024\n524288" }
+      ],
+      "files": [],
+      "reply": "In the shell I used, the soft limit on open files is 1024 and the hard limit is 524288.\n\nThe soft limit is the one actually enforced. When a process tries to open more than that many descriptors at once, the call fails with a too many open files error. Descriptors include not only regular files but also network sockets, pipes and various kernel objects, so a busy network service can reach the figure even if it touches very few files on disk.\n\nThe hard limit is the ceiling to which an unprivileged process may raise its own soft limit. Many server programs do this themselves at startup. Going beyond the hard limit requires elevated privileges. The low soft value is deliberate on many systems, because some older programs use a method of waiting on descriptors that cannot handle numbers above 1023.\n\nAn important caveat is that these values describe the shell session, not every process on the machine. Limits are inherited from the parent. Services started by the service manager take their limits from its settings and from each unit file, and not from your login shell or the login limits configuration. So a daemon may have a quite different allowance from the one shown here.\n\nTo see what a particular running process has, its limits file under the /proc directory gives the authoritative answer. I did not look at any individual process, as the question was about the default. There is also a separate system-wide cap on open files across all processes, which this check does not cover."
+    },
+    {
+      "by": "owner",
+      "message": "Would you check whether the system clock is being kept in sync?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "timedatectl show -p NTPSynchronized -p NTP -p Timezone",
+          "exitCode": 0,
+          "output": "Timezone=Etc/UTC\nNTP=yes\nNTPSynchronized=yes"
+        }
+      ],
+      "files": [],
+      "reply": "The clock is being kept in sync. I queried three properties from the system's time settings.\n\nThe first relevant value, NTP set to yes, means that automatic network time synchronisation is switched on. The second, NTPSynchronized set to yes, means the kernel currently considers the clock to be synchronised with a time source. These are separate things: the service can be enabled but unable to reach any server, in which case the second value would read no.\n\nThe time zone is set to UTC. Servers are often configured this way so that log timestamps from different machines line up directly, with no daylight saving jumps to account for. Applications can still present local times to users by converting at display time.\n\nAccurate time matters more than it might seem. Certificate validation depends on it, because a clock that is far off can make a valid certificate appear expired or not yet active. Authentication schemes based on short-lived tokens or one-time codes are sensitive to drift, and comparing events across several hosts becomes difficult if their clocks disagree.\n\nThis check does not say how close the clock is to true time, which server is being used, or when the last exchange happened. Those details come from the status command of whichever time service is running, which I did not call. It also reflects only the present state. A past interruption in synchronisation would not show up here, although it would usually leave messages in the system journal."
+    },
+    {
+      "by": "owner",
+      "message": "Can you look over the mount options in the filesystem table?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/fstab",
+          "exitCode": 0,
+          "output": "/dev/vda1 /     ext4 errors=remount-ro 0 1\n/dev/vdb1 /srv  ext4 defaults,noatime  0 2\n/swapfile none  swap sw                0 0"
+        }
+      ],
+      "files": [],
+      "reply": "The filesystem table has three entries, and the options are conventional.\n\nThe root filesystem is of type ext4 with errors=remount-ro. If the kernel detects a problem in the filesystem structure, it switches the mount to read-only so that further writes cannot make the damage worse. The trailing numbers, 0 and 1, mean the old dump backup tool ignores it and that it is checked first at boot.\n\nThe second disk is mounted at /srv, also ext4, with defaults and noatime. The defaults keyword stands for a standard set that includes read and write access, permission to execute programs and asynchronous writes. The noatime option stops the system from updating a file's last access time on every read, which avoids a stream of small writes on busy data. Modification times are still recorded as usual. Its final number is 2, so it is checked after the root filesystem.\n\nThe third line enables the swap file. It has no mount point, the option sw is the customary one for swap, and both numbers are zero because there is nothing to dump or check.\n\nThe two disks are referred to by device name instead of by a unique identifier or label. That works well where the virtual disk order is stable, which is common on virtual machines.\n\nThis file describes what should be mounted at boot. The options actually in effect can include additional defaults added by the kernel, and those appear in the mount table under /proc, which I did not read."
+    },
+    {
+      "by": "owner",
+      "message": "Which shell and search path does my session have at the moment?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "echo \"$SHELL\"; echo \"$PATH\"",
+          "exitCode": 0,
+          "output": "/bin/bash\n/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        }
+      ],
+      "files": [],
+      "reply": "The session reports /bin/bash as the shell, and the search path contains six directories.\n\nIn order, they are /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin and /bin. When you type a command without a slash, the shell goes through these from left to right and runs the first matching executable it finds. Aliases, functions and built-in commands are considered before the path is searched at all.\n\nThe ordering means that anything installed by hand under /usr/local takes precedence over the version shipped by the operating system. That is the intended convention, though it can cause surprise when an old locally installed tool shadows a newer packaged one.\n\nThe directories containing sbin hold programs mainly meant for administration. On many current distributions, /bin and /sbin are links to their counterparts under /usr, so some of these six entries may point to the same places. The duplication is harmless.\n\nThere are no user-specific directories, such as a bin folder in the home directory, and no relative entries like a single dot. Leaving out the current directory is good practice, because it prevents a file in whatever folder you happen to be in from being run in place of a system command.\n\nOne small distinction is that the SHELL variable records the login shell configured for the account. It does not necessarily identify the program currently interpreting commands if another shell was started afterwards. These values also apply to this session only, and scheduled jobs typically get a much shorter path."
+    },
+    {
+      "by": "owner",
+      "message": "Take a quick look at the kernel release and architecture for me.",
+      "questions": [],
+      "commands": [
+        { "command": "uname -srm", "exitCode": 0, "output": "Linux 6.8.0-generic x86_64" }
+      ],
+      "files": [],
+      "reply": "The machine is running a Linux kernel, release 6.8.0-generic, on the x86_64 architecture.\n\nReading the release string from the left, 6 is the major number and 8 the minor number, which together identify the upstream series the kernel is based on. The third figure is the point level. The suffix generic is added by whoever built the package and usually marks the general-purpose variant, as opposed to builds tuned for low latency or for a particular hosting environment.\n\nDistribution kernels often carry many fixes that were written for later upstream versions while keeping the same base number. The string alone therefore does not show which security or bug fixes are included. The package version and its changelog are the places to find that.\n\nThe architecture, x86_64, means a 64-bit processor of the common desktop and server family. It matters when downloading prebuilt binaries or container images, since those built for 64-bit Arm will not run natively here. Most 32-bit programs for the same family can still run, provided the matching libraries are installed.\n\nThe command reports the kernel that is running now. A newer one may already be installed on disk and would only take effect after a restart. I did not compare the two, as you asked just for the release and architecture.\n\nIt also says nothing about the distribution itself or its version, which is recorded separately in the release information file under /etc. Kernel and distribution versions move independently of one another."
+    },
+    {
+      "by": "owner",
+      "message": "Can you look at how many inodes the data volume is using? Just the picture.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "df -i /srv/data",
+          "exitCode": 0,
+          "output": "Filesystem      Inodes   IUsed   IFree IUse% Mounted on\n/dev/vdb1      6553600 2162688 4390912   33% /srv/data"
+        }
+      ],
+      "files": [],
+      "reply": "I looked at inode use on the data volume with a single read of the filesystem's counters. It has 6,553,600 inodes in total, of which 2,162,688 are in use and 4,390,912 are free, so usage sits at 33 percent.\n\nAn inode is the record the filesystem keeps for each file, directory, symbolic link or socket. It holds the owner, permissions, timestamps and the pointers to the data blocks, but not the name. Names live in directory entries that point at an inode number, which is why two hard links to one file count only once here.\n\nOn this family of filesystem the total is normally fixed when the volume is formatted, from a ratio of bytes per inode. That means a volume can run out of inodes while plenty of space remains free, if it holds a very large number of tiny files. When that happens, creating a file fails with a \"no space left on device\" message, which can be puzzling when the block usage report looks healthy.\n\nHere the finding is simple: a little over two million objects exist, and about two thirds of the inode table is still unused. The counter alone does not say which directories hold most of them, since it is a volume-wide figure. I read only that summary and did not walk the directory tree, so I have no breakdown by folder. Nothing on the volume was touched."
+    },
+    {
+      "by": "owner",
+      "message": "What is the open file limit for my shell session, and how does it work?",
+      "questions": [],
+      "commands": [
+        { "command": "ulimit -Sn; ulimit -Hn", "exitCode": 0, "output": "1024\n524288" }
+      ],
+      "files": [],
+      "reply": "Your shell session has a soft limit of 1,024 open file descriptors and a hard limit of 524,288. I read both values from the shell itself.\n\nThe soft limit is the one actually enforced. When a process tries to open something beyond it, the call fails with a \"too many open files\" error. The hard limit is the ceiling up to which an ordinary process may raise its own soft limit. Lowering the hard limit is allowed for anyone, but raising it again takes elevated privilege.\n\nA descriptor is used for more than regular files. Network sockets, pipes, terminal handles and event notification objects all take one each, so a program that serves many connections uses them much faster than its count of files on disk would suggest. Standard input, output and error take the first three.\n\nThe limit applies per process, and child processes inherit it from their parent at the moment they are created. Changing it in one shell therefore affects that shell and whatever it launches afterwards, not processes already running. Services started by the system's service manager usually get their limits from their own definitions, so the figure in your shell does not necessarily describe them.\n\nThe numbers I saw are a very common pairing: a modest soft value kept for compatibility with older programs, and a large hard value for programs that know they need more and ask for it."
+    },
+    {
+      "by": "owner",
+      "message": "Take a look at the range of ports used for outgoing connections on this server.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /proc/sys/net/ipv4/ip_local_port_range",
+          "exitCode": 0,
+          "output": "32768\t60999"
+        }
+      ],
+      "files": [],
+      "reply": "The outgoing, or ephemeral, port range on this server runs from 32768 to 60999. That gives 28,232 port numbers, which I read from the kernel's network settings.\n\nWhen a program connects out without asking for a particular source port, the kernel picks one from this range. The connection is then identified by four values together: source address, source port, destination address and destination port. Because all four matter, the same source port can serve two connections at once as long as they go to different destinations.\n\nThe practical ceiling therefore applies to connections from one address to one destination address and port. A busy client that talks repeatedly to a single backend is the typical case where the range matters. A machine spreading its connections across many destinations can hold far more than 28,232 at once.\n\nRecently closed connections also count for a while. The side that closes first keeps the pair in a waiting state, so that late packets from the old conversation are not mistaken for a new one. Programs that open and close many short connections can accumulate a lot of these entries.\n\nListening services are a separate matter. They bind to a fixed port of their own, usually below this range, and incoming connections to them do not draw from it. The setting shown also covers the newer address protocol, despite the path naming only the older one. I only read the value and did not count current connections."
+    },
+    {
+      "by": "owner",
+      "message": "Can you check the load average and explain what it means on this box?",
+      "questions": [],
+      "commands": [
+        { "command": "cat /proc/loadavg", "exitCode": 0, "output": "1.42 1.10 0.96 2/418 30517" },
+        { "command": "nproc", "exitCode": 0, "output": "8" }
+      ],
+      "files": [],
+      "reply": "The load averages are 1.42 over one minute, 1.10 over five and 0.96 over fifteen, on a machine with 8 processing units. That is light: even the highest figure is less than a fifth of what the processors could run side by side.\n\nThe number counts tasks that are either running, ready to run, or stuck in uninterruptible sleep, which usually means waiting on disk. It is smoothed with exponential decay, so the three windows are not plain averages. A sudden burst shows up quickly in the first figure and only slowly in the third.\n\nBecause waiting on disk is included, load is not the same as processor use. A machine with slow storage can show a high load while its processors sit mostly idle. Reading load next to the processor count is a useful first step, but it cannot tell those two causes apart.\n\nThe rest of the line holds two more items. The \"2/418\" means two scheduling entities were runnable at the instant of reading, out of 418 that exist, counting threads. One of the two was very likely the command doing the reading. The final number, 30517, is the most recently assigned process identifier.\n\nThe slight rise from the fifteen minute figure to the one minute figure points to a little more activity lately, though differences this small on an eight unit machine are ordinary background variation."
+    },
+    {
+      "by": "owner",
+      "message": "Why does the memory report show so little free? Please take a look.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "free -m",
+          "exitCode": 0,
+          "output": "               total        used        free      shared  buff/cache   available\nMem:           15990        4210         612         180       11168       11290\nSwap:           2047           0        2047"
+        }
+      ],
+      "files": [],
+      "reply": "The low \"free\" figure is expected here. Of 15,990 MiB in total, only 612 MiB is completely unused, but 11,290 MiB is listed as available, which is the number that describes how much new programs could get.\n\nThe gap is the file cache, shown under buff/cache at 11,168 MiB. When files are read or written, the kernel keeps copies of their contents in spare memory so that the next access does not go to disk. Memory left empty does no work, so over time the cache tends to grow into whatever programs are not using.\n\nWhen a program asks for more, the kernel gives up cached pages. Clean pages, which match what is on disk, can be dropped at once. Modified pages have to be written out first. Shared memory, 180 MiB here, is counted within the cache figure but cannot simply be discarded, which is one reason \"available\" is an estimate and not a simple sum.\n\nProgram memory accounts for 4,210 MiB, a little over a quarter of the total. Swap is 2,047 MiB and none of it is in use, which fits with a machine that has not been short of memory recently enough to leave anything parked there.\n\nSo the report shows a healthy arrangement rather than a shortage. I took one reading, so it describes this moment and says nothing about how the figures move during busier periods."
+    },
+    {
+      "by": "owner",
+      "message": "Look at how name lookups are configured here, especially the search suffixes.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/resolv.conf",
+          "exitCode": 0,
+          "output": "nameserver 10.0.0.2\nsearch internal.example lab.example\noptions ndots:2 timeout:2 attempts:3"
+        }
+      ],
+      "files": [],
+      "reply": "The resolver is pointed at a single name server, 10.0.0.2, with two search suffixes, internal.example and lab.example. The options set ndots to 2, a timeout of 2 seconds and 3 attempts.\n\nThe search list lets a short name stand for a longer one. The ndots value decides the order of trials. A name with fewer than two dots is first tried with each suffix appended, in the order listed, and only then as written. A name with two or more dots is tried as written first, and the suffixes come into play if that fails.\n\nSo looking up a bare word such as \"files\" would first ask for files.internal.example, then files.lab.example, then the word alone. A name like host.zone, with one dot, follows the same path, which means an outside name of that shape costs two failed queries before the real one. A trailing dot marks a name as complete and skips the suffixes altogether.\n\nThe timeout and attempts settings govern how long the resolver waits. With one server, three attempts at two seconds each means an unreachable server produces a delay of about six seconds per name tried, and several suffixes can multiply that.\n\nSome programs carry their own resolver and may treat these options differently, and a local caching service can sit in between on other setups. Here the file points straight at the server shown. I only read the file and ran no lookups."
+    },
+    {
+      "by": "owner",
+      "message": "Can you explain the permissions on the shared project folder? There's an odd letter in them.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -ld /srv/shared",
+          "exitCode": 0,
+          "output": "drwxrwsr-x 12 root devs 4096 /srv/shared"
+        }
+      ],
+      "files": [],
+      "reply": "The folder shows drwxrwsr-x, owned by root with the group devs. The odd letter is the \"s\" in the group section, which is the set-group-ID bit on a directory.\n\nReading the string in parts: the leading \"d\" marks a directory. The owner has read, write and enter rights. Members of devs have the same, and the \"s\" stands where their enter right would appear, meaning both that bit and the special bit are set. A capital \"S\" would mean the special bit without the enter right. Everyone else can read and enter but cannot create or remove anything.\n\nThe effect of the special bit is on new items. A file created inside takes the group devs instead of the creator's primary group. A new subdirectory takes the group and also inherits the bit, so the behaviour carries down the tree. This is the usual way to keep a shared area consistent when several people with different primary groups work in it.\n\nThe bit does not control the permission bits of new files. Those still come from the creating program and the creator's umask. With a common umask of 022, a new file would belong to devs but be writable only by its creator, so other members could read it and not edit it in place.\n\nItems that were moved in from elsewhere keep their original group, because moving within a filesystem does not create anything new. I looked only at the top directory, not its contents."
+    },
+    {
+      "by": "owner",
+      "message": "Take a look at the temporary directory permissions and tell me what the trailing letter does.",
+      "questions": [],
+      "commands": [
+        { "command": "ls -ld /tmp", "exitCode": 0, "output": "drwxrwxrwt 18 root root 4096 /tmp" }
+      ],
+      "files": [],
+      "reply": "The temporary directory shows drwxrwxrwt and belongs to root. The trailing \"t\" is the sticky bit, combined with the enter right for everyone else.\n\nWithout that bit, a directory that everyone can write to would be hazardous. Removing or renaming a file is governed by write permission on the directory that holds it, not on the file itself. So any user could delete or rename another user's temporary files, even files they could not open.\n\nThe sticky bit narrows this. Inside such a directory, an entry can be removed or renamed only by the owner of that entry, the owner of the directory, or a process with elevated privilege. Everyone can still create new files there, which is the point of a shared scratch space.\n\nThe bit does not protect contents. Whether another user can read or change a file still depends on that file's own permissions. Programs that place sensitive data there normally create files readable only by themselves, with unpredictable names, so that nobody can guess a name and set something up in advance. Many systems add kernel protections against following other users' links in directories like this.\n\nA capital \"T\" would mean the sticky bit is set while others lack the enter right. The name of the bit is historical: it once asked the system to keep a program's code in swap after it exited, a use that has long since disappeared on this kind of system."
+    },
+    {
+      "by": "owner",
+      "message": "There's a defunct process in the list. Can you look at what it actually is?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ps -eo pid,ppid,stat,etime,comm | awk '$3 ~ /Z/'",
+          "exitCode": 0,
+          "output": "  21877   21850 Z       03:12 sh <defunct>"
+        }
+      ],
+      "files": [],
+      "reply": "There is one such entry: process 21877, a shell, with parent 21850, in state Z, listed with an elapsed time of 3 minutes 12 seconds.\n\nA defunct process, often called a zombie, has already finished running. Its memory and open files have been released. What remains is a small entry in the process table holding its identifier and exit status, kept so that the parent can ask how the child ended. Once the parent collects that status, the entry disappears.\n\nBecause it is no longer running, it uses no processor time, and sending it a kill signal has no effect. There is nothing left to stop. The entry reflects the parent's behaviour: process 21850 has not yet performed the wait call for this child. That can be brief, for instance when the parent is busy with other work and will collect later, or it can reflect a parent that never checks.\n\nIf a parent exits while its children are defunct, they are handed to the system's first process, or to a designated reaper, which collects them promptly.\n\nA single entry like this is harmless. The concern only arises when they pile up in large numbers, since each one occupies a process identifier and the pool of identifiers is finite. The elapsed time shown counts from when the process started, not from when it ended, so it does not tell how long it has been defunct. I did not inspect the parent beyond its number."
+    },
+    {
+      "by": "owner",
+      "message": "Could you look at why disk usage and the folder totals on the log volume disagree?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "df -h /var/log; du -sh /var/log",
+          "exitCode": 0,
+          "output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/vdc1        20G  7.4G   12G  39% /var/log\n6.1G\t/var/log"
+        }
+      ],
+      "files": [],
+      "reply": "The volume reports 7.4G used, while adding up the files under the log folder gives 6.1G, a difference of about 1.3G. The volume is 39 percent full with 12G available.\n\nThe two tools measure different things. The first asks the filesystem how many blocks are allocated. The second walks the directory tree and sums what it can reach by name. Anything that occupies blocks without a reachable name, or without being a file, appears only in the first.\n\nSeveral ordinary causes fit a gap like this. The filesystem's own structures, such as its journal and inode tables, can account for a good share on a volume of this size. A file that was deleted while a program still held it open keeps its blocks until that program closes it. Files hidden underneath another mount point inside the tree are also invisible to the walk. If the walk ran without enough permission to enter some folder, that folder would be left out, usually with a warning.\n\nI have not determined which of these is responsible here. The two readings show the size of the gap but not its source, and I did not list open files or check for nested mounts.\n\nThe figures also do not add up to 20G between used and available. That is normal for this kind of filesystem, which commonly holds back a few percent of blocks for privileged processes, so that essential services can still write when ordinary users cannot. Rounding to one decimal place adds a little noise as well."
+    },
+    {
+      "by": "owner",
+      "message": "Check how the scheduled jobs' environment differs from a normal shell. Just a quick look.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/crontab",
+          "exitCode": 0,
+          "output": "SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n17 *\t* * *\troot    cd / && run-parts --report /etc/cron.hourly"
+        }
+      ],
+      "files": [],
+      "reply": "The system schedule file sets the shell to /bin/sh and gives an explicit search path of six standard system directories. It contains one entry that runs the hourly folder at 17 minutes past each hour, as root.\n\nThe main difference from an interactive session is what never gets loaded. The scheduler does not start a login shell, so personal profile and startup files are not read. Variables, path additions, aliases and functions defined there are absent. A command that works when typed can therefore fail as \"not found\" from a schedule, if it lives in a directory such as one under a home folder.\n\nThe shell matters too. Here /bin/sh is used, which on many systems is a small shell without some conveniences of the interactive one, such as certain forms of test expression or brace expansion.\n\nThe entry shows two other habits of this file. It has a user column, which per-user schedules do not have. It changes to the root of the filesystem first, so that nothing depends on where the job happened to start. Percent signs are special in the command field, standing for line breaks unless escaped, which often catches people who put date formats inline.\n\nOutput from a job is normally mailed to the owner of the schedule, and is effectively lost when no mail delivery is set up. I read only the system file, not any per-user schedules, so other jobs may define their own variables."
+    },
+    {
+      "by": "owner",
+      "message": "Can you see whether the clock is being kept in sync, and how that works?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "timedatectl",
+          "exitCode": 0,
+          "output": "               Local time: (omitted)\n                Time zone: Etc/UTC (UTC, +0000)\nSystem clock synchronized: yes\n              NTP service: active\n          RTC in local TZ: no"
+        }
+      ],
+      "files": [],
+      "reply": "The system reports that its clock is synchronized and that the network time service is active. The time zone is UTC, and the hardware clock is kept in universal time rather than local time.\n\nThe service works by exchanging timestamps with one or more time servers. From the send and receive times on both ends it estimates how far the local clock is off and how long the round trip took. It assumes the delay is roughly equal in each direction, so a lopsided network path introduces a small error that the method cannot see.\n\nSmall differences are usually corrected gradually, by running the clock slightly fast or slow, so that time does not jump backwards under running programs. Large differences, typically at startup, may be corrected in one step. The service also learns the steady drift of the local oscillator and compensates for it between exchanges.\n\nThe time zone affects only how times are displayed. Internally the system counts seconds from a fixed reference point, independent of zone. Keeping servers on UTC avoids repeated or skipped hours in logs when seasonal clock changes occur elsewhere, and makes records from different machines easier to line up.\n\nThe yes flag means the kernel considers the clock disciplined. It is not a measurement of accuracy. This summary shows no offset figure and does not name the server in use, and I did not query the service for those details."
+    },
+    {
+      "by": "owner",
+      "message": "Look into why one file shows a link count of three in the backup folder.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "stat -c '%h %i %s %n' /srv/backup/*/notes.txt",
+          "exitCode": 0,
+          "output": "3 918273 4096 /srv/backup/a/notes.txt\n3 918273 4096 /srv/backup/b/notes.txt\n3 918273 4096 /srv/backup/c/notes.txt"
+        }
+      ],
+      "files": [],
+      "reply": "The three copies of notes.txt in folders a, b and c are one file with three names. Each shows the same inode number, 918273, the same size of 4,096 bytes and a link count of 3.\n\nThis is a hard link arrangement. The contents are stored once, and each folder holds a directory entry pointing to that same record. No entry is the original and the others copies: all three are equal. Removing one lowers the count to two and leaves the data in place. The space is freed only when the last name is gone and no program holds the file open.\n\nSnapshot style backups often use this on purpose. When a file has not changed since the previous run, the new snapshot links to the existing data instead of storing it again, so each folder looks complete while only changed files cost space.\n\nOne consequence is that editing the contents in place through any of the names changes what all three show. Tools that replace a file by writing a new one and renaming it over the old name behave differently: that name gets a new inode and the other two keep the old contents.\n\nAnother is that size reports depend on how they are run. A single walk over all three folders counts the data once, while measuring each folder separately counts it in every one. Hard links cannot cross filesystems, so all these folders share one volume."
+    },
+    {
+      "by": "owner",
+      "message": "What order does this machine use to resolve a host name? Please look.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep '^hosts' /etc/nsswitch.conf",
+          "exitCode": 0,
+          "output": "hosts:          files dns"
+        }
+      ],
+      "files": [],
+      "reply": "For host names the order is files first, then dns. That is the single line for hosts in the name service switch configuration.\n\n\"Files\" means the local hosts table, the plain text file that maps addresses to names. \"Dns\" means asking the configured name server. A lookup made through the standard system library tries these in turn and normally stops at the first source that returns an answer. A name listed in the local table therefore wins over whatever the name server would say, which explains cases where one machine reaches a different address from its neighbours.\n\nIf the local table has no entry, the query moves on to the name server, where the search suffixes and options of the resolver configuration apply. Those settings have no bearing on the first step.\n\nThe same configuration file holds similar lines for other kinds of lookup, such as users and groups, each with its own order. Only the hosts line is relevant here.\n\nNot every tool follows this path. Utilities built specifically for querying name servers go straight to the server and ignore the local table, so their answer can differ from what an ordinary program receives. Some language runtimes and statically built programs also use their own lookup logic, which may or may not honour this file. To reproduce what a typical application sees, a lookup through the system library is the closer match. I read the one line and performed no lookups."
+    },
+    {
+      "by": "owner",
+      "message": "Can you check the listening sockets and explain the two queue numbers shown?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ss -ltn",
+          "exitCode": 0,
+          "output": "State  Recv-Q Send-Q Local Address:Port Peer Address:Port\nLISTEN 0      128          0.0.0.0:22        0.0.0.0:*\nLISTEN 0      511          0.0.0.0:80        0.0.0.0:*\nLISTEN 0      4096       127.0.0.1:5000      0.0.0.0:*"
+        }
+      ],
+      "files": [],
+      "reply": "Three sockets are listening: port 22 and port 80 on all addresses, and port 5000 on the loopback address only, so the last one is reachable only from the machine itself.\n\nFor listening sockets the two queue columns mean something different from what they mean on established connections. Recv-Q is the number of connections that have completed the handshake and are waiting for the program to accept them. Send-Q is the maximum length of that waiting line, known as the backlog.\n\nHere the limits are 128, 511 and 4096, and all three current counts are zero. That means each program was keeping up at the moment of the reading, with nothing queued.\n\nThe backlog is requested by the program when it starts listening, and the kernel caps it at a system-wide maximum. That is why different services on one machine can show different figures. The number limits pending connections only, not how many can be open at once after being accepted.\n\nWhen the line is full, the kernel typically ignores further connection attempts, and clients retry after a pause. From the outside this looks like occasional slow connections rather than clear refusals, so a Recv-Q that stays near its limit is a telling sign. A single zero reading cannot show whether short bursts ever filled a queue.\n\nThe listing does not name the owning programs, since I did not ask for process details."
+    },
+    {
+      "by": "owner",
+      "message": "Why does the sparse disk image look huge in a listing but barely use space?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -l scratch.img",
+          "exitCode": 0,
+          "output": "-rw-r--r-- 1 app app 10737418240 scratch.img"
+        },
+        { "command": "du -k scratch.img", "exitCode": 0, "output": "210944\tscratch.img" }
+      ],
+      "files": [],
+      "reply": "The two numbers measure different things, and both are correct. I compared the listing for `scratch.img` with its disk usage.\n\nThe listing reports the apparent size: 10,737,418,240 bytes, exactly 10 GiB. That is the position of the last byte in the file, recorded in the file's metadata. The usage command instead counts the blocks the filesystem has actually allocated, which came to 210,944 KiB, about 206 MiB. So only around 2% of the file has real storage behind it.\n\nThe rest consists of holes. When a program seeks past the end of a file and writes there, or extends a file by truncating it to a larger length, the filesystem doesn't have to allocate blocks for the gap. It just notes that the range is empty. Reading from a hole returns zeros, so programs can't tell the difference unless they ask specifically.\n\nDisk images are a common case, since a virtual disk is mostly unused space at first. As data is written inside the image, blocks get allocated and the usage figure grows while the apparent size stays at 10 GiB. Deleting files inside the image doesn't necessarily shrink it again, because the outer filesystem only releases blocks if the freed ranges are explicitly discarded.\n\nCopying is the other place this shows up. A tool that reads and writes every byte can turn holes into real zeros, while sparse-aware copy options preserve them."
+    },
+    {
+      "by": "owner",
+      "message": "Can you look at why there are so many connections sitting in TIME_WAIT?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ss -s",
+          "exitCode": 0,
+          "output": "Total: 2412\nTCP:   2230 (estab 118, closed 2074, orphaned 0, timewait 2069)"
+        }
+      ],
+      "files": [],
+      "reply": "I looked at the socket summary. It shows 2,230 TCP sockets, of which 118 are established and 2,069 are in TIME_WAIT. That large share is ordinary for a machine that handles many short connections.\n\nTIME_WAIT is the last stage of closing a connection, and it falls on whichever side closed first. That side keeps a small record of the address and port pair for a fixed period, typically about a minute on this kind of system. It serves two purposes. If the final acknowledgement is lost, the other end will resend its closing packet and there is still someone to answer it. It also stops delayed packets from the old connection being mistaken for part of a new one that reuses the same four values.\n\nThese entries are cheap. They have no process attached, hold no send or receive buffers, and use only a few hundred bytes of kernel memory each. Two thousand of them amount to well under a megabyte.\n\nThe count roughly reflects the rate of closed connections multiplied by the waiting period. At about 2,000 entries over sixty seconds, that works out to around 34 connections closed per second.\n\nThe case where it can matter is a client opening very many connections to one destination address and port, because each needs a distinct local port. The usual range holds tens of thousands, so the present figure is far from that. Reusing connections, where a client keeps one open for several requests, naturally lowers the number."
+    },
+    {
+      "by": "owner",
+      "message": "There's a zombie process in the list; what is it actually doing?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ps -eo pid,ppid,stat,comm | awk '$3 ~ /Z/'",
+          "exitCode": 0,
+          "output": "4821  4790 Z    helper <defunct>"
+        }
+      ],
+      "files": [],
+      "reply": "It isn't doing anything at all. I filtered the process table for the zombie state and found one entry: process 4821, a `helper` whose parent is process 4790.\n\nA zombie is a process that has already exited. Its memory, open files and other resources have been released, and no code of its runs. What remains is a single row in the process table holding its identifier, exit status and some accounting figures.\n\nThe row is kept on purpose. When a child process ends, its parent is entitled to find out how it ended. The parent does that by calling one of the wait functions, at which point the kernel hands over the status and removes the row. Between the child's exit and that call, the child shows as defunct. Most programs collect their children almost immediately, so the state is usually too brief to notice. One that lingers means the parent is busy elsewhere or never waits.\n\nSending signals to the zombie has no effect, because there is nothing left to receive them. It disappears when the parent waits for it. If the parent exits first, the zombie is handed to the first process on the system or a designated reaper, which collects it promptly.\n\nThe practical cost of one is negligible: one identifier and a tiny amount of kernel memory. It would only become significant if a parent kept spawning children without collecting them, gradually using up available identifiers. The listing shows just the one."
+    },
+    {
+      "by": "owner",
+      "message": "Check how new files in the shared folder end up with the team group.",
+      "questions": [],
+      "commands": [
+        { "command": "ls -ld shared", "exitCode": 0, "output": "drwxrwsr-x 4 app team 4096 shared" }
+      ],
+      "files": [],
+      "reply": "The behaviour comes from a single permission bit on the folder. I looked at the listing for `shared`, which reads `drwxrwsr-x`, owned by user `app` and group `team`.\n\nThe `s` in the group's execute position is the set-group-ID bit. On an ordinary directory, a new file takes the primary group of whoever creates it. With this bit set, a new file takes the directory's group instead, here `team`, no matter which member made it. New subdirectories also receive the bit itself, so the behaviour carries down through the tree as it grows.\n\nThere are two limits worth knowing when reading listings there. First, the bit applies at creation time. A file moved in from elsewhere on the same filesystem keeps the group it already had, because moving only changes the directory entry and doesn't create anything.\n\nSecond, the bit controls group ownership but not permissions. Whether teammates can edit a new file depends on the creator's file creation mask. A mask of 022 yields files the group can read but not write; a mask of 002 leaves group write in place. The directory itself allows the group to write, so members can add, rename and remove entries in it regardless of each file's own mode.\n\nThe trailing `r-x` means everyone else can list and enter the folder but not create anything in it. So the group assignment you're seeing is the expected result of how the directory is set up."
+    },
+    {
+      "by": "owner",
+      "message": "What does the load average of six mean on this box?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "uptime",
+          "exitCode": 0,
+          "output": "up 12 days, load average: 6.10, 5.84, 5.90"
+        },
+        { "command": "nproc", "exitCode": 0, "output": "16" }
+      ],
+      "files": [],
+      "reply": "On this machine it indicates moderate use with room to spare. I compared the load figures with the processor count.\n\nThe three numbers are 6.10, 5.84 and 5.90. They are smoothed averages over roughly one, five and fifteen minutes, and they are close together, so activity has been steady rather than rising or falling.\n\nLoad counts tasks that are either running, ready to run, or in uninterruptible sleep. The last group is usually waiting on disk or some network filesystems. That is why load is not the same as processor utilisation: a machine with slow storage can show a high load while its processors sit mostly idle.\n\nThe figure only makes sense next to the number of processors, which here is 16. If all of the load were processor work, about six of the sixteen would be busy at any moment, a little under 40%. A load near 16 would mean they were all occupied, and anything persistently above that would mean tasks queuing for a turn.\n\nThe count treats every hardware thread as a processor. If these sixteen are pairs of threads sharing eight physical cores, the real headroom is somewhat smaller than the ratio suggests, though six tasks would still fit on eight cores.\n\nThe averages also hide short bursts. A few seconds of heavy activity barely moves the fifteen-minute figure, so these numbers describe the general trend rather than any particular moment. Nothing in them points to contention."
+    },
+    {
+      "by": "owner",
+      "message": "Take a look at how short hostnames get resolved here.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "cat /etc/resolv.conf",
+          "exitCode": 0,
+          "output": "nameserver 10.0.0.2\nsearch internal.example corp.example\noptions ndots:1"
+        }
+      ],
+      "files": [],
+      "reply": "Short names are completed using a search list. I read the resolver configuration, which names one server at 10.0.0.2, two search domains, `internal.example` and `corp.example`, and the option `ndots:1`.\n\nThe `ndots` value sets how many dots a name needs before it is tried as written first. A bare name such as `db` has no dots, so the resolver appends each search domain in order: `db.internal.example`, then `db.corp.example` if the first does not exist. The first successful answer wins. If neither works, the bare name itself is tried.\n\nA name containing at least one dot, such as `db.eu`, is tried exactly as written first, and the search domains are only appended if that fails. A name ending in a dot is treated as complete, and no suffix is ever added.\n\nThe order of the two domains therefore matters. If the same short name existed in both, the one under `internal.example` would always be returned, and the other could only be reached by its full name.\n\nThis file isn't the only source. Before asking any server, the system normally consults the local hosts file, depending on the order configured in the name service switch settings. An entry there would take priority over anything the server says. Lookup tools that query the server directly may skip both the hosts file and the search list, which explains why they sometimes disagree with what ordinary programs see."
+    },
+    {
+      "by": "owner",
+      "message": "How many file handles can the worker process open, and how many now?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep 'open files' /proc/3310/limits",
+          "exitCode": 0,
+          "output": "Max open files            1024                 524288               files"
+        },
+        { "command": "ls /proc/3310/fd | wc -l", "exitCode": 0, "output": "87" }
+      ],
+      "files": [],
+      "reply": "The worker currently has 87 descriptors open against a soft limit of 1,024. I read its limits and counted the entries in its descriptor directory, using process 3310.\n\nThere are two limits in that output. The soft limit, 1,024, is the one the kernel enforces. The hard limit, 524,288, is the ceiling up to which the process may raise its own soft limit without extra privileges. Some programs do that at startup; this one is still at 1,024.\n\nPresent use is about 8.5% of the soft limit, leaving room for 937 more. The count covers more than ordinary files. Network sockets, pipes, event queues, timers and the three standard streams each occupy a descriptor. For a server, sockets are often the largest share and rise and fall with traffic, so a single count is only a snapshot.\n\nIf the limit were reached, calls that create a descriptor would fail with a \"too many open files\" error. The process wouldn't be killed; it would have to handle the failure, for instance by refusing a new connection.\n\nThese limits belong to each process separately and are inherited by children when they start. That is why the value seen in an interactive shell can differ from the worker's: the two were launched by different parents with different settings. Reading the process's own limits file, as done here, gives the figure that really applies. There is also a system-wide maximum, which I did not check."
+    },
+    {
+      "by": "owner",
+      "message": "Why does sorting the file list put capitals before lowercase letters?",
+      "questions": [],
+      "commands": [
+        { "command": "locale | grep COLLATE", "exitCode": 0, "output": "LC_COLLATE=\"C\"" }
+      ],
+      "files": [],
+      "reply": "It's because of the collation setting in this session. I checked it, and `LC_COLLATE` is set to `C`.\n\nIn that setting, text is compared byte by byte using the numeric value of each character. In the ASCII table, digits run from 48 to 57, capital letters from 65 to 90 and lowercase letters from 97 to 122. So every name beginning with a capital sorts ahead of every name beginning with a lowercase letter. `Zebra` comes before `apple`, because 90 is smaller than 97.\n\nPunctuation is scattered among those ranges. An underscore, at 95, falls between the capitals and the lowercase letters, while a full stop or hyphen comes before the digits.\n\nOther language settings use dictionary-style rules, which compare letters first and treat case only as a tie-breaker, so `apple` and `Apple` end up next to each other. That is why the same listing can appear in a different order on another machine or in a scheduled job, whose environment often differs from an interactive one.\n\nNumbers are a related surprise. In a plain sort, `file10` comes before `file2`, because the comparison reaches the character `1` and finds it smaller than `2`. Sorting tools usually offer a version or natural ordering option that reads runs of digits as whole numbers.\n\nThe byte ordering has one advantage: it is fully predictable and independent of installed language data, which makes it useful when two sorted files need to be compared line by line."
+    },
+    {
+      "by": "owner",
+      "message": "Have a look at what the named pipe in the run folder is.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -l run/events",
+          "exitCode": 0,
+          "output": "prw-r----- 1 app app 0 run/events"
+        }
+      ],
+      "files": [],
+      "reply": "It's a meeting point for two processes rather than a place where data is stored. I looked at the listing for `run/events`: the leading `p` marks it as a named pipe, it is owned by `app`, and its size is zero.\n\nThe zero is normal and would stay zero even while data was flowing. Bytes written to a named pipe pass through a buffer in kernel memory to whoever is reading, and nothing is written to the disk. The name in the folder only gives unrelated programs a way to find the same pipe.\n\nOpening it has a particular behaviour. By default, a program that opens it for reading waits until another opens it for writing, and the other way round. So a command that appears to hang on such a file is usually just waiting for its partner. Once both ends are connected, data comes out in the order it went in, and each byte is delivered only once. Two readers would split the stream between them instead of each receiving a copy.\n\nWhen all writers close, the reader sees end of file. If a writer keeps sending after all readers have gone, it receives a broken pipe signal.\n\nThe permissions read `rw-` for the owner and `r--` for the group. That means the `app` user can both write and read, group members can only read, and others have no access. The listing alone doesn't show which processes, if any, are connected at the moment."
+    },
+    {
+      "by": "owner",
+      "message": "Why do two files in the backup folder share one inode number?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -li backups/a/report.dat backups/b/report.dat",
+          "exitCode": 0,
+          "output": "918273 -rw-r--r-- 2 app app 5242880 backups/a/report.dat\n918273 -rw-r--r-- 2 app app 5242880 backups/b/report.dat"
+        }
+      ],
+      "files": [],
+      "reply": "They are two names for a single file, known as hard links. I listed both paths with their inode numbers, and each shows 918273, a link count of 2, and a size of 5,242,880 bytes.\n\nThe inode is the record that describes a file: its owner, permissions, times and the location of its data. A directory entry is just a name pointing to an inode. Nothing stops two entries pointing to the same one, and neither is the original. The link count records how many names exist.\n\nThis means the 5 MiB of content is stored once, even though it appears in both `a` and `b`. Snapshot-style backup schemes rely on this: an unchanged file is linked into the new snapshot instead of being copied, so each snapshot looks complete while only changed files take extra room.\n\nTwo consequences follow. Removing one name lowers the count to 1 and leaves the data intact under the other; the space is freed only when no names remain and no process holds the file open. On the other hand, writing into the file in place changes what both names show, and so does altering its permissions or owner. A program that saves by writing a new file and renaming it over the old name breaks the link, leaving the other name with the previous content.\n\nHard links can't span filesystems, since inode numbers are only meaningful within one, and ordinary users can't make them for directories."
+    },
+    {
+      "by": "owner",
+      "message": "Is the machine swapping, and why is free memory so low?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "free -m",
+          "exitCode": 0,
+          "output": "       total   used   free  shared  buff/cache  available\nMem:   32000   9400    800     120       21800       22100\nSwap:   4096    210   3886"
+        }
+      ],
+      "files": [],
+      "reply": "Memory is in good shape despite the small free figure. I read the memory summary, given in MiB.\n\nOf 32,000 total, 9,400 is in use by programs and the kernel, 800 is entirely untouched, and 21,800 holds buffers and cache. That cache is mostly copies of file contents read from or written to disk. The system keeps them because idle memory does no good, and it can hand most of that space back when a program asks. The `available` column, 22,100, estimates how much could be given to new work without swapping, and it is the more useful number: about 69% of the total.\n\nNot all cache can be dropped instantly. The 120 of shared memory is counted there too and can't simply be discarded, and recently modified data must be written out first. That is partly why `available` is less than free plus cache.\n\nAs for swap, 210 of 4,096 is occupied. That shows some pages were moved out at some point, not that it is happening now. The kernel will push out memory that hasn't been touched for a long while and leave it there until something needs it again, so a small residue often persists long after any pressure has passed.\n\nTelling whether swapping is active requires watching the rate of pages moving in and out over an interval, which this single snapshot doesn't show. With this much memory available, there is no sign of pressure in these figures."
+    },
+    {
+      "by": "owner",
+      "message": "What's the odd first line at the top of that script for?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "head -n 2 tools/rotate.sh",
+          "exitCode": 0,
+          "output": "#!/usr/bin/env bash\nset -euo pipefail"
+        }
+      ],
+      "files": [],
+      "reply": "The first line tells the system which program should run the file. I read the top two lines of `tools/rotate.sh`.\n\nWhen you execute a file directly, the kernel looks at its first two bytes. If they are `#!`, the rest of that line names an interpreter, which is started with the script's path as an argument. Here the interpreter is `/usr/bin/env`, with `bash` passed to it. The `env` program searches your command path for `bash` and runs the first match, so the script works even where the shell is installed somewhere other than the usual place. The trade-off is that the result depends on the path of whoever runs it.\n\nIf the script is instead started by naming a shell first, such as `sh tools/rotate.sh`, the line is treated as an ordinary comment and the named shell is used.\n\nThe second line changes how the shell reacts to trouble. `-e` stops the script when a command fails, although there are exceptions, such as commands tested in an `if` condition. `-u` makes use of an unset variable an error instead of silently substituting nothing. `pipefail` makes a pipeline report failure if any stage fails, not only the last one.\n\nTogether these make mistakes surface early. For example, a misspelled variable in a path would halt the run rather than expand to an empty string and point somewhere unintended. I only read those two lines, so I can't say what the rest of the script does."
+    },
+    {
+      "by": "owner",
+      "message": "Check why the log timestamps and my terminal clock disagree by hours.",
+      "questions": [],
+      "commands": [
+        { "command": "date +'%H:%M %Z'", "exitCode": 0, "output": "14:05 UTC" },
+        { "command": "echo \"TZ=$TZ\"", "exitCode": 0, "output": "TZ=" }
+      ],
+      "files": [],
+      "reply": "The most likely explanation is time zones rather than a wrong clock. I checked the time and zone this shell reports, and whether an override is set.\n\nThe shell shows 14:05 in UTC, and the `TZ` variable is empty, so the system's default zone applies. Logs written here by programs using that default would therefore be stamped in UTC. If your own computer displays local time, the difference between the two equals your zone's offset from UTC, which can be several hours and may change by one hour with seasonal clock adjustments.\n\nUnderneath, the system keeps a single count of seconds that has no zone at all. The zone is applied only when that count is turned into readable text. Two programs can therefore format the same instant differently: one might honour a `TZ` value from its own environment, while another uses the system setting or always writes UTC.\n\nA useful clue when reading logs is whether the difference is a clean number of hours, or in some regions a half or three quarters. That pattern points to zones. A gap of a few minutes and odd seconds would instead suggest that one clock has drifted.\n\nTimestamps that carry a suffix such as `Z` or `+00:00` state their zone explicitly and can be converted without guesswork. Ones without any suffix have to be interpreted using knowledge of the writer's settings. I looked only at this shell, not at your computer or the individual logging programs."
+    },
+    {
+      "by": "owner",
+      "message": "Look at what the symlink called current actually points to.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -l current",
+          "exitCode": 0,
+          "output": "lrwxrwxrwx 1 app app 17 current -> releases/build-42"
+        },
+        { "command": "readlink -f current", "exitCode": 0, "output": "/srv/app/releases/build-42" }
+      ],
+      "files": [],
+      "reply": "It points to `releases/build-42`, which resolves to `/srv/app/releases/build-42`. I checked both the link as stored and its fully resolved form.\n\nA symbolic link is a tiny file whose content is just a path. The size shown, 17, is the number of characters in `releases/build-42`. The stored path is relative, so it is interpreted from the folder containing the link, not from wherever you happen to be. That means the whole `/srv/app` tree could be moved and the link would still work.\n\nThe `rwxrwxrwx` permissions look alarming but are standard for links. They aren't used to control access; what matters is the permissions on the target and on each directory along the way.\n\nThis layout is a familiar way of separating versions. Each build sits in its own directory and `current` names the one in use, so programs can refer to one fixed path.\n\nOne subtlety: a process that has already entered the directory through the link, or has opened files under it, stays attached to the real directory it reached. Changing the link later wouldn't move it. Only lookups made afterwards follow the new target.\n\nIf the target were missing, the listing would still show the link and its stored text, since a link doesn't check that its destination exists. Attempts to open it would fail with a \"no such file\" error. Here the resolution completed to a full path under the releases folder."
+    },
+    {
+      "by": "owner",
+      "message": "What is that last catch-all line in the scheduler table running?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "crontab -l | tail -n 1",
+          "exitCode": 0,
+          "output": "*/15 3-5 * * 1-5 /srv/app/tools/tidy.sh >>/srv/app/log/tidy.log 2>&1"
+        }
+      ],
+      "files": [],
+      "reply": "It runs a script called `tidy.sh` on a repeating weekday window, and it isn't really a catch-all. I read the final line of the scheduler table.\n\nThe first five fields give the timing. `*/15` means every fifteenth minute: on the hour and at 15, 30 and 45 past. `3-5` limits this to the hours three, four and five. The two asterisks place no restriction on day of month or month. `1-5` restricts it to Monday through Friday.\n\nPut together, it starts twelve times on each weekday, from 03:00 to 05:45, or sixty times in a full week. Those hours follow the scheduler's time zone, normally the system's.\n\nThe command is `/srv/app/tools/tidy.sh`. The `>>` appends its normal output to `tidy.log` instead of overwriting it, and `2>&1` sends error messages to the same place. The order matters: standard output is redirected first, then errors are pointed at wherever output now goes.\n\nScheduled commands run with a much sparser environment than an interactive shell, typically a short command path and none of your personal startup settings. Using full paths, as this line does, avoids depending on those.\n\nThe scheduler also doesn't check whether the previous run has finished. If one run took longer than fifteen minutes, the next would start alongside it unless the script guards against that itself. I did not open the script or its log, so what it tidies remains unexamined."
+    }
+  ]
+}

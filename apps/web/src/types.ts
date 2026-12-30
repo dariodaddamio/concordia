@@ -92,6 +92,8 @@ export interface ChatMessage {
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
   /** The review this message answers, shown in place of the text the agent reads. */
   readonly review?: import("@concordia/contracts").OrchestrationV2TurnItem;
+  /** The question card this message answers. `text` leaves its question out. */
+  readonly answerTo?: import("@concordia/client-runtime/work-log/user-input").MessageAnswerTo;
 }
 
 export interface ProposedPlan {

@@ -4,6 +4,8 @@ import {
   type OrchestrationV2HandoffMapFacts,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
+  type RunId,
+  type ThreadId,
 } from "@concordia/contracts";
 import type { HandoffMapPart } from "@concordia/provider-core/server/handoffMap";
 import { pendingBackgroundTurnItems } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
@@ -14,18 +16,25 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as PortScanner from "../preview/PortScanner.ts";
-import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { historyRedaction } from "./historyRedaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { BOARD_TOOL_NAME } from "./threadBoard.ts";
 
-const PART_TIME_LIMIT = Duration.millis(200);
+/** All parts start at once and share the database, so this covers waiting for the others too. */
+const PART_TIME_LIMIT = Duration.seconds(3);
+/** Comparing thousands of files takes Git seconds on Windows, and the rest does without it. */
+const DIFF_TIME_LIMIT = Duration.seconds(1);
+const BOARD_DECISIONS = 10;
 const GIT_OUTPUT_BYTES = 64 * 1024;
 
-const oneLine = (text: string, max = 200) => {
-  const flat = withoutWebhookUrlToken(text).replace(/\s+/gu, " ").trim();
+const shorten = (safe: string, max: number) => {
+  const flat = safe.replace(/\s+/gu, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 3).toWellFormed()}...` : flat;
 };
+const oneLine = (text: string, max = 200) => shorten(historyRedaction.text(text), max);
+/** For a command, or a text that may quote one. */
+const commandLine = (text: string, max = 200) => shorten(historyRedaction.command(text), max);
 
 /** A part that fails or is slow leaves a gap the map names; it never holds up or fails the turn. */
 const orMissing = <A, E, R>(
@@ -49,7 +58,7 @@ const TOOL_ACTS =
   /(?:^|_)(?:send|post|publish|deploy|create|merge|delete|remove|update|set|comment|reply|respond|review|submit|upload|push|rerun|schedule|close|clone|delegate)(?:_|$)/u;
 
 /** Whether a tool's name says that it changes something elsewhere. An agent's own to-do list does not. */
-const toolActsOutside = (toolName: string) => {
+export const toolActsOutside = (toolName: string) => {
   const words = (toolName.split(/__|[./]/u).at(-1) ?? "")
     .replace(/([a-z\d])([A-Z])/gu, "$1_$2")
     .replace(/[-\s]+/gu, "_")
@@ -63,6 +72,66 @@ const requestText = (item: OrchestrationV2TurnItem | undefined): string => {
   if (item?.type === "approval_request") return item.prompt ?? item.reason ?? item.requestKind;
   return "";
 };
+
+const questionLines = (item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>) => {
+  if (item.questionAnswer === undefined)
+    // One that still waits stands under the open items.
+    return item.status === "pending" || item.status === "running" || item.status === "waiting"
+      ? []
+      : [`asked, not answered: ${oneLine(requestText(item), 400)}`];
+  return questionAnswerEntries(item.questionAnswer, item.questions).map((entry) => {
+    const files = entry.attachments.map((attachment) => attachment.name).join(", ");
+    const answer = entry.skipped
+      ? "left open on purpose"
+      : entry.text.trim() || files || "none of the options";
+    const cutAt =
+      answer.length > ANSWER_CHARS
+        ? ` [cut; read it with thread_read(${JSON.stringify({ threadId: item.threadId, view: "activity", itemId: item.id, maxCharsPerItem: 20_000 })})]`
+        : "";
+    return `asked: ${oneLine(entry.question ?? "a question", 400)} -> ${oneLine(answer, ANSWER_CHARS)}${cutAt}`;
+  });
+};
+
+/** What was asked and answered in some turns, by their run, from the threads they ran in. */
+export const readAnswers = Effect.fn("HandoffMapState.readAnswers")(function* (
+  projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadRecords" | "getThreadBoard">,
+  turns: ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId | null }>,
+) {
+  const lines = new Map<RunId, string[]>();
+  const runs = new Set(turns.map((turn) => turn.runId));
+  const add = (runId: RunId | null | undefined, line: string) => {
+    if (runId == null || !runs.has(runId)) return;
+    const known = lines.get(runId);
+    if (known === undefined) lines.set(runId, [line]);
+    else known.push(line);
+  };
+  yield* Effect.forEach(
+    new Set(turns.map((turn) => turn.threadId)),
+    Effect.fnUntraced(function* (threadId) {
+      const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_input_request"],
+      });
+      for (const item of turnItems) {
+        if (item.type !== "user_input_request") continue;
+        for (const line of questionLines(item)) add(item.runId, line);
+      }
+      const { entries } = yield* projections.getThreadBoard({
+        threadId,
+        limit: BOARD_PAGE_SIZE,
+      });
+      for (const entry of entries) {
+        // An answered card is on the board too, and stands above as a question.
+        if (entry.card !== undefined || entry.removedAt !== undefined) continue;
+        if (entry.answer === undefined) continue;
+        add(
+          entry.answer.runId,
+          `${entry.kind === "decision" ? "decided" : "answered the owner"} (${BOARD_TOOL_NAME} id ${entry.id}): ${oneLine(entry.text, 400)}${entry.answer.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, ANSWER_CHARS)}`}`,
+        );
+      }
+    }),
+  );
+  return lines as ReadonlyMap<RunId, ReadonlyArray<string>>;
+});
 
 /** Reads what is true now, beside the conversation: tasks, Git, processes and open items. */
 export const make = Effect.gen(function* () {
@@ -118,7 +187,7 @@ export const make = Effect.gen(function* () {
             ...lines.slice(0, -1).map((line) => line.trim()),
           ];
     }).pipe(
-      Effect.timeoutOption(Duration.millis(150)),
+      Effect.timeoutOption(DIFF_TIME_LIMIT),
       Effect.map(Option.getOrElse(() => ["Changes since the chat started: missing, too slow"])),
       Effect.orElseSucceed(() => ["Changes since the chat started: missing, could not be read"]),
     );
@@ -163,11 +232,11 @@ export const make = Effect.gen(function* () {
       ),
       ...pendingBackgroundTurnItems({ turnItems: records.turnItems }).map(
         (item) =>
-          `${item.status}: ${oneLine(item.type === "command_execution" ? item.input : (item.title ?? "background task"))}`,
+          `${item.status}: ${item.type === "command_execution" ? commandLine(item.input) : oneLine(item.title ?? "background task")}`,
       ),
       ...reported
         .filter((task) => task.kind !== "subagent")
-        .map((task) => `${task.kind}: ${oneLine(task.description ?? task.taskId)}`),
+        .map((task) => `${task.kind}: ${commandLine(task.description ?? task.taskId)}`),
     ];
   });
 
@@ -211,13 +280,13 @@ export const make = Effect.gen(function* () {
     const board =
       thread.board === undefined
         ? undefined
-        : yield* projections.getThreadBoard({ threadId: thread.id, limit: 1 });
+        : yield* projections.getThreadBoard({ threadId: thread.id, limit: BOARD_DECISIONS });
     return [
       ...runtimeRequests.map((request) => {
         const item = turnItems.find(
           (candidate) => "requestId" in candidate && candidate.requestId === request.id,
         );
-        return `${request.kind === "user_input" ? "question" : "approval"} waiting for the owner: ${oneLine(requestText(item) || request.kind, 400)}`;
+        return `${request.kind === "user_input" ? "question" : "approval"} waiting for the owner: ${(request.kind === "user_input" ? oneLine : commandLine)(requestText(item) || request.kind, 400)}`;
       }),
       ...messages.map((message) => `queued message: ${oneLine(message.text, 400)}`),
       ...(thread.pullRequests ?? [])
@@ -232,6 +301,15 @@ export const make = Effect.gen(function* () {
             ]
           : [],
       ),
+      ...(board?.entries ?? [])
+        .flatMap((entry) =>
+          entry.kind === "decision" && entry.removedAt === undefined
+            ? [
+                `decided, on the chat's board: ${oneLine(entry.text, 240)}${entry.answer?.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, 240)}`}`,
+              ]
+            : [],
+        )
+        .slice(0, BOARD_DECISIONS),
       ...(thread.board === undefined || thread.board.answered + thread.board.decided === 0
         ? []
         : [
@@ -273,27 +351,9 @@ export const make = Effect.gen(function* () {
             const line = `tool ${oneLine(item.toolName)}${item.status === "completed" ? "" : `, ${item.status}`}`;
             acted.set(line, (acted.get(line) ?? 0) + 1);
           }
-        const questions = turnItems.flatMap((item) => {
-          if (item.type !== "user_input_request") return [];
-          if (item.questionAnswer === undefined)
-            // One that still waits stands under the open items.
-            return item.status === "pending" ||
-              item.status === "running" ||
-              item.status === "waiting"
-              ? []
-              : [`asked, not answered: ${oneLine(requestText(item), 400)}`];
-          return questionAnswerEntries(item.questionAnswer, item.questions).map((entry) => {
-            const files = entry.attachments.map((attachment) => attachment.name).join(", ");
-            const answer = entry.skipped
-              ? "left open on purpose"
-              : entry.text.trim() || files || "none of the options";
-            const cutAt =
-              answer.length > ANSWER_CHARS
-                ? ` [cut; read it with thread_read(${JSON.stringify({ threadId, view: "activity", itemId: item.id, maxCharsPerItem: 20_000 })})]`
-                : "";
-            return `asked: ${oneLine(entry.question ?? "a question", 400)} -> ${oneLine(answer, ANSWER_CHARS)}${cutAt}`;
-          });
-        });
+        const questions = turnItems.flatMap((item) =>
+          item.type === "user_input_request" ? questionLines(item) : [],
+        );
         const board = boards.get(threadId)!.flatMap((entry) =>
           // An answered card is on the board too, and stands above as a question.
           entry.card !== undefined || entry.removedAt !== undefined || entry.answer?.runId !== runId

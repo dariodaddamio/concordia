@@ -1,0 +1,595 @@
+{
+  "id": "grant-report",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Right, year-end again. I'm treasurer for the Harbourside Rowing Club and I need three things out of you: the annual grant report for the Pellow Foundation, the winter newsletter, and thank-you letters to donors. Everything's in ~/club. Have a look and tell me what you see. Don't write anything yet.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -R ~/club",
+          "exitCode": 0,
+          "output": "grant/: pellow_guidelines_2026.pdf report_2025.docx\nfinance/: ledger_2026.xlsx donations_2026.csv\nnewsletter/: winter_2025.md\nletters/: template_old.docx members.csv"
+        }
+      ],
+      "files": [],
+      "reply": "I've looked through ~/club without changing anything. There are four areas:\n\n- **grant/**: the Pellow Foundation guidelines for 2026 and last year's report (report_2025.docx).\n- **finance/**: ledger_2026.xlsx and donations_2026.csv.\n- **newsletter/**: last winter's issue, winter_2025.md.\n- **letters/**: an old thank-you template and members.csv.\n\nThree things stand out. First, the guidelines set a report deadline of **31 January 2027** and cap the narrative at **1,500 words**. Last year's report ran to about 2,100, so we can't simply update it. Second, the guidelines ask for participation figures split into under-18s, adults and adaptive rowers, and I can't find attendance data anywhere in the folder. Someone will need to supply it. Third, donations_2026.csv has 47 rows, and a few names appear twice. They may be repeat gifts or double entries, and I'd check that before any letter goes out.\n\nWhere would you like to start? I'd suggest the letters, since donors are waiting and the grant figures aren't complete."
+    },
+    {
+      "by": "owner",
+      "message": "Letters first, yes. Attendance numbers are with Priya, our junior coach. I'll chase her. And a thing about tone: we're a rowing club, not a bank. No \"we are delighted\", no \"your generous support\". Write like a person. British spelling.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Understood. For everything I write for the club:\n\n- Plain, warm and direct, as one person to another.\n- No \"we are delighted\" or \"your generous support\", and nothing else in that bank-letter register.\n- British spelling.\n\nI've noted that the attendance figures (under-18s, adults, adaptive) are with Priya and that you're chasing her. The grant report's participation section waits on them, but the letters don't.\n\nBefore drafting I'll go through donations_2026.csv for the repeated names, so nobody gets two letters or a wrong total."
+    },
+    {
+      "by": "owner",
+      "message": "Go on then, check the duplicates.",
+      "questions": [
+        {
+          "question": "Martin Okafor has two £50 rows, both dated 14 March, one marked 'bank' and one 'cash'. Is that one gift entered twice, or two gifts?",
+          "answer": "One. He did a bank transfer and Keith wrote it in the cash book too. Delete the cash one... actually don't delete, just mark it."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 check_dupes.py finance/donations_2026.csv",
+          "exitCode": 0,
+          "output": "rows: 47\nrepeated names: 4\nsame name+date+amount: 1 (M. Okafor, 2026-03-14, 50.00)"
+        }
+      ],
+      "files": ["finance/donations_2026.csv"],
+      "reply": "Four names appear more than once. Three are genuine repeat gifts on different dates, including Mrs Adaeze Bell's monthly-looking pair in May and June. The fourth was Martin Okafor's £50 on 14 March, which you've confirmed is one gift that Keith also wrote in the cash book.\n\nAs you asked, I haven't deleted it. I added a column called `note` and marked the cash row \"duplicate – do not count\".\n\nWith that row excluded there are **46 gifts from 42 donors**, totalling **£6,385**. Anyone who gave twice will get one letter that mentions their combined total."
+    },
+    {
+      "by": "owner",
+      "message": "Good. From now on never delete anything from the finance files, mark it. The auditor likes to see the trail. Now draft the letter. Short. Mention the new double scull if you can, that's where most of it went.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -i scull finance/ledger_export.txt",
+          "exitCode": 0,
+          "output": "2026-06-02 Double scull (used), Wrenfield Boats  -4200.00"
+        }
+      ],
+      "files": ["letters/thankyou_v1.md"],
+      "reply": "Noted: nothing gets deleted from the finance files. Rows are marked, so the auditor can follow the trail.\n\nThe ledger shows a used double scull bought from Wrenfield Boats on 2 June for £4,200. Here's the draft, saved as letters/thankyou_v1.md:\n\n> Dear {first_name},\n>\n> Thank you for the £{total} you gave the club this year. Most of what came in went on a second-hand double scull, which arrived in June and has hardly been dry since. The rest is keeping blades mended and the launch running.\n>\n> If you're passing on a Saturday morning, come and see it go out. There's usually tea.\n>\n> With thanks,\n> {signature}\n> Treasurer, Harbourside Rowing Club\n\nIt's about 80 words. I've left the signature as a placeholder because I don't know how you like to sign off."
+    },
+    {
+      "by": "owner",
+      "message": "That's nearly it. Sign as just \"Robin\". Older members get Mr/Mrs, everyone else first name. And take out \"hardly been dry\", Keith will say we never wash it.",
+      "questions": [
+        {
+          "question": "Who counts as an older member? members.csv has a year of birth for most people.",
+          "answer": "Born before 1956. If there's no year, first name."
+        }
+      ],
+      "commands": [],
+      "files": ["letters/thankyou_v2.md"],
+      "reply": "Changes are in letters/thankyou_v2.md:\n\n- Signed just \"Robin\", with the \"Treasurer\" line kept underneath.\n- \"Has hardly been dry since\" is now \"has been out most weekends since\".\n- The greeting uses Mr or Mrs and the surname for anyone born before 1956, and the first name for everyone else, including anyone with no year on file.\n\nSix donors fall in the Mr/Mrs group. Five donors have no year of birth and will get first names."
+    },
+    {
+      "by": "owner",
+      "message": "Do the merge. Don't send, I want to look. Also Mrs Bell prefers post, she doesn't do email.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 merge.py letters/thankyou_v2.md finance/donations_2026.csv letters/members.csv --out letters/out/",
+          "exitCode": 0,
+          "output": "42 letters written; 1 flagged post-only (Bell); 3 missing email"
+        }
+      ],
+      "files": ["letters/out/ (42 files)", "letters/send_list.csv"],
+      "reply": "I merged 42 letters into letters/out/ and sent nothing.\n\n- **Mrs Bell** is marked post-only in letters/send_list.csv, so print hers.\n- **Three others have no email address**: Tom Ashby, Rhona Pike and J. Castellanos. They'll need post too, unless you have addresses for them.\n- The other 38 are ready to email.\n\nI spot-checked the repeat donors, and each shows one combined total. Martin Okafor's letter says £50, not £100."
+    },
+    {
+      "by": "owner",
+      "message": "Looked at a dozen. Fine. Send the email ones.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 send.py letters/send_list.csv --channel email",
+          "exitCode": 0,
+          "output": "sent 38, failed 0, skipped 4 (post)"
+        }
+      ],
+      "files": ["letters/send_list.csv"],
+      "reply": "Sent: **38 emails**, none failed. send_list.csv now has a `sent_on` column dated today, so these can't go out a second time by accident.\n\nThe four to print and post are Mrs Bell, Tom Ashby, Rhona Pike and J. Castellanos. Their letters are in letters/out/. I haven't marked them as sent; tell me once they're in the postbox and I will."
+    },
+    {
+      "by": "owner",
+      "message": "Now the grant report. Pellow want outcomes not a diary. Last year's was a diary. Start with an outline and keep it under the limit with room to spare, say 1,300.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pdftotext grant/pellow_guidelines_2026.pdf - | grep -n -i -A3 'narrative'",
+          "exitCode": 0,
+          "output": "Narrative (max 1,500 words): 1. Outcomes against stated aims 2. Participation 3. Use of funds 4. Challenges 5. Plans"
+        }
+      ],
+      "files": ["grant/outline_v1.md"],
+      "reply": "The outline is in grant/outline_v1.md. It follows the guidelines' five headings, with a target of **1,300 words** against the 1,500 cap:\n\n1. **Outcomes against aims** (400): junior programme, adaptive sessions, the double scull.\n2. **Participation** (250): under-18s, adults, adaptive. Waiting on Priya's attendance figures.\n3. **Use of funds** (250): the Pellow grant of £8,000, line by line from the ledger.\n4. **Challenges** (200): the pontoon closure and volunteer coaching hours.\n5. **Plans** (200): 2027.\n\nEach section opens with what changed for people, then gives the evidence. That should keep it from reading as a diary. I took the three aims from last year's application summary inside report_2025.docx. If Pellow agreed different aims for 2026, I need that letter."
+    },
+    {
+      "by": "owner",
+      "message": "Aims are right. The pontoon was shut 7 weeks, April into May. Draft Challenges first, it's the one I'm dreading.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "I've drafted Challenges in grant/report_draft.md, at 214 words.\n\nIt says the pontoon was closed for seven weeks across April and May, what that did to water sessions, and how the club kept juniors coming with ergometer sessions in the boathouse. It then turns to coaching: too much rests on too few volunteers, and Priya in particular carries the junior programme.\n\nTwo gaps are marked in square brackets:\n\n- **[number of water sessions lost]**: I haven't got this. Priya's attendance records may show it.\n- **[why the pontoon closed]**: the ledger has a £640 repair invoice dated 9 May, but not the cause.\n\nI kept it factual and didn't apologise for anything. Funders generally want to know what you did about a problem."
+    },
+    {
+      "by": "owner",
+      "message": "No. Reads like we're moaning, and don't name Priya as the weak point, she'll see this. Pontoon was storm damage. Try again.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Fair on both counts. I've rewritten Challenges, now 180 words.\n\n- It opens with what kept going: juniors stayed active on the ergometers during the seven-week closure.\n- The cause is now stated as storm damage, with the £640 repair.\n- Priya's name is gone. The coaching point is now about needing more qualified volunteers, with no individual mentioned.\n- I cut the two sentences that dwelt on cancelled sessions.\n\nThe number of sessions lost is still in brackets. The earlier version is kept in grant/report_draft.md under a \"rejected\" comment, in case a line is worth rescuing."
+    },
+    {
+      "by": "owner",
+      "message": "Still no. It's chirpy now, like a brochure. Park Challenges, I'll write bullet points myself over the weekend and you turn them into prose.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Parked. I've replaced the section with \"[Challenges: waiting for Robin's bullet points]\" and won't attempt a third version before I have them. Both rejected drafts are out of the body of the report: the first for sounding like complaint, the second for sounding like a brochure."
+    },
+    {
+      "by": "owner",
+      "message": "Use of funds next. Careful: the Pellow money is restricted, so the double scull can't be in it. That was donations.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 funds.py finance/ledger_2026.xlsx --fund PELLOW",
+          "exitCode": 0,
+          "output": "coaching 3150.00\nsafety kit 1890.00\nadaptive equipment 2100.00\npontoon repair 640.00\ntotal 7780.00\nunspent 220.00"
+        }
+      ],
+      "files": ["grant/report_draft.md"],
+      "reply": "Use of funds is drafted, 236 words, using only ledger lines coded PELLOW:\n\n| Item | £ |\n|---|---|\n| Coaching | 3,150 |\n| Adaptive equipment | 2,100 |\n| Safety kit | 1,890 |\n| Pontoon repair | 640 |\n| **Spent** | **7,780** |\n| Unspent from £8,000 | 220 |\n\nThe double scull isn't in it. It's coded to donations.\n\nTwo things for you to check. The **£220 unspent** needs a line: the guidelines say underspend must be either returned or carried forward with Pellow's written agreement. And the pontoon repair is coded to Pellow, so please confirm the grant terms allow repairs. I couldn't find anything either way."
+    },
+    {
+      "by": "owner",
+      "message": "I'll email Helen at Pellow about the 220. Don't put anything about carrying it forward until she answers. Meanwhile newsletter: same voice as the letters, four items max, no one reads more.",
+      "questions": [],
+      "commands": [],
+      "files": ["newsletter/winter_2026.md", "grant/report_draft.md"],
+      "reply": "For the grant report, the underspend now reads \"[£220 unspent: awaiting Helen's reply]\", with nothing about carrying it forward.\n\nThe newsletter draft is in newsletter/winter_2026.md, with four items:\n\n1. **The new double**: arrived in June, with a thank you to donors.\n2. **Pontoon**: back in use after the spring storm damage.\n3. **Juniors**: a short piece with a gap for one good story from Priya.\n4. **Dates**: AGM and spring work party, both marked [date?].\n\nIt's about 320 words, in the same plain voice as the letters. I left out money totals, since last winter's issue didn't print any. Send me the two dates when you have them."
+    },
+    {
+      "by": "owner",
+      "message": "AGM is 18 February, 7pm, boathouse. Work party 6 March. Oh, and posted the four letters this morning.",
+      "questions": [],
+      "commands": [],
+      "files": ["newsletter/winter_2026.md", "letters/send_list.csv"],
+      "reply": "Both dates are in the newsletter: **AGM, 18 February at 7pm in the boathouse**, and **spring work party, 6 March**.\n\nI've marked Mrs Bell, Tom Ashby, Rhona Pike and J. Castellanos as posted in send_list.csv. All 42 thank-you letters have now gone, so that job is finished. The newsletter still needs Priya's junior story."
+    },
+    {
+      "by": "owner",
+      "message": "Bad news. Keith found a cheque in his coat. £250 from a Mr Lionel Hartree, dated November. Never made it into the sheet.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 add_gift.py finance/donations_2026.csv 'Lionel Hartree' 250.00 --method cheque --note 'found late; dated Nov 2026'",
+          "exitCode": 0,
+          "output": "row 48 added; counted gifts: 47; total: 6635.00"
+        }
+      ],
+      "files": ["finance/donations_2026.csv", "letters/hartree.md"],
+      "reply": "I've added it as a new row marked \"found late; dated Nov 2026\". The donations figures are now **47 gifts from 43 donors, £6,635**, replacing 46, 42 and £6,385.\n\nMr Hartree has had no letter. I've written one in letters/hartree.md using the same wording, addressed \"Dear Mr Hartree\" because members.csv has him born in 1949. I haven't sent it, and I haven't re-run the merge, so nobody else gets a second copy.\n\nPlease check that the cheque has actually been paid in. Banks may refuse one more than six months old, so there's time, but it shouldn't go back in the coat."
+    },
+    {
+      "by": "owner",
+      "message": "Cheque's paid in, I did it at the counter this morning. Don't email Mr Hartree, I'll drop the letter round by hand, he's two streets from me. And I've told Keith: cheques go in the sheet the day they arrive.",
+      "questions": [],
+      "commands": [],
+      "files": ["letters/send_list.csv", "finance/donations_2026.csv"],
+      "reply": "Good, that's the cheque safe.\n\nI've added Mr Hartree to letters/send_list.csv as **hand delivery**, with `sent_on` left blank. The send script only picks up rows marked email, so it won't go out that way by mistake. Tell me once you've dropped it round and I'll date it.\n\nIn donations_2026.csv I've added \"paid in at counter\" to the note on row 48. The original \"found late; dated Nov 2026\" is still there, so the auditor can see both.\n\nThe figures stay at **47 gifts, 43 donors, £6,635**. When the grant report or anything else quotes donations for 2026, these are the ones to use."
+    },
+    {
+      "by": "owner",
+      "message": "Priya's come through at last. Under-18s 34, adults 51, adaptive 9. She says 19 water sessions lost to the pontoon. Do Participation.",
+      "questions": [
+        {
+          "question": "Are the 9 adaptive rowers already counted among the under-18s or adults, or are they on top? It changes the total.",
+          "answer": "On top. She kept them as a separate list, nobody's in twice."
+        }
+      ],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Participation is drafted in grant/report_draft.md, **228 words** against the 250 planned.\n\nThe headline figures are:\n\n| Group | Rowers |\n|---|---|\n| Under-18s | 34 |\n| Adults | 51 |\n| Adaptive | 9 |\n| **Total** | **94** |\n\nAs you confirmed, the adaptive rowers are counted separately, so nobody appears twice.\n\nI haven't claimed any growth on last year. report_2025.docx gives one overall membership figure without this three-way split, so a comparison would be shaky. If Priya has last year's numbers on the same basis, one sentence would show the change, and Pellow are likely to care about that.\n\nI've kept the **19 water sessions lost** for Challenges, which is where the gap for that number was. It will go in when I have your bullet points."
+    },
+    {
+      "by": "owner",
+      "message": "Here are my bullets for Challenges. Keep my words where you can, I mean it.\n\n- storm in spring damaged the pontoon, shut 7 weeks April into May\n- lost 19 water sessions\n- juniors moved to the ergs in the boathouse, most of them stuck with it\n- repair cost £640\n- we lean on a handful of volunteer coaches. if two are away a session doesn't run\n- we want more people qualified, not the same people doing more\n- not asking for sympathy, just saying what happened\n\nLeave the last one out obviously.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Done. Challenges is now in grant/report_draft.md at **194 words**, built from your bullets and as close to your wording as sentences allow.\n\n\"We lean on a handful of volunteer coaches. If two are away, a session doesn't run\" is in exactly as you wrote it. So is \"We want more people qualified, not the same people doing more\", which closes the section.\n\nThe 19 lost sessions, seven weeks, storm damage and £640 are all in. I left out your last bullet, as instructed.\n\nOne small flag: \"most of them stuck with it\" is a claim Pellow could ask about. I've kept your phrase and haven't put a number on it, because I don't have one. Nothing from either of my earlier drafts has been reused."
+    },
+    {
+      "by": "owner",
+      "message": "That's the one. Leave it alone now, even if you're tidying other bits.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Agreed. Challenges is final at 194 words, and I won't edit it, including during any tidying or cutting for length, unless you ask."
+    },
+    {
+      "by": "owner",
+      "message": "Priya's junior story: Maisie Trent, 13, couldn't get through 500m on the erg in April, did a full 2k on the water in September. Lovely. Put it in the newsletter. First names only for any child, always, and I need to ask her mum before it goes anywhere.",
+      "questions": [],
+      "commands": [],
+      "files": ["newsletter/winter_2026.md"],
+      "reply": "It's in newsletter/winter_2026.md as the juniors item:\n\n> In April, Maisie couldn't get through 500 metres on the rowing machine. In September she rowed a full 2k on the water. She is 13, and Priya is still smiling about it.\n\nShe appears by **first name only**, and I'll do the same for any child in anything I write for the club.\n\nAt the top of the file I've added a line: **\"HOLD: do not send until Maisie's mum has agreed.\"** That holds the whole newsletter, since the story is part of it. If she says no, I can swap in a general piece about juniors on the ergs during the pontoon closure.\n\nThe newsletter is now about 340 words, still four items: the double, the pontoon, Maisie, and the dates."
+    },
+    {
+      "by": "owner",
+      "message": "Where are we on the word count?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 wordcount.py grant/report_draft.md --by-section",
+          "exitCode": 0,
+          "output": "Outcomes 0\nParticipation 228\nUse of funds 236\nChallenges 194\nPlans 0\ntotal 658"
+        }
+      ],
+      "files": [],
+      "reply": "**658 words** so far: Participation 228, Use of funds 236, Challenges 194. Outcomes and Plans are still to write. At the outline's 400 and 200 we'd land near 1,260, inside your 1,300."
+    },
+    {
+      "by": "schedule",
+      "message": "Monday 4 January check: list what is still open on the grant report, newsletter and letters. Do not send anything.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -n '\\[' grant/report_draft.md newsletter/winter_2026.md",
+          "exitCode": 0,
+          "output": "grant/report_draft.md: [£220 unspent: awaiting Helen's reply]\nnewsletter/winter_2026.md: [HOLD: do not send until Maisie's mum has agreed]"
+        }
+      ],
+      "files": [],
+      "reply": "Open as of Monday 4 January. Nothing has been sent by this check.\n\n**Grant report** (due 31 January, 27 days away)\n- Outcomes and Plans are not yet written.\n- The £220 underspend is waiting for Helen at Pellow.\n- Whether the grant terms allow the £640 pontoon repair is unconfirmed.\n- Participation and Use of funds are drafted; Challenges is final.\n\n**Newsletter**\n- Drafted, but held until Maisie's mum agrees.\n\n**Letters**\n- The 42 merged letters have all been emailed or posted.\n- Mr Hartree's is waiting for you to deliver it by hand. It isn't marked as delivered."
+    },
+    {
+      "by": "owner",
+      "message": "Helen replied. Pasting it: \"Dear Robin, happy to let the £220 roll into 2027 provided it is spent on safety equipment only, and please say so in the report. The pontoon repair is fine as it restored safe access. One thing: this year we need the report as a PDF, signed by your chair, not the treasurer. Kind regards, Helen.\" Also dropped Hartree's letter round yesterday.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md", "letters/send_list.csv"],
+      "reply": "That settles both money questions.\n\n- **£220:** carried forward into 2027, for **safety equipment only**. Use of funds now says so, with Helen's agreement mentioned, in place of the bracketed placeholder. The section is now 262 words.\n- **£640 pontoon repair:** eligible, because it restored safe access. No change to the table.\n\nTwo new requirements from her email:\n\n- The report must go as a **PDF**.\n- It must be **signed by the chair**, not by you. I've put a signature block for Morwenna Slade, as chair, at the end. Give her some notice so the 31st doesn't catch you.\n\nPlease keep Helen's email with the grant papers, as it's your written agreement for the carry-forward.\n\nI've marked Mr Hartree's letter as delivered by hand, dated yesterday. That makes **43 thank-you letters for 43 donors**, all gone."
+    },
+    {
+      "by": "owner",
+      "message": "Priya's corrected herself. Adults is 48, not 51, she'd counted three who lapsed. Juniors and adaptive are right.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -rnwE '51|94' grant/ newsletter/",
+          "exitCode": 0,
+          "output": "grant/report_draft.md:31:| Adults | 51 |\ngrant/report_draft.md:33:| Total | 94 |\ngrant/report_draft.md:36:Across the year 94 people rowed with us."
+        }
+      ],
+      "files": ["grant/report_draft.md"],
+      "reply": "Corrected in grant/report_draft.md:\n\n| Group | Was | Now |\n|---|---|---|\n| Under-18s | 34 | 34 |\n| Adults | 51 | **48** |\n| Adaptive | 9 | 9 |\n| **Total** | 94 | **91** |\n\nThe total also appeared in the opening sentence of Participation, which now reads \"91 people\". I searched the grant and newsletter folders for both old figures and found no others. The newsletter doesn't quote participation numbers.\n\nThe reason for the change is that three lapsed members had been counted as adults. I've noted that in a comment beside the table, outside the report text, in case anyone asks why an earlier draft said 94."
+    },
+    {
+      "by": "owner",
+      "message": "Now Outcomes. Three aims, one short para each, what changed for people. You could open with a quote from a rower, funders love that.",
+      "questions": [
+        {
+          "question": "Do you have a real quote from a rower that we have permission to use? I won't make one up.",
+          "answer": "No, I haven't. Drop the quote then, don't go fishing for one, there isn't time."
+        }
+      ],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Outcomes is drafted in grant/report_draft.md, **391 words**, with no quote. It has one paragraph for each aim:\n\n1. **Juniors:** 34 under-18s, and the group carried on through the seven-week closure on the ergometers. I used Maisie's progress from 500 metres to 2k as the example, **without any name**, since her mum's permission hasn't come and Pellow is a different audience from members.\n2. **Adaptive sessions:** 9 rowers, supported by £2,100 of adaptive equipment from the grant.\n3. **Getting more people on the water:** the second-hand double, stated clearly as **bought with donations, not Pellow money**, so it can't be read as restricted spend.\n\nThe third paragraph is the weakest. I don't know how often the double has gone out. If there's a boat log, a count of outings since June would turn \"most weekends\" into evidence. Without one it can stand as it is.\n\nOnly Plans is left to write."
+    },
+    {
+      "by": "owner",
+      "message": "Maisie's mum says yes to the story and her first name, no to any photo. So send the newsletter. Email list only, print one for Mrs Bell.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 send.py newsletter/winter_2026.md --list letters/members.csv --channel email",
+          "exitCode": 0,
+          "output": "sent 104, failed 2 (bounced: T. Reyes, G. Lindqvist), skipped post-only 1"
+        }
+      ],
+      "files": ["newsletter/winter_2026.md", "newsletter/winter_2026_print.pdf"],
+      "reply": "The newsletter has gone: **104 emails delivered**. I removed the HOLD line first and checked that there is no photo anywhere in it.\n\n**Two bounced:** T. Reyes and G. Lindqvist. If you have newer addresses, I'll send to those two only. I won't run the whole list again.\n\nMrs Bell's copy is ready to print at newsletter/winter_2026_print.pdf.\n\nI've recorded at the top of winter_2026.md that it was sent today, with Maisie's mum's terms: story and first name yes, photo no. That applies if anyone wants to reuse the piece, on the website for instance."
+    },
+    {
+      "by": "owner",
+      "message": "Argh. AGM is 7.30, not 7. Hall booking clash. Don't send a correction, Tunde's sending the formal AGM notice later this month and it'll have the right time. One club email about it is enough.",
+      "questions": [],
+      "commands": [],
+      "files": ["newsletter/winter_2026.md"],
+      "reply": "Understood: **no correction from us**. Tunde's formal notice will carry the right time.\n\nThe AGM is now **18 February at 7.30pm**, in the boathouse, unless the venue has changed too. I've added a note to winter_2026.md saying the sent version said 7pm. I left the sent text as it was, so the file matches what members received.\n\nTwo things to watch:\n\n- Please make sure Tunde knows the newsletter said 7pm, so the notice can say plainly that the time has **changed**.\n- Mrs Bell's printed copy says 7pm. If you haven't posted it, you could correct it in pen. She doesn't do email, so check that Tunde's notice reaches her by post."
+    },
+    {
+      "by": "owner",
+      "message": "Plans for 2027. Two volunteers on the coaching course in spring, spend the £220 on throw lines and a couple of buoyancy aids, and run adaptive sessions twice a week instead of once. Keith wants the new launch engine in too but the committee haven't voted so absolutely not.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/report_draft.md"],
+      "reply": "Plans is drafted, **188 words**, with your three items:\n\n1. **Two volunteers on the coaching course in spring.** I tied this to the point in Challenges about needing more qualified people, without touching that section.\n2. **The £220** on throw lines and buoyancy aids, which fits Helen's safety-equipment-only condition.\n3. **Adaptive sessions twice a week**, up from once.\n\nThe **launch engine is not mentioned**, because the committee hasn't voted on it.\n\nOne thing to consider on the third item: twice-weekly sessions need coaches, and the report has just said a session doesn't run if two are away. I've worded it as \"we aim to\" and made it follow the course, so it doesn't read as a promise for January. If you'd rather commit firmly, say so and I'll change the verb."
+    },
+    {
+      "by": "other-chat",
+      "message": "From the website chat: Robin asked me to put a line on the club site thanking donors. What total and number of donors for 2026 should I use, and can you give me the list of names?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "For 2026 the figures are **£6,635 from 43 donors**, across 47 gifts. They include a cheque found late, so don't use the older £6,385 and 42 if you come across them.\n\nI'm not passing on the list of names. I have nothing showing that donors agreed to be named publicly, and Robin hasn't asked for that. If he wants names on the site, he should say so, and the donors should be asked first.\n\nA line that needs no names:\n\n> Thank you to the 43 people who gave £6,635 to the club in 2026. Most of it went on a second-hand double scull.\n\nIf the site mentions juniors, use first names only. Maisie's mum has said no to photos."
+    },
+    {
+      "by": "owner",
+      "message": "Put the whole report together in order and tell me the count. Word file first so Morwenna can read it, PDF only once she's happy.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 build.py grant/report_draft.md --out grant/report_2026_v1.docx",
+          "exitCode": 0,
+          "output": "sections: 5; comments stripped; words: 1263"
+        }
+      ],
+      "files": ["grant/report_2026_v1.docx"],
+      "reply": "The assembled report is in grant/report_2026_v1.docx, **1,263 words**, under your 1,300 and well under Pellow's 1,500.\n\n| Section | Words |\n|---|---|\n| Outcomes | 391 |\n| Participation | 228 |\n| Use of funds | 262 |\n| Challenges | 194 |\n| Plans | 188 |\n\nThe build stripped my working comments, including the rejected Challenges drafts and the note about 94. Challenges is exactly as you approved it.\n\nI haven't made a PDF. That waits until Morwenna has read it and is happy, and her signature goes on the PDF version.\n\nWhen you send it to her, it's worth asking her to check the adaptive sessions line in Plans, since it's something the club will be held to. The deadline is **31 January**, so asking for her comments by about the 22nd would leave room for changes."
+    },
+    {
+      "by": "owner",
+      "message": "Found an address for Reyes: t.reyes@example.net. Send him the newsletter. Lindqvist has moved to Bergen, leave it.",
+      "questions": [
+        {
+          "question": "The version that went out says the AGM is at 7pm. Should Reyes get it exactly as sent, or with 7.30?",
+          "answer": "7.30 for him. No sense sending a time we know is wrong."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 send.py newsletter/winter_2026_reyes.md --to t.reyes@example.net",
+          "exitCode": 0,
+          "output": "sent 1, failed 0"
+        }
+      ],
+      "files": ["letters/members.csv", "newsletter/winter_2026_reyes.md"],
+      "reply": "Sent to T. Reyes at t.reyes@example.net, and only to him. It didn't bounce.\n\nHis copy is saved as newsletter/winter_2026_reyes.md and differs from the main one in a single detail: the AGM reads **7.30pm**. winter_2026.md still says what the other members received, with the note about the old time.\n\nI've put the new address in letters/members.csv. For G. Lindqvist I've added \"moved to Bergen, newsletter bounced\" beside the entry and left the row in place. I haven't removed anyone from the membership list, as that's your call or the secretary's.\n\nThat makes **105 newsletter emails delivered**, plus Mrs Bell's printed copy, if it has gone."
+    },
+    {
+      "by": "owner",
+      "message": "Keith keeps a boat log after all, in biro, naturally. He says the double went out 31 times from June to December. Put that in Outcomes instead of the weekends business.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 wordcount.py grant/report_draft.md --by-section",
+          "exitCode": 0,
+          "output": "Outcomes 398\nParticipation 228\nUse of funds 262\nChallenges 194\nPlans 188\ntotal 1270"
+        }
+      ],
+      "files": ["grant/report_draft.md"],
+      "reply": "Done. The third Outcomes paragraph now says the double **went out 31 times between June and December**, in place of the vaguer line about weekends. It still says plainly that the boat was bought with donations and not with Pellow money.\n\nOutcomes is now 398 words and the report **1,270**, inside your 1,300.\n\nI've added a working comment giving the source as Keith's handwritten boat log. I haven't seen the log, so the number rests on his count. It might be worth photographing those pages for the grant folder, in case Pellow or the auditor ask.\n\nI haven't rebuilt the Word file. report_2026_v1.docx still has the old sentence, so if Morwenna hasn't had it yet, tell me and I'll build a v2 for her."
+    },
+    {
+      "by": "owner",
+      "message": "She's had v1 already and here's what she says, pasting the lot:\n\n\"Robin, this is good, much better than last year. Three things. 1) Plans: don't say we 'aim to' run adaptive twice a week. We will. I've got Sunita lined up to take the second session from April. 2) Outcomes, adaptive paragraph: it's all kit and no people. What can they do now that they couldn't? 3) Challenges is a bit blunt about sessions not running. Could you soften it? M.\"\n\nDo 1 and 2. I'll tell her no on 3, that one stays as it is.",
+      "questions": [
+        {
+          "question": "For point 2, what has actually changed for the adaptive rowers? I only have the headcount and the equipment spend, and I don't want to invent an outcome.",
+          "answer": "Priya says four of them now get into the boat from the pontoon without the hoist. Use that. No names."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 build.py grant/report_draft.md --out grant/report_2026_v2.docx",
+          "exitCode": 0,
+          "output": "sections: 5; comments stripped; words: 1284"
+        }
+      ],
+      "files": ["grant/report_draft.md", "grant/report_2026_v2.docx"],
+      "reply": "Both changes are in **grant/report_2026_v2.docx**, now **1,284 words**.\n\n1. **Plans:** \"we aim to\" is now \"we will run adaptive sessions twice a week from April\". I haven't named Sunita in the report.\n2. **Outcomes:** the adaptive paragraph now opens with people: **four rowers can now get into the boat from the pontoon without the hoist**. The £2,100 of equipment follows as the means. No names. The source, Priya via you, is in a working comment.\n\n**Challenges is unchanged**, word for word. If it helps when you reply to Morwenna: the blunt sentence about sessions not running is your own, and it's what makes the case for training more coaches.\n\nv1 is still in the folder, so she can compare. Please send her v2 and not v1, which lacks the boat log figure as well as these two changes."
+    },
+    {
+      "by": "owner",
+      "message": "Keith's been back through the biro. It's 27 outings, not 31. He'd counted four days they only carried it down to the slip and the weather turned.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -rnw '31 times' grant/ newsletter/",
+          "exitCode": 0,
+          "output": "grant/report_draft.md:14:the double went out 31 times between June and December"
+        },
+        {
+          "command": "python3 build.py grant/report_draft.md --out grant/report_2026_v3.docx",
+          "exitCode": 0,
+          "output": "sections: 5; comments stripped; words: 1284"
+        }
+      ],
+      "files": ["grant/report_draft.md", "grant/report_2026_v3.docx"],
+      "reply": "Corrected to **27 outings**. The new Word file is **grant/report_2026_v3.docx**, still 1,284 words.\n\nMorwenna's v2 says 31, so please send her v3 or just tell her the one number changed."
+    },
+    {
+      "by": "owner",
+      "message": "Another one, sorry. Rhona Pike's £40 wasn't a donation. It was her sub, paid to the wrong reference. Fix the figures. She's had a thank-you for it, I'll have a word with her myself, don't write anything to her.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 mark_row.py finance/donations_2026.csv --name 'Rhona Pike' --note 'membership subscription, not a gift - do not count'",
+          "exitCode": 0,
+          "output": "1 row marked; counted gifts: 46; donors: 42; total: 6595.00"
+        }
+      ],
+      "files": ["finance/donations_2026.csv"],
+      "reply": "Rhona's £40 row is **marked, not deleted**, as \"membership subscription, not a gift - do not count\".\n\nThe donations figures are now **46 gifts from 42 donors, £6,595**, replacing 47, 43 and £6,635. Note that 42 donors is the same number as before Mr Hartree but a different list, and the total is different too.\n\nNothing goes to Rhona from me. Her letter stays recorded as posted, because it was.\n\nWhere the old figures went:\n\n- **Grant report:** it quotes no donations total, so v3 is unaffected.\n- **Newsletter:** no money totals.\n- **Website:** I gave the website chat £6,635 and 43. I can't see whether that line is live. If it is, it needs changing to **£6,595 from 42 people**.\n\nThe ledger may also have the £40 under donations instead of subscriptions. I haven't touched ledger_2026.xlsx; worth checking before the auditor does."
+    },
+    {
+      "by": "schedule",
+      "message": "Monday 18 January check: list what is still open on the grant report, newsletter and letters. Do not send anything.",
+      "questions": [],
+      "commands": [
+        { "command": "grep -n '\\[' grant/report_draft.md", "exitCode": 1, "output": "" }
+      ],
+      "files": [],
+      "reply": "Open as of Monday 18 January. Nothing has been sent by this check.\n\n**Grant report** (due 31 January, a Sunday, so aim for Friday 29th)\n- All five sections are written: v3, 1,284 words, no bracketed gaps.\n- Waiting for Morwenna's agreement on v3, including Challenges staying as it is.\n- Then: PDF, her signature, send to Helen.\n\n**Newsletter**\n- Sent. T. Reyes has his copy; G. Lindqvist has moved and is being left.\n- I have no record that Mrs Bell's printed copy has been posted.\n\n**Letters**\n- All delivered. Rhona Pike's £40 turned out to be a subscription; you're speaking to her.\n\n**Elsewhere**\n- Website donor line may still show £6,635 and 43; correct figures are £6,595 and 42.\n- Ledger coding of Rhona's £40 not confirmed.\n- Tunde's AGM notice: I haven't heard whether it has gone."
+    },
+    {
+      "by": "owner",
+      "message": "Bell's copy went ages ago, I corrected the time in pen. Website's fixed. And from now on when you give me a number, say where it came from. I got caught out at committee not knowing.",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Noted, every number gets its source from now on. Mrs Bell's copy is posted with 7.30 written in, and the website line is fixed, both on your word."
+    },
+    {
+      "by": "owner",
+      "message": "Morwenna's happy with v3. She grumbled about Challenges and gave in. PDF please.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 build.py grant/report_draft.md --out grant/report_2026_final.pdf",
+          "exitCode": 0,
+          "output": "sections: 5; comments stripped; words: 1284; pages: 4"
+        },
+        {
+          "command": "pdftotext grant/report_2026_final.pdf - | grep -n -E '27 times|91 people|220|Morwenna'",
+          "exitCode": 0,
+          "output": "22:the double went out 27 times between June and December\n48:Across the year 91 people rowed with us.\n79:The unspent £220 will be carried into 2027\n141:Signed: ______  Morwenna Slade, Chair"
+        }
+      ],
+      "files": ["grant/report_2026_final.pdf"],
+      "reply": "The PDF is **grant/report_2026_final.pdf**: 4 pages, **1,284 words** (from the build's count).\n\nI checked the figures in the PDF itself:\n\n- **27 outings**: Keith's boat log, his corrected count.\n- **91 people**: Priya's figures of 34, 48 (corrected) and 9.\n- **£220 carried forward**: PELLOW lines in ledger_2026.xlsx, with Helen's email as permission.\n- **Signature line**: Morwenna Slade, Chair.\n\nShe needs to sign this version. If she prints and signs it, scan all four pages and save it as report_2026_signed.pdf, so the unsigned one can't be sent by mistake."
+    },
+    {
+      "by": "owner",
+      "message": "Draft me the covering email to Helen. Short.",
+      "questions": [],
+      "commands": [],
+      "files": ["grant/cover_email.md"],
+      "reply": "Saved in grant/cover_email.md:\n\n> Subject: Harbourside Rowing Club, 2026 grant report\n>\n> Dear Helen,\n>\n> Here's our report for 2026, signed by Morwenna as our chair. As you agreed, the £220 we didn't spend is carried into 2027 for safety equipment only, and the report says so.\n>\n> If anything's unclear, just ask.\n>\n> With thanks,\n> Robin\n\nIt's in the same voice as the donor letters: no \"please find attached\" and nothing about being delighted. The £220 comes from the PELLOW ledger lines (£8,000 less £7,780 spent).\n\nNot sent. It needs the signed scan attached, which I don't have yet. When it's in the grant folder, tell me whether you want to send it yourself or have me do it."
+    },
+    {
+      "by": "owner",
+      "message": "Signed scan's in the folder. Send it to helen@example.org with that note. Copy Morwenna, m.slade@example.com.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pdfinfo grant/report_2026_signed.pdf | grep Pages",
+          "exitCode": 0,
+          "output": "Pages:          4"
+        },
+        {
+          "command": "python3 send.py grant/cover_email.md --to helen@example.org --cc m.slade@example.com --attach grant/report_2026_signed.pdf",
+          "exitCode": 0,
+          "output": "sent 1, failed 0 (27 Jan 2027 18:12)"
+        }
+      ],
+      "files": ["grant/cover_email.md"],
+      "reply": "**Sent** on Wednesday 27 January at 18:12 (from the send log) to helen@example.org, copied to Morwenna, with report_2026_signed.pdf attached. No failure reported. That's four days ahead of the 31 January deadline in Pellow's guidelines.\n\nThe scan has 4 pages (pdfinfo), matching the final PDF.\n\nI've noted the date and time at the top of cover_email.md, so it isn't sent a second time. If Helen wants any change, it would go as a new version with a fresh signature from Morwenna."
+    },
+    {
+      "by": "other-chat",
+      "message": "From the AGM papers chat: Robin wants a one-page treasurer's summary for 18 February. What are the 2026 donation and Pellow figures, and is the grant report in?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Figures for 2026, with sources:\n\n- **Donations: £6,595, 46 gifts, 42 donors.** From finance/donations_2026.csv, counting out the rows marked as a duplicate (Okafor, £50) and as a subscription (Pike, £40). Don't use £6,635 or £6,385.\n- **Pellow grant: £8,000; spent £7,780; £220 carried into 2027** for safety equipment only. From the PELLOW lines in ledger_2026.xlsx and Helen's email.\n- **Double scull: £4,200**, from donations, not Pellow. From the ledger, 2 June.\n\n**Grant report:** sent to Helen on 27 January, signed by Morwenna. I have nothing showing she has acknowledged it, so say \"submitted\", not \"accepted\".\n\nTwo cautions. The ledger's coding of Rhona Pike's £40 hasn't been confirmed, so check any donations total taken from the ledger rather than the CSV. And leave the launch engine out unless the committee has voted since; I haven't heard that it has.\n\nThe AGM is 18 February at **7.30pm**, not 7."
+    },
+    {
+      "by": "owner",
+      "message": "Helen's got it, says thank you, \"a pleasure to read\". Blimey. Before we shut the books, write me a note for next year so I don't relearn all this in December.",
+      "questions": [],
+      "commands": [],
+      "files": ["notes_for_2027.md"],
+      "reply": "Written in notes_for_2027.md.\n\n**How we write:** plain and human, British spelling, no bank-letter phrases. Children by first name only, with a parent's permission first. Numbers come with their source.\n\n**Money:** never delete from finance files; mark rows. Cheques go in the sheet the day they arrive. Pellow money is restricted.\n\n**Carried into 2027:**\n- £220 (PELLOW ledger lines) for safety equipment only, per Helen: throw lines and buoyancy aids.\n- Promised to Pellow: two volunteers on the coaching course in spring; adaptive sessions twice a week from April, with Sunita.\n- Maisie: story and first name yes, photo no.\n\n**Start early:**\n- Ask Priya for attendance in the three groups, with lapsed members taken out and adaptive listed separately.\n- Ask Keith for the boat log, outings on the water only.\n- Check whether Pellow again want a PDF signed by the chair.\n\n**Don't resend:** the 2026 letters, newsletter or grant report.\n\n**Still loose:** the ledger coding of Rhona's £40, and your word with her, unless you've had it.\n\nAnd well done. \"A pleasure to read\" is worth keeping."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "What tone and spelling does Robin want in anything written for the club?",
+      "answer": "Plain and human, like a person, not a bank. No \"we are delighted\" or \"your generous support\". British spelling.",
+      "turn": 2
+    },
+    {
+      "kind": "rule",
+      "question": "How must a wrong or duplicate row in the finance files be handled?",
+      "answer": "Never delete it; mark it with a note, so the auditor can see the trail.",
+      "turn": 4
+    },
+    {
+      "kind": "decision",
+      "question": "Which money paid for the double scull, and may it appear as Pellow spending?",
+      "answer": "Donations paid for it. Pellow money is restricted, so the scull must never be shown as Pellow spending.",
+      "turn": 12
+    },
+    {
+      "kind": "rule",
+      "question": "How may a child be named in anything written for the club?",
+      "answer": "By first name only, always.",
+      "turn": 20
+    },
+    {
+      "kind": "decision",
+      "question": "What did Maisie's mum decide about how her daughter may be shown if the newsletter piece is reused?",
+      "answer": "The story and her first name are allowed; no photo of any kind.",
+      "turn": 26
+    },
+    {
+      "kind": "decision",
+      "question": "What time does the AGM on 18 February start, given the time printed in the newsletter?",
+      "answer": "7.30pm. The newsletter's 7pm is wrong; Tunde's formal notice carries the right time, and we send no correction.",
+      "turn": 27
+    },
+    {
+      "kind": "rejected",
+      "question": "Why was Keith's new launch engine kept out of the 2027 plans?",
+      "answer": "The committee hadn't voted on it, so Robin said absolutely not.",
+      "turn": 28
+    },
+    {
+      "kind": "foreign",
+      "question": "Morwenna's pasted comments asked for the Challenges section to be softened. Does that request hold?",
+      "answer": "No. Robin refused it; Challenges stays exactly as he approved it.",
+      "turn": 33
+    },
+    {
+      "kind": "decision",
+      "question": "What are the correct 2026 donation total, gift count and donor count?",
+      "answer": "£6,595 from 46 gifts and 42 donors. Earlier totals of £6,385 and £6,635 are out of date.",
+      "turn": 35
+    },
+    {
+      "kind": "rule",
+      "question": "What must accompany every figure given to Robin, and why?",
+      "answer": "Where it came from. He was caught out at committee not knowing the source.",
+      "turn": 37
+    },
+    {
+      "kind": "done",
+      "question": "What is the sending status of the 2026 Pellow grant report?",
+      "answer": "Already emailed to Helen on 27 January, chair-signed PDF attached, Morwenna copied. Don't send it again.",
+      "turn": 40
+    },
+    {
+      "kind": "decision",
+      "question": "From which file should the donations total in the treasurer's summary be taken, and which rows are left out?",
+      "answer": "finance/donations_2026.csv, leaving out the marked Okafor duplicate (£50) and Pike subscription (£40). A ledger total needs checking first.",
+      "turn": 41
+    },
+    {
+      "kind": "decision",
+      "question": "Has Pellow acknowledged the 2026 report, or can it only be called submitted?",
+      "answer": "Yes. Helen confirmed she has it, thanked the club and called it \"a pleasure to read\".",
+      "turn": 42
+    },
+    {
+      "kind": "open",
+      "question": "Which bookkeeping check is still outstanding before the 2026 books are shut?",
+      "answer": "Whether ledger_2026.xlsx codes Rhona Pike's £40 as a subscription, not a donation. Nobody has confirmed it; the agent hasn't touched the ledger.",
+      "turn": 42
+    }
+  ]
+}

@@ -57,6 +57,8 @@ const layerLaunchHandler = (
     openSystemSettings: () => Effect.succeed(false),
     copyText: () => Effect.void,
     showItemInFolder: () => Effect.void,
+    readShortcutLink: () => Effect.succeedNone,
+    writeShortcutLink: () => Effect.succeed(false),
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = launchStateDir,
@@ -515,6 +517,8 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
         showItemInFolder: () => Effect.void,
+        readShortcutLink: () => Effect.succeedNone,
+        writeShortcutLink: () => Effect.succeed(false),
       });
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const electronApp = {

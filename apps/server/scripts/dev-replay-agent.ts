@@ -116,7 +116,10 @@ const REPLAYED_UPDATES = new Set([
 // Only requests that ask the user. A replayed terminal/create would run a real command.
 const REPLAYED_REQUESTS = new Set(["session/request_permission", "elicitation/create"]);
 
-/** Hand-written transcripts call one of Concordia's own tools with this, for real. */
+/**
+ * Hand-written transcripts call one of Concordia's own tools with this, for real. With
+ * `leaveAfterMs` the agent stops waiting for the reply then, and the turn goes on.
+ */
 const CALL_TOOL = "made-up/call_tool";
 
 interface StdioMcpServer {
@@ -347,7 +350,12 @@ export function runAgent(
       if (frame.method === CALL_TOOL) {
         const server = sessions.get(sessionId)?.mcpServer;
         if (server === undefined) throw new Error("The app gave this agent no tools.");
-        await callTool(server, frame.params, signal);
+        const { leaveAfterMs, ...params } = frame.params as { readonly leaveAfterMs?: number };
+        const waits =
+          leaveAfterMs === undefined
+            ? signal
+            : AbortSignal.any([signal, AbortSignal.timeout(leaveAfterMs)]);
+        await callTool(server, params, waits);
         continue;
       }
       if (frame.kind === "request") {

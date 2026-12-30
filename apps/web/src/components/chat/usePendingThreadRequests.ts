@@ -5,8 +5,11 @@ import { scopedThreadKey, scopeThreadRef } from "@concordia/client-runtime/envir
 import { thrownErrorMessage } from "@concordia/client-runtime/errors";
 
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
+import { SKIPPED_QUESTION_ANSWER } from "@concordia/shared/questionAnswers";
+import { readSentAnswer } from "@concordia/client-runtime/work-log/user-input";
 import {
   AuthOrchestrationOperateScope,
+  decisionAnswerMessageId,
   type EnvironmentId,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
@@ -72,7 +75,10 @@ import {
   derivePendingApprovals,
   derivePendingUserInputs,
   type PendingUserInput,
+  type SentAnswer,
 } from "../../session-logic";
+import type { ChatMessage } from "../../types";
+import { optimisticMessageAttachments } from "../ChatView.logic";
 import { readEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -290,6 +296,14 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   );
 }
 
+function copyPreview(
+  imageId: string,
+  drafts: ReadonlyArray<{ readonly draft: ComposerThreadDraftState | null | undefined }>,
+) {
+  const image = drafts.flatMap(({ draft }) => draft?.images ?? []).find(({ id }) => id === imageId);
+  return image ? URL.createObjectURL(image.file) : "";
+}
+
 function makePendingCustomAnswerSetter(input: {
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
@@ -337,6 +351,10 @@ export function usePendingThreadRequests(input: {
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
+  readonly turnRunning: boolean;
+  /** Shows an answer that will be a message of its own, until the server's copy arrives. */
+  readonly showSentMessage: (message: ChatMessage) => void;
+  readonly takeBackSentMessage: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   const {
@@ -349,6 +367,9 @@ export function usePendingThreadRequests(input: {
     promptRef,
     composerRef,
     setThreadError,
+    turnRunning,
+    showSentMessage,
+    takeBackSentMessage,
   } = input;
   const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
@@ -383,6 +404,8 @@ export function usePendingThreadRequests(input: {
   const [respondingUserInputRequestIds, setRespondingUserInputRequestIds] = useState<
     RuntimeRequestId[]
   >([]);
+  // Kept after a success: the reply can arrive before the projection that drops the request.
+  const [sentAnswers, setSentAnswers] = useState<ReadonlyArray<SentAnswer>>([]);
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const pendingRequests =
@@ -395,10 +418,13 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
+  const unsentUserInputs = pendingRequests.userInputs.filter(
+    (request) => !sentAnswers.some(({ requestId }) => requestId === request.requestId),
+  );
   const openInputs =
-    pendingRequests.userInputs.length === 0 || activeThreadId === null
+    unsentUserInputs.length === 0 || activeThreadId === null
       ? NO_OPEN_INPUTS
-      : splitReviews(derivePendingUserInputs(pendingRequests.userInputs), {
+      : splitReviews(derivePendingUserInputs(unsentUserInputs), {
           environmentId,
           threadId: activeThreadId,
         });
@@ -571,6 +597,52 @@ export function usePendingThreadRequests(input: {
       }
       if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
       const unmarkAnswerSent = markAnswerSent(environmentId, activeThreadId, requestId);
+      const questionAnswer = {
+        requestId,
+        answers: {
+          ...providerAnswers,
+          ...(pendingInput.supportsSkippedAnswers
+            ? Object.fromEntries(skippedQuestionIds.map((id) => [id, SKIPPED_QUESTION_ANSWER]))
+            : {}),
+        },
+        attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId),
+        questionTextById: Object.fromEntries(
+          pendingInput.questions.map(({ id, question }) => [id, question]),
+        ),
+      };
+      const item = serverProjection?.turnItems.findLast(
+        (candidate) => candidate.type === "user_input_request" && candidate.requestId === requestId,
+      );
+      const now = new Date().toISOString();
+      // An agent that waits for the answer, or a running turn, gets it on the card instead.
+      const ownMessage: ChatMessage | null =
+        item?.type === "user_input_request" &&
+        pendingInput.responseCapability === "message" &&
+        pendingInput.responseMode !== "tool" &&
+        !turnRunning
+          ? {
+              id: decisionAnswerMessageId(requestId),
+              role: "user",
+              ...readSentAnswer({ ...item, questionAnswer }, m),
+              attachments: optimisticMessageAttachments(
+                questionDrafts.flatMap(({ draft }) =>
+                  draft ? [...draft.images, ...draft.files] : [],
+                ),
+              ).map((attachment) =>
+                // The question's draft revokes its own previews as soon as the card closes.
+                attachment.type === "image" && attachment.previewUrl.startsWith("blob:")
+                  ? { ...attachment, previewUrl: copyPreview(attachment.id, questionDrafts) }
+                  : attachment,
+              ),
+              runId: null,
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            }
+          : null;
+      setSentAnswers((existing) => [...existing, { requestId, questionAnswer }]);
+      if (ownMessage) showSentMessage(ownMessage);
+      setThreadError(activeThreadId, null);
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
@@ -584,7 +656,11 @@ export function usePendingThreadRequests(input: {
             : {}),
         },
       });
-      if (result._tag === "Failure") unmarkAnswerSent();
+      if (result._tag === "Failure") {
+        unmarkAnswerSent();
+        setSentAnswers((existing) => existing.filter((sent) => sent.requestId !== requestId));
+        if (ownMessage) takeBackSentMessage(ownMessage);
+      }
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -996,6 +1072,10 @@ export function usePendingThreadRequests(input: {
   });
 
   return {
+    /** Answers on their way, until the server's card holds them. */
+    unconfirmedAnswers: sentAnswers.filter((sent) =>
+      pendingRequests.userInputs.some(({ requestId }) => requestId === sent.requestId),
+    ),
     pendingApprovals,
     pendingUserInputs,
     pendingReviews,

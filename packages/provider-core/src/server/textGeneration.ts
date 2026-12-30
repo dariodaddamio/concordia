@@ -10,7 +10,12 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
-import type { ChangeProducer, ThreadTitleForkSource } from "./textGenerationPrompts.ts";
+import type { HandoffBrief } from "./handoffBrief.ts";
+import type {
+  ChangeProducer,
+  HandoffBriefPromptInput,
+  ThreadTitleForkSource,
+} from "./textGenerationPrompts.ts";
 
 export interface CommitMessageGenerationInput {
   cwd: string;
@@ -121,7 +126,23 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface HandoffBriefGenerationInput extends HandoffBriefPromptInput {
+  cwd: string;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export interface HandoffBriefGenerationResult {
+  readonly brief: HandoffBrief;
+  /** The model that wrote it. */
+  readonly modelSelection: ModelSelection;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateHandoffBrief: (
+    input: HandoffBriefGenerationInput,
+  ) => Effect.Effect<HandoffBriefGenerationResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

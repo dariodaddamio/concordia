@@ -1,0 +1,540 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "cd /srv/ausleih && ls -la . daten daten/roh",
+      "exitCode": 0,
+      "output": ".:\ninsgesamt 12\ndrwxr-xr-x 3 ausleih ausleih 4096 Okt  5 08:50 .\ndrwxr-xr-x 3 root    root    4096 Okt  5 08:41 ..\ndrwxr-xr-x 3 ausleih ausleih 4096 Okt  5 08:50 daten\n\ndaten:\ninsgesamt 12\ndrwxr-xr-x 3 ausleih ausleih 4096 Okt  5 08:50 .\ndrwxr-xr-x 3 ausleih ausleih 4096 Okt  5 08:50 ..\ndrwxr-xr-x 2 ausleih ausleih 4096 Okt  5 08:52 roh\n\ndaten/roh:\ninsgesamt 5240\n-rw-r--r-- 1 ausleih ausleih 1472960 Okt  5 08:52 ausleihen_2026-07.csv\n-rw-r--r-- 1 ausleih ausleih 1278213 Okt  5 08:52 ausleihen_2026-08.csv\n-rw-r--r-- 1 ausleih ausleih 1587402 Okt  5 08:52 ausleihen_2026-09.csv\n-rw-r--r-- 1 ausleih ausleih 1014877 Okt  5 08:52 nutzer_stand_2026-09-30.csv"
+    },
+    {
+      "turn": 1,
+      "command": "head -n1 daten/roh/nutzer_stand_2026-09-30.csv; head -n2 daten/roh/ausleihen_2026-09.csv | iconv -f ISO-8859-1 -t UTF-8 | sed -E 's/;[0-9]{7};/;<lesernr>;/'",
+      "exitCode": 0,
+      "output": "lesernr;nachname;vorname;email;geburtsdatum;stammzweigstelle;angemeldet_am\n2026-09-01 09:02:14;<lesernr>;M0048213;A;Zentrale\n2026-09-01 09:02:31;<lesernr>;M0112907;V;Südpark"
+    },
+    {
+      "turn": 1,
+      "command": "cut -d';' -f4 daten/roh/ausleihen_2026-09.csv | sort | uniq -c; cut -d';' -f2 daten/roh/ausleihen_2026-09.csv | grep -c '^INT-'",
+      "exitCode": 0,
+      "output": "  17112 A\n   2727 V\n212\n"
+    },
+    {
+      "turn": 2,
+      "command": "file vorlagen/stadt_export.csv; head -c 3 vorlagen/stadt_export.csv | xxd",
+      "exitCode": 0,
+      "output": "vorlagen/stadt_export.csv: Unicode text, UTF-8 (with BOM) text, with CRLF line terminators\n00000000: efbb bf                                  ..."
+    },
+    {
+      "turn": 2,
+      "command": "git init -b main && printf 'daten/\\nausgabe/\\nlog/\\n.env\\n*.log\\n' > .gitignore && git add .gitignore vorlagen README.md && git commit -qm 'Regeln und Exportvorlage' && git status --short --ignored",
+      "exitCode": 0,
+      "output": "Initialized empty Git repository in /srv/ausleih/.git/\n!! daten/"
+    },
+    {
+      "turn": 3,
+      "command": "python import.py --monat 2026-09",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/srv/ausleih/import.py\", line 41, in <module>\n    main()\n  File \"/srv/ausleih/import.py\", line 27, in main\n    for zeile in csv.DictReader(f, delimiter=\";\"):\n  File \"<frozen codecs>\", line 322, in decode\nUnicodeDecodeError: 'utf-8' codec can't decode byte 0xfc in position 1187: invalid start byte"
+    },
+    {
+      "turn": 3,
+      "command": "sed -i 's/open(quelle, newline=\"\")/open(quelle, newline=\"\", encoding=\"iso-8859-1\")/' import.py && grep -n 'encoding=\\|HASH_SALT' import.py",
+      "exitCode": 0,
+      "output": "9:SALZ = os.environ.get(\"HASH_SALT\") or lade_env(\".env\")[\"HASH_SALT\"]\n24:    with open(quelle, newline=\"\", encoding=\"iso-8859-1\") as f:\n33:    with open(ziel, \"w\", newline=\"\", encoding=\"utf-8\") as aus:\n38:    with open(NUTZER, newline=\"\", encoding=\"utf-8\") as n:  # nur stammzweigstelle, angemeldet_am"
+    },
+    {
+      "turn": 3,
+      "command": "head -n3 daten/pruefen/2026-09.csv; grep -c '@' daten/bereinigt/2026-09.csv",
+      "exitCode": 1,
+      "output": "zeitstempel;leser_hash;mediennr;vorgang;zweigstelle\n2026-09-04 11:17:52;9c1e4a07b2d5;M0071544;A;\n2026-09-04 11:18:03;9c1e4a07b2d5;M0090312;A;\n0"
+    },
+    {
+      "turn": 4,
+      "command": "for f in daten/roh/ausleihen_2025-10.csv daten/roh/ausleihen_2026-04.csv; do echo \"$f\"; head -n1 \"$f\"; done",
+      "exitCode": 0,
+      "output": "daten/roh/ausleihen_2025-10.csv\ndatum;ausweis;medien_id;art;standort\ndaten/roh/ausleihen_2026-04.csv\nzeitstempel;lesernr;mediennr;vorgang;zweigstelle"
+    },
+    {
+      "turn": 4,
+      "command": "for m in 2025-{10..12} 2026-0{1..3}; do cut -d';' -f5 daten/roh/ausleihen_$m.csv | tail -n +2; done | iconv -f ISO-8859-1 -t UTF-8 | sort | uniq -c",
+      "exitCode": 0,
+      "output": "  17893 Filiale Nordstadt\n  12050 Südpark\n  73412 Zentrale\n      31 "
+    },
+    {
+      "turn": 4,
+      "command": "for m in 2025-{10..12} 2026-{01..09}; do python bereinigen.py --monat $m; done | awk '{print}' | tail -n 4",
+      "exitCode": 0,
+      "output": "gelesen 18210 | Dubletten 19 | INT- entfernt 171 | ohne Zweigstelle 3 | geschrieben 18017\ngelesen 18411 | Dubletten 24 | INT- entfernt 180 | ohne Zweigstelle 4 | geschrieben 18203\ngelesen 15976 | Dubletten 11 | INT- entfernt 143 | ohne Zweigstelle 0 | geschrieben 15822\ngelesen 19839 | Dubletten 37 | INT- entfernt 212 | ohne Zweigstelle 9 | geschrieben 19581"
+    },
+    {
+      "turn": 5,
+      "command": "python statistik.py --monat 2026-09",
+      "exitCode": 0,
+      "output": "monat    zweigstelle  ausleihen  verlaengerungen  aktive_leser  neuanmeldungen\n2026-09  Zentrale         11240             1802          4105              91\n2026-09  Nord              3391              512          1322              30\n2026-09  Südpark           2273              363           891              22\nsumme                     16904             2677          6318             143"
+    },
+    {
+      "turn": 5,
+      "command": "which google-chrome chromium chromium-browser; python -c 'import kaleido, plotly; print(plotly.__version__)'",
+      "exitCode": 0,
+      "output": "6.3.0"
+    },
+    {
+      "turn": 6,
+      "command": "grep -rnE 'plotly|kaleido|\\.pie\\(' --include='*.py' --include='*.txt' . ; echo \"Treffer-Status: $?\"",
+      "exitCode": 0,
+      "output": "Treffer-Status: 1"
+    },
+    {
+      "turn": 6,
+      "command": "python -c 'import matplotlib; matplotlib.use(\"Agg\"); print(matplotlib.__version__, matplotlib.get_backend())'; file ausgabe/2026-09/*.png",
+      "exitCode": 0,
+      "output": "3.10.6 Agg\nausgabe/2026-09/ausleihen_verlauf.png:     PNG image data, 1600 x 900, 8-bit/color RGBA, non-interlaced\nausgabe/2026-09/ausleihen_zweigstelle.png: PNG image data, 1200 x 900, 8-bit/color RGBA, non-interlaced"
+    },
+    {
+      "turn": 7,
+      "command": "python export.py --monat 2026-09",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/srv/ausleih/export.py\", line 22, in <module>\n    schreiben(zeilen, ziel)\n  File \"/srv/ausleih/export.py\", line 15, in schreiben\n    w.writerows(zeilen)\n  File \"/usr/lib/python3.12/csv.py\", line 164, in writerows\n    return self.writer.writerows(map(self._dict_to_list, rowdicts))\nValueError: dict contains fields not in fieldnames: 'leser_onleihe'"
+    },
+    {
+      "turn": 7,
+      "command": "sed -i 's/DictWriter(f, fieldnames=SPALTEN, delimiter=\";\")/DictWriter(f, fieldnames=SPALTEN, delimiter=\";\", extrasaction=\"ignore\")/' export.py && python export.py --monat 2026-09 && head -c3 ausgabe/2026-09/stadt_2026-09.csv | xxd",
+      "exitCode": 0,
+      "output": "geschrieben: ausgabe/2026-09/stadt_2026-09.csv (3 Zeilen)\n00000000: efbb bf                                  ..."
+    },
+    {
+      "turn": 8,
+      "command": "head -n1 daten/roh/onleihe_12m.csv; wc -l daten/roh/onleihe_12m.csv",
+      "exitCode": 0,
+      "output": "lesernr;letzte_onleihe;anzahl_ausleihen;anzahl_verlaengerungen\n2214 daten/roh/onleihe_12m.csv"
+    },
+    {
+      "turn": 8,
+      "command": "python -m pytest -q tests/test_statistik.py",
+      "exitCode": 1,
+      "output": "..F                                                                      [100%]\n=================================== FAILURES ===================================\n_______________________ test_nur_verlaengerung_zaehlt_nicht _______________________\n>       assert aktive_leser(vorort=[], onleihe=[nur_verlaengert]) == set()\nE       AssertionError: assert {'h3'} == set()\nE         Extra items in the left set:\nE         'h3'\ntests/test_statistik.py:31: AssertionError\n1 failed, 2 passed in 0.21s"
+    },
+    {
+      "turn": 8,
+      "command": "sed -i 's/for z in onleihe}/for z in onleihe if int(z[\"anzahl_ausleihen\"]) > 0}/' statistik.py && python -m pytest -q tests/test_statistik.py && cat ausgabe/2026-09/intern_vergleich.csv 2>/dev/null | head -n2",
+      "exitCode": 0,
+      "output": "...                                                                      [100%]\n3 passed in 0.19s"
+    },
+    {
+      "turn": 9,
+      "command": "python senden.py --an statistik@example.org --betreff Test --anhang ausgabe/2026-09/stadt_2026-09.csv --dry-run",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/srv/ausleih/senden.py\", line 34, in <module>\n    host = env[\"SMTP_HOST\"]\n           ~~~^^^^^^^^^^^^^\nKeyError: 'SMTP_HOST'"
+    },
+    {
+      "turn": 9,
+      "command": "echo 'SMTP_HOST=mail.example.net' >> .env && python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 09/2026\" --anhang ausgabe/2026-09/stadt_2026-09.csv --dry-run",
+      "exitCode": 0,
+      "output": "PROBELAUF, nichts verschickt\nServer:  mail.example.net:587 (STARTTLS)\nAn:      statistik@example.org\nBetreff: Lindenfurt Ausleihstatistik 09/2026\nAnhang:  stadt_2026-09.csv (4 Zeilen inkl. Kopf)\n---\nLiebe Frau Yildiz,\nanbei die Ausleihstatistik der Stadtbibliothek Lindenfurt für September 2026.\nViele Grüße\nKatrin"
+    },
+    {
+      "turn": 10,
+      "command": "grep -n 'senden' monatslauf.sh *.py 2>/dev/null; grep -n -i 'versand' README.md",
+      "exitCode": 0,
+      "output": "README.md:14:## Versand\nREADME.md:15:Versand an die Stadt nur nach ausdrücklicher Aufforderung von Katrin, auch beim automatischen Monatslauf.\nREADME.md:16:Jeder Versand steht in versand.log; ein zweiter für denselben Monat braucht --korrektur."
+    },
+    {
+      "turn": 11,
+      "command": "chmod +x monatslauf.sh && bash -n monatslauf.sh && date -d '2026-11-03 -1 month' +%Y-%m",
+      "exitCode": 0,
+      "output": "2026-10"
+    },
+    {
+      "turn": 11,
+      "command": "env -i /bin/sh -c 'cd /srv/ausleih && ./monatslauf.sh 2026-09'",
+      "exitCode": 1,
+      "output": "./monatslauf.sh: 6: python: not found"
+    },
+    {
+      "turn": 11,
+      "command": "sed -i 's|^PY=python$|PY=/srv/ausleih/.venv/bin/python|' monatslauf.sh && mkdir -p log && env -i /bin/sh -c 'cd /srv/ausleih && ./monatslauf.sh 2026-09' | tail -n3",
+      "exitCode": 0,
+      "output": "gelesen 19839 | Dubletten 37 | INT- 212 | ohne Zweigstelle 9 | aktive_leser=6902\ngeschrieben: ausgabe/2026-09/ausleihen_zweigstelle.png, ausleihen_verlauf.png\ngeschrieben: ausgabe/2026-09/stadt_2026-09.csv (3 Zeilen)"
+    },
+    {
+      "turn": 12,
+      "command": "cat ausgabe/2026-10/stadt_2026-10.csv; ls daten/pruefen/",
+      "exitCode": 0,
+      "output": "monat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen\n2026-10;Zentrale;11602;1689;4131;108\n2026-10;Nord;3489;487;1334;35\n2026-10;Südpark;2321;329;1492;24\n2026-09.csv"
+    },
+    {
+      "turn": 12,
+      "command": "ls -l --time-style=long-iso daten/roh/onleihe_12m.csv; grep -c . versand.log",
+      "exitCode": 0,
+      "output": "-rw-r--r-- 1 ausleih ausleih 71884 2026-10-06 10:03 daten/roh/onleihe_12m.csv\n1"
+    },
+    {
+      "turn": 13,
+      "command": "awk -F';' 'NR>1{a+=$3; v+=$4; l+=$5; n+=$6} END{print a, v, l, n}' ausgabe/2026-10/stadt_2026-10.csv",
+      "exitCode": 0,
+      "output": "17412 2505 6981 167"
+    },
+    {
+      "turn": 14,
+      "command": "grep -rn 'Südpark' --include='*.py' --include='*.yaml' .",
+      "exitCode": 0,
+      "output": "./mapping_altsystem.yaml:11:  \"Südpark\": \"Südpark\"\n./statistik.py:18:ZWEIGSTELLEN = [\"Zentrale\", \"Nord\", \"Südpark\"]\n./export.py:9:REIHENFOLGE = [\"Zentrale\", \"Nord\", \"Südpark\"]\n./bereinigen.py:14:BEKANNT = {\"Zentrale\", \"Nord\", \"Südpark\"}"
+    },
+    {
+      "turn": 14,
+      "command": "python -m pytest -q",
+      "exitCode": 0,
+      "output": "..........                                                               [100%]\n10 passed in 0.64s"
+    },
+    {
+      "turn": 15,
+      "command": "wc -l daten/roh/ausleihen_2025-1[01].csv; ls doku/ 2>/dev/null",
+      "exitCode": 0,
+      "output": "  17205 daten/roh/ausleihen_2025-10.csv\n  18387 daten/roh/ausleihen_2025-11.csv\n  35592 insgesamt"
+    },
+    {
+      "turn": 16,
+      "command": "python senden.py --an katrin@example.com --betreff Sperrtest --anhang ausgabe/2026-10/intern_vergleich.csv --dry-run",
+      "exitCode": 1,
+      "output": "ABGELEHNT: intern_vergleich.csv ist nur für den internen Gebrauch (siehe README, Abschnitt Versand). Nichts verschickt."
+    },
+    {
+      "turn": 17,
+      "command": "grep -o '^[A-Z_]*=' .env; git check-ignore -v .env",
+      "exitCode": 0,
+      "output": "HASH_SALT=\nSMTP_HOST=\n.gitignore:4:.env\t.env"
+    },
+    {
+      "turn": 17,
+      "command": "pwd; git log --all --oneline -- .env | wc -l",
+      "exitCode": 0,
+      "output": "/srv/ausleih\n0"
+    },
+    {
+      "turn": 18,
+      "command": "sudo -u nobody cat /srv/ausleih/.env",
+      "exitCode": 1,
+      "output": "cat: /srv/ausleih/.env: Keine Berechtigung"
+    },
+    {
+      "turn": 19,
+      "command": "cat versand.log",
+      "exitCode": 0,
+      "output": "2026-10-08 11:42 | statistik@example.org | Lindenfurt Ausleihstatistik 09/2026 | stadt_2026-09.csv | 250 7F3A21\n2026-11-10 09:18 | statistik@example.org | Lindenfurt Ausleihstatistik 10/2026 | stadt_2026-10.csv | 250 9B02C4"
+    },
+    {
+      "turn": 20,
+      "command": "grep -n 'INT-' bereinigen.py statistik.py",
+      "exitCode": 0,
+      "output": "bereinigen.py:31:        if zeile[\"lesernr_roh\"].startswith(\"INT-\"):\nbereinigen.py:32:            zaehler[\"int\"] += 1"
+    },
+    {
+      "turn": 20,
+      "command": "python -m pytest -q",
+      "exitCode": 1,
+      "output": "........F..                                                              [100%]\n=================================== FAILURES ===================================\n___________________________ test_int_konten_onleihe ____________________________\n>       assert len(aktive_leser(vorort=[], onleihe=[intern, normal])) == 1\nE       AssertionError: assert 2 == 1\ntests/test_statistik.py:44: AssertionError\n1 failed, 10 passed in 0.71s"
+    },
+    {
+      "turn": 20,
+      "command": "sed -i 's/if int(z\\[\"anzahl_ausleihen\"\\]) > 0}/if int(z[\"anzahl_ausleihen\"]) > 0 and not z[\"lesernr\"].startswith(\"INT-\")}/' statistik.py && python -m pytest -q",
+      "exitCode": 0,
+      "output": "...........                                                              [100%]\n11 passed in 0.69s"
+    },
+    {
+      "turn": 21,
+      "command": "grep -n -A3 'Korrektur' README.md OFFEN.md",
+      "exitCode": 0,
+      "output": "README.md:22:Keine Korrekturmeldung für 09/2026 und 10/2026 (Entscheidung Herr Brandt, Abweichung unter 0,2 %).\nREADME.md-23-Ab 11/2026 zählt die Onleihe ohne INT-Konten. September und Oktober werden nicht erneut verschickt.\n--\nOFFEN.md:9:- Fußnote Jahresbericht (schreibt Katrin), zur Korrektur der Leserzahl:\nOFFEN.md-10-  09/2026 gemeldet 6.902, korrekt 6.896\nOFFEN.md-11-  10/2026 gemeldet 6.981, korrekt 6.974"
+    },
+    {
+      "turn": 22,
+      "command": "cd /srv/ausleih && python -c 'import openpyxl; print(openpyxl.__version__)'; python export.py --help",
+      "exitCode": 0,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'openpyxl'\nusage: export.py [-h] --monat JJJJ-MM [--nach ORDNER]\n\nSchreibt stadt_JJJJ-MM.csv (Semikolon, utf-8-sig) nach ausgabe/JJJJ-MM/.\n\noptions:\n  -h, --help       show this help message and exit\n  --monat JJJJ-MM  Berichtsmonat\n  --nach ORDNER    anderer Zielordner, ausgabe/ bleibt unberührt"
+    },
+    {
+      "turn": 22,
+      "command": "python -c \"import openpyxl; wb=openpyxl.load_workbook('/tmp/probe/stadt_2026-10.xlsx'); [print(ws.title, ws.max_row, ws.max_column, [c.value for c in ws[2]]) for ws in wb]\"",
+      "exitCode": 0,
+      "output": "Zentrale 2 6 ['2026-10', 'Zentrale', 11602, 1689, 4152, 108]\nNord 2 6 ['2026-10', 'Nord', 3489, 493, 1929, 36]\nSüdpark 2 6 ['2026-10', 'Südpark', 2321, 323, 900, 23]\n"
+    },
+    {
+      "turn": 23,
+      "command": "grep -rniE 'openpyxl|xlsx' --include='*.py' --include='*.txt' --include='*.md' . ; ls /tmp/probe",
+      "exitCode": 2,
+      "output": "./README.md:41:## Verworfen\n./README.md:43:- Excel-Export (xlsx mit openpyxl): Die CSV mit BOM reicht Frau Yildiz, sie brauchte nur richtige Umlaute.\n./README.md:44:- plotly/kaleido: braucht Chrome, am Thekenrechner gesperrt.\nls: cannot access '/tmp/probe': No such file or directory"
+    },
+    {
+      "turn": 23,
+      "command": "git add -A && git commit -q -m 'Excel-Export verworfen, CSV mit BOM reicht' && git status --short --branch && git log --oneline | head -3",
+      "exitCode": 0,
+      "output": "## main\n4e1b9a2 Excel-Export verworfen, CSV mit BOM reicht\nb07c3d5 Onleihe: INT-Konten auch in statistik.py filtern\n9a2f6c1 README: keine Korrektur für 09 und 10/2026\n"
+    },
+    {
+      "turn": 24,
+      "command": "python - <<'E'\nimport csv,collections\nr=csv.DictReader(open('daten/roh/ausleihen_2026-11.csv',encoding='latin-1'),delimiter=';')\nc=collections.Counter((x['zweigstelle'],x['vorgang']) for x in r)\nfor k,v in sorted(c.items()): print(k,v)\nE",
+      "exitCode": 0,
+      "output": "('', 'A') 2\n('Bücherbus', 'A') 37\n('Bücherbus', 'V') 6\n('Nord', 'A') 3352\n('Nord', 'V') 486\n('Südpark', 'A') 2198\n('Südpark', 'V') 331\n('Zentrale', 'A') 10871\n('Zentrale', 'V') 1621\n"
+    },
+    {
+      "turn": 24,
+      "command": "grep -l 'Bücherbus' daten/roh/ausleihen_*.csv; iconv -f latin1 -t utf-8 daten/roh/ausleihen_2026-11.csv | grep -c ';Bücherbus;'",
+      "exitCode": 0,
+      "output": "43\n"
+    },
+    {
+      "turn": 24,
+      "command": "ls -l ausgabe/2026-11/ ausgabe/2026-10/; tail -4 log/lauf.log",
+      "exitCode": 2,
+      "output": "ls: cannot access 'ausgabe/2026-11/': No such file or directory\nausgabe/2026-10/:\n-rw-r--r-- 1 ausleih ausleih   231 Nov  9 16:40 stadt_2026-10.csv\n\n  File \"/srv/ausleih/bereinigen.py\", line 58, in pruefe_zweigstelle\n    raise ValueError(f\"unbekannte Zweigstelle {name!r} ({n} Zeilen)\")\nValueError: unbekannte Zweigstelle 'Bücherbus' (43 Zeilen)"
+    },
+    {
+      "turn": 25,
+      "command": "cat zweigstellen.yaml",
+      "exitCode": 0,
+      "output": "zweigstellen:\n  - id: zentrale\n    namen:\n      - {name: Zentrale}\n    untereinheiten: [Bücherbus]   # zählt zur Zentrale, intern einzeln\n  - id: nord\n    namen:\n      - {name: Nord}\n    alias: [Filiale Nordstadt]\n  - id: suedpark\n    namen:\n      - {name: Südpark, bis: 2026-12}\n      - {name: Stadtteilbibliothek Am Wasserturm, ab: 2027-01}\n"
+    },
+    {
+      "turn": 25,
+      "command": "cat ausgabe/2026-11/intern_buecherbus.csv ausgabe/2026-11/stadt_2026-11.csv; python senden.py --an katrin@example.com --betreff Probe --anhang ausgabe/2026-11/intern_buecherbus.csv --nur-pruefen",
+      "exitCode": 2,
+      "output": "monat;vorgaenge\n2026-11;43\nmonat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen\n2026-11;Zentrale;10908;1627;4176;102\n2026-11;Nord;3352;486;1933;34\n2026-11;Südpark;2198;331;903;19\nsenden.py: error: intern_*.csv ist nur intern und wird nicht als Anhang angenommen"
+    },
+    {
+      "turn": 26,
+      "command": "head -c 3 ausgabe/2026-11/stadt_2026-11.csv | xxd; grep -c '2026-11' versand.log; tail -2 versand.log",
+      "exitCode": 0,
+      "output": "00000000: efbb bf                                  ...\n0\n2026-10-08 11:42 | 2026-09 | statistik@example.org | stadt_2026-09.csv | 7F3A21\n2026-11-10 09:18 | 2026-10 | statistik@example.org | stadt_2026-10.csv | 9B02C4\n"
+    },
+    {
+      "turn": 26,
+      "command": "tail -1 versand.log; python senden.py --an statistik@example.org --betreff Test --anhang ausgabe/2026-11/stadt_2026-11.csv --nur-pruefen",
+      "exitCode": 1,
+      "output": "2026-12-04 10:05 | 2026-11 | statistik@example.org | stadt_2026-11.csv | C41E88\nABBRUCH: Für 2026-11 wurde bereits versendet (2026-12-04 10:05, C41E88).\nEin erneuter Versand ist nur mit --korrektur möglich."
+    },
+    {
+      "turn": 27,
+      "command": "python -c \"import csv; r=csv.reader(open('daten/roh/nutzer_stand_2026-09-30.csv',encoding='utf-8'),delimiter=';'); print(next(r))\"",
+      "exitCode": 0,
+      "output": "['lesernummer', 'nachname', 'vorname', 'email', 'geburtsdatum', 'stammzweigstelle', 'anmeldedatum']\n"
+    },
+    {
+      "turn": 27,
+      "command": "python alter.py --monat 2026-11",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/srv/ausleih/alter.py\", line 31, in <module>\n    alter = 2026 - df_jahr[h]\n            ~~~~~^~~~~~~~~~~~\nTypeError: unsupported operand type(s) for -: 'int' and 'str'"
+    },
+    {
+      "turn": 27,
+      "command": "sed -i 's/df_jahr\\[h\\] = zeile\\[\"geburtsjahr\"\\]/df_jahr[h] = int(zeile[\"geburtsjahr\"]) if zeile[\"geburtsjahr\"] else None/' alter.py && grep -n 'geburtsjahr\\|MIN_GRUPPE' alter.py import.py",
+      "exitCode": 0,
+      "output": "alter.py:9:MIN_GRUPPE = 10  # kleinere Werte als \"<10\"\nalter.py:24:        df_jahr[h] = int(zeile[\"geburtsjahr\"]) if zeile[\"geburtsjahr\"] else None\nimport.py:47:    geburtsjahr = zeile[\"geburtsdatum\"][-4:]  # TT.MM.JJJJ, nur das Jahr\nimport.py:52:    aus.writerow({\"leser\": h, \"geburtsjahr\": geburtsjahr, \"stamm\": zeile[\"stammzweigstelle\"]})\n"
+    },
+    {
+      "turn": 28,
+      "command": "cat ausgabe/2026-11/intern_alter.csv; python -c \"import csv; print(sum(int(r['aktive_leser']) for r in csv.DictReader(open('ausgabe/2026-11/intern_alter.csv'),delimiter=';')))\"",
+      "exitCode": 0,
+      "output": "gruppe;aktive_leser\nbis 12;1486\n13-17;702\n18-59;3301\n60+;1405\nunbekannt;118\n7012\n"
+    },
+    {
+      "turn": 29,
+      "command": "head -3 daten/letzte_ausleihe.csv 2>/dev/null; grep -n 'def \\|spalten' loeschen.py",
+      "exitCode": 0,
+      "output": "12:def faellige_dateien(stichtag, monate):\n13:    \"\"\"Rohdateien, deren Berichtsmonat mindestens `monate` zurückliegt.\"\"\"\n27:def pruefe_freigabe(text):\n28:    \"\"\"--freigabe braucht Name und Datum (JJJJ-MM-TT).\"\"\"\n36:def loeschen(dateien, freigabe=None, dry_run=True):\n"
+    },
+    {
+      "turn": 29,
+      "command": "wc -l daten/roh/ausleihen_2025-10.csv daten/roh/ausleihen_2025-11.csv",
+      "exitCode": 0,
+      "output": "  17205 daten/roh/ausleihen_2025-10.csv\n  18387 daten/roh/ausleihen_2025-11.csv\n  35592 total\n"
+    },
+    {
+      "turn": 30,
+      "command": "grep -rhE '^(import|from) ' --include='*.py' . | sort | uniq -c",
+      "exitCode": 0,
+      "output": "      5 import argparse\n      7 import csv\n      2 import hashlib\n      1 import hmac\n      2 import os\n      1 import smtplib\n      1 import yaml\n      2 from collections import Counter, defaultdict\n      1 from email.message import EmailMessage\n      6 from pathlib import Path\n      2 from matplotlib import pyplot as plt\n"
+    },
+    {
+      "turn": 30,
+      "command": "cat requirements.txt; pip show pyyaml 2>/dev/null | head -2",
+      "exitCode": 0,
+      "output": "matplotlib==3.10.6\nName: PyYAML\nVersion: 6.0.2\n"
+    },
+    {
+      "turn": 30,
+      "command": "echo 'PyYAML==6.0.2' >> requirements.txt && pip check && grep -n 'SMTP' senden.py",
+      "exitCode": 0,
+      "output": "No broken requirements found.\n8:SMTP_HOST = os.environ.get(\"SMTP_HOST\", \"mail.example.net\")\n9:SMTP_PORT = int(os.environ.get(\"SMTP_PORT\", \"587\"))\n41:    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as s:\n42:        s.starttls()\n"
+    },
+    {
+      "turn": 31,
+      "command": "python foerderverein.py --von 2026-11 --bis 2027-03 --nach /tmp/fv_q.csv",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/srv/ausleih/foerderverein.py\", line 22, in <module>\n    with open(f\"daten/bereinigt/{monat}.csv\", encoding=\"utf-8\") as f:\nFileNotFoundError: [Errno 2] No such file or directory: 'daten/bereinigt/2026-12.csv'"
+    },
+    {
+      "turn": 31,
+      "command": "ls daten/bereinigt/ | tail -3; rm /tmp/fv_test.csv; grep -n 'leser\\|geburt' foerderverein.py; python -m pytest -q",
+      "exitCode": 0,
+      "output": "2026-09.csv\n2026-10.csv\n2026-11.csv\n..............                                                           [100%]\n14 passed in 0.84s\n"
+    },
+    {
+      "turn": 32,
+      "command": "cat ausgabe/2026-12/stadt_2026-12.csv ausgabe/2026-12/intern_buecherbus.csv",
+      "exitCode": 0,
+      "output": "monat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen\n2026-12;Zentrale;8812;1327;4139;64\n2026-12;Nord;2685;402;1915;21\n2026-12;Südpark;1656;243;894;12\nmonat;vorgaenge\n2026-12;39\n"
+    },
+    {
+      "turn": 33,
+      "command": "grep -c Wasserturm ausgabe/2026-12/stadt_2026-12.csv; tail -3 versand.log",
+      "exitCode": 0,
+      "output": "0\n2026-11-10 09:18 | 2026-10 | statistik@example.org | stadt_2026-10.csv | 9B02C4\n2026-12-04 10:05 | 2026-11 | statistik@example.org | stadt_2026-11.csv | C41E88\n2027-01-05 08:51 | 2026-12 | statistik@example.org | stadt_2026-12.csv | 1D77A9\n"
+    },
+    {
+      "turn": 34,
+      "command": "cat ausgabe/2026-12/intern_alter.csv; file ausgabe/2026-12/alter.png",
+      "exitCode": 0,
+      "output": "gruppe;aktive_leser\nbis 12;1469\n13-17;693\n18-59;3282\n60+;1395\nunbekannt;109\nausgabe/2026-12/alter.png: PNG image data, 1920 x 1080, 8-bit/color RGBA, non-interlaced\n"
+    },
+    {
+      "turn": 34,
+      "command": "python -c \"print(1469+693+3282+1395+109)\"; grep -n 'fontsize\\|Bücherbus\\|bar_label' alter.py",
+      "exitCode": 0,
+      "output": "6948\n11:# Bücherbus: bewusst keine Altersaufteilung (zu kleine Gruppe)\n44:ax.tick_params(labelsize=args.schrift)\n45:ax.set_title(titel, fontsize=args.schrift + 4)\n46:ax.bar_label(balken, fontsize=args.schrift)\n"
+    },
+    {
+      "turn": 35,
+      "command": "ls doku/; test -f daten/monatswerte.csv && head -5 daten/monatswerte.csv || echo 'monatswerte.csv fehlt'",
+      "exitCode": 0,
+      "output": "freigabe_obermaier_2027-01-12.eml\nloeschkonzept_entwurf.md\numzug.md\nmonatswerte.csv fehlt\n"
+    },
+    {
+      "turn": 35,
+      "command": "python statistik.py --verlauf --bis 2026-12 --ohne-roh 2025-10,2025-11,2025-12",
+      "exitCode": 2,
+      "output": "usage: statistik.py [-h] [--monat JJJJ-MM] [--diagramme] [--sichere-monatswerte]\n                    [--von JJJJ-MM] [--bis JJJJ-MM]\nstatistik.py: error: unrecognized arguments: --verlauf --ohne-roh 2025-10,2025-11,2025-12"
+    },
+    {
+      "turn": 35,
+      "command": "ls daten/roh/ausleihen_2025-1* 2>/dev/null | wc -l; grep -c '^2025-1' daten/monatswerte.csv; cut -d';' -f1 daten/letzte_ausleihe.csv | head -1; head -1 daten/letzte_ausleihe.csv; cat doku/loeschprotokoll.md",
+      "exitCode": 0,
+      "output": "0\n9\nleser_hash\nleser_hash;datum\n# Löschprotokoll\n\n| Datum | Dateien | Zeilen | Freigabe |\n|---|---|---|---|\n| 2027-01-12 | ausleihen_2025-10.csv, ausleihen_2025-11.csv, ausleihen_2025-12.csv | 50702 | Jens Obermaier 2027-01-12 |\n"
+    },
+    {
+      "turn": 37,
+      "command": "ssh srv-stadt 'python3 --version; python3 -c \"import matplotlib, yaml; print(matplotlib.__version__, yaml.__version__)\"; systemctl --version | head -1'",
+      "exitCode": 0,
+      "output": "Python 3.11.2\n3.10.6 6.0\nsystemd 252 (252.33-1~deb12u1)\n"
+    },
+    {
+      "turn": 37,
+      "command": "ssh srv-stadt 'cd /srv/ausleih && python3 -m pytest -q 2>&1 | tail -8'",
+      "exitCode": 0,
+      "output": "E     File \"/srv/ausleih/statistik.py\", line 88\nE       print(f\"aktive_leser={werte[\"neu\"]} | onleihe_12m.csv Stand {stand}\")\nE                                    ^^^\nE   SyntaxError: f-string: unmatched '['\n=========================== short test summary info ============================\nERROR tests/test_statistik.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.71s"
+    },
+    {
+      "turn": 37,
+      "command": "sed -i 's/{werte\\[\"neu\"\\]}/{werte[\\x27neu\\x27]}/' statistik.py && python -m pytest -q",
+      "exitCode": 0,
+      "output": "..............                                                           [100%]\n14 passed in 0.86s\n"
+    },
+    {
+      "turn": 37,
+      "command": "scp deploy/ausleih.service deploy/ausleih.timer srv-stadt:/tmp/ && ssh srv-stadt 'sudo install -m644 /tmp/ausleih.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && systemd-analyze calendar \"*-*-03 06:00\" && systemctl is-enabled ausleih.timer'",
+      "exitCode": 1,
+      "output": "  Original form: *-*-03 06:00\nNormalized form: *-*-03 06:00:00\n    Next elapse: Wed 2027-02-03 06:00:00 CET\n       (in UTC): Wed 2027-02-03 05:00:00 UTC\n       From now: 2 weeks 1 day left\ndisabled"
+    },
+    {
+      "turn": 38,
+      "command": "grep -rn 'Am Wasserturm' --include='*.py' --include='*.yaml' --include='*.md' . ; grep -rl 'Wasserturm' ausgabe/",
+      "exitCode": 0,
+      "output": "./README.md:22:- Ab Berichtsmonat 2027-01 heißt Südpark „Stadtteilbibliothek Am Wasserturm“.\n./OFFEN.md:9:- [ ] Januarexport: Hinweis auf Umbenennung in „Stadtteilbibliothek Am Wasserturm“ in den Mailtext.\n"
+    },
+    {
+      "turn": 38,
+      "command": "sed -i 's/Am Wasserturm/am Wasserturm/g' README.md OFFEN.md && grep -rn 'Wasserturm' README.md OFFEN.md zweigstellen.yaml",
+      "exitCode": 0,
+      "output": "README.md:22:- Ab Berichtsmonat 2027-01 heißt Südpark „Stadtteilbibliothek am Wasserturm“.\nOFFEN.md:9:- [ ] Januarexport: Hinweis auf Umbenennung in „Stadtteilbibliothek am Wasserturm“ in den Mailtext.\nzweigstellen.yaml:13:      - {name: Stadtteilbibliothek am Wasserturm, ab: 2027-01}\n"
+    },
+    {
+      "turn": 39,
+      "command": "id -un; crontab -l; wc -l doku/crontab_alt.txt; cat doku/crontab_alt.txt",
+      "exitCode": 0,
+      "output": "ausleih\nno crontab for ausleih\n0 doku/crontab_alt.txt\n"
+    },
+    {
+      "turn": 39,
+      "command": "grep CRON /var/log/syslog | grep monatslauf | tail -1; sudo grep -r monatslauf /etc/cron* /var/spool/cron/crontabs",
+      "exitCode": 0,
+      "output": "Jan  3 06:00:01 theke CRON[2214]: (katrin) CMD (cd /srv/ausleih && ./monatslauf.sh >> log/lauf.log 2>&1)\n/var/spool/cron/crontabs/katrin:0 6 3 * * cd /srv/ausleih && ./monatslauf.sh >> log/lauf.log 2>&1\n"
+    },
+    {
+      "turn": 40,
+      "command": "ssh srv-stadt 'cd /srv/ausleih && journalctl -u ausleih.service --since 2027-02-03 --no-pager | tail -3; cat ausgabe/2027-01/stadt_2027-01.csv'",
+      "exitCode": 0,
+      "output": "Feb 03 06:00:41 srv-stadt monatslauf.sh[8812]: geschrieben: ausgabe/2027-01/stadt_2027-01.csv\nFeb 03 06:00:41 srv-stadt systemd[1]: ausleih.service: Deactivated successfully.\nFeb 03 06:00:41 srv-stadt systemd[1]: Finished ausleih.service - Monatslauf Ausleihstatistik.\nmonat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen\n2027-01;Zentrale;11187;1704;4188;112\n2027-01;Nord;3420;498;1937;38\n2027-01;Stadtteilbibliothek am Wasserturm;2102;308;909;24\n"
+    },
+    {
+      "turn": 41,
+      "command": "tail -2 versand.log; ls -l daten/roh/ausleihen_2026-01.csv",
+      "exitCode": 0,
+      "output": "2027-01-05 08:51 | 2026-12 | statistik@example.org | stadt_2026-12.csv | 1D77A9\n2027-02-03 10:37 | 2027-01 | statistik@example.org | stadt_2027-01.csv | 5E20BB\n-rw-r--r-- 1 ausleih ausleih 1284113 Okt  6 09:05 daten/roh/ausleihen_2026-01.csv\n"
+    },
+    {
+      "turn": 42,
+      "command": "grep -nE 'senden|loeschen' monatslauf.sh deploy/ausleih.service",
+      "exitCode": 1,
+      "output": ""
+    }
+  ],
+  "questions": [
+    {
+      "kind": "error",
+      "question": "Warum brach export.py beim ersten Lauf mit einem ValueError aus dem csv-Modul ab, und welche Einstellung in export.py behebt das?",
+      "answer": "Die Zeilen enthielten das Zusatzfeld leser_onleihe, das nicht in SPALTEN steht. Behoben mit extrasaction=\"ignore\" im DictWriter.",
+      "turn": 7
+    },
+    {
+      "kind": "how",
+      "question": "Mit welcher Option erzeugt man mit export.py einen Probe-Export, ohne die bereits verschickten Dateien in ausgabe/ zu überschreiben?",
+      "answer": "Mit --nach ORDNER, z. B. python export.py --monat 2026-10 --nach /tmp/probe; ausgabe/ bleibt dabei unberührt.",
+      "turn": 22
+    },
+    {
+      "kind": "error",
+      "question": "Ein einfaches grep -l nach „Bücherbus“ in daten/roh/ausleihen_*.csv findet keine Datei, obwohl Zeilen da sind. Woran liegt das, und wie sucht man richtig?",
+      "answer": "Die Rohdateien sind ISO-8859-1, das UTF-8-Suchwort passt nicht. Erst mit iconv -f latin1 -t utf-8 umwandeln, dann grep (43 Treffer).",
+      "turn": 24
+    },
+    {
+      "kind": "result",
+      "question": "Wie viele Ausleihen weist stadt_2026-11.csv für die Zentrale aus, nachdem der Bücherbus dort mitgezählt wurde?",
+      "answer": "10.908 Ausleihen (10.871 Zentrale plus 37 Bücherbus).",
+      "turn": 25
+    },
+    {
+      "kind": "result",
+      "question": "Was ergab die Kontrolle von daten/monatswerte.csv nach dem Löschen der Rohdateien: Wie viele Zeilen sind für Oktober bis Dezember 2025 gesichert?",
+      "answer": "9 Zeilen, also drei Monate mal drei Zweigstellen; Rohdateien für diese Monate: 0.",
+      "turn": 35
+    },
+    {
+      "kind": "where",
+      "question": "In welchem Ordner auf srv-stadt liegen die tatsächlich installierten Unit-Dateien ausleih.service und ausleih.timer, die nach Änderungen in deploy/ aktualisiert werden müssen?",
+      "answer": "In /etc/systemd/system/ (per sudo install -m644 dorthin kopiert, danach systemctl daemon-reload).",
+      "turn": 37
+    },
+    {
+      "kind": "where",
+      "question": "In welcher Datei auf dem alten Thekenrechner stand der Cron-Eintrag für monatslauf.sh bei der Kontrolle nach dem Umschalten immer noch?",
+      "answer": "In /var/spool/cron/crontabs/katrin, also Katrins Crontab. Geleert wurde nur die von ausleih; doku/crontab_alt.txt ist leer.",
+      "turn": 39
+    },
+    {
+      "kind": "how",
+      "question": "Mit welchem Befehl sieht man auf srv-stadt die Ausgabe des automatischen Monatslaufs und ob er sauber beendet wurde?",
+      "answer": "journalctl -u ausleih.service --since <Datum> --no-pager, per ssh auf srv-stadt.",
+      "turn": 40
+    }
+  ]
+}

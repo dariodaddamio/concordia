@@ -1689,6 +1689,8 @@ export const ServerSettings = Schema.Struct({
   freshSessionPercent: FreshSessionPercent.pipe(
     Schema.withDecodingDefault(Effect.succeed(FRESH_SESSION_PERCENT.default)),
   ),
+  /** A model notes rules, decisions and open work before a chat goes on in a fresh session. */
+  handoffBrief: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Agents are told to ask for decisions with `ask_question` instead of in their reply. */
   askInQuestionBox: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Each prompt starts with a line that says when it was sent and how long the chat was quiet. */
@@ -2531,6 +2533,7 @@ export const ServerSettingsPatch = Schema.Struct({
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   freshSessionWhenFull: Schema.optionalKey(Schema.Boolean),
   freshSessionPercent: Schema.optionalKey(FreshSessionPercent),
+  handoffBrief: Schema.optionalKey(Schema.Boolean),
   askInQuestionBox: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),

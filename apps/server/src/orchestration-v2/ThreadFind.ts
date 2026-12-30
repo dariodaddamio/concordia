@@ -13,7 +13,11 @@ import {
   findThreadSearchOccurrences,
 } from "@concordia/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@concordia/shared/claudeCompaction";
-import { questionAnswerEntries } from "@concordia/shared/questionAnswers";
+import {
+  questionAnswerEntries,
+  questionReply,
+  questionRequestsById,
+} from "@concordia/shared/questionAnswers";
 import {
   besideChatFromToolItem,
   htmlRenderFromToolItem,
@@ -91,6 +95,7 @@ class TextKey extends Data.Class<{
 
 function textKey(
   item: OrchestrationV2TurnItem,
+  requests: ReturnType<typeof questionRequestsById>,
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
@@ -99,9 +104,12 @@ function textKey(
     text:
       item.type === "proposed_plan"
         ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+        : item.type === "user_message"
+          ? // The bubble leaves out the question that the text repeats for the agent.
+            (questionReply(item, requests)?.text ?? item.text)
+          : item.type === "assistant_message"
+            ? item.text
+            : "",
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -542,10 +550,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // during the same run, which must not match again as its own message.
         const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
         const answeredCards = new Map<number, RenderedDocument>();
+        const cards: OrchestrationV2TurnItem[] = [];
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const decoded = yield* decode(payload);
           const { item } = decoded;
+          cards.push(item);
           if (item.type !== "user_input_request" || !item.questionAnswer) continue;
           foldedAnswerRunIds.set(item.questionAnswer.requestId, item.runId);
           // The timeline replaces an answered Claude resume prompt with its run's compaction.
@@ -564,6 +574,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             sourceLength: segments.reduce((sum, text) => sum + text.length, 0),
           });
         }
+        const requests = questionRequestsById(cards);
         // The timeline hides an empty reply's fallback when its run shows a visual or MCP app.
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
         for (const payload of toolPayloads) {
@@ -598,7 +609,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(decoded.item, requests, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

@@ -723,6 +723,8 @@ type MessagesTimelineRowContent =
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
       groupedWithPrevious?: boolean;
+      /** The question this message answers, unless its own row stands in sight above. */
+      answeredQuestion?: ChatMessage["answerTo"];
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
     }
@@ -3049,14 +3051,69 @@ export function deriveMessagesTimelineRows(
       return { ...row, continuesWorkLog: true };
     }
     if (!timelineRowIsOwnUserMessage(row)) return row;
+    const { answerTo } = row.message;
+    const answeredQuestion =
+      answerTo !== undefined && !questionStandsAbove(result, index, answerTo.itemId)
+        ? { answeredQuestion: answerTo }
+        : {};
     const previous = result[index - 1];
     const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
       groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
-    if (!groupedWithNext && !groupedWithPrevious) return row;
-    return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
+    if (!groupedWithNext && !groupedWithPrevious) return { ...row, ...answeredQuestion };
+    return {
+      ...row,
+      ...answeredQuestion,
+      groupedWithNext,
+      groupedWithPrevious,
+      continuesSteer,
+    };
   });
+}
+
+/** With more text than this below its row, a question is no longer in sight of its answer. */
+const QUESTION_IN_SIGHT_CHARS = 280;
+/** What a row of one line counts as. */
+const ONE_LINE_CHARS = 90;
+
+function questionStandsAbove(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  answerIndex: number,
+  questionItemId: string,
+): boolean {
+  let between = 0;
+  for (let index = answerIndex - 1; between <= QUESTION_IN_SIGHT_CHARS; index -= 1) {
+    const row = rows[index];
+    switch (row?.kind) {
+      case "work":
+        // A card without its answer does not show the question in its row.
+        if (
+          row.groupedEntries.some(
+            (entry) => entry.id === questionItemId && entry.questionAnswer !== undefined,
+          )
+        ) {
+          return true;
+        }
+        between += ONE_LINE_CHARS * row.groupedEntries.length;
+        break;
+      case "message":
+        if (row.message.role === "user") return false;
+        between += row.message.text.length;
+        break;
+      case "assistant-meta":
+        break;
+      case "turn-fold":
+      case "attempt-fold":
+      case "work-toggle":
+      case "context-compaction":
+        between += ONE_LINE_CHARS;
+        break;
+      default:
+        return false;
+    }
+  }
+  return false;
 }
 
 function timelineRowIsOwnUserMessage(
@@ -3566,6 +3623,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
+        shallow(a.answeredQuestion, bm.answeredQuestion) &&
         a.continuesSteer === bm.continuesSteer
       );
     }

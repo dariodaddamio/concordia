@@ -15,6 +15,7 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  OrchestratorMcpThreadPassagesResult,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
   ThreadId,
@@ -39,6 +40,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 
 const ThreadOrganizeTool = Tool.make("thread_organize", {
   description:
@@ -224,27 +226,35 @@ const ThreadTransferTool = Tool.make("thread_transfer", {
 const ThreadSearchTool = Tool.make("thread_search", {
   ...commandTool,
   description:
-    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive. With `threadId`: search inside that one thread instead, commands too; `alreadySettled` lists what the user refused, ruled or paused, and what is done. Use names, paths and words it would hold.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
   }),
-  success: Schema.Struct({
-    currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-    matches: Schema.Array(
-      Schema.Struct({
-        threadId: OrchestrationThreadSearchMatch.fields.threadId,
-        projectId: OrchestrationThreadSearchMatch.fields.projectId,
-        title: Schema.String,
-        link: Schema.optional(Schema.String),
-        source: Schema.Literals(["title", "user", "assistant"]),
-        snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
-        messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
-      }),
-    ),
-  }),
-  dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch],
+  success: Schema.Union([
+    OrchestratorMcpThreadPassagesResult,
+    Schema.Struct({
+      currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+      matches: Schema.Array(
+        Schema.Struct({
+          threadId: OrchestrationThreadSearchMatch.fields.threadId,
+          projectId: OrchestrationThreadSearchMatch.fields.projectId,
+          title: Schema.String,
+          link: Schema.optional(Schema.String),
+          source: Schema.Literals(["title", "user", "assistant"]),
+          snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
+          messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
+        }),
+      ),
+    }),
+  ]),
+  dependencies: [
+    ...commandTool.dependencies,
+    ThreadSearch.ThreadSearch,
+    OrchestratorMcpService.OrchestratorMcpService,
+  ],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);

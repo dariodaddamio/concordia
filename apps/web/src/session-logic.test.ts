@@ -1101,6 +1101,35 @@ describe("native provider presentation in the v2 timeline", () => {
       { kind: "work", entry: { answerHasOwnMessage: true } },
       { kind: "message" },
     ]);
+
+    const asked = {
+      ...question,
+      questions: [
+        { id: "color", header: "Color", question: "Which color?", options: [] },
+        { id: "size", header: "Size", question: "Which size?", options: [] },
+      ],
+      questionAnswer: {
+        requestId,
+        answers: { color: "Blue\n\nWhich size?\nNot sure", size: "Large" },
+        attachmentsByQuestionId: {},
+      },
+    };
+    const shown = (text: string) => {
+      const row = visible({ ...laterReply, text });
+      const alone = { ...input, visibleTurnItems: [row] };
+      const { entries } = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+        { ...input, visibleTurnItems: [visible(asked), row] },
+        deriveTimelineEntriesFromVisibleTurnItemsWithState(alone),
+      );
+      return entries.flatMap((entry) => (entry.kind === "message" ? [entry.message.text] : []));
+    };
+    // The stored card says which questions are not the person's words, also when it loads later.
+    const sent = "Which color?\nBlue\n\nWhich size?\nNot sure\n\nWhich size?\nLarge";
+    expect(shown(sent)).toEqual(["Blue\n\nWhich size?\nNot sure\n\nLarge"]);
+    expect(shown("Which color?\nRed\n\nWhich size?\nSmall")).toEqual(["Red\n\nSmall"]);
+    const unclear = "Which color?\nRed\n\nWhich size?\nHm\n\nWhich size?\nSmall";
+    expect(shown(unclear)).toEqual([unclear]);
+    expect(shown("Blue and large")).toEqual(["Blue and large"]);
   });
 
   it("excludes checkpoint-only work from the timeline", () => {

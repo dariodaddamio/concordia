@@ -11,6 +11,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   type ThreadId,
 } from "@concordia/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Quiescence from "@concordia/shared/Quiescence";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -29,6 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as AccountSwitchWorker from "../../src/orchestration-v2/AccountSwitchWorker.ts";
 import * as UsageLimitRecoveryWorker from "../../src/orchestration-v2/UsageLimitRecoveryWorker.ts";
+import * as ServerConfig from "../../src/config.ts";
 import * as SqlitePersistence from "../../src/persistence/Sqlite.ts";
 import * as ProviderRegistry from "../../src/provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../../src/provider/testUtils/providerRegistryMock.ts";
@@ -39,6 +41,8 @@ import * as EarlyAgentStart from "../../src/orchestration-v2/EarlyAgentStart.ts"
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import * as HandoffBriefs from "../../src/orchestration-v2/HandoffBriefs.ts";
+import * as HandoffBriefService from "../../src/orchestration-v2/HandoffBriefService.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
@@ -67,6 +71,7 @@ export interface StoryOptions extends Pick<
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
   | "wrapProjectionStore"
+  | "textGeneration"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
@@ -76,6 +81,7 @@ export interface StoryOptions extends Pick<
       | "backgroundCompactionEnabled"
       | "freshSessionWhenFull"
       | "freshSessionPercent"
+      | "handoffBrief"
       | "accountSwitchOrder"
       | "accountRoles"
       | "accountSwitchAtLimit"
@@ -226,21 +232,45 @@ const run = Effect.fn("Story.run")(function* (
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
 
   const limitSweeps: Array<Effect.Effect<void>> = [];
+  const layerScheduler = Layer.succeed(Scheduler.Scheduler, {
+    register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+      Effect.gen(function* () {
+        const context = yield* Effect.context<R>();
+        limitSweeps.push(work.pipe(Effect.provideContext(context), Effect.orDie));
+      }),
+  });
   yield* Layer.build(
     Layer.mergeAll(UsageLimitRecoveryWorker.layer, AccountSwitchWorker.layer).pipe(
-      Layer.provide(
-        Layer.succeed(Scheduler.Scheduler, {
-          register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
-            Effect.gen(function* () {
-              const context = yield* Effect.context<R>();
-              limitSweeps.push(work.pipe(Effect.provideContext(context), Effect.orDie));
-            }),
-        }),
-      ),
+      Layer.provide(layerScheduler),
       Layer.provide(layerProviderRegistry),
       Layer.provide(Layer.succeedContext(runtime)),
     ),
   );
+
+  const briefSaved = Deferred.makeUnsafe<void>();
+  // Only a story that answers for the model lets briefs be written.
+  if (harnessOptions.textGeneration?.generateHandoffBrief !== undefined) {
+    const context = yield* Layer.build(
+      Layer.mergeAll(
+        Layer.effect(
+          HandoffBriefs.HandoffBriefs,
+          Effect.map(HandoffBriefs.HandoffBriefs, (briefs) => ({
+            ...briefs,
+            save: (brief) =>
+              briefs.save(brief).pipe(Effect.tap(() => Deferred.done(briefSaved, Exit.void))),
+          })),
+        ).pipe(Layer.provide(HandoffBriefs.layer)),
+        layerProviderRegistry,
+        layerScheduler,
+        ServerConfig.ServerConfig.layerTest("/test", { prefix: "story-brief-" }),
+      ).pipe(
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(Layer.succeedContext(runtime)),
+      ),
+    ).pipe(Effect.orDie);
+    const briefs = yield* HandoffBriefService.make.pipe(Effect.provideContext(context));
+    yield* briefs.start();
+  }
 
   const runtimePolicy = Context.get(runtime, RuntimePolicy.RuntimePolicyV2);
   const sessions = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
@@ -586,6 +616,8 @@ const run = Effect.fn("Story.run")(function* (
         );
         return yield* settle;
       }
+      case "BriefSaved":
+        return yield* Deferred.await(briefSaved);
       case "SweepLimits": {
         yield* Effect.all(limitSweeps, { discard: true });
         return yield* settle;

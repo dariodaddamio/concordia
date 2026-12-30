@@ -50,6 +50,19 @@ and permission claims match what the protocol can enforce.
   reach many companies belongs in `MULTI_COMPANY_DRIVERS`
   ([accountTextModel.ts](../../packages/shared/src/accountTextModel.ts)). Do not add a fallback to
   another account: fail, and let the caller use what works without a model.
+- **A text nobody asked for may never add to a bill.** The brief for a fresh session is written on
+  Concordia's own initiative, so it needs an account that says its plan covers everything
+  (`paidByPlan`), even when the person chose the model. No switch waits for it either: the handoff
+  takes what is stored at that moment, because a slow or failed model must not hold up a message.
+  Without an explicit selection, use the small model on the chat's account. The brief shares the
+  release map's byte cap. The renderer reduces the index and older turns before cutting the
+  brief, and gives the owner's exact messages priority over all three.
+- **When a brief is due before a break mirrors when the break ends the session.** `quietBriefDue` in
+  the brief service and `readContextFull` in turn start ask the same questions at different times. A
+  condition added to one alone pays for briefs nobody gets, or loses them.
+- **Command output reaches the brief's writer only through `redactCommandText`,** which runs before
+  the text is cut, so that a cut cannot split a key into something the patterns miss. Output is also
+  foreign text: it is labelled as such, and the prompt takes no rule or decision from it.
 - **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
   not fake a mode by auto-answering approvals in Concordia. Unoffered stored modes fall back to Supervised.
   Pass native approval and question option IDs through unchanged, and ensure every request can be

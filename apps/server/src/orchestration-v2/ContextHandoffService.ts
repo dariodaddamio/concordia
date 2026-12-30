@@ -31,7 +31,8 @@ import { handoffMapFacts } from "@concordia/provider-core/server/handoffMap";
 import * as IdAllocator from "@concordia/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@concordia/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@concordia/shared/orchestrationV2Timeline";
-import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import { historyRedaction } from "./historyRedaction.ts";
+import { saysSettled, sentencesOf } from "./passageRanking.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
@@ -681,7 +682,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               fromProviderInstanceId: input.fromProviderInstanceId,
               items: input.items,
               runs: input.runs ?? [],
-              redact: withoutWebhookUrlToken,
+              redact: historyRedaction,
+              settledIn: (text) => sentencesOf(text).filter(saysSettled),
             })
           : undefined;
       return {

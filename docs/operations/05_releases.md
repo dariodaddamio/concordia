@@ -10,7 +10,7 @@ Only the owner of the repository can do this. It needs no secrets and no compute
    git push origin v0.3.0-alpha.1
    ```
 
-3. Wait for the **Release** workflow, about 20 minutes. That is an estimate: each build took 4 to 6 minutes on a computer with 4 cores, and the workflow has not run yet. It builds for Windows and Linux, starts each app once, opens a chat, checks the version and makes a draft. If it fails, there is no draft.
+3. Wait for the **Release** workflow, about 20 minutes. That is an estimate: each build took 4 to 6 minutes on a computer with 4 cores. It builds for Windows and Linux, starts each app once, opens a chat, checks the version and makes a draft. If it fails, there is no draft.
 4. Open the [releases page](https://github.com/dariodaddamio/concordia/releases), write what is new, and choose **Publish release**.
 
 GitHub's box **Set as a pre-release** decides who gets it. The workflow ticks it for an alpha. If an alpha turns out well, clear the box and choose **Set as the latest release**: everybody on Stable then gets that same build, which goes on calling itself **Concordia (Early)**. For a version that says only **Concordia**, publish one without `-alpha`.

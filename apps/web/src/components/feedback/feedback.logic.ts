@@ -10,6 +10,7 @@ import {
   feedbackTitle,
   parseFeedbackRepository,
 } from "@concordia/shared/feedback";
+import { questionReply, questionRequestsById } from "@concordia/shared/questionAnswers";
 import { errorForSharing, redactForSharing } from "@concordia/shared/redactText";
 
 import type { AppError } from "../../lib/appErrors";
@@ -165,13 +166,15 @@ const MESSAGES_MAX_LENGTH = 400_000;
 
 /** What was written in a chat, without the agent's tools and their output. */
 export function chatMessagesText(transcript: OrchestrationV2ThreadTranscript): string {
-  const messages = transcript.items.flatMap(({ item }) =>
-    item.type === "user_message"
-      ? [`Person:\n${item.text}`]
-      : item.type === "assistant_message"
-        ? [`Agent:\n${item.text}`]
-        : [],
-  );
+  const requests = questionRequestsById(transcript.items.map(({ item }) => item));
+  const messages = transcript.items.flatMap(({ item }) => {
+    if (item.type === "assistant_message") return [`Agent:\n${item.text}`];
+    if (item.type !== "user_message") return [];
+    const reply = questionReply(item, requests);
+    if (reply === undefined) return [`Person:\n${item.text}`];
+    const asked = reply.request.questions.map(({ question }) => question).join("\n");
+    return [`Agent asked:\n${asked}`, `Person:\n${reply.text}`];
+  });
   const text = redactForSharing(`${transcript.title}\n\n${messages.join("\n\n")}`);
   return text.length > MESSAGES_MAX_LENGTH
     ? `(The beginning is left out.)\n\n${text.slice(-MESSAGES_MAX_LENGTH)}`

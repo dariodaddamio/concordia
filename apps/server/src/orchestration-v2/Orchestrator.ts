@@ -19,6 +19,7 @@ import {
 } from "@concordia/shared/orchestrationV2ThreadError";
 import {
   decisionAnswerMessageId,
+  isDecisionReplyMessage,
   isListedThreadLineage,
   sameThreadGroup,
   threadIssueKeysEqual,
@@ -141,6 +142,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
+import type { ThreadPassagesInput, ThreadPassagesResult } from "./ThreadPassages.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
@@ -306,7 +308,14 @@ import { deriveThreadRecap, runsSince } from "./threadRecap.ts";
 import { limitRecoveryCommand, UNKNOWN_RESET_HOLD_MS } from "./usageLimitRecovery.ts";
 import { accountSwitchEnabled } from "@concordia/shared/accountSwitch";
 import { sameContextWindow } from "@concordia/shared/contextPressure";
-import { SKIPPED_QUESTION_ANSWER } from "@concordia/shared/questionAnswers";
+import {
+  clarificationReplyFrame,
+  formatQuestionReplyText,
+  isTypedAnswer,
+  NONE_SELECTED_ANSWER,
+  questionRequestsById,
+  SKIPPED_QUESTION_ANSWER,
+} from "@concordia/shared/questionAnswers";
 import { accountToReturnTo, heldLaunchGoesOn } from "./accountSwitch.ts";
 import {
   CONTEXT_OVERFLOW_NOTICES,
@@ -321,37 +330,6 @@ import { resendingFields, sendingFields } from "./messageTime.ts";
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
-
-interface AnsweredOptions {
-  readonly options: ReadonlyArray<{
-    readonly label: string;
-    readonly value?: string | undefined;
-  }>;
-}
-
-const isTyped = (question: AnsweredOptions, entry: string) =>
-  entry !== SKIPPED_QUESTION_ANSWER &&
-  !question.options.some((option) => option.label === entry || option.value === entry);
-
-function formatQuestionReplyText(
-  question: AnsweredOptions,
-  answer: string | ReadonlyArray<string>,
-): string {
-  const resolve = (entry: string) =>
-    question.options.find((option) => option.value === entry)?.label ?? entry;
-  if (typeof answer === "string") return resolve(answer).trim();
-  // Typed text gets a line of its own, so its commas do not read as more options.
-  return [
-    answer
-      .filter((entry) => !isTyped(question, entry))
-      .map(resolve)
-      .join(", "),
-  ]
-    .concat(answer.filter((entry) => isTyped(question, entry)))
-    .filter((part) => part.length > 0)
-    .join("\n")
-    .trim();
-}
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -610,6 +588,9 @@ export interface OrchestratorV2Shape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
+  readonly searchPassages: (
+    input: ThreadPassagesInput,
+  ) => Effect.Effect<ThreadPassagesResult, OrchestratorProjectionError>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
     cursor: string,
@@ -14330,32 +14311,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const review = isReview(approvalTurnItem.questions);
-        const undelivered = undeliveredReviewIds(runtimeRequest);
-        const prefix = review
-          ? (undelivered.length === 0
-              ? ""
-              : formatReviewReply({
-                  questions: approvalTurnItem.questions,
-                  answers: approvalTurnItem.questionAnswer?.reviewAnswers ?? {},
-                  questionIds: undelivered,
-                }).text + "\n\n") +
-            `Question about review item "${
-              approvalTurnItem.questions.find(
-                (question) => question.id === clarification.questionId,
-              )?.header ?? clarification.questionId
-            }" (id: ${clarification.questionId}):\n`
-          : "The user has not answered these questions:\n" +
-            approvalTurnItem.questions.map((question) => question.question).join("\n") +
-            "\n\nClarification from the user:\n";
+        const frame = clarificationReplyFrame(approvalTurnItem, clarification.questionId);
+        const undelivered = review ? undeliveredReviewIds(runtimeRequest) : [];
+        const prefix =
+          (undelivered.length === 0
+            ? ""
+            : formatReviewReply({
+                questions: approvalTurnItem.questions,
+                answers: approvalTurnItem.questionAnswer?.reviewAnswers ?? {},
+                questionIds: undelivered,
+              }).text + "\n\n") + frame.before;
         clarificationStart = prefix.length;
-        clarificationReply =
-          prefix +
-          clarification.text +
-          (review
-            ? "\n\nReply in chat. The review stays open and its answers will arrive here, so do not send it again."
-            : "\n\nReply in chat. To repeat the decision, call ask_question with the same question text and option labels, afterClarification " +
-              command.requestId +
-              ", and a fresh clientRequestId.");
+        clarificationReply = prefix + clarification.text + frame.after;
       }
       if (
         command.decision === "acceptAlways" &&
@@ -14408,7 +14375,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) => {
         const formatted = formatQuestionReplyText(question, answer);
         const typed = (typeof answer === "string" ? [answer] : answer)
-          .filter((entry) => isTyped(question, entry))
+          .filter((entry) => isTypedAnswer(question, entry))
           .join("\n")
           .trim();
         if (typed.length > 0) {
@@ -14455,7 +14422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Array.isArray(answer) &&
               answer.length === 0
             ) {
-              replies.push(`${question.question}\nNone selected`);
+              replies.push(`${question.question}\n${NONE_SELECTED_ANSWER}`);
               continue;
             }
             const answered = isMessageQuestionAnswer(answer);
@@ -21963,6 +21930,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
     }),
+    searchPassages: Effect.fn("OrchestratorV2.searchPassages")(function (input) {
+      return projectionStore
+        .searchPassages(input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
+    }),
     getThreadHistoryPage: Effect.fn("OrchestratorV2.getThreadHistoryPage")(
       function (threadId, cursor, throughEntryId, conversationOnly, workMode) {
         return projectionStore
@@ -21993,7 +21969,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId,
           recent.map((run) => run.userMessageId),
         );
-        return deriveThreadRecap({ thread, runs, prompts, items, since });
+        // An answer's prompt also holds the question, which only its card tells apart.
+        const { turnItems } = [...prompts.keys()].some(isDecisionReplyMessage)
+          ? yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["user_input_request"],
+            })
+          : { turnItems: [] };
+        const requests = questionRequestsById(turnItems);
+        return deriveThreadRecap({ thread, runs, prompts, requests, items, since });
       },
       (effect, { threadId }) =>
         effect.pipe(

@@ -64,6 +64,61 @@ export function redactForSharing(value: string, homeFolders: ReadonlyArray<strin
     .replace(LONG_WORD, (word) => (/\d/u.test(word) && /[a-z]/iu.test(word) ? "[REDACTED]" : word));
 }
 
+const KEY_SHAPES: ReadonlyArray<RegExp> = [
+  PRIVATE_KEY,
+  // The end of a key whose beginning was cut off.
+  /^(?:[A-Za-z0-9+/=]+\r?\n)*-----END [^-\n]*PRIVATE KEY-----/gmu,
+  JSON_WEB_TOKEN,
+  TOKEN_PREFIX,
+  /\b(?:sk|rk|pk|whsec)[-_][\w-]{16,}/gu,
+];
+/** Forty hex digits name a commit; other long words that mix digits and letters may be a key. */
+const looksRandom = (word: string) =>
+  /^[0-9a-f]+$/iu.test(word)
+    ? word.length !== 40
+    : /\d/u.test(word) && /[a-z]/u.test(word) && /[A-Z]/u.test(word);
+const SECRET_FLAG =
+  /(\s--?[\w-]*(?:password|passwd|passphrase|token|secret|api-?key|credentials?)[= ]\s*)(?:"[^"]*"|'[^']*'|[^\s"']+)/giu;
+const USER_AND_PASSWORD = /(\s(?:-u|--user)[= ]?\s*["']?[^\s:"']+:)[^\s"']+/gu;
+const NAMED_SECRET =
+  /(["']?(?<![a-z])[\w.-]*(?:passw(?:or)?d|passphrase|[_-]pwd|secret|token(?!s|iz)|api[_-]?key|private[_-]?key|access[_-]?key|credentials?|authorization)[\w-]*["']?\s*[:=]\s*)(?!\d{1,8}\b)(?:"[^"]*"|'[^']*'|[^\s,;"']+)/giu;
+
+/** `text` without what has the shape of a key. Safe for prose: ordinary words, links and IDs stay. */
+export const redactKeys = (text: string): string =>
+  KEY_SHAPES.reduce((left, shape) => left.replace(shape, "[REDACTED]"), text).replace(
+    URL_USER_INFO,
+    "$1[REDACTED]@",
+  );
+
+/**
+ * A command or its output without credentials. Unlike `redactForSharing` it keeps paths, links,
+ * commit hashes and harmless settings, which say how the work is done.
+ */
+export const redactCommandText = (text: string): string =>
+  redactKeys(text)
+    .replace(COOKIE, "$1[REDACTED]")
+    .replace(/\b(Bearer|Basic|token)\s+(?=[^\s,;"']*\d)[^\s,;"']{12,}/giu, "$1 [REDACTED]")
+    .replace(
+      /([?&#][^=\s&#]*(?:sig|signature|key|token|secret|password|code)=)[^&\s"']+/giu,
+      "$1[REDACTED]",
+    )
+    .replace(USER_AND_PASSWORD, "$1[REDACTED]")
+    .replace(SECRET_FLAG, "$1[REDACTED]")
+    .replace(NAMED_SECRET, "$1[REDACTED]")
+    .replace(/[\w+/-]{32,}={0,2}/gu, (word) =>
+      // A path is judged by its longest part.
+      word.split("/").some((part) => part.length >= 32 && looksRandom(part)) ||
+      (word.length >= 40 && /[+=]/u.test(word) && looksRandom(word))
+        ? "[REDACTED]"
+        : word,
+    );
+
+const PRINTS_SECRETS =
+  /\b(?:printenv|export\s+-p|gh\s+auth\s+token|(?:pass|op|vault|bw|gopass)\s+(?:show|read|get|item|kv)|security\s+find-\S*password|get-secret-value|get-login-password|print-access-token|print-identity-token|get-session-token|secrets?\s+(?:get|view|versions\s+access)|openssl\s+(?:rand|genrsa|genpkey)|(?:kubectl|oc)\s+(?:get|describe)\s+secrets?|config\s+view\s+--raw)\b|(?:^|[;&|(]\s*)env\s*(?:$|[;&|)])|(?:\/|\s|^)\.(?:env|netrc|npmrc|pgpass|git-credentials)\b|\bid_(?:rsa|ed25519|ecdsa)\b(?!\.pub)|\.(?:pem|p12|pfx|key)\b|\bcredentials?(?:\.\w+)?(?=\s|$|["'])/iu;
+
+/** Whether the output of `command` is a credential, or a list of them, without a name beside it. */
+export const printsSecrets = (command: string): boolean => PRINTS_SECRETS.test(command);
+
 const ERROR_LINE_LIMIT = 300;
 const ERROR_LINES = 12;
 const STACK_LINE = /^\s*(?:at\s|\[?cause\]?:|caused by:)/iu;

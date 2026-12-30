@@ -6,6 +6,7 @@ import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@concordia/client-runtime/state/models";
 import {
   decisionAnswerRequestId,
+  isDecisionReplyMessage,
   type AssetResource,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
@@ -14,19 +15,23 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type RunId,
+  type RuntimeRequestId,
   type ToolActivitySurface,
   type ToolActivityIcon,
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
+  type UserInputAttachmentAnswerPayload,
   type OrchestrationV2RunStatus,
 } from "@concordia/contracts";
 import { extractToolActivityPresentation } from "@concordia/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@concordia/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@concordia/shared/toolActivityCopy";
+import { questionRequestsById } from "@concordia/shared/questionAnswers";
 import { isReview } from "@concordia/shared/reviewCard";
 import type { BesideChatShow } from "@concordia/contracts";
 import type { HtmlRenderReference } from "@concordia/shared/htmlRender";
+import { readMessageAnswer } from "@concordia/client-runtime/work-log/user-input";
 import { turnItemDetailRevision } from "@concordia/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@concordia/shared/mcpApp";
 import {
@@ -625,6 +630,8 @@ function projectedWorkEntry(
 export interface TimelineEntriesInput {
   readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly optimisticMessages: ReadonlyArray<ChatMessage>;
+  /** Answers the server has not confirmed yet. */
+  readonly sentAnswers?: ReadonlyArray<SentAnswer> | undefined;
   readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
   readonly attachmentUrlById?: ReadonlyMap<string, string>;
   readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
@@ -639,9 +646,35 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
+/** An answer on its way to the server. */
+export interface SentAnswer {
+  readonly requestId: RuntimeRequestId;
+  readonly questionAnswer: UserInputAttachmentAnswerPayload;
+}
+
+/** Closes the cards whose answers are on their way, as the server's own rows will. */
+function withSentAnswers(
+  rows: TimelineEntriesInput["visibleTurnItems"],
+  sentAnswers: TimelineEntriesInput["sentAnswers"],
+): TimelineEntriesInput["visibleTurnItems"] {
+  if (!sentAnswers?.length) return rows;
+  return rows.map((row) => {
+    const { item } = row;
+    if (item.type !== "user_input_request" || item.questionAnswer !== undefined) return row;
+    const sent = sentAnswers.find(({ requestId }) => requestId === item.requestId);
+    return sent === undefined
+      ? row
+      : {
+          ...row,
+          item: { ...item, status: "completed" as const, questionAnswer: sent.questionAnswer },
+        };
+  });
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
+  const visibleTurnItems = withSentAnswers(input.visibleTurnItems, input.sentAnswers);
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
   const attemptByRootNodeId = new Map(
@@ -669,14 +702,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
 
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByRequestId = new Map<string, OrchestrationV2TurnItem["runId"]>(
-    input.visibleTurnItems.flatMap(({ item }) =>
+    visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer
         ? [[item.questionAnswer.requestId, item.runId] as const]
         : [],
     ),
   );
   const answeredByOwnMessage = new Set(
-    input.visibleTurnItems.flatMap(({ item }) => {
+    visibleTurnItems.flatMap(({ item }) => {
       const requestId =
         item.type === "user_message" ? decisionAnswerRequestId(item.messageId) : undefined;
       return requestId !== undefined && foldedAnswerRunIdByRequestId.get(requestId) !== item.runId
@@ -684,14 +717,19 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [];
     }),
   );
+  for (const message of input.optimisticMessages) {
+    const requestId = decisionAnswerRequestId(message.id);
+    if (requestId !== undefined) answeredByOwnMessage.add(requestId);
+  }
+  const requests = questionRequestsById(visibleTurnItems.map(({ item }) => item));
   const reviewByRequestId = new Map<string, OrchestrationV2TurnItem>(
-    input.visibleTurnItems.flatMap(({ item }) =>
+    visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer && isReview(item.questions)
         ? [[item.requestId, item] as const]
         : [],
     ),
   );
-  for (const row of input.visibleTurnItems) {
+  for (const row of visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
@@ -731,10 +769,15 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
       const review = reviewByRequestId.get(decisionAnswerRequestId(item.messageId) ?? "");
+      const answer =
+        item.type === "user_message"
+          ? readMessageAnswer(item, requests, input.resolve ?? mSource)
+          : undefined;
       const message: ChatMessage = {
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
         text: item.text,
+        ...answer,
         ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
         ...((item.attachments?.length ?? 0) > 0
           ? {
@@ -1117,6 +1160,7 @@ function reuseTimelineEntries(
   const before = previous.input;
   if (
     input.visibleTurnItems.length < before.visibleTurnItems.length ||
+    Boolean(input.sentAnswers?.length || before.sentAnswers?.length) ||
     !shallow(input.optimisticMessages, before.optimisticMessages) ||
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
@@ -1143,7 +1187,7 @@ function reuseTimelineEntries(
       .some(
         ({ item }) =>
           (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
-          (item.type === "user_message" && decisionAnswerRequestId(item.messageId) !== undefined),
+          (item.type === "user_message" && isDecisionReplyMessage(item.messageId)),
       )
   )
     return null;
@@ -1242,6 +1286,8 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
       const before = previousMessages.get(entry.id);
       if (before?.projectedItem !== entry.projectedItem) return entry;
+      // The card a reply belongs to can load or change after the reply.
+      if (isDecisionReplyMessage(entry.message.id)) return entry;
       return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
     }),
   };

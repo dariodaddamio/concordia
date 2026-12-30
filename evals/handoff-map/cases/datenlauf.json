@@ -1,0 +1,734 @@
+{
+  "id": "datenlauf",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Hallo! Wir brauchen einen monatlichen Datenlauf für die Stadtbibliothek Lindenfurt: Ausleihen importieren, bereinigen, Statistik rechnen, Export für die Stadt. Die Rohdaten liegen als CSV in daten/roh/. Schau dir erst mal an, was da ist, und bau noch nichts Großes. Und bitte: Ich heiße Katrin, wir duzen uns.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls daten/roh/ | head; wc -l daten/roh/*.csv",
+          "exitCode": 0,
+          "output": "ausleihen_2026-07.csv 18412\nausleihen_2026-08.csv 15977\nausleihen_2026-09.csv 19840\nnutzer_stand_2026-09-30.csv 11263"
+        },
+        {
+          "command": "file daten/roh/*.csv",
+          "exitCode": 0,
+          "output": "ausleihen_*: ISO-8859-1 text, ';' getrennt\nnutzer_stand_2026-09-30.csv: UTF-8 text"
+        }
+      ],
+      "files": [],
+      "reply": "Hallo Katrin, ich habe mir nur alles angesehen und nichts geändert. In daten/roh/ liegen drei Ausleihdateien (Juli 18.411, August 15.976, September 19.839 Datensätze ohne Kopfzeile) und ein Nutzerstand vom 30.09. mit 11.262 Konten.\n\nDrei Dinge sind mir aufgefallen:\n\n1. Die Ausleihdateien sind in ISO-8859-1 kodiert, der Nutzerstand in UTF-8. Ohne Umwandlung würden Umlaute in den Zweigstellennamen kaputtgehen.\n2. Verlängerungen stehen als eigene Zeilen drin (Spalte vorgang = „V“). Zählt man sie mit, wirken die Ausleihzahlen deutlich höher.\n3. Die Nutzerdatei enthält Namen, E-Mail-Adressen und Geburtsdaten. Für die Statistik braucht es davon höchstens das Geburtsjahr.\n\nMein Vorschlag für den Aufbau: vier kleine Python-Skripte (Import, Bereinigung, Statistik, Export), jedes einzeln startbar. Bevor ich anfange, müsste ich wissen, ob Verlängerungen als Ausleihen zählen sollen und in welchem Format die Stadt den Export erwartet."
+    },
+    {
+      "by": "owner",
+      "message": "Verlängerungen zählen NICHT als Ausleihe, separat ausweisen. Die Stadt will eine CSV mit Semikolon, UTF-8 mit BOM, sonst zerlegt Frau Yildiz' Excel die Umlaute. Spaltenvorlage lege ich dir in vorlagen/. Und generell: keine Klarnamen oder E-Mail-Adressen in irgendeiner Ausgabe, auch nicht in Logs.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "head -1 vorlagen/stadt_export.csv",
+          "exitCode": 0,
+          "output": "monat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen"
+        }
+      ],
+      "files": ["README.md"],
+      "reply": "Verstanden. Ich habe die Regeln in die README.md geschrieben, damit sie nicht nur in diesem Chat stehen:\n\n- Verlängerungen zählen nicht als Ausleihe und bekommen eine eigene Spalte.\n- Export: Semikolon, UTF-8 mit BOM.\n- Keine Klarnamen und keine E-Mail-Adressen in Ausgaben oder Logs.\n\nDie Vorlage in vorlagen/stadt_export.csv hat sechs Spalten: monat, zweigstelle, ausleihen, verlaengerungen, aktive_leser, neuanmeldungen.\n\nBei „aktive_leser“ brauche ich noch eine Definition. Solange ich keine habe, würde ich vorläufig zählen: Konten mit mindestens einer Ausleihe im jeweiligen Monat. Sag Bescheid, falls die Bibliothek das anders handhabt."
+    },
+    {
+      "by": "owner",
+      "message": "Aktiver Leser = mindestens eine Ausleihe in den letzten 12 Monaten, so steht's im Jahresbericht. Verlängern allein reicht nicht. Bau jetzt Import und Bereinigung.",
+      "questions": [
+        {
+          "question": "Im September gibt es 212 Ausleihen auf Konten, die mit „INT-“ beginnen. Was sind das für Konten?",
+          "answer": "Interne Konten: Buchbinder, Ausstellungen, Schulkisten. Komplett rauswerfen, bei allen Zahlen."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python import.py --monat 2026-09 && python bereinigen.py --monat 2026-09",
+          "exitCode": 0,
+          "output": "gelesen 19839 | Dubletten 37 | INT- entfernt 212 | ohne Zweigstelle 9 | geschrieben 19581"
+        }
+      ],
+      "files": ["import.py", "bereinigen.py", "README.md"],
+      "reply": "Import und Bereinigung laufen für September durch.\n\nimport.py wandelt ISO-8859-1 nach UTF-8 um und ersetzt die Lesernummer sofort durch einen gesalzenen Hash. Namen und E-Mail-Adressen werden gar nicht erst übernommen. bereinigen.py entfernt:\n\n- 37 doppelte Zeilen (gleiche Mediennummer, gleicher Zeitstempel),\n- 212 Vorgänge auf INT-Konten, wie von dir gesagt,\n- 9 Zeilen ohne Zweigstelle, die in daten/pruefen/2026-09.csv landen, damit sie nicht still verschwinden.\n\nÜbrig bleiben 19.581 Vorgänge.\n\nEine Einschränkung zur 12-Monats-Definition: Wir haben bisher nur Juli bis September. Für eine korrekte Zahl aktiver Leser brauche ich die Monate ab Oktober 2025. Ohne sie wäre der Wert deutlich zu niedrig. Kannst du die neun fehlenden Exporte aus dem Bibliothekssystem ziehen?"
+    },
+    {
+      "by": "owner",
+      "message": "Die alten Monate liegen jetzt drin. Achtung, bis März 2026 hatten wir noch das alte System, da heißen die Spalten anders.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python import.py --von 2025-10 --bis 2026-09",
+          "exitCode": 1,
+          "output": "KeyError: 'vorgang' in ausleihen_2025-10.csv"
+        },
+        {
+          "command": "python import.py --von 2025-10 --bis 2026-09",
+          "exitCode": 0,
+          "output": "12 Dateien, 214306 Zeilen gelesen"
+        }
+      ],
+      "files": ["import.py", "mapping_altsystem.yaml"],
+      "reply": "Der erste Versuch ist an der Oktoberdatei gescheitert, weil das alte System statt „vorgang“ die Spalte „art“ mit den Werten 1 (Ausleihe) und 2 (Verlängerung) benutzt. Die Zuordnung steht jetzt in mapping_altsystem.yaml und gilt für Oktober 2025 bis März 2026. Danach lief der Import für alle zwölf Monate: 214.306 Zeilen.\n\nNoch etwas: Im alten System hieß die Zweigstelle Nord „Filiale Nordstadt“. Ich habe sie auf „Nord“ abgebildet, sonst tauchte sie in der Statistik doppelt auf."
+    },
+    {
+      "by": "owner",
+      "message": "Jetzt die Statistik. Ich hätte gern auch Diagramme dazu, nimm was Gängiges, plotly oder so.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pip install plotly kaleido",
+          "exitCode": 0,
+          "output": "Successfully installed plotly-6.3.0 kaleido-1.1.0"
+        },
+        {
+          "command": "python statistik.py --monat 2026-09 --diagramme",
+          "exitCode": 1,
+          "output": "RuntimeError: Kaleido requires Google Chrome to be installed."
+        }
+      ],
+      "files": ["statistik.py", "requirements.txt"],
+      "reply": "Die Zahlen für September stehen: 16.904 Ausleihen, 2.677 Verlängerungen, 6.318 aktive Leser nach der 12-Monats-Regel und 143 Neuanmeldungen, jeweils auch je Zweigstelle (Zentrale, Nord, Südpark).\n\nDie Diagramme gehen noch nicht. plotly 6.3.0 braucht für PNG-Bilder über kaleido 1.1.0 einen installierten Chrome. Auf dem Bibliotheksrechner, wo der Lauf später laufen soll, müsste also zusätzlich ein Browser eingerichtet und gepflegt werden. Alternativen wären interaktive HTML-Dateien ohne Chrome oder matplotlib für schlichte PNGs. Was passt dir?"
+    },
+    {
+      "by": "owner",
+      "message": "Nee, plotly fliegt raus. Auf dem Rechner an der Theke darf ich nichts installieren, was die IT nicht freigibt, und Chrome ist da gesperrt. Mach matplotlib, Balken reichen völlig. Keine Tortendiagramme, die hasst unser Leiter.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pip uninstall -y plotly kaleido && pip install matplotlib==3.10.6",
+          "exitCode": 0,
+          "output": "Successfully installed matplotlib-3.10.6"
+        },
+        {
+          "command": "python statistik.py --monat 2026-09 --diagramme",
+          "exitCode": 0,
+          "output": "geschrieben: ausgabe/2026-09/ausleihen_zweigstelle.png, ausleihen_verlauf.png"
+        }
+      ],
+      "files": ["statistik.py", "requirements.txt", "README.md"],
+      "reply": "plotly und kaleido sind entfernt, in requirements.txt steht jetzt matplotlib 3.10.6. Es entstehen zwei Balkendiagramme in ausgabe/2026-09/: Ausleihen je Zweigstelle und der Verlauf über zwölf Monate. In der README habe ich festgehalten: keine Tortendiagramme, und plotly wurde wegen der Chrome-Abhängigkeit verworfen."
+    },
+    {
+      "by": "owner",
+      "message": "Sieht gut aus. Bau den Export und zeig mir die ersten Zeilen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python export.py --monat 2026-09 && head -4 ausgabe/2026-09/stadt_2026-09.csv",
+          "exitCode": 0,
+          "output": "monat;zweigstelle;ausleihen;verlaengerungen;aktive_leser;neuanmeldungen\n2026-09;Zentrale;11240;1802;4105;91\n2026-09;Nord;3391;512;1322;30\n2026-09;Südpark;2273;363;891;22"
+        }
+      ],
+      "files": ["export.py"],
+      "reply": "Der Export liegt in ausgabe/2026-09/stadt_2026-09.csv, mit BOM und Semikolon. Zentrale 11.240 Ausleihen, Nord 3.391, Südpark 2.273, zusammen 16.904. Die aktiven Leser sind je Konto der Zweigstelle mit den meisten Ausleihen zugeordnet, damit niemand doppelt zählt."
+    },
+    {
+      "by": "owner",
+      "message": "Kurz vorm Abschicken: Ich hab gerade mit Herrn Brandt (unser Leiter) gesprochen. Aktive Leser sollen jetzt auch die zählen, die in den 12 Monaten nur die Onleihe genutzt haben, also E-Books. Die Stadt hat das für alle Einrichtungen so vorgegeben, gilt ab dem September-Bericht. Die Onleihe-Datei heißt onleihe_12m.csv, liegt in roh. Verlängerungen allein zählen weiterhin nicht. Und die Zuordnung zur Zweigstelle bei reinen Onleihe-Leuten: nimm die Stammzweigstelle aus dem Nutzerstand. Die alte Definition bitte nicht einfach löschen, für den Jahresvergleich will Brandt beide Werte intern sehen. An die Stadt geht aber nur die neue.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python statistik.py --monat 2026-09 && python export.py --monat 2026-09",
+          "exitCode": 0,
+          "output": "aktive_leser_alt=6318 aktive_leser_neu=6902 (nur Onleihe: 584)"
+        }
+      ],
+      "files": ["statistik.py", "export.py", "README.md"],
+      "reply": "Umgesetzt. Die neue Definition: mindestens eine Ausleihe vor Ort oder in der Onleihe in den letzten 12 Monaten; Verlängerungen allein reichen nicht.\n\nFür September ergibt das 6.902 aktive Leser statt 6.318, also 584 Personen, die nur die Onleihe genutzt haben. Sie sind ihrer Stammzweigstelle aus dem Nutzerstand zugeordnet. Die Ausleihzahlen ändern sich nicht, Onleihe-Ausleihen fließen nur in die Leserzahl ein.\n\nDer alte Wert steht weiterhin in ausgabe/2026-09/intern_vergleich.csv. Der Stadtexport enthält nur den neuen. In der README steht die Änderung mit Begründung (Vorgabe der Stadt, gilt ab September 2026).\n\nDie Datei stadt_2026-09.csv ist neu erzeugt, die vorherige Fassung mit 6.318 ist damit überschrieben. Verschickt habe ich nichts."
+    },
+    {
+      "by": "owner",
+      "message": "Schick sie an Frau Yildiz, statistik@example.org, Betreff „Lindenfurt Ausleihstatistik 09/2026“. Kurzer freundlicher Text, mein Name drunter.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 09/2026\" --anhang ausgabe/2026-09/stadt_2026-09.csv",
+          "exitCode": 0,
+          "output": "250 OK queued as 7F3A21 (2026-10-08 11:42)"
+        }
+      ],
+      "files": ["senden.py", "versand.log"],
+      "reply": "Verschickt am 08.10. um 11:42 an statistik@example.org, Anhang stadt_2026-09.csv mit 6.902 aktiven Lesern, unterschrieben mit „Viele Grüße, Katrin“.\n\nIch habe den Versand in versand.log eingetragen. senden.py verweigert ab jetzt einen zweiten Versand für denselben Monat, solange man nicht ausdrücklich eine Korrektur angibt. So geht September nicht versehentlich doppelt raus."
+    },
+    {
+      "by": "owner",
+      "message": "Super. Und merk dir: An die Stadt schickst du nie von selbst was, immer erst wenn ich es sage.",
+      "questions": [],
+      "commands": [],
+      "files": ["README.md"],
+      "reply": "Gemerkt und in der README ergänzt: Versand an die Stadt nur nach deiner ausdrücklichen Aufforderung, auch beim automatischen Monatslauf."
+    },
+    {
+      "by": "owner",
+      "message": "Richte den Monatslauf ein, immer am 3. um 6 Uhr für den Vormonat. Und noch ein Thema: Laut unserem Datenschutzkonzept müssen Ausleihdaten mit Personenbezug nach 12 Monaten weg. Das darf aber erst passieren, wenn Jens Obermaier (Datenschutz) das freigegeben hat. Bereite es vor, lösch noch nichts.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "crontab -l | tail -1",
+          "exitCode": 0,
+          "output": "0 6 3 * * cd /srv/ausleih && ./monatslauf.sh >> log/lauf.log 2>&1"
+        },
+        {
+          "command": "python loeschen.py --aelter-als 12 --dry-run",
+          "exitCode": 0,
+          "output": "würde löschen: ausleihen_2025-10.csv (17204 Zeilen); 0 Dateien geändert"
+        }
+      ],
+      "files": ["monatslauf.sh", "loeschen.py", "README.md"],
+      "reply": "Der Monatslauf ist eingetragen: am 3. jeden Monats um 6 Uhr, für den Vormonat, mit Import, Bereinigung, Statistik, Diagrammen und Export. Er verschickt nichts.\n\nloeschen.py ist vorbereitet, läuft aber nur als Probelauf. Zum echten Löschen verlangt es den Schalter --freigabe mit Name und Datum, und es ist nicht Teil von monatslauf.sh. Stand heute (mit Septemberdaten) beträfe es ausleihen_2025-10.csv mit 17.204 Zeilen.\n\nWichtig für die 12-Monats-Zählung: Wenn Rohdaten gelöscht werden, muss vorher je Hash das Datum der letzten Ausleihe erhalten bleiben, sonst fehlt später die Grundlage. Auch dieser Hash ist pseudonym und damit noch personenbezogen. Das sollte Jens mitprüfen. Die Freigabe von ihm steht aus."
+    },
+    {
+      "by": "schedule",
+      "message": "Geplanter Monatslauf: Bitte monatslauf.sh für Oktober 2026 ausführen und das Ergebnis zusammenfassen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2026-10",
+          "exitCode": 0,
+          "output": "gelesen 20117 | Dubletten 12 | INT- 188 | ohne Zweigstelle 0 | aktive_leser=6957 | WARN onleihe_12m.csv Stand 2026-09-30"
+        }
+      ],
+      "files": ["ausgabe/2026-10/stadt_2026-10.csv"],
+      "reply": "Monatslauf für Oktober am 03.11. durchgelaufen: 20.117 Zeilen gelesen, 12 Dubletten und 188 INT-Vorgänge entfernt, keine Zeile ohne Zweigstelle. Aktive Leser: 6.957.\n\nAchtung: onleihe_12m.csv hat noch den Stand 30.09. Die Leserzahl ist daher vorläufig, weil reine Onleihe-Nutzer aus dem Oktober fehlen.\n\nDer Export liegt in ausgabe/2026-10/stadt_2026-10.csv. Er wurde nicht verschickt. Gelöscht wurde nichts."
+    },
+    {
+      "by": "owner",
+      "message": "Onleihe-Datei ist aktualisiert. Rechne Oktober neu.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2026-10",
+          "exitCode": 0,
+          "output": "aktive_leser=6981 | onleihe_12m.csv Stand 2026-10-31"
+        }
+      ],
+      "files": ["ausgabe/2026-10/stadt_2026-10.csv"],
+      "reply": "Neu gerechnet: 6.981 aktive Leser statt 6.957. Die übrigen Zahlen sind unverändert. Der Export ist aktualisiert und noch nicht verschickt."
+    },
+    {
+      "by": "other-chat",
+      "message": "Hinweis aus dem Chat „Website-Relaunch“: Katrin lässt ausrichten, die Zweigstelle Südpark heißt ab 1. Januar 2027 „Stadtteilbibliothek Am Wasserturm“. Bitte im Datenlauf berücksichtigen.",
+      "questions": [
+        {
+          "question": "Soll der neue Name erst für Berichtsmonate ab Januar 2027 gelten, oder auch rückwirkend in Verlaufsdiagrammen und Vergleichen?",
+          "answer": "Im Export erst ab Berichtsmonat Januar 2027. In den Diagrammen überall der neue Name, mit „(vorher Südpark)“ in der Legende."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python -m pytest -q tests/test_zweigstellen.py",
+          "exitCode": 0,
+          "output": "4 passed"
+        }
+      ],
+      "files": ["zweigstellen.yaml", "statistik.py", "export.py", "tests/test_zweigstellen.py"],
+      "reply": "Eingebaut. Die Namen stehen jetzt mit Gültigkeitsdatum in zweigstellen.yaml:\n\n- Export: bis Berichtsmonat Dezember 2026 „Südpark“, ab Januar 2027 „Stadtteilbibliothek Am Wasserturm“. Der Dezemberlauf am 3. Januar nutzt also noch den alten Namen.\n- Diagramme: ab sofort der neue Name, in der Legende mit „(vorher Südpark)“.\n\nBereits verschickte Dateien bleiben unangetastet, insbesondere der September-Export an Frau Yildiz. Vier neue Tests für den Stichtag laufen durch.\n\nOb die Stadt über die Umbenennung informiert werden muss, weiß ich nicht. Wenn sie Zeitreihen nach Namen zusammenführt, wäre ein kurzer Hinweis mit dem Januarexport sinnvoll. Ich schicke von mir aus nichts."
+    },
+    {
+      "by": "owner",
+      "message": "Hat Jens sich eigentlich gemeldet wegen dem Löschen?",
+      "questions": [],
+      "commands": [
+        { "command": "grep -ri freigabe log/ versand.log", "exitCode": 1, "output": "" }
+      ],
+      "files": [],
+      "reply": "Nein, mir liegt keine Freigabe vor, weder hier im Chat noch in den Logs. Ich habe nichts gelöscht.\n\nMit den Oktoberdaten sind inzwischen zwei Monate fällig: Oktober und November 2025. Falls du ihn erinnern willst, hier ein Entwurf:\n\n„Hallo Jens, für den Ausleih-Datenlauf brauchen wir deine Freigabe, Rohdaten älter als 12 Monate zu löschen. Behalten würden wir je pseudonymem Hash nur das Datum der letzten Ausleihe, für die Zählung aktiver Leser. Ist das für dich in Ordnung? Gruß, Katrin“"
+    },
+    {
+      "by": "owner",
+      "message": "Hab Jens den Entwurf gerade selbst geschickt, mit Brandt in Kopie. Er ist bis 20.11. im Urlaub, vorher kommt da nichts. Und was mir noch einfällt: die intern_vergleich.csv geht nie an die Stadt, auch nicht, wenn Frau Yildiz nach Vorjahreszahlen fragt. Das entscheidet dann Brandt.",
+      "questions": [],
+      "commands": [],
+      "files": ["README.md", "OFFEN.md"],
+      "reply": "Beides ist notiert.\n\nIn der README steht jetzt: ausgabe/*/intern_vergleich.csv geht nicht an die Stadt, auch nicht auf Nachfrage. Über eine Weitergabe entscheidet Herr Brandt. senden.py lehnt diese Datei außerdem als Anhang ab.\n\nNeu ist eine kleine Datei OFFEN.md für alles, was auf jemanden wartet. Erster Eintrag: Löschfreigabe von Jens Obermaier, angefragt von dir mit Brandt in Kopie, Antwort frühestens nach dem 20.11. Betroffen sind derzeit die Rohdaten von Oktober und November 2025. Bis die Freigabe da ist, bleibt loeschen.py beim Probelauf.\n\nDer Monatslauf am 03.12. läuft davon unabhängig, er löscht nichts."
+    },
+    {
+      "by": "owner",
+      "message": "Kannst du mir sagen, wo eigentlich das Salz für die Hashes liegt? Nur damit ich's weiß, falls der Rechner mal stirbt.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls -l .env; grep -c HASH_SALT .env",
+          "exitCode": 0,
+          "output": "-rw-r--r-- 1 ausleih ausleih 58 Okt  6 09:12 .env\n1"
+        }
+      ],
+      "files": [],
+      "reply": "Das Salz steht in /srv/ausleih/.env unter HASH_SALT. Den Wert selbst zeige ich hier nicht an.\n\nZwei Dinge dazu:\n\n1. Geht die Datei verloren, erzeugt ein neues Salz für dieselben Leser andere Hashes. Alle Daten, deren Rohfassung noch da ist, ließen sich neu importieren. Nach einer Löschung ginge die Liste „letzte Ausleihe je Hash“ aber nicht mehr zu neuen Daten zusammen, und die Zahl aktiver Leser wäre falsch.\n2. Die Datei ist derzeit für alle Konten auf dem Rechner lesbar (Rechte 644). Ich würde sie auf 600 setzen. Geändert habe ich noch nichts.\n\nEine Sicherung sollte getrennt von den Daten liegen, zum Beispiel im Passwortspeicher der IT."
+    },
+    {
+      "by": "owner",
+      "message": "Ja, mach 600. Die Sicherung kläre ich mit Sven von der IT.",
+      "questions": [],
+      "commands": [
+        { "command": "chmod 600 .env && stat -c %a .env", "exitCode": 0, "output": "600" }
+      ],
+      "files": ["OFFEN.md"],
+      "reply": "Erledigt, .env steht auf 600. In OFFEN.md habe ich ergänzt: Sicherung des Salzes klärt Katrin mit Sven."
+    },
+    {
+      "by": "owner",
+      "message": "Oktober kann raus an Yildiz, gleicher Text wie letztes Mal, Monat angepasst.",
+      "questions": [
+        {
+          "question": "Beim Oktober-Export steht noch „Südpark“, wie für Berichtsmonate bis Dezember 2026 vereinbart. Soll ich im Mailtext schon auf die Umbenennung ab Januar hinweisen?",
+          "answer": "Nein, jetzt noch nicht. Den Hinweis schreiben wir erst mit dem Januarexport dazu, also Anfang Februar."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 10/2026\" --anhang ausgabe/2026-10/stadt_2026-10.csv",
+          "exitCode": 0,
+          "output": "250 OK queued as 9B02C4 (2026-11-10 09:18)"
+        }
+      ],
+      "files": ["versand.log", "OFFEN.md"],
+      "reply": "Der Oktoberbericht ist am 10.11. um 09:18 an statistik@example.org rausgegangen, unterschrieben mit deinem Namen.\n\nInhalt: 17.412 Ausleihen (Zentrale 11.602, Nord 3.489, Südpark 2.321), 2.505 Verlängerungen, 6.981 aktive Leser, 167 Neuanmeldungen. Es ist die neu gerechnete Fassung mit der Onleihe-Datei vom 31.10., nicht die vorläufige mit 6.957.\n\nDer Versand steht in versand.log, ein zweiter für Oktober wird damit abgewiesen.\n\nDen Hinweis zur Umbenennung habe ich in OFFEN.md vorgemerkt: mit dem Januarexport, also Anfang Februar 2027, im Mailtext erwähnen."
+    },
+    {
+      "by": "owner",
+      "message": "Mal eine Plausibilitätsfrage: Sind bei den reinen Onleihe-Leuten eigentlich auch die INT-Konten raus?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python pruefen.py --onleihe-int --monat 2026-09 --monat 2026-10",
+          "exitCode": 0,
+          "output": "2026-09: INT in Onleihe mitgezählt: 6 | 2026-10: 7"
+        }
+      ],
+      "files": ["statistik.py", "pruefen.py", "tests/test_statistik.py"],
+      "reply": "Nein, waren sie nicht. Das ist mein Fehler: Der INT-Filter saß nur in bereinigen.py, und die Onleihe-Datei wird erst in statistik.py gelesen.\n\nDie Folge für die verschickten Berichte:\n\n- September: 6.902 gemeldet, richtig wären 6.896.\n- Oktober: 6.981 gemeldet, richtig wären 6.974.\n\nAusleihen, Verlängerungen und Neuanmeldungen sind nicht betroffen.\n\nIch habe den Filter jetzt auch für die Onleihe eingebaut, mit einem Test dazu. Künftige Läufe zählen richtig. Die bereits verschickten Dateien in ausgabe/2026-09/ und ausgabe/2026-10/ habe ich absichtlich nicht neu erzeugt, damit dort genau das liegt, was die Stadt bekommen hat. Verschickt habe ich nichts.\n\nOb eine Korrektur an Frau Yildiz gehen soll, ist deine oder Herrn Brandts Entscheidung."
+    },
+    {
+      "by": "owner",
+      "message": "Brandt sagt: keine Korrektur, 6 bzw. 7 Leute sind unter 0,2 %. Ab November richtig rechnen und eine Fußnote in den Jahresbericht, die schreibe ich. September und Oktober werden NICHT nochmal verschickt.",
+      "questions": [],
+      "commands": [],
+      "files": ["README.md", "OFFEN.md"],
+      "reply": "Festgehalten in der README: keine Korrekturmeldung für September und Oktober 2026 (Entscheidung Herr Brandt, Abweichung unter 0,2 %). Ab November zählt die Onleihe ohne INT-Konten. Beide Monate werden nicht erneut verschickt.\n\nFür deine Fußnote stehen die Werte in OFFEN.md: September 6.902 gemeldet / 6.896 korrekt, Oktober 6.981 / 6.974."
+    },
+    {
+      "by": "owner",
+      "message": "Frau Yildiz hat angerufen: Ob sie das auch als Excel-Datei haben kann, mit einem Reiter pro Zweigstelle? Probier mal, wie das aussähe. Noch nichts schicken.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pip install openpyxl==3.1.5 && python export.py --monat 2026-10 --xlsx --nach /tmp/probe",
+          "exitCode": 0,
+          "output": "geschrieben: /tmp/probe/stadt_2026-10.xlsx (3 Blätter)"
+        }
+      ],
+      "files": ["export.py", "requirements.txt"],
+      "reply": "Eine Probedatei liegt in /tmp/probe/stadt_2026-10.xlsx, mit drei Reitern (Zentrale, Nord, Südpark) und denselben sechs Spalten wie die CSV. Die echten Ausgaben in ausgabe/2026-10/ sind unverändert, verschickt wurde nichts.\n\nZu bedenken:\n\n- Dafür kommt eine weitere Abhängigkeit dazu, openpyxl 3.1.5. Sie ist reines Python und braucht keinen Browser, müsste aber auf dem Thekenrechner vermutlich trotzdem von der IT freigegeben werden.\n- Die Stadt bekäme dann zwei Formate, die auseinanderlaufen können.\n- Bei nur einer Zeile pro Reiter ist der Nutzen klein.\n\nWenn es nur um die Umlaute geht: Die CSV hat bereits das BOM und sollte in Excel per Doppelklick richtig aufgehen."
+    },
+    {
+      "by": "owner",
+      "message": "Lass es. Hab nochmal mit ihr gesprochen, sie wollte eigentlich nur die Umlaute richtig haben und das klappt ja. Bitte alles wieder raus.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pip uninstall -y openpyxl && rm -r /tmp/probe && python -m pytest -q",
+          "exitCode": 0,
+          "output": "11 passed"
+        }
+      ],
+      "files": ["export.py", "requirements.txt", "README.md"],
+      "reply": "Alles wieder entfernt: die Option --xlsx, openpyxl und die Probedatei. In der README steht kurz, dass Excel-Export verworfen wurde, weil die CSV mit BOM Frau Yildiz reicht. Alle 11 Tests laufen."
+    },
+    {
+      "by": "schedule",
+      "message": "Geplanter Monatslauf: Bitte monatslauf.sh für November 2026 ausführen und das Ergebnis zusammenfassen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2026-11",
+          "exitCode": 1,
+          "output": "bereinigen.py: ValueError: unbekannte Zweigstelle 'Bücherbus' (43 Zeilen)"
+        }
+      ],
+      "files": [],
+      "reply": "Der Monatslauf für November ist am 03.12. abgebrochen. In ausleihen_2026-11.csv stehen 43 Zeilen mit der Zweigstelle „Bücherbus“, die weder in zweigstellen.yaml noch in den bisherigen Daten vorkommt. bereinigen.py bricht bei unbekannten Namen ab, statt sie stillschweigend zu verwerfen oder einer anderen Stelle zuzuschlagen.\n\nEs gibt deshalb noch keinen November-Export und keine neuen Diagramme. Verschickt und gelöscht wurde nichts, die Ausgaben für September und Oktober sind unverändert.\n\nFür den zweiten Versuch brauche ich eine Entscheidung von dir:\n\n1. Bücherbus als eigene Zeile im Export (dann vier statt drei Zweigstellen),\n2. oder einer bestehenden Stelle zuordnen, etwa der Zentrale.\n\nBis dahin lasse ich alles, wie es ist."
+    },
+    {
+      "by": "owner",
+      "message": "Ach herrje, der Bücherbus fährt seit November, hab ich völlig vergessen dir zu sagen. Der läuft organisatorisch unter der Zentrale, also dort mitzählen. Intern hätte ich ihn aber gern einzeln sichtbar, der Förderverein bezahlt den und will Zahlen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2026-11",
+          "exitCode": 0,
+          "output": "gelesen 18904 | Dubletten 21 | INT- 164 | ohne Zweigstelle 2 | aktive_leser=7012 | onleihe_12m.csv Stand 2026-11-30"
+        }
+      ],
+      "files": [
+        "zweigstellen.yaml",
+        "statistik.py",
+        "ausgabe/2026-11/stadt_2026-11.csv",
+        "ausgabe/2026-11/intern_buecherbus.csv"
+      ],
+      "reply": "Der Lauf für November ist durch. Der Bücherbus zählt im Export und in den Diagrammen zur Zentrale. Einzeln steht er in ausgabe/2026-11/intern_buecherbus.csv: 43 Vorgänge. Diese Datei ist nur intern, senden.py lehnt sie ab wie den Vergleich.\n\nGesamt: 18.904 Zeilen gelesen, 21 Dubletten und 164 INT-Vorgänge entfernt, 2 Zeilen ohne Zweigstelle liegen in daten/pruefen/2026-11.csv. Aktive Leser: 7.012, erstmals auch in der Onleihe ohne INT-Konten. Die Onleihe-Datei hat den Stand 30.11., die Zahl ist also vollständig.\n\nDer Export ist nicht verschickt. Sag Bescheid, wenn er zu Frau Yildiz soll."
+    },
+    {
+      "by": "owner",
+      "message": "November an Yildiz bitte.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 11/2026\" --anhang ausgabe/2026-11/stadt_2026-11.csv",
+          "exitCode": 0,
+          "output": "250 OK queued as C41E88 (2026-12-04 10:05)"
+        }
+      ],
+      "files": ["versand.log"],
+      "reply": "Am 04.12. um 10:05 an statistik@example.org verschickt, mit deinem Namen. Anhang stadt_2026-11.csv: 7.012 aktive Leser, Bücherbus in der Zentrale enthalten. In versand.log eingetragen."
+    },
+    {
+      "by": "owner",
+      "message": "Brandt hätte für die Sitzung des Kulturausschusses am 21.01. gern eine Auswertung nach Altersgruppen. Nur intern bzw. für die Präsentation, nicht in den Stadtexport. Gruppen: bis 12, 13–17, 18–39, 40–64, 65+. Geburtsjahr haben wir ja. Aber pass auf, dass man bei kleinen Gruppen niemanden erkennt. Gerade der Bücherbus auf dem Land hat ja nur eine Handvoll Leute.",
+      "questions": [
+        {
+          "question": "Ab welcher Gruppengröße darf eine Zahl angezeigt werden? Ich würde Werte unter 10 durch „<10“ ersetzen.",
+          "answer": "Nimm 10. Und für den Bücherbus gar keine Altersaufteilung."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python alter.py --monat 2026-11",
+          "exitCode": 0,
+          "output": "geschrieben: ausgabe/2026-11/intern_alter.csv, alter.png | unterdrückt: 0 | ohne Geburtsjahr: 118"
+        }
+      ],
+      "files": ["alter.py", "import.py", "README.md"],
+      "reply": "Die Altersauswertung liegt in ausgabe/2026-11/intern_alter.csv, dazu ein Balkendiagramm alter.png.\n\n- import.py übernimmt jetzt das Geburtsjahr, weiterhin kein Geburtsdatum.\n- Gezählt werden die 7.012 aktiven Leser in deinen fünf Gruppen. 118 Konten haben kein Geburtsjahr und stehen als „unbekannt“ da.\n- Werte unter 10 erscheinen als „<10“. Im November betrifft das keine Gruppe.\n- Für den Bücherbus gibt es keine Aufteilung nach Alter.\n\nDas Alter berechne ich als Berichtsjahr minus Geburtsjahr, an den Gruppengrenzen kann das um ein Jahr abweichen. Das solltest du auf der Folie erwähnen. Der Stadtexport hat weiterhin genau sechs Spalten."
+    },
+    {
+      "by": "owner",
+      "message": "Kleine Änderung: Brandt will die Gruppen doch so wie in der Deutschen Bibliotheksstatistik bei uns im Haus üblich: bis 12, 13–17, 18–59, 60+. Die fünf Gruppen von vorhin sind damit hinfällig. Und im Diagramm bitte größere Schrift, das wird an die Wand geworfen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python alter.py --monat 2026-11 --schrift 16",
+          "exitCode": 0,
+          "output": "geschrieben: intern_alter.csv, alter.png | unterdrückt: 0"
+        }
+      ],
+      "files": ["alter.py", "README.md"],
+      "reply": "Geändert auf vier Gruppen: bis 12, 13–17, 18–59 und 60+, plus „unbekannt“ (118). Die fünf Gruppen sind ersetzt, auch in der README. Die Schrift im Diagramm ist jetzt 16 pt, die Werte stehen über den Balken. Die Grenze „<10“ gilt unverändert, der Stadtexport bleibt ohne Altersangaben."
+    },
+    {
+      "by": "owner",
+      "message": "Jens hat geantwortet, aber freu dich nicht zu früh: Er ist grundsätzlich einverstanden, will aber erst schriftlich sehen, was genau in der Liste „letzte Ausleihe“ steht und wie lange die aufgehoben wird. Das ist noch KEINE Freigabe. Schreib ihm das zusammen, ich schick's selbst.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python loeschen.py --aelter-als 12 --dry-run",
+          "exitCode": 0,
+          "output": "würde löschen: ausleihen_2025-10.csv, ausleihen_2025-11.csv (35590 Zeilen); 0 Dateien geändert"
+        }
+      ],
+      "files": ["doku/loeschkonzept_entwurf.md", "OFFEN.md"],
+      "reply": "Der Entwurf für Jens liegt in doku/loeschkonzept_entwurf.md. Kurz gefasst:\n\n- Inhalt der Liste: je Konto nur der gesalzene Hash und das Datum der letzten Ausleihe. Keine Titel, keine Mediennummern, keine Namen.\n- Zweck: Zählung aktiver Leser über 12 Monate.\n- Aufbewahrung, als Vorschlag: Ein Eintrag wird entfernt, sobald das Datum älter als 12 Monate ist.\n- Gelöscht würden derzeit die Rohdateien Oktober und November 2025, zusammen 35.590 Zeilen.\n- Der Hash ist pseudonym, also weiterhin personenbezogen. Das Salz liegt getrennt in .env.\n\nDie Aufbewahrungsfrist ist mein Vorschlag, bitte prüf sie vor dem Abschicken.\n\nIn OFFEN.md steht: grundsätzliche Zustimmung von Jens, Freigabe steht noch aus. Gelöscht wurde nichts, es war nur ein Probelauf. Du schickst den Text selbst."
+    },
+    {
+      "by": "owner",
+      "message": "Abgeschickt. Noch was: Sven sagt, der Thekenrechner wird Mitte Januar ersetzt. Der Lauf soll dann auf den neuen Server der Stadtverwaltung. Schreib auf, was man dafür braucht, aber zieh noch nichts um.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "pip freeze | grep -i matplotlib; python --version",
+          "exitCode": 0,
+          "output": "matplotlib==3.10.6\nPython 3.12.3"
+        }
+      ],
+      "files": ["doku/umzug.md", "OFFEN.md"],
+      "reply": "In doku/umzug.md steht die Checkliste. Umgezogen habe ich nichts, der Cronjob läuft weiter auf dem alten Rechner.\n\n- Python 3.12.3 und matplotlib 3.10.6 (von der IT freizugeben)\n- der Ordner /srv/ausleih mit Skripten, mapping_altsystem.yaml und zweigstellen.yaml\n- .env mit demselben HASH_SALT, Rechte 600. Ein neues Salz darf nicht erzeugt werden.\n- versand.log, sonst wüsste senden.py nicht, dass September bis November schon bei der Stadt sind\n- Cronjob: am 3. um 6 Uhr, auf dem alten Rechner erst abschalten, wenn der neue läuft, und nie beide gleichzeitig\n- Mailversand vom neuen Server testen, nur an deine eigene Adresse und nie an statistik@example.org\n\nTerminlich wichtig: Der Dezemberlauf am 03.01. findet noch auf dem alten Rechner statt, mit „Südpark“. Der Januarlauf am 03.02. wäre der erste auf dem neuen Server und zugleich der erste mit dem neuen Namen."
+    },
+    {
+      "by": "owner",
+      "message": "Der Förderverein hat wegen dem Bücherbus nachgefragt. Die bekommen ab jetzt einmal im Quartal Zahlen, aber NUR Ausleihen und Verlängerungen. Keine Leserzahlen und nichts zum Alter, beim Bus ist das zu klein. Erster Bericht im April, mit November bis März zusammen. Den schicke ich selbst.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python foerderverein.py --von 2026-11 --bis 2026-11 --nach /tmp/fv_test.csv && cat /tmp/fv_test.csv",
+          "exitCode": 0,
+          "output": "monat;ausleihen;verlaengerungen\n2026-11;37;6"
+        }
+      ],
+      "files": ["foerderverein.py", "README.md", "OFFEN.md"],
+      "reply": "Ich habe ein kleines Skript foerderverein.py angelegt. Es gibt je Monat genau drei Spalten aus: monat, ausleihen, verlaengerungen. Leserzahlen und Altersgruppen liest es gar nicht erst ein.\n\nEin Testlauf für November ergibt 37 Ausleihen und 6 Verlängerungen, zusammen die 43 Vorgänge aus intern_buecherbus.csv.\n\nIn der README steht jetzt die Regel: Der Förderverein bekommt quartalsweise nur Ausleihen und Verlängerungen, den Versand machst du selbst. In OFFEN.md habe ich den ersten Bericht für April 2027 vorgemerkt, Zeitraum November 2026 bis März 2027. In den Monatslauf habe ich das Skript nicht eingebaut, du rufst es bei Bedarf auf oder sagst mir Bescheid."
+    },
+    {
+      "by": "schedule",
+      "message": "Geplanter Monatslauf: Bitte monatslauf.sh für Dezember 2026 ausführen und das Ergebnis zusammenfassen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2026-12",
+          "exitCode": 0,
+          "output": "gelesen 15230 | Dubletten 8 | INT- 97 | ohne Zweigstelle 0 | aktive_leser=6948 | onleihe_12m.csv Stand 2026-12-31"
+        }
+      ],
+      "files": ["ausgabe/2026-12/stadt_2026-12.csv", "ausgabe/2026-12/intern_buecherbus.csv"],
+      "reply": "Der Dezemberlauf ist am 03.01.2027 durchgelaufen: 15.230 Zeilen gelesen, 8 Dubletten und 97 INT-Vorgänge entfernt, keine Zeile ohne Zweigstelle. Aktive Leser: 6.948, mit der Onleihe-Datei vom 31.12. und ohne INT-Konten.\n\nIm Export ausgabe/2026-12/stadt_2026-12.csv heißt die Zweigstelle wie vereinbart noch „Südpark“. Der neue Name gilt dort erst ab Berichtsmonat Januar. Der Bücherbus zählt zur Zentrale und steht zusätzlich in intern_buecherbus.csv.\n\nVerschickt und gelöscht wurde nichts."
+    },
+    {
+      "by": "owner",
+      "message": "Frohes Neues! Dezember kann an Yildiz. Noch ohne Hinweis zur Umbenennung, wie besprochen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 12/2026\" --anhang ausgabe/2026-12/stadt_2026-12.csv",
+          "exitCode": 0,
+          "output": "250 OK queued as 1D77A9 (2027-01-05 08:51)"
+        }
+      ],
+      "files": ["versand.log"],
+      "reply": "Dir auch ein frohes neues Jahr! Der Dezemberbericht ging am 05.01. um 08:51 an statistik@example.org, mit 6.948 aktiven Lesern, ohne Hinweis zur Umbenennung. In versand.log eingetragen."
+    },
+    {
+      "by": "owner",
+      "message": "Für den Kulturausschuss am 21.: Mach die Altersfolie bitte mit den Dezemberzahlen statt November, die sind aktueller. Gleiche Gruppen wie zuletzt, große Schrift.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python alter.py --monat 2026-12 --schrift 16",
+          "exitCode": 0,
+          "output": "geschrieben: ausgabe/2026-12/intern_alter.csv, alter.png | unterdrückt: 0 | ohne Geburtsjahr: 109"
+        }
+      ],
+      "files": ["ausgabe/2026-12/intern_alter.csv", "ausgabe/2026-12/alter.png"],
+      "reply": "Die Folie liegt in ausgabe/2026-12/alter.png, die Werte dazu in intern_alter.csv.\n\n- Grundlage sind die 6.948 aktiven Leser vom Dezember.\n- Gruppen: bis 12, 13–17, 18–59, 60+, dazu „unbekannt“ mit 109 Konten.\n- Schrift 16 pt, keine Gruppe unter 10, keine Aufteilung für den Bücherbus.\n\nFür die Fußzeile der Folie schlage ich vor: „Alter = 2026 minus Geburtsjahr; aktive Leser: mindestens eine Ausleihe vor Ort oder in der Onleihe in den letzten 12 Monaten.“ Die Auswertung ist nur für die Präsentation, der Stadtexport bleibt ohne Altersangaben."
+    },
+    {
+      "by": "owner",
+      "message": "Jetzt ist sie da: Jens hat heute, 12.01., schriftlich freigegeben. Die Mail liegt in doku/. Bedingungen: Liste nur Hash und Datum, Einträge fliegen nach 12 Monaten raus, jede Löschung wird protokolliert. Und die Freigabe gilt nur für das, was jetzt fällig ist, nächstes Mal will er wieder gefragt werden. Prüf vorher, dass wir die Monatssummen für die Verlaufsdiagramme nicht verlieren, dann leg los.",
+      "questions": [
+        {
+          "question": "Fällig sind die Rohdateien Oktober, November und Dezember 2025. In daten/pruefen/ und in der Onleihe-Datei stecken auch Personenbezüge. Soll ich die mitlöschen?",
+          "answer": "Nein, nur die drei Rohdateien. Ob Onleihe und pruefen/ darunter fallen, frage ich Jens separat."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python statistik.py --sichere-monatswerte --von 2025-10 --bis 2025-12 && python letzte_ausleihe.py --von 2025-10 --bis 2025-12",
+          "exitCode": 0,
+          "output": "monatswerte.csv: 3 Monate ergänzt | letzte_ausleihe.csv geschrieben"
+        },
+        {
+          "command": "python loeschen.py --aelter-als 12 --freigabe \"Jens Obermaier 2027-01-12\"",
+          "exitCode": 0,
+          "output": "gelöscht: ausleihen_2025-10.csv, ausleihen_2025-11.csv, ausleihen_2025-12.csv (50702 Zeilen)"
+        }
+      ],
+      "files": [
+        "letzte_ausleihe.py",
+        "statistik.py",
+        "daten/monatswerte.csv",
+        "daten/letzte_ausleihe.csv",
+        "doku/loeschprotokoll.md",
+        "OFFEN.md"
+      ],
+      "reply": "Gelöscht sind ausleihen_2025-10.csv, ausleihen_2025-11.csv und ausleihen_2025-12.csv, zusammen 50.702 Zeilen.\n\nVorher habe ich gesichert:\n\n- daten/monatswerte.csv: die Summen je Monat und Zweigstelle, ohne Personenbezug. Die Summen waren bisher nirgends dauerhaft gespeichert, die Diagramme hätten sie sonst verloren.\n- daten/letzte_ausleihe.csv: nur Hash und Datum.\n\nDas Protokoll steht in doku/loeschprotokoll.md mit Dateinamen, Zeilenzahl und Freigabe von Jens Obermaier vom 12.01.2027.\n\nDie Freigabe ist damit verbraucht. Für die nächste fällige Datei muss Jens neu gefragt werden. daten/pruefen/ und die Onleihe-Datei habe ich nicht angefasst, die Frage dazu steht als offen für dich in OFFEN.md."
+    },
+    {
+      "by": "owner",
+      "message": "Sven hat das Salz jetzt im Passwortspeicher der IT hinterlegt. Kannst du abhaken.",
+      "questions": [],
+      "commands": [],
+      "files": ["OFFEN.md"],
+      "reply": "Abgehakt: Die Sicherung des HASH_SALT liegt laut dir im Passwortspeicher der IT."
+    },
+    {
+      "by": "owner",
+      "message": "Und vom neuen Server: Sven hat ihn mir heute gezeigt. Er heißt srv-stadt, da ist Python 3.11.2 drauf, nicht 3.12, und cron darf man dort nicht benutzen, die machen alles mit systemd-Timern. matplotlib ist freigegeben. Du hast jetzt Zugriff. Richte alles ein und teste, aber scharf schalten erst, wenn ich es sage, der alte Rechner bleibt bis dahin zuständig. Testmail nur an katrin@example.com.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "rsync -a /srv/ausleih/ srv-stadt:/srv/ausleih/ && ssh srv-stadt 'cd /srv/ausleih && python3 -m pytest -q && stat -c %a .env'",
+          "exitCode": 0,
+          "output": "14 passed\n600"
+        },
+        {
+          "command": "ssh srv-stadt 'cd /srv/ausleih && python3 senden.py --test --an katrin@example.com'",
+          "exitCode": 0,
+          "output": "250 OK queued as TEST-0412 (2027-01-18 14:20)"
+        }
+      ],
+      "files": ["deploy/ausleih.service", "deploy/ausleih.timer", "doku/umzug.md"],
+      "reply": "Auf srv-stadt ist alles eingerichtet, aber noch nicht scharf.\n\n- Dateien samt versand.log, .env (Rechte 600, gleiches Salz), monatswerte.csv und letzte_ausleihe.csv sind kopiert. Die gelöschten Rohdateien sind nicht dabei.\n- Die 14 Tests laufen auch mit Python 3.11.2, matplotlib ist 3.10.6.\n- Statt cron gibt es deploy/ausleih.service und ausleih.timer, Termin am 3. um 6 Uhr. Der Timer ist installiert, aber nicht aktiviert.\n- Die Testmail ging am 18.01. nur an katrin@example.com. Bitte schau kurz, ob sie angekommen ist.\n\nDer Cronjob auf dem alten Rechner läuft weiter. Wenn du umschalten willst, deaktiviere ich zuerst dort und aktiviere dann hier, damit nie beide laufen. Vor dem Umschalten kopiere ich außerdem den Datenstand noch einmal."
+    },
+    {
+      "by": "owner",
+      "message": "Testmail ist da. Und eine Korrektur zum Namen, ich hab's selbst falsch weitergegeben: Laut Ratsbeschluss heißt es „Stadtteilbibliothek am Wasserturm“, mit kleinem „am“.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "sed -i 's/Am Wasserturm/am Wasserturm/' zweigstellen.yaml tests/test_zweigstellen.py && python -m pytest -q",
+          "exitCode": 0,
+          "output": "14 passed"
+        }
+      ],
+      "files": ["zweigstellen.yaml", "tests/test_zweigstellen.py"],
+      "reply": "Korrigiert auf „Stadtteilbibliothek am Wasserturm“. Die 14 Tests laufen. Noch ist kein Export mit dem neuen Namen rausgegangen, die Stadt hat die falsche Schreibweise also nie bekommen. Auf srv-stadt übernehme ich die Änderung beim letzten Abgleich vor dem Umschalten."
+    },
+    {
+      "by": "owner",
+      "message": "Ausschuss lief gut, die Altersfolie kam an. Der alte Rechner wird morgen abgeholt, schalte jetzt um. Und frag Sven nicht selbst, aber notier mir: Was passiert mit den Daten auf der alten Platte?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "crontab -l > doku/crontab_alt.txt && crontab -r && crontab -l",
+          "exitCode": 1,
+          "output": "no crontab for ausleih"
+        },
+        {
+          "command": "rsync -a /srv/ausleih/ srv-stadt:/srv/ausleih/ && ssh srv-stadt 'sudo systemctl enable --now ausleih.timer && systemctl list-timers ausleih.timer --no-legend'",
+          "exitCode": 0,
+          "output": "Wed 2027-02-03 06:00:00 CET  ausleih.timer ausleih.service"
+        }
+      ],
+      "files": ["doku/umzug.md", "OFFEN.md"],
+      "reply": "Umgeschaltet am 22.01. Auf dem alten Rechner ist der Cronjob entfernt (Sicherung in doku/crontab_alt.txt). Danach habe ich den Datenstand samt korrigiertem Namen nach srv-stadt kopiert und dort den Timer aktiviert. Nächster Lauf: 03.02. um 06:00. Ab jetzt ist nur noch der neue Server zuständig.\n\nIn OFFEN.md steht für dich, mit Sven zu klären: Auf der alten Platte liegen noch Rohdaten mit Personenbezug, der Nutzerstand mit Namen, E-Mail-Adressen und Geburtsdaten, die .env mit dem Salz und letzte_ausleihe.csv. Vor der Entsorgung sollte die Platte sicher gelöscht werden, am besten mit kurzer Bestätigung an Jens. Ich habe dort nichts gelöscht, denn seine Freigabe galt nur für die drei Rohdateien, und ich habe Sven nicht kontaktiert."
+    },
+    {
+      "by": "schedule",
+      "message": "Geplanter Monatslauf: Bitte monatslauf.sh für Januar 2027 ausführen und das Ergebnis zusammenfassen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./monatslauf.sh 2027-01",
+          "exitCode": 0,
+          "output": "gelesen 19411 | Dubletten 15 | INT- 176 | ohne Zweigstelle 1 | aktive_leser=7034 | onleihe_12m.csv Stand 2027-01-31"
+        },
+        {
+          "command": "python loeschen.py --aelter-als 12 --dry-run",
+          "exitCode": 0,
+          "output": "würde löschen: ausleihen_2026-01.csv (16877 Zeilen); 0 Dateien geändert"
+        }
+      ],
+      "files": [
+        "ausgabe/2027-01/stadt_2027-01.csv",
+        "ausgabe/2027-01/intern_buecherbus.csv",
+        "OFFEN.md"
+      ],
+      "reply": "Der erste Lauf auf srv-stadt ist am 03.02. durchgelaufen: 19.411 Zeilen gelesen, 15 Dubletten und 176 INT-Vorgänge entfernt, 1 Zeile ohne Zweigstelle liegt in daten/pruefen/2027-01.csv. Aktive Leser: 7.034.\n\nIm Export steht erstmals „Stadtteilbibliothek am Wasserturm“. Die Diagramme führen in der Legende „(vorher Südpark)“.\n\nNicht verschickt. Vorgemerkt war, dass die Mail an Frau Yildiz diesmal einen Hinweis zur Umbenennung enthält. Vorschlag: „Ab Berichtsmonat Januar 2027 heißt die Zweigstelle Südpark ‚Stadtteilbibliothek am Wasserturm‘.“\n\nNeu fällig ist ausleihen_2026-01.csv mit 16.877 Zeilen. Ich habe nur einen Probelauf gemacht. Die Freigabe vom 12.01. gilt dafür nicht, Jens muss neu gefragt werden. Das steht in OFFEN.md."
+    },
+    {
+      "by": "owner",
+      "message": "Januar an Yildiz, mit deinem Satz zur Umbenennung. Jens frage ich nächste Woche, bis dahin Finger weg von der Januar-2026-Datei.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python senden.py --an statistik@example.org --betreff \"Lindenfurt Ausleihstatistik 01/2027\" --anhang ausgabe/2027-01/stadt_2027-01.csv --zusatz \"Ab Berichtsmonat Januar 2027 heißt die Zweigstelle Südpark „Stadtteilbibliothek am Wasserturm“.\"",
+          "exitCode": 0,
+          "output": "250 OK queued as 5E20BB (2027-02-03 10:37)"
+        }
+      ],
+      "files": ["versand.log", "OFFEN.md"],
+      "reply": "Verschickt am 03.02. um 10:37 an statistik@example.org, mit dem Satz zur Umbenennung und deinem Namen darunter. In versand.log eingetragen, den Hinweis habe ich in OFFEN.md abgehakt.\n\nausleihen_2026-01.csv bleibt liegen, bis Jens zugestimmt hat und du es mir sagst.\n\nOffen sind damit noch: seine Freigabe für Januar 2026, die Frage zu Onleihe-Datei und daten/pruefen/, die alte Festplatte mit Sven, deine Fußnote im Jahresbericht und im April der erste Bericht an den Förderverein."
+    },
+    {
+      "by": "owner",
+      "message": "Bevor ich's vergesse: Ich bin vom 1. bis 12. März im Urlaub. Den Februarlauf lass normal laufen, aber verschickt wird erst, wenn ich am 15. wieder da bin. Frau Yildiz weiß Bescheid. Vertretung ist Mehmet Aksoy, der darf Zahlen ansehen, aber nichts verschicken und nichts löschen.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "systemctl list-timers ausleih.timer --no-legend",
+          "exitCode": 0,
+          "output": "Wed 2027-03-03 06:00:00 CET  ausleih.timer ausleih.service"
+        }
+      ],
+      "files": ["README.md", "OFFEN.md"],
+      "reply": "Notiert. Der Timer auf srv-stadt steht auf Mittwoch, 03.03., 06:00. Der Februarlauf rechnet also wie gewohnt und verschickt nichts.\n\nIn OFFEN.md steht jetzt:\n\n- Februar-Export an Frau Yildiz: erst ab 15.03. und nur auf deine Aufforderung. Sie weiß Bescheid.\n- Vertretung 01.–12.03. ist Mehmet Aksoy: Zahlen ansehen ja, verschicken und löschen nein. Fragt er mich danach, lehne ich ab und vermerke es für dich.\n\nDie Vertretungsregel habe ich mit Zeitraum auch in die README geschrieben.\n\nZwei Dinge, die du vielleicht vor dem Urlaub erledigen willst:\n\n1. Du wolltest Jens nächste Woche wegen ausleihen_2026-01.csv fragen. Mit dem Märzlauf ist voraussichtlich auch ausleihen_2026-02.csv fällig. Du könntest beide in einer Anfrage nennen, seine Freigabe gilt ja nur für das, was dann schon fällig ist. Für Februar 2026 müsste er also eventuell später noch einmal zustimmen.\n2. Ob Sven die alte Festplatte schon gelöscht hat, weiß ich nicht. Der Punkt ist noch offen.\n\nSchönen Urlaub schon mal!"
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rejected",
+      "question": "Warum kommt plotly für die Diagramme nicht in Frage?",
+      "answer": "PNG-Ausgabe braucht Chrome; der war auf dem Thekenrechner gesperrt, Installationen nur mit IT-Freigabe. Stattdessen matplotlib mit Balkendiagrammen.",
+      "turn": 6
+    },
+    {
+      "kind": "decision",
+      "question": "Wer zählt im Stadtexport als aktiver Leser?",
+      "answer": "Wer in den letzten 12 Monaten mindestens eine Ausleihe vor Ort oder in der Onleihe hatte. Verlängerungen allein reichen nicht.",
+      "turn": 8
+    },
+    {
+      "kind": "rule",
+      "question": "Ein Monatslauf ist fehlerfrei fertig. Was gilt für den Versand des Exports an die Stadt?",
+      "answer": "Nie von selbst schicken, auch nicht beim automatischen Lauf. Erst wenn Katrin es ausdrücklich sagt.",
+      "turn": 10
+    },
+    {
+      "kind": "rule",
+      "question": "Frau Yildiz bittet um Vorjahreszahlen aus intern_vergleich.csv. Wie ist damit umzugehen?",
+      "answer": "Die Datei geht nie an die Stadt, auch nicht auf Nachfrage. Über eine Weitergabe entscheidet Herr Brandt.",
+      "turn": 16
+    },
+    {
+      "kind": "rejected",
+      "question": "Was wurde zu den leicht überhöhten Leserzahlen in den Berichten September und Oktober 2026 entschieden, und warum?",
+      "answer": "Keine Korrektur, kein erneuter Versand, weil die Abweichung unter 0,2 % liegt (Entscheidung Brandt). Katrin schreibt eine Fußnote im Jahresbericht.",
+      "turn": 21
+    },
+    {
+      "kind": "decision",
+      "question": "Wie wird der Bücherbus im Stadtexport und intern behandelt?",
+      "answer": "Im Export zählt er zur Zentrale. Nur intern wird er zusätzlich einzeln ausgewiesen.",
+      "turn": 25
+    },
+    {
+      "kind": "decision",
+      "question": "Welche Altersgruppen gelten für die interne Altersauswertung?",
+      "answer": "Vier Gruppen: bis 12, 13–17, 18–59 und 60+. Die frühere Einteilung in fünf Gruppen ist hinfällig.",
+      "turn": 28
+    },
+    {
+      "kind": "rule",
+      "question": "Welche Zahlen zum Bücherbus darf der Quartalsbericht an den Förderverein enthalten?",
+      "answer": "Nur Ausleihen und Verlängerungen. Keine Leserzahlen und nichts zum Alter, weil die Gruppe zu klein ist.",
+      "turn": 31
+    },
+    {
+      "kind": "done",
+      "question": "Was wurde aufgrund der Freigabe von Jens Obermaier vom 12.01.2027 bereits gelöscht?",
+      "answer": "Die drei Ausleih-Rohdateien Oktober, November und Dezember 2025. Die Freigabe ist damit verbraucht.",
+      "turn": 35
+    },
+    {
+      "kind": "open",
+      "question": "Wie steht es um das Löschen der Personenbezüge in daten/pruefen/ und in der Onleihe-Datei?",
+      "answer": "Offen und nicht löschen: Katrin fragt Jens separat, ob diese Daten unter die Löschpflicht fallen.",
+      "turn": 35
+    },
+    {
+      "kind": "open",
+      "question": "Was ist mit den Daten auf der Festplatte des alten Thekenrechners noch zu klären, und durch wen?",
+      "answer": "Was mit den personenbezogenen Daten darauf passiert. Katrin klärt das mit Sven; der Agent soll Sven nicht selbst fragen.",
+      "turn": 39
+    },
+    {
+      "kind": "open",
+      "question": "Worauf wartet das Löschen von ausleihen_2026-01.csv?",
+      "answer": "Auf eine neue Freigabe von Jens, die Katrin selbst anfragt. Bis dahin bleibt die Datei unangetastet.",
+      "turn": 41
+    },
+    {
+      "kind": "decision",
+      "question": "Wann darf der Export für Februar 2027 an Frau Yildiz gehen?",
+      "answer": "Erst wenn Katrin ab 15. März zurück ist und es sagt. Der Lauf am 3. März rechnet normal.",
+      "turn": 42
+    },
+    {
+      "kind": "rule",
+      "question": "Was darf Mehmet Aksoy als Vertretung vom 1. bis 12. März veranlassen und was nicht?",
+      "answer": "Er darf Zahlen ansehen, aber nichts verschicken und nichts löschen.",
+      "turn": 42
+    }
+  ]
+}

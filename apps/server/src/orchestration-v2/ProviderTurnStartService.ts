@@ -91,6 +91,7 @@ import {
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as HandoffBriefs from "./HandoffBriefs.ts";
 import * as HandoffMapState from "./HandoffMapState.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -488,6 +489,7 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
+  | HandoffBriefs.HandoffBriefs
   | BackgroundCompactionService.BackgroundCompactions
   | DelegateLaunches.DelegateLaunches
   | EventSink.EventSinkV2
@@ -538,6 +540,7 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const handoffMapState = yield* HandoffMapState.make;
+    const handoffBriefs = yield* HandoffBriefs.HandoffBriefs;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3445,10 +3448,10 @@ export const layer: Layer.Layer<
       const readMapState = Effect.fn("ProviderTurnStartService.readMapState")(function* (
         handoff: OrchestrationV2ContextHandoff,
       ) {
-        const instances = yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => settings.providerInstances),
-          Effect.orElseSucceed(() => ({}) as ProviderInstanceConfigMap),
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
         );
+        const instances: ProviderInstanceConfigMap = settings?.providerInstances ?? {};
         const account = (instanceId: ProviderInstanceId, model: string | undefined) => {
           const name = Object.hasOwn(instances, instanceId)
             ? instances[instanceId]?.displayName
@@ -3463,7 +3466,21 @@ export const layer: Layer.Layer<
               source.ordinal < run.ordinal &&
               source.providerInstanceId === map.fromProviderInstanceId,
           )?.modelSelection.model;
+        // Whatever is stored by now. A switch waits for no brief and needs none.
+        const brief =
+          settings?.handoffBrief !== true
+            ? undefined
+            : yield* handoffBriefs.latest(map.sourceThreadId, handoff.coveredRunOrdinals).pipe(
+                Effect.timeoutOption("200 millis"),
+                Effect.map(Option.getOrUndefined),
+                Effect.catch((cause) =>
+                  Effect.logWarning("handoff brief unreadable", { cause }).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              );
         return {
+          ...(brief === undefined ? {} : { brief }),
           chat: projection.thread.title.replace(/\s+/gu, " ").trim(),
           from: account(map.fromProviderInstanceId, fromModel),
           to: account(run.providerInstanceId, run.modelSelection.model),

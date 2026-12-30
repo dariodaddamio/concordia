@@ -319,6 +319,7 @@ function createTextGeneration(
         title: "Update workflow",
       }),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
+    generateHandoffBrief: () => Effect.die("no brief is written here"),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
     ...overrides,
@@ -370,6 +371,7 @@ function createTextGeneration(
         ),
       ),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
+    generateHandoffBrief: (input) => implementation.generateHandoffBrief(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
   };
@@ -3867,7 +3869,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         // A project opened through a symlink to a subdirectory is still this repository.
         NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
         const linkedDir = NodePath.join(yield* makeTempDir("concordia-git-manager-link-"), "app");
-        NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
+        NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir, "junction");
         const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
         yield* open(sibling, "feature/sibling", linkedDir);
         expect(yield* remoteHead("feature/sibling")).toBe(

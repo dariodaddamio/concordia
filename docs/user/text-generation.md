@@ -6,14 +6,16 @@ Choose it in **Settings → Chats → Models and names → Text generation model
 
 ## Where the text goes
 
-| Situation                           | Who writes                                                                                                                                                                                               |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| You chose a model                   | That model, and no other when it is at its limit                                                                                                                                                         |
-| You chose nothing                   | The account of the chat, with a cheaper model of the same company or the chat's own. It never goes to another provider. With OpenCode, `small_model` in its settings is used, even from another company. |
-| No chat, such as for a review guide | The default model's account, or your only one. With several accounts and no default model, nobody.                                                                                                       |
-| The account cannot do it            | Nobody. The title stays the first words of your message, and you write the commit message yourself.                                                                                                      |
+| Situation                           | Who writes                                                                                                                                                        |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| You chose a model                   | That model, and no other when it is at its limit                                                                                                                  |
+| You chose nothing                   | The chat's account uses a cheaper model from the same company or the chat's own. OpenCode uses its configured `small_model`, which can come from another company. |
+| No chat, such as for a review guide | The default model's account, or your only one. With several accounts and no default model, nobody.                                                                |
+| The account cannot do it            | Nobody. The title stays the first words of your message, and you write the commit message yourself.                                                               |
 
 fx and Kiro cannot write these texts. [Review guides](./source-control.md#review-guides-beta) need Claude or Codex.
+
+The [brief for a fresh session](./portable-handoffs.md#the-brief) uses the model you chose on an eligible account. With no choice, the chat's account uses a small model such as Claude Haiku. A brief is written only when the account's plan covers it.
 
 ## Add a text generator
 

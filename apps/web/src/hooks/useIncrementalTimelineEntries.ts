@@ -25,6 +25,7 @@ function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boo
   return (
     left.visibleTurnItems === right.visibleTurnItems &&
     sameOptionalArray(left.optimisticMessages, right.optimisticMessages) &&
+    sameOptionalArray(left.sentAnswers, right.sentAnswers) &&
     sameOptionalArray(left.anchoredMessages, right.anchoredMessages) &&
     sameOptionalMap(left.attachmentUrlById, right.attachmentUrlById) &&
     left.attempts === right.attempts &&
@@ -61,6 +62,7 @@ function createTimelineProjector() {
         if (
           entries.length > 0 &&
           before.optimisticMessages.length === 0 &&
+          (before.sentAnswers?.length ?? 0) === 0 &&
           (before.anchoredMessages?.length ?? 0) === 0 &&
           (before.attachmentUrlById?.size ?? 0) === 0
         ) {

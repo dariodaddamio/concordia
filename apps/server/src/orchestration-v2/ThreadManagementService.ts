@@ -459,6 +459,7 @@ export interface ThreadManagementServiceShape {
   readonly searchThread: (
     input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
+  readonly searchPassages: Orchestrator.OrchestratorV2["Service"]["searchPassages"];
   readonly ensureLegacyTranscript: (
     threadId: ThreadId,
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
@@ -2320,6 +2321,11 @@ const make = Effect.gen(function* () {
     searchThread: Effect.fn("ThreadManagementService.searchThread")(function (input) {
       return ensureProjectionTranscript(input.threadId).pipe(
         Effect.andThen(orchestrator.searchThread(input)),
+      );
+    }),
+    searchPassages: Effect.fn("ThreadManagementService.searchPassages")(function (input) {
+      return ensureProjectionTranscript(input.threadId).pipe(
+        Effect.andThen(orchestrator.searchPassages(input)),
       );
     }),
     dispatch,

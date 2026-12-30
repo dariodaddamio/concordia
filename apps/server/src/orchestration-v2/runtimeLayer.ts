@@ -30,6 +30,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as HandoffBriefs from "./HandoffBriefs.ts";
 import * as EarlyAgentStart from "./EarlyAgentStart.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as AccountWaits from "./AccountWaits.ts";
@@ -194,6 +195,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       DelegateLaunches.layer,
       BackgroundCompactionService.layer,
       GitVcsDriver.layer,
+      HandoffBriefs.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,

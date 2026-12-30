@@ -51,6 +51,7 @@ interface Chat {
 const running: Reached = (thread) => thread.status === "running";
 const waits: Reached = (thread) => thread.pendingRuntimeRequest !== null;
 const finished: Reached = (thread) => thread.status === "completed";
+const turnEnded: Reached = (thread) => waits(thread) && finished(thread);
 const runsCommand: Reached = (thread) => (thread.pendingBackgroundTasks?.length ?? 0) > 0;
 const failed: Reached = (thread) => thread.status === "failed";
 const paused: Reached = (thread) => thread.lastErrorClass === "usage_limit";
@@ -299,6 +300,30 @@ export const STATES = {
         instance: "devReplay",
         recording: "question",
         reached: waits,
+      },
+    ],
+  },
+  "answer-later": {
+    description:
+      "three chats whose agents ended their turn with questions open, so an answer starts a new turn: one question, one with a long text after it, and three on one card",
+    chats: [
+      {
+        title: "Write the price list",
+        instance: "madeUp",
+        recording: "leftQuestion",
+        reached: turnEnded,
+      },
+      {
+        title: "Decide about shipping",
+        instance: "madeUp",
+        recording: "leftQuestionEarly",
+        reached: turnEnded,
+      },
+      {
+        title: "Open the shop",
+        instance: "madeUp",
+        recording: "leftQuestions",
+        reached: turnEnded,
       },
     ],
   },
@@ -697,13 +722,21 @@ const LONG_QUESTION = {
   },
 };
 
-const askQuestions = (questions: ReadonlyArray<Record<string, unknown>>) => ({
+const askQuestions = (
+  questions: ReadonlyArray<Record<string, unknown>>,
+  /** The agent stops waiting then and ends its turn, so the answer starts a new one. */
+  leaveAfterMs?: number,
+) => ({
   type: "emit_inbound",
   afterMs: 0,
   frame: {
     kind: "request",
     method: "made-up/call_tool",
-    params: { name: "ask_question", arguments: { questions } },
+    params: {
+      name: "ask_question",
+      arguments: { questions },
+      ...(leaveAfterMs === undefined ? {} : { leaveAfterMs }),
+    },
   },
 });
 const SHOP_QUESTIONS = [
@@ -770,6 +803,44 @@ const RECORDINGS = {
   questions: transcript([text("I need three things from you."), askQuestions(SHOP_QUESTIONS)], {
     result: { stopReason: "end_turn" },
   }),
+  leftQuestion: [
+    transcript(
+      [
+        text("I look at the price list."),
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "read-prices",
+          kind: "read",
+          title: "Read README.md",
+          status: "completed",
+          locations: [{ path: "<workspace>/README.md" }],
+        }),
+        askQuestions(SHOP_QUESTIONS.slice(0, 1), 1_500),
+        text("The list has no currency yet. I go on when you have answered."),
+      ],
+      { result: { stopReason: "end_turn" } },
+    ),
+    transcript([text("The prices are in the list now.")], { result: { stopReason: "end_turn" } }),
+  ].join("\n"),
+  leftQuestionEarly: [
+    transcript(
+      [
+        askQuestions(SHOP_QUESTIONS.slice(1, 2), 1_500),
+        text(
+          "While you think about it, I compared both ways.\n\n- **The customer pays:** the price of a product looks low, and the whole price is only clear at the end. Some people leave there.\n- **The shop pays:** the price is the same everywhere, but small orders earn less.\n\nMost shops with prices like yours add shipping at the end and send large orders for free. Both can be changed later without a new design, so nothing is lost if the first choice turns out wrong.",
+        ),
+      ],
+      { result: { stopReason: "end_turn" } },
+    ),
+    transcript([text("I put that in the settings.")], { result: { stopReason: "end_turn" } }),
+  ].join("\n"),
+  leftQuestions: [
+    transcript(
+      [text("The shop is ready but for three things."), askQuestions(SHOP_QUESTIONS, 1_500)],
+      { result: { stopReason: "end_turn" } },
+    ),
+    transcript([text("The shop has its settings now.")], { result: { stopReason: "end_turn" } }),
+  ].join("\n"),
   decision: transcript(
     [text("I read the research and compared the three ways."), askQuestions([LONG_QUESTION])],
     { result: { stopReason: "end_turn" } },

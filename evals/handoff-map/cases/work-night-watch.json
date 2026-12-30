@@ -1,0 +1,546 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "cd /home/user/wx-stations && ls -la . tools data docs && wc -l check.py config/*.yaml",
+      "exitCode": 0,
+      "output": ".:\n.env  check.py  config  data  docs  logs  notes  reports  tools\n\ntools:\nflag.py  inbox.py  mail.py  monthly.py  ota.py  sms.py  uptime.py\n\ndata:\nflags.csv  raw\n\ndocs:\nfw  handover_teodor.md\n\n  212 check.py\n   14 config/alerts.yaml\n   96 config/stations.yaml\n    5 config/thresholds.yaml\n  327 total"
+    },
+    {
+      "turn": 1,
+      "command": "cat config/alerts.yaml; grep -n -B5 -A2 '2026-10-19' config/stations.yaml",
+      "exitCode": 0,
+      "output": "recipients:\n  - email: teodor@example.com\n    stations: all\nsmtp:\n  host: mail.example.com\n  port: 587\n  from: wx-alerts@example.com\n  env_file: .env\nsend_summary: true   # to all recipients\n---\n52:  - id: WS-09\n53-    name: Harrow Fen\n54-    link: radio\n55-    fw: 2.3.0\n56-    active: true\n57:    last_seen: 2026-10-19\n58-    lat_band: valley\n59-    interval_min: 10"
+    },
+    {
+      "turn": 1,
+      "command": "grep -nE 'silence|cron|UTC|local' docs/handover_teodor.md; crontab -l",
+      "exitCode": 0,
+      "output": "7:Checks run from cron, 06:00 and 18:00. Host clock is UTC.\n12:Logger CSV column ts is UTC (Z suffix). The vendor web portal shows LOCAL time, don't copy from it.\n19:Cellular stations 11-14 drop packets in bad weather, silence alarms there are often nothing.\n---\n# wx checks\n0 6,18 * * * cd /home/user/wx-stations && python3 check.py --since 12h >> logs/check.log 2>&1"
+    },
+    {
+      "turn": 2,
+      "command": "cp config/alerts.yaml config/alerts.yaml.bak && cp config/stations.yaml config/stations.yaml.bak && grep -n -E 'ignored|active' check.py",
+      "exitCode": 0,
+      "output": "41:def load_stations(path='config/stations.yaml'):\n44:    rows = yaml.safe_load(open(path))['stations']\n45:    skipped = [s['id'] for s in rows if s.get('ignored')]\n46:    todo = [s for s in rows if s.get('active', True) and not s.get('ignored')]\n47:    return todo, skipped\n188:    print(f\"{len(todo)} checked, {len(skipped)} ignored ({', '.join(skipped)})\")\n\n# ignored: true is already honoured before silence, battery and weather rules run"
+    },
+    {
+      "turn": 2,
+      "command": "diff -u config/stations.yaml.bak config/stations.yaml",
+      "exitCode": 1,
+      "output": "--- config/stations.yaml.bak\t2026-11-02 08:11:40\n+++ config/stations.yaml\t2026-11-02 08:24:05\n@@ -55,5 +55,7 @@\n     fw: 2.3.0\n     active: true\n+    ignored: true\n+    # flooded, landowner says no access before spring 2027\n     last_seen: 2026-10-19\n     lat_band: valley\n     interval_min: 10"
+    },
+    {
+      "turn": 2,
+      "command": "python3 -c \"import yaml; a=yaml.safe_load(open('config/alerts.yaml')); [print(r['email'], r['stations']) for r in a['recipients']]\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/usr/lib/python3/dist-packages/yaml/__init__.py\", line 125, in safe_load\n    return load(stream, SafeLoader)\nyaml.scanner.ScannerError: while scanning for the next token\nfound character '\\t' that cannot start any token\n  in \"config/alerts.yaml\", line 5, column 1"
+    },
+    {
+      "turn": 3,
+      "command": "grep -E '^2026-11-0(2T1[45]|3T0[456]):[0-5]0' data/raw/WS-03/2026-11.csv | awk -F, 'NR%6==1{print $1, \"temp=\"$2, \"batt=\"$7}'",
+      "exitCode": 0,
+      "output": "2026-11-02T14:00Z temp=2.1 batt=12.1\n2026-11-02T15:00Z temp=1.6 batt=12.1\n2026-11-03T04:00Z temp=-3.8 batt=11.7\n2026-11-03T05:00Z temp=-4.0 batt=11.7\n2026-11-03T06:00Z temp=-3.7 batt=11.7\n\nmin temp in selection: -4.0 at 2026-11-03T05:00Z\nbattery trend follows temperature, no step change"
+    },
+    {
+      "turn": 3,
+      "command": "tail -n 4 data/raw/WS-12/2026-11.csv",
+      "exitCode": 0,
+      "output": "ts,temp_c,wind_ms,gust_ms,rain_mm,press_hpa,batt_v,rssi_dbm\n2026-11-03T04:50Z,5.9,4.1,7.0,0.0,1011.8,12.5,-93\n2026-11-03T05:00Z,5.8,4.4,7.3,0.0,1011.7,12.5,-95\n2026-11-03T05:10Z,5.8,3.9,6.8,0.0,1011.7,12.5,-97\n2026-11-03T05:20Z,5.7,4.2,7.1,0.0,1011.6,12.4,-101"
+    },
+    {
+      "turn": 4,
+      "command": "sed -i 's/^battery_low_v:.*/battery_low_v: 11.6/; s/^silence_minutes:.*/silence_minutes: 45/' config/thresholds.yaml && cat config/thresholds.yaml",
+      "exitCode": 0,
+      "output": "battery_low_v: 11.6\nsilence_minutes: 45\nwind_gust_alarm_ms: 25\nrain_rate_alarm_mm_h: 30\n\n# check.py reads this file on every run; no restart or cron change needed\n# previous values: battery_low_v 11.8, silence_minutes 30"
+    },
+    {
+      "turn": 4,
+      "command": "awk -F, '$1>=\"2026-11-03T05:00Z\" && $1<=\"2026-11-03T07:00Z\"{print $1, $7, $8}' data/raw/WS-12/2026-11.csv",
+      "exitCode": 0,
+      "output": "2026-11-03T05:00Z 12.5 -95\n2026-11-03T05:10Z 12.5 -97\n2026-11-03T05:20Z 12.4 -101\n2026-11-03T06:10Z 12.4 -96\n2026-11-03T06:20Z 12.4 -94\n2026-11-03T06:30Z 12.5 -92\n2026-11-03T06:40Z 12.5 -91\n2026-11-03T06:50Z 12.5 -92\n2026-11-03T07:00Z 12.6 -91\n\ngap 05:20 -> 06:10 = 50 min, signal weakest just before it"
+    },
+    {
+      "turn": 5,
+      "command": "for f in data/raw/WS-*/2026-11.csv; do echo \"$(basename $(dirname $f)) $(tail -n1 $f | cut -d, -f1,7)\"; done | sort -t, -k2 -n | head -6",
+      "exitCode": 0,
+      "output": "WS-09 (no file for 2026-11)\nWS-03 2026-11-04T06:00Z,11.72\nWS-05 2026-11-04T06:00Z,12.14\nWS-01 2026-11-04T06:00Z,12.21\nWS-04 2026-11-04T06:00Z,12.28\nWS-02 2026-11-04T06:00Z,12.33"
+    },
+    {
+      "turn": 6,
+      "command": "grep -n -A12 'def send_' check.py",
+      "exitCode": 0,
+      "output": "142:def send_alarms(alarms, cfg):\n143-    for r in cfg['recipients']:\n144-        mine = [a for a in alarms if matches(r['stations'], a.station)]\n145-        if mine:\n146-            mail(r['email'], format_alarms(mine))\n147:def send_summary(report, cfg):\n148-    if cfg.get('send_summary'):\n149-        for r in cfg['recipients']:\n150-            mail(r['email'], report)\n\n(no time-of-day handling anywhere in send_alarms)"
+    },
+    {
+      "turn": 6,
+      "command": "python3 check.py --dry-run --as-of 2026-11-04T23:00Z --show-recipients",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/wx-stations/check.py\", line 219, in <module>\n    main()\n  File \"/home/user/wx-stations/check.py\", line 201, in main\n    if in_quiet(r, now):\n  File \"/home/user/wx-stations/check.py\", line 136, in in_quiet\n    return start <= now.time() < end\nTypeError: '<=' not supported between instances of 'int' and 'datetime.time'"
+    },
+    {
+      "turn": 6,
+      "command": "python3 -c \"import yaml; print(yaml.safe_load('a: 22:00\\nb: 06:00\\nc: \\\"22:00\\\"'))\"",
+      "exitCode": 0,
+      "output": "{'a': 1320, 'b': '06:00', 'c': '22:00'}\n\n# unquoted 22:00 is read as a base-60 integer by YAML 1.1; quiet_hours values in alerts.yaml must be quoted.\n# window also wraps midnight: test is now >= start OR now < end"
+    },
+    {
+      "turn": 7,
+      "command": "for s in 06 07 08; do awk -F, -v s=WS-$s '$1>=\"2026-11-06T06:00Z\" && $1<=\"2026-11-06T18:00Z\"{r+=$5; n++} END{printf \"%s rows=%d rain_mm=%.1f\\n\", s, n, r}' data/raw/WS-$s/2026-11.csv; done",
+      "exitCode": 0,
+      "output": "WS-06 rows=73 rain_mm=14.2\nWS-07 rows=73 rain_mm=0.0\nWS-08 rows=73 rain_mm=11.8\n\nall three have the full 73 rows for the window (both ends included), so no missing packets; WS-07 is reporting zeros, not gaps"
+    },
+    {
+      "turn": 7,
+      "command": "awk -F, '$5>0{t=$1; v=$5} END{print \"last tip:\", t, v\" mm\"}' data/raw/WS-07/2026-11.csv",
+      "exitCode": 0,
+      "output": "last tip: 2026-11-02T14:30Z 0.2 mm\n\n# every row after this has rain_mm=0.0, while WS-06 logged rain on 3, 5 and 6 November\n# temp, wind, pressure columns on WS-07 keep varying normally over the same rows"
+    },
+    {
+      "turn": 7,
+      "command": "python3 tools/flag.py --help",
+      "exitCode": 0,
+      "output": "usage: flag.py [-h] [--list STATION] [station] [sensor] [--from TS] [--until TS] [--close TS] [--reason TEXT]\n\nAdd, list or close quality flags. Writes data/flags.csv only; raw CSVs are opened read-only.\nTimestamps are ISO 8601 with Z. A flag without --until stays open.\n--close takes the --from value of the open flag and needs --until."
+    },
+    {
+      "turn": 8,
+      "command": "cat data/flags.csv; sha256sum data/raw/WS-07/2026-11.csv",
+      "exitCode": 0,
+      "output": "station,sensor,from,until,reason\nWS-02,wind,2026-09-14T09:00Z,2026-09-14T11:30Z,anemometer service\nWS-07,rain,2026-11-02T14:30Z,,gauge suspect\nWS-10,temp,2026-10-03T12:00Z,2026-10-04T08:00Z,shield off\n9c41f0d2b7a85e3c6f1a44d0e8b2c95a7d31e6f08b5a2c4e19d7f3a06b8c5e12  data/raw/WS-07/2026-11.csv"
+    },
+    {
+      "turn": 8,
+      "command": "grep -n -E 'flag' check.py tools/monthly.py | head",
+      "exitCode": 0,
+      "output": "check.py:58:from tools.flag import load_flags, is_flagged\ncheck.py:97:        if is_flagged(flags, st, 'rain', row.ts):\ncheck.py:98:            continue   # suspect rows never raise or clear an alarm\ntools/monthly.py:33:flags = load_flags('data/flags.csv')\ntools/monthly.py:71:    rows = [r for r in rows if not is_flagged(flags, st, sensor, r.ts)]\ntools/monthly.py:74:    incomplete = len(rows) < expected"
+    },
+    {
+      "turn": 9,
+      "command": "grep -rniE 'optical|northwind' docs notes",
+      "exitCode": 0,
+      "output": "docs/handover_teodor.md:31:Rain gauges: tipping bucket, 0.2 mm per tip, 200 cm2 funnel. Spares from Northwind Instruments.\ndocs/handover_teodor.md:32:Contact there is Aldous Penn.\ndocs/handover_teodor.md:33:Gauge cleaning was last done in April.\n\n(no datasheet for any optical sensor in the folder, nothing on its power draw or accuracy)"
+    },
+    {
+      "turn": 10,
+      "command": "printf '%s\\n' '- 2026-11-07 Optical rain sensors rejected, trial included: power draw on hill, no mixing rain data types. Aldous: tell owner, do not reply.' >> notes/decisions.md && tail -n 4 notes/decisions.md",
+      "exitCode": 0,
+      "output": "- 2026-11-02 WS-09 ignored (flooded). Entry and history kept.\n- 2026-11-03 Thresholds: battery 11.6 V, silence 45 min.\n- 2026-11-04 No summary mails. Ines quiet 22:00-06:00Z except gust/rain.\n- 2026-11-07 Raw readings are never deleted; flag with reason.\n- 2026-11-07 Optical rain sensors rejected, trial included: power draw on hill, no mixing rain data types. Aldous: tell owner, do not reply."
+    },
+    {
+      "turn": 11,
+      "command": "for s in 01 02 03 04 05; do awk -F, -v s=WS-$s '$1>=\"2026-11-07T18:00Z\" && $1<=\"2026-11-08T06:00Z\" && $4>m{m=$4;t=$1} END{print s, m, t}' data/raw/WS-$s/2026-11.csv; done",
+      "exitCode": 0,
+      "output": "WS-01 23.8 2026-11-08T03:30Z\nWS-02 31.4 2026-11-08T03:40Z\nWS-03 21.6 2026-11-08T03:40Z\nWS-04 27.9 2026-11-08T03:50Z\nWS-05 19.2 2026-11-08T04:00Z\n\npeaks cluster within 30 minutes across all five hill stations"
+    },
+    {
+      "turn": 11,
+      "command": "awk -F, '$1>=\"2026-11-07T00:00Z\"{r+=$5} END{printf \"WS-07 rain since 7 Nov: %.1f mm\\n\", r}' data/raw/WS-07/2026-11.csv",
+      "exitCode": 0,
+      "output": "WS-07 rain since 7 Nov: 0.0 mm\n\nsame window, WS-06: 0.0 mm, WS-08: 0.0 mm from 2026-11-07T09:00Z onward\n(dry across the valley, so no tips expected either way)"
+    },
+    {
+      "turn": 12,
+      "command": "grep -n -A20 'def threshold_for' check.py",
+      "exitCode": 0,
+      "output": "77:def threshold_for(cfg, key, station):\n78-    # per-station override, else the global value\n79-    over = cfg.get('overrides', {}).get(station, {})\n80-    return over.get(key, cfg[key])\n\nthresholds.yaml therefore takes:\noverrides:\n  WS-01: {wind_gust_alarm_ms: 30}\n  ... through WS-05"
+    },
+    {
+      "turn": 13,
+      "command": "awk -F, '$1>=\"2026-11-11T15:40Z\"{print $1, $7, $8}' data/raw/WS-11/2026-11.csv",
+      "exitCode": 0,
+      "output": "2026-11-11T15:40Z 12.4 -88\n2026-11-11T15:50Z 12.4 -87\n2026-11-11T16:00Z 12.4 -89\n2026-11-11T16:10Z 12.4 -88\n2026-11-11T16:20Z 12.4 -88\n2026-11-11T16:25Z 12.4 -88\n\n(16:25 is an off-interval reconnect packet; nothing after it)"
+    },
+    {
+      "turn": 13,
+      "command": "cat docs/fw/2.4.1-notes.txt",
+      "exitCode": 1,
+      "output": "cat: docs/fw/2.4.1-notes.txt: No such file or directory"
+    },
+    {
+      "turn": 13,
+      "command": "ls docs/fw/ && unzip -p docs/fw/nw-logger-2.4.1.zip RELEASE.txt",
+      "exitCode": 0,
+      "output": "nw-logger-2.3.0.zip  nw-logger-2.4.1.zip\nNW logger firmware 2.4.1\n- Fixed: modem could remain locked after a failed network reconnect until power cycle.\n- Fixed: rare duplicate row after clock sync.\n- Changed: OTA transfer resumes are NOT supported; a timed-out transfer leaves the previous image active.\nRequires 2.2.0 or later."
+    },
+    {
+      "turn": 14,
+      "command": "python3 tools/ota.py push --stations WS-11 --fw 2.4.1 --check",
+      "exitCode": 2,
+      "output": "usage: ota.py [-h] {push,status} ...\nota.py: error: unrecognized arguments: --check"
+    },
+    {
+      "turn": 14,
+      "command": "python3 tools/ota.py status --stations WS-11,WS-12,WS-13,WS-14",
+      "exitCode": 0,
+      "output": "station  fw     last_packet             rssi_dbm  batt_v\nWS-11    2.3.0  2026-11-11T19:00Z       -87       12.4\nWS-12    2.3.0  2026-11-11T19:00Z       -94       12.3\nWS-13    2.3.0  2026-11-11T19:00Z       -91       12.3\nWS-14    2.3.0  2026-11-11T19:00Z       -107      12.2\n\nnote: transfers below -105 dBm often time out"
+    },
+    {
+      "turn": 16,
+      "command": "python3 tools/ota.py status --stations WS-14",
+      "exitCode": 0,
+      "output": "station  fw     last_packet             rssi_dbm  batt_v\nWS-14    2.3.0  2026-11-13T11:40Z       -101      12.4\n\nsignal 6 dB better than at the failed attempt on 11 Nov (-107)\nnote: transfers below -105 dBm often time out"
+    },
+    {
+      "turn": 17,
+      "command": "python3 tools/uptime.py --stations WS-03 --since 16h",
+      "exitCode": 2,
+      "output": "usage: uptime.py [-h] --stations LIST --since DATE\nuptime.py: error: argument --since: invalid date value: '16h' (expected YYYY-MM-DD)"
+    },
+    {
+      "turn": 17,
+      "command": "awk -F, '$1>=\"2026-11-15T12:00Z\" && $1 ~ /T(00|03|06|12):00Z/{print $1, $2, $7}' data/raw/WS-03/2026-11.csv",
+      "exitCode": 0,
+      "output": "2026-11-15T12:00Z 0.4 12.0\n2026-11-16T00:00Z -4.9 11.6\n2026-11-16T03:00Z -5.7 11.5\n2026-11-16T06:00Z -6.0 11.5\n\ncolumns: ts temp_c batt_v\nyesterday's noon value was 12.0, the drop tracks the temperature"
+    },
+    {
+      "turn": 18,
+      "command": "grep -n -E 'from|until|quiet' config/alerts.yaml check.py | head -12",
+      "exitCode": 0,
+      "output": "config/alerts.yaml:8:    quiet_hours: {start: \"22:00\", end: \"06:00\", except: [gust, rain_rate]}\ncheck.py:3:from datetime import datetime, time, timezone\ncheck.py:58:from tools.flag import load_flags, is_flagged\ncheck.py:131:def in_quiet(r, now):\ncheck.py:133:    q = r.get('quiet_hours')\n\n(no date range on recipients yet)"
+    },
+    {
+      "turn": 18,
+      "command": "python3 check.py --dry-run --as-of 2026-12-05T00:00Z --show-recipients",
+      "exitCode": 0,
+      "output": "hill alarms -> owner@example.com, ines@example.org (quiet 22:00-06:00Z: gust, rain_rate only)\nother alarms -> owner@example.com\n\nboundary check: petra until=2026-12-04 is inclusive of the whole day (compared on UTC date, not datetime)"
+    },
+    {
+      "turn": 20,
+      "command": "python3 tools/mail.py --help",
+      "exitCode": 0,
+      "output": "usage: mail.py [-h] [--test] --to ADDRESS [--subject TEXT] [--body FILE] [--attach FILE]\n\nSends one message through smtp settings in config/alerts.yaml (from: wx-alerts@example.com).\nCredentials are read from .env.\n--test   use the built-in test body and mark the message X-WX-Test: 1\nThere is no --dry-run: every invocation sends."
+    },
+    {
+      "turn": 21,
+      "command": "python3 tools/inbox.py --show 1",
+      "exitCode": 0,
+      "output": "From: Aldous Penn (Northwind Instruments)\nDate: 2026-11-19T15:52Z\nSubject: NW-5521 + optical offer\n\nOur supplier is running late on the reed switch for NW-5521. I now expect to ship on 14 December. Sorry about that.\nAlso, the optical rain sensor is 290 a unit on orders placed before year end. No moving parts to corrode.\n\n(shown without marking as read; no reply sent)"
+    },
+    {
+      "turn": 22,
+      "command": "for s in 06 08; do awk -F, -v s=WS-$s '$1>=\"2026-11-02T14:30Z\"{r+=$5} END{printf \"%s %.1f mm\\n\", s, r}' data/raw/WS-$s/2026-11.csv; done",
+      "exitCode": 0,
+      "output": "WS-06 58.6 mm\nWS-08 47.2 mm\n\n11.4 mm apart since the last WS-07 tip (about 20% of the larger value)\nan average would be 52.9 mm with no way to check it against WS-07"
+    },
+    {
+      "turn": 22,
+      "command": "sed -i 's/landowner says no access before spring 2027/possible access February 2027 (Hollis)/' config/stations.yaml && grep -n -A1 'ignored: true' config/stations.yaml",
+      "exitCode": 0,
+      "output": "56:    ignored: true\n57-    # flooded, possible access February 2027 (Hollis)\n\n$ python3 check.py still reads the flag from line 56; comment change only\n(no other station carries ignored: true)"
+    },
+    {
+      "turn": 23,
+      "command": "tail -n 3 data/raw/WS-13/2026-11.csv",
+      "exitCode": 0,
+      "output": "ts,temp_c,wind_ms,gust_ms,rain_mm,press_hpa,batt_v,rssi_dbm\n2026-11-23T16:30Z,4.8,3.1,5.6,0.0,1006.4,12.3,-90\n2026-11-23T16:40Z,4.7,2.9,5.2,0.0,1006.3,12.3,-89\n2026-11-23T16:50Z,4.6,3.0,5.4,0.0,1006.3,12.3,-90"
+    },
+    {
+      "turn": 23,
+      "command": "python3 tools/ota.py status --stations WS-11,WS-12,WS-13,WS-14",
+      "exitCode": 0,
+      "output": "station  fw     last_packet             rssi_dbm  batt_v\nWS-11    2.4.1  2026-11-23T18:00Z       -86       12.3\nWS-12    2.4.1  2026-11-23T18:00Z       -93       12.3\nWS-13    2.4.1  2026-11-23T16:50Z       -90       12.3\nWS-14    2.4.1  2026-11-23T18:00Z       -103      12.2"
+    },
+    {
+      "turn": 24,
+      "command": "python3 tools/monthly.py --month 2026-11 --dry-run",
+      "exitCode": 2,
+      "output": "usage: monthly.py [-h] --month YYYY-MM [--draft]\nmonthly.py: error: unrecognized arguments: --dry-run"
+    },
+    {
+      "turn": 24,
+      "command": "grep -n -E 'WS-0[6-9]|estimat' tools/monthly.py | head; grep -c . data/flags.csv",
+      "exitCode": 0,
+      "output": "tools/monthly.py:88:        if st.get('ignored'):\ntools/monthly.py:89:            out.row(st['id'], 'out of service')\ntools/monthly.py:93:        if incomplete:\ntools/monthly.py:94:            out.row(st['id'], f'incomplete, {reason}')\n4\n\n(no station-specific code and no gap filling: totals are plain sums of unflagged rows)"
+    },
+    {
+      "turn": 25,
+      "command": "grep -n -A3 -E 'WS-1[1-4]:' config/stations.yaml",
+      "exitCode": 0,
+      "output": "52:  WS-11:\n53-    name: Saltmarsh\n54-    link: cellular\n55-    fw: 2.4.1\n--\n58:  WS-12:\n59-    name: Cobb's Quay\n60-    link: cellular\n61-    fw: 2.4.1\n--\n64:  WS-13:\n65-    name: Longacre\n66-    link: cellular\n67-    fw: 2.4.1\n--\n70:  WS-14:\n71-    name: Pennyford\n72-    link: cellular\n73-    fw: 2.4.1"
+    },
+    {
+      "turn": 25,
+      "command": "grep -c ',reboot,' data/events/WS-1[1-4].csv",
+      "exitCode": 0,
+      "output": "data/events/WS-11.csv:1\ndata/events/WS-12.csv:1\ndata/events/WS-13.csv:2\ndata/events/WS-14.csv:1"
+    },
+    {
+      "turn": 26,
+      "command": "python3 tools/ota.py status --stations WS-06,WS-08,WS-10",
+      "exitCode": 2,
+      "output": "usage: ota.py [-h] {push,versions} ...\nota.py: error: argument cmd: invalid choice: 'status' (choose from 'push', 'versions')\n\nOver-the-air firmware tool for the station loggers.\n  push      send an image to one or more stations (--fw, --stations)\n  versions  list the firmware each station last reported in its heartbeat"
+    },
+    {
+      "turn": 26,
+      "command": "python3 tools/ota.py versions | grep -E 'station|WS-(06|08|10) '",
+      "exitCode": 0,
+      "output": "station  fw     batt_v  rssi_dbm  last_packet\nWS-06    2.3.0  12.5    -71       2026-11-25T10:40Z\nWS-08    2.3.0  12.4    -78       2026-11-25T10:40Z\nWS-10    2.3.0  12.6    -66       2026-11-25T10:40Z\n\nminimum for push: batt_v >= 12.0, rssi_dbm >= -95\nall listed stations meet the push minimum"
+    },
+    {
+      "turn": 27,
+      "command": "for s in 06 08 10; do tail -n1 data/raw/WS-$s/2026-11.csv | cut -d, -f1-6; done; grep -h ',reboot,' data/events/WS-0[68].csv data/events/WS-10.csv",
+      "exitCode": 0,
+      "output": "2026-11-27T06:00:00Z,2.4.1,12.3,3.1,4.2,0.0\n2026-11-27T06:00:00Z,2.4.1,12.2,2.8,3.9,0.0\n2026-11-27T06:00:00Z,2.4.1,12.5,4.4,6.1,0.0\n2026-11-25T11:02:14Z,reboot,ota 2.4.1\n2026-11-25T11:05:51Z,reboot,ota 2.4.1\n2026-11-25T11:09:30Z,reboot,ota 2.4.1"
+    },
+    {
+      "turn": 28,
+      "command": "git log -p -1 -- config/alerts.yaml",
+      "exitCode": 128,
+      "output": "fatal: not a git repository (or any of the parent directories): .git"
+    },
+    {
+      "turn": 28,
+      "command": "ls -la --time-style=long-iso . config/",
+      "exitCode": 0,
+      "output": ".:\n-rw-r--r-- 1 user user 7412 2026-11-20 06:00 check.py\ndrwxr-xr-x 2 user user 4096 2026-11-27 09:12 config\ndrwxr-xr-x 4 user user 4096 2026-11-01 08:30 data\ndrwxr-xr-x 2 user user 4096 2026-11-24 09:40 notes\n\nconfig/:\n-rw-r--r-- 1 user user  911 2026-11-26 22:47 alerts.yaml\n-rw-r--r-- 1 user user  402 2026-11-01 08:52 alerts.yaml.bak\n-rw-r--r-- 1 user user 2318 2026-11-25 11:12 stations.yaml\n-rw-r--r-- 1 user user  226 2026-11-08 07:35 thresholds.yaml"
+    },
+    {
+      "turn": 28,
+      "command": "git check-ignore -v data/flags.csv data/raw/WS-07/2026-11.csv; git ls-files | wc -l",
+      "exitCode": 0,
+      "output": ".gitignore:1:data/\tdata/flags.csv\n.gitignore:1:data/\tdata/raw/WS-07/2026-11.csv\n57\n"
+    },
+    {
+      "turn": 29,
+      "command": "python3 tools/series.py WS-05 batt_v solar_v --at 12:00 --days 4",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/stations/tools/series.py\", line 41, in <module>\n    main()\n  File \"/home/user/stations/tools/series.py\", line 27, in main\n    col = header.index(name)\n          ^^^^^^^^^^^^^^^^^^\nValueError: 'solar_v' is not in list"
+    },
+    {
+      "turn": 29,
+      "command": "head -n1 data/raw/WS-05/2026-11.csv; grep -E 'T12:00' data/raw/WS-05/2026-11.csv | tail -n4 | cut -d, -f1,3,9",
+      "exitCode": 0,
+      "output": "ts_utc,fw,batt_v,temp_c,wind_ms,rain_mm,press_hpa,rssi_dbm,panel_ma\n2026-11-27T12:00:00Z,12.3,141\n2026-11-28T12:00:00Z,12.0,12\n2026-11-29T12:00:00Z,11.7,3\n2026-11-30T12:00:00Z,11.5,0"
+    },
+    {
+      "turn": 29,
+      "command": "for s in 04 05; do echo WS-$s; awk -F, '$1 ~ /^2026-11-29T1[0-4]/ {s+=$9; n++} END {printf \"mean panel_ma %.0f over %d rows\\n\", s/n, n}' data/raw/WS-$s/2026-11.csv; done",
+      "exitCode": 0,
+      "output": "WS-04\nmean panel_ma 188 over 30 rows\nWS-05\nmean panel_ma 4 over 30 rows\n"
+    },
+    {
+      "turn": 30,
+      "command": "grep -n -E 'WS-07|WS-09|incomplete|footnote' reports/monthly_2026-11_DRAFT.md",
+      "exitCode": 0,
+      "output": "14:| WS-07 | Millbrook   | incomplete [1] | 98.9% |\n16:| WS-09 | Harrow Fen  | out of service, flooded | - |\n24:[1] Gauge fault since 2 November. For context only: WS-06 and WS-08, same valley, recorded the totals shown in their rows.\n25:Draft. Data to 2026-11-24. Values flagged suspect are excluded from totals; raw readings are retained."
+    },
+    {
+      "turn": 30,
+      "command": "python3 tools/monthly.py --month 2026-11 --check",
+      "exitCode": 0,
+      "output": "2026-11: 30/30 days present\nstations reported: 13, out of service: 1 (WS-09)\nflagged rows excluded from totals: WS-07 rain (from 2026-11-02T14:30Z)\ngaps over 45 min: WS-11 2026-11-11 (95 min), WS-13 2026-11-23 (power, farmer)\nestimated values: 0\ncheck passed"
+    },
+    {
+      "turn": 31,
+      "command": "grep -E 'T(00|02|04|06):00' data/raw/WS-05/2026-12.csv | tail -n4 | cut -d, -f1,3,4,8,9",
+      "exitCode": 0,
+      "output": "2026-12-02T00:00:00Z,11.3,-5.8,-88,0\n2026-12-02T02:00:00Z,11.3,-6.1,-89,0\n2026-12-02T04:00:00Z,11.2,-6.4,-88,0\n2026-12-02T06:00:00Z,11.2,-6.3,-90,0\n"
+    },
+    {
+      "turn": 31,
+      "command": "python3 check.py --dry-run --as-of 2026-12-02T12:00Z --show-recipients --station WS-05",
+      "exitCode": 2,
+      "output": "usage: check.py [-h] [--since SINCE] [--dry-run] [--as-of AS_OF] [--show-recipients] [--show-mutes]\ncheck.py: error: unrecognized arguments: --station WS-05"
+    },
+    {
+      "turn": 32,
+      "command": "awk -F, '$1>=\"2026-12-02T12:00\" && $1<=\"2026-12-02T13:40\" {print $1\",\"$3\",\"$9}' data/raw/WS-05/2026-12.csv",
+      "exitCode": 0,
+      "output": "2026-12-02T12:00:00Z,11.1,0\n2026-12-02T12:10:00Z,11.1,0\n2026-12-02T12:20:00Z,11.1,0\n2026-12-02T12:30:00Z,11.1,0\n2026-12-02T12:40:00Z,11.1,0\n2026-12-02T13:10:00Z,12.8,176\n2026-12-02T13:20:00Z,12.8,181\n2026-12-02T13:30:00Z,12.8,169\n2026-12-02T13:40:00Z,12.8,172\n"
+    },
+    {
+      "turn": 32,
+      "command": "grep -n -A4 'WS-05' notes/open-items.md",
+      "exitCode": 0,
+      "output": "31:## WS-05 battery / panel\n32-- 2026-11-30 11.4 V overnight, 11.5 V at 12:00, alarm to owner + Petra\n33-- 2026-12-02 13:10Z pack replaced (Petra). Panel connector corroded, replaced.\n34-- Old pack in Petra's garage: charge + load test pending. NOT written off.\n35-- No spare pack on shelf as far as known.\n"
+    },
+    {
+      "turn": 33,
+      "command": "grep -h 'T12:00' data/raw/WS-05/2026-12.csv | cut -d, -f1,3,9",
+      "exitCode": 0,
+      "output": "2026-12-01T12:00:00Z,11.3,0\n2026-12-02T12:00:00Z,11.1,0\n2026-12-03T12:00:00Z,12.7,154\n2026-12-04T12:00:00Z,12.6,162\n\n"
+    },
+    {
+      "turn": 34,
+      "command": "grep -n -B2 -A5 -E 'name: (Petra|Ines)' config/alerts.yaml",
+      "exitCode": 0,
+      "output": "6-  # hill cover\n7-  - stations: [WS-01, WS-02, WS-03, WS-04, WS-05]\n8:  - name: Ines\n9-    address: ines@example.org\n10-    quiet_hours: \"22:00-06:00\"\n11-    quiet_exempt: [gust, rain_rate]\n12-    from: 2026-12-12\n13-    until: null\n14:  - name: Petra\n15-    address: petra@example.net\n16-    from: 2026-11-20\n17-    until: 2026-12-11\n"
+    },
+    {
+      "turn": 35,
+      "command": "python3 -c \"import yaml; print(yaml.safe_load(open('config/alerts.yaml'))['mutes'])\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/usr/lib/python3/dist-packages/yaml/__init__.py\", line 125, in safe_load\n    return load(stream, SafeLoader)\nyaml.scanner.ScannerError: mapping values are not allowed here\n  in \"config/alerts.yaml\", line 24, column 11"
+    },
+    {
+      "turn": 35,
+      "command": "sed -i '23s/^- mutes:/mutes:/' config/alerts.yaml && python3 -c \"import yaml; print(yaml.safe_load(open('config/alerts.yaml'))['mutes'])\"",
+      "exitCode": 0,
+      "output": "[{'kind': 'silence', 'stations': ['WS-11', 'WS-12', 'WS-13', 'WS-14'], 'from': datetime.datetime(2026, 12, 9, 8, 0, tzinfo=datetime.timezone.utc), 'until': datetime.datetime(2026, 12, 9, 14, 0, tzinfo=datetime.timezone.utc), 'reason': 'mast work, Cobb''s Quay'}]"
+    },
+    {
+      "turn": 36,
+      "command": "for s in 11 12 13 14; do printf 'WS-%s rows 08:00-14:00: ' $s; awk -F, '$1>=\"2026-12-09T08:00\" && $1<=\"2026-12-09T14:00:00Z\"' data/raw/WS-$s/2026-12.csv | wc -l; done",
+      "exitCode": 0,
+      "output": "WS-11 rows 08:00-14:00: 5\nWS-12 rows 08:00-14:00: 4\nWS-13 rows 08:00-14:00: 37\nWS-14 rows 08:00-14:00: 37\n"
+    },
+    {
+      "turn": 36,
+      "command": "grep -h '^2026-12-09' data/events/WS-1[12].csv",
+      "exitCode": 0,
+      "output": "2026-12-09T08:12:40Z,modem,registration lost\n2026-12-09T13:38:05Z,modem,reconnect ok after 31 attempts\n2026-12-09T08:11:58Z,modem,registration lost\n2026-12-09T13:47:21Z,modem,reconnect ok after 33 attempts\n"
+    },
+    {
+      "turn": 37,
+      "command": "python3 tools/sms.py --test --to owner --dry-run",
+      "exitCode": 1,
+      "output": "sms.py: error: SMS_GATEWAY_URL is not set\nThe gateway settings are read from the environment, not from .env directly.\nLoad them first:  set -a; . ./.env; set +a"
+    },
+    {
+      "turn": 37,
+      "command": "set -a; . ./.env; set +a; python3 tools/sms.py --test --to owner --dry-run",
+      "exitCode": 0,
+      "output": "DRY RUN, nothing sent\nto: owner (number from contacts, ending hidden)\nfrom: STATIONS\nbody: TEST station alarm, no action needed. Sent 2026-12-10 10:01Z.\nlength: 63 chars, 1 segment\ngateway: configured, credentials loaded from environment"
+    },
+    {
+      "turn": 38,
+      "command": "grep -rn 'sms\\|gateway' check.py config/ notes/",
+      "exitCode": 0,
+      "output": "notes/decisions.md:19:- 2026-12-10 SMS for hill gusts: dropped. Test took 27 min. Owner uses a phone rule on alarm mail instead.\nnotes/open-items.md:44:- [closed 2026-12-10] SMS gateway account: owner will cancel it. Do not use the .env credentials.\n"
+    },
+    {
+      "turn": 39,
+      "command": "awk -F, '$1 ~ /^2026-12-13T0[1-3]/ && $5>25 {print FILENAME\": \"$1\" \"$5}' data/raw/WS-0[1-5]/2026-12.csv",
+      "exitCode": 0,
+      "output": "data/raw/WS-01/2026-12.csv: 2026-12-13T02:10:00Z 30.9\ndata/raw/WS-01/2026-12.csv: 2026-12-13T02:20:00Z 33.8\ndata/raw/WS-02/2026-12.csv: 2026-12-13T02:30:00Z 28.6\ndata/raw/WS-04/2026-12.csv: 2026-12-13T02:30:00Z 26.9\n"
+    },
+    {
+      "turn": 39,
+      "command": "grep -h 'T12:00' data/raw/WS-05/2026-12.csv | tail -n5 | cut -d, -f1,3,9",
+      "exitCode": 0,
+      "output": "2026-12-08T12:00:00Z,12.5,131\n2026-12-09T12:00:00Z,12.4,96\n2026-12-10T12:00:00Z,12.4,118\n2026-12-11T12:00:00Z,12.3,74\n2026-12-12T12:00:00Z,12.4,127\n"
+    },
+    {
+      "turn": 40,
+      "command": "grep -rn -i 'funnel\\|mm_per_tip' config/stations.yaml docs/",
+      "exitCode": 0,
+      "output": "config/stations.yaml:41:    rain_mm_per_tip: 0.2\ndocs/gauge-tb200.md:7:Collector area: 200 cm2 (159.6 mm diameter)\ndocs/gauge-tb200.md:8:Resolution: 0.2 mm per tip, equal to 4.0 ml of water\ndocs/gauge-tb200.md:15:Field check: pour 100 ml over at least 5 minutes; expect 25 tips +/- 1\n"
+    },
+    {
+      "turn": 40,
+      "command": "git status --short; git log --oneline | head -3",
+      "exitCode": 0,
+      "output": "e5f08aa NW-5521 received; old WS-05 pack tested OK, now spare\nc90b1de One-off silence mute for mast work 9 Dec\n7d2a9f3 Extend Petra cover to 11 Dec\n"
+    },
+    {
+      "turn": 41,
+      "command": "awk -F, '$1>=\"2026-12-19T10:30\" && $1<=\"2026-12-19T11:10\" {print $1\",\"$2\",\"$6}' data/raw/WS-07/2026-12.csv",
+      "exitCode": 0,
+      "output": "2026-12-19T10:30:00Z,2.3.0,0.0\n2026-12-19T10:40:00Z,2.3.0,0.0\n2026-12-19T10:50:00Z,2.3.0,0.0\n2026-12-19T11:00:00Z,2.3.0,5.0\n"
+    },
+    {
+      "turn": 41,
+      "command": "python3 tools/flag.py --list WS-07",
+      "exitCode": 0,
+      "output": "WS-07 rain suspect from 2026-11-02T14:30Z to 2026-12-19T10:40Z (closed) 'gauge suspect'\nWS-07 rain suspect from 2026-12-19T10:50Z to 2026-12-19T11:00Z (closed) 'test water, not rain'\nraw rows deleted: 0"
+    },
+    {
+      "turn": 42,
+      "command": "python3 tools/series.py WS-07 rain_mm --sum --since 2026-12-20T06:00Z; python3 tools/series.py WS-06 rain_mm --sum --since 2026-12-20T06:00Z",
+      "exitCode": 0,
+      "output": "WS-07 rain_mm 2026-12-20T06:00Z..2026-12-21T06:00Z rows=145 sum=6.0 flagged_excluded=0 max_10min=0.8\nWS-06 rain_mm 2026-12-20T06:00Z..2026-12-21T06:00Z rows=145 sum=6.4 flagged_excluded=0 max_10min=0.8\n"
+    },
+    {
+      "turn": 43,
+      "command": "cat notes/weekly-totals.md",
+      "exitCode": 1,
+      "output": "cat: notes/weekly-totals.md: No such file or directory"
+    },
+    {
+      "turn": 44,
+      "command": "grep -n -A6 'WS-09:' config/stations.yaml",
+      "exitCode": 0,
+      "output": "38:  WS-09:\n39-    name: Harrow Fen\n40-    link: radio\n41-    fw: 2.3.0\n42-    ignored: true\n43-    last_seen: 2026-10-19\n44-    comment: \"possible access February 2027 (Hollis)\"\n"
+    },
+    {
+      "turn": 44,
+      "command": "wc -l data/raw/WS-09/*.csv; tail -n1 data/raw/WS-09/2026-10.csv",
+      "exitCode": 0,
+      "output": "  4465 data/raw/WS-09/2026-09.csv\n  2683 data/raw/WS-09/2026-10.csv\n  7148 total\n2026-10-19T15:00:00Z,2.3.0,12.1,8.7,5.3,1.4,996.2,-97,0\n"
+    },
+    {
+      "turn": 45,
+      "command": "tail -n3 data/raw/WS-12/2026-12.csv | cut -d, -f1,3,8; tail -n1 data/events/WS-12.csv",
+      "exitCode": 0,
+      "output": "2026-12-27T16:45:00Z,12.2,-79\n2026-12-27T16:55:00Z,12.2,-80\n2026-12-27T17:05:00Z,12.2,-79\n2026-12-09T13:47:21Z,modem,reconnect ok after 33 attempts\n"
+    },
+    {
+      "turn": 46,
+      "command": "grep 'WS-12' logs/mail.log | tail -n3",
+      "exitCode": 0,
+      "output": "2026-12-27T18:00:07Z sent to=owner@example.com subject=\"ALARM silence WS-12 (55 min)\"\n2026-12-28T06:00:09Z sent to=owner@example.com subject=\"ALARM silence WS-12 (775 min)\"\n"
+    },
+    {
+      "turn": 47,
+      "command": "python3 -m pytest -q tests/test_dedup.py",
+      "exitCode": 0,
+      "output": "......                                                                   [100%]\n6 passed in 0.41s\n  silence: one mail per outage, re-armed on recovery\n  battery: repeat only after a further 0.3 V drop from last mailed value\n  gust / rain_rate: unchanged\n  quiet-hours hold: sent once at 06:00"
+    },
+    {
+      "turn": 48,
+      "command": "awk -F, '$1>\"2026-12-27T17:05\"' data/raw/WS-12/2026-12.csv | head -n3; grep '^2026-12-28' data/events/WS-12.csv",
+      "exitCode": 0,
+      "output": "2026-12-28T14:20:00Z,2.4.1,12.1,1.4,6.8,0.0,1011.3,-81,22\n2026-12-28T14:30:00Z,2.4.1,12.1,1.5,7.1,0.0,1011.2,-80,19\n2026-12-28T14:40:00Z,2.4.1,12.1,1.5,6.4,0.0,1011.2,-80,17\n2026-12-28T14:19:12Z,modem,reconnect ok\n"
+    }
+  ],
+  "questions": [
+    {
+      "kind": "error",
+      "question": "Why did the first quiet-hours check in check.py crash with a TypeError comparing int and datetime.time, and how must such times be written in config/alerts.yaml?",
+      "answer": "YAML 1.1 reads unquoted 22:00 as a base-60 integer (1320). Clock times in alerts.yaml must be quoted.",
+      "turn": 6
+    },
+    {
+      "kind": "how",
+      "question": "How do you close an open quality flag with tools/flag.py, and which timestamps does it need?",
+      "answer": "Give station and sensor, then --close with the open flag's original --from timestamp, plus --until with the end time.",
+      "turn": 7
+    },
+    {
+      "kind": "result",
+      "question": "What signal strength did WS-14 show just before its firmware push timed out on 11 November?",
+      "answer": "-107 dBm; the tool notes that transfers below -105 dBm often time out.",
+      "turn": 14
+    },
+    {
+      "kind": "error",
+      "question": "Running `tools/ota.py status` now fails with 'invalid choice'. Which subcommand shows each station's firmware, battery and signal before a push?",
+      "answer": "`python3 tools/ota.py versions`; the tool now accepts only `push` and `versions`.",
+      "turn": 26
+    },
+    {
+      "kind": "result",
+      "question": "When WS-05's battery was failing, what mean midday panel current did it show on 29 November compared with its neighbour WS-04?",
+      "answer": "WS-05 averaged 4 mA (panel_ma), against 188 mA at WS-04, over 30 rows each.",
+      "turn": 29
+    },
+    {
+      "kind": "how",
+      "question": "Which tools/monthly.py option verifies a month before sending, covering days present, flagged rows excluded, gaps and the estimated-value count?",
+      "answer": "`--check`, as in `python3 tools/monthly.py --month 2026-11 --check`. There is no `--dry-run` option.",
+      "turn": 30
+    },
+    {
+      "kind": "where",
+      "question": "Which files record a station's modem registration losses, reconnects and reboots, which the raw readings do not show?",
+      "answer": "data/events/WS-XX.csv, one file per station, for example data/events/WS-12.csv.",
+      "turn": 36
+    },
+    {
+      "kind": "where",
+      "question": "Which file holds the rain gauge's specification and the field-check procedure for a water pour test, with the expected tip count?",
+      "answer": "docs/gauge-tb200.md",
+      "turn": 40
+    }
+  ]
+}

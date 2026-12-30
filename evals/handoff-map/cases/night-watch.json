@@ -1,0 +1,826 @@
+{
+  "id": "night-watch",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Morning. You're taking over the station checks from Teodor. Fourteen stations, WS-01 to WS-14, config is in the repo under config/. Read through it and tell me what looks off before the schedule starts hitting you. Also, times in reports are UTC, always. Teodor mixed in local time and it cost us a whole afternoon once.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ls config/ && cat config/thresholds.yaml",
+          "exitCode": 0,
+          "output": "alerts.yaml  stations.yaml  thresholds.yaml\nbattery_low_v: 11.8\nsilence_minutes: 30\nwind_gust_alarm_ms: 25\nrain_rate_alarm_mm_h: 30"
+        }
+      ],
+      "files": [],
+      "reply": "I read all three config files. All report times will be UTC.\n\nThree things look off:\n\n1. `stations.yaml` lists WS-09 (Harrow Fen) as active, but its `last_seen` is 2026-10-19, two weeks ago. Either it's dead or the field isn't being updated.\n2. `alerts.yaml` still sends every alarm to teodor@example.com and nobody else. If he has moved on, alarms currently reach no one who is watching.\n3. `silence_minutes: 30` is tight. Stations report every 10 minutes, so three missed packets raise an alarm, and the cellular stations (WS-11 to WS-14) could trip that on a weak signal.\n\nThe other thresholds are battery low at 11.8 V, gust alarm at 25 m/s and rain rate at 30 mm/h. I can't judge those without knowing what your sites normally see.\n\nI haven't changed anything. Who should get alarms now, and do you know what happened to WS-09?"
+    },
+    {
+      "by": "owner",
+      "message": "Alarms go to me, owner@example.com is fine, and Ines Varga at ines@example.org for anything on the hill stations (01 to 05). Drop Teodor. WS-09 is flooded out, the landowner says not before spring. Ignore it completely, no alarms, but don't delete it from the config.",
+      "questions": [],
+      "commands": [
+        { "command": "git diff --stat", "exitCode": 128, "output": "fatal: not a git repository" }
+      ],
+      "files": ["config/alerts.yaml", "config/stations.yaml"],
+      "reply": "Done. Changes:\n\n- `config/alerts.yaml`: removed teodor@example.com. You get all alarms; Ines (ines@example.org) additionally gets those from WS-01 to WS-05.\n- `config/stations.yaml`: WS-09 now has `ignored: true` with the comment \"flooded, landowner says no access before spring 2027\". The station entry and its history stay.\n\nWith `ignored: true`, the check script skips WS-09 for silence, battery and weather alarms. I'll leave it out of the report tables too, with one footnote line saying it's ignored, so nobody later thinks it was forgotten.\n\nThe folder isn't a git repository, so there's no commit and no diff history. Before editing I saved copies as `alerts.yaml.bak` and `stations.yaml.bak` next to the originals. If you want proper version history, I can initialise a repo, but I won't do that unasked.\n\nI haven't sent a test alarm to you or Ines. Say if you want one."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 6h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-12 silent 40 min\nWS-03 battery 11.7V"
+        }
+      ],
+      "files": ["reports/2026-11-03_0600.md"],
+      "reply": "Check at 06:00 UTC on 3 November: 13 stations checked, WS-09 ignored.\n\n- **WS-12 (Cobb's Quay):** silent for 40 minutes, last packet 05:20. It's one of the cellular stations. It reported normally for the five hours before that.\n- **WS-03 (Kestrel Ridge):** battery 11.7 V, just under the 11.8 V limit. The overnight low was -4 °C, and the voltage was 12.1 V yesterday afternoon, so this looks like cold plus no sun rather than a failing battery.\n\nThe other eleven are normal. No gust or rain alarms.\n\nAlarms sent: WS-12 to you; WS-03 to you and Ines.\n\nReport written to `reports/2026-11-03_0600.md`."
+    },
+    {
+      "by": "owner",
+      "message": "11.8 is too twitchy for winter. Those lead-acid packs sag every cold night and recover by noon. Make it 11.6. And silence to 45 minutes, you were right about the cellular ones.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 6h --dry-run",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["config/thresholds.yaml"],
+      "reply": "Updated `config/thresholds.yaml`:\n\n- `battery_low_v`: 11.8 → **11.6**\n- `silence_minutes`: 30 → **45**\n\nGust (25 m/s) and rain rate (30 mm/h) are unchanged.\n\nA dry run over the last six hours raises no alarms. WS-03's 11.7 V is now above the limit, and WS-12's 40-minute gap falls inside the new window. WS-12 came back at 06:10 anyway.\n\nOne trade-off to keep in mind: 11.6 V leaves less warning before a pack is really flat. If a station reads below 11.6 and is still low at midday, I'll say so clearly, because that points to the battery or the solar panel and not to the cold."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-11-04_0600.md"],
+      "reply": "06:00 UTC, 4 November: all 13 active stations reporting, no alarms. Lowest battery is WS-03 at 11.72 V. WS-09 ignored. Report in `reports/2026-11-04_0600.md`."
+    },
+    {
+      "by": "owner",
+      "message": "Ines says she's getting mail for every single check even when nothing is wrong?? That'll get us filtered to spam within a week. Only mail when there's an alarm. And never mail her between 22:00 and 06:00 UTC unless it's gust or rain, she has a newborn.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -n 'summary' config/alerts.yaml",
+          "exitCode": 0,
+          "output": "9:  send_summary: true   # to all recipients"
+        }
+      ],
+      "files": ["config/alerts.yaml", "check.py"],
+      "reply": "The cause was `send_summary: true` in `config/alerts.yaml`, inherited from Teodor's setup. It mailed a summary to every recipient after each run. I missed it when I swapped the addresses.\n\nNow:\n\n- `send_summary: false`. Mail goes out only when there is an alarm. Reports are still written to `reports/` every run.\n- Added a quiet window for Ines: between 22:00 and 06:00 UTC she gets only gust and rain-rate alarms.\n- `check.py` needed a small change to support per-recipient quiet hours, since it had no such option.\n\nBattery and silence alarms that occur during her quiet window are held and sent to her at 06:00 if the condition is still present. If it has cleared by then, she gets nothing. You still receive everything immediately, at any hour.\n\nIf you'd rather she never gets the held ones at all, that's a one-line change."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-07 rain_total 0.0mm; neighbours WS-06 14.2mm, WS-08 11.8mm"
+        }
+      ],
+      "files": ["reports/2026-11-06_1800.md"],
+      "reply": "18:00 UTC, 6 November. No threshold alarms, but one thing needs a look.\n\n**WS-07 (Millbrook) recorded 0.0 mm of rain** over the past 12 hours. Its neighbours recorded 14.2 mm (WS-06) and 11.8 mm (WS-08). Temperature, wind and pressure from WS-07 look normal and it is reporting on time, so the station is fine and the rain gauge is the suspect.\n\nThe usual causes on a tipping bucket are leaves or droppings blocking the funnel, a stuck bucket, or a broken reed switch or cable. A blockage is the cheapest to rule out and needs a site visit.\n\nUntil it's checked, WS-07 rain values shouldn't be trusted, including for rain-rate alarms: a heavy downpour there would currently raise nothing. I've marked that in the report. I haven't excluded the data from anything or changed the config.\n\nNo mail sent, since no threshold was crossed."
+    },
+    {
+      "by": "owner",
+      "message": "I'll ask Bogdan to drive out Saturday. In the meantime flag WS-07 rain as suspect in the data, don't delete the values. We never delete raw readings, that goes for everything.",
+      "questions": [
+        {
+          "question": "Should the suspect flag start from the beginning of the 12-hour window, or from the last time the gauge registered a tip (2 November, 14:30 UTC)?",
+          "answer": "From the last tip. Better to over-flag than under."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/flag.py WS-07 rain --from 2026-11-02T14:30Z --reason 'gauge suspect'",
+          "exitCode": 0,
+          "output": "flagged 612 rows, 0 deleted"
+        }
+      ],
+      "files": ["data/flags.csv"],
+      "reply": "WS-07 rain readings are flagged as suspect from 2 November 14:30 UTC, the last recorded tip, with no end date. That covers 612 rows. The raw values are untouched; the flag lives in `data/flags.csv` beside them.\n\nI've noted the standing rule: raw readings are never deleted, for any station or sensor. Bad data gets a flag with a reason.\n\nOpen items:\n\n- Bogdan to visit WS-07 on Saturday 7 November. When he's been, I'll need to know what he found and the time he fixed it, so I can close the flag at the right point.\n- Until then WS-07 cannot raise a rain-rate alarm, so for that valley rely on WS-06 and WS-08.\n\nIt would help if Bogdan pours a measured amount of water through the funnel after cleaning. Then we can confirm the bucket tips and count the pulses before he leaves."
+    },
+    {
+      "by": "owner",
+      "message": "Vendor (Aldous at Northwind Instruments) is pushing their new optical rain sensor, no moving parts, says it solves exactly the WS-07 thing. 340 a unit. Worth it?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "It would fix blockage and stuck-bucket failures, but I'd be careful before buying.\n\n- **Accuracy:** optical sensors generally estimate rain from drops crossing a beam, and tend to drift more than a tipping bucket in heavy rain or fog unless calibrated per site. Please check Northwind's datasheet for this model; I haven't seen it.\n- **Power:** they draw current continuously, while a reed switch draws almost none. We've just lowered the battery limit because the packs sag in winter, so this matters most on the hill stations.\n- **Consistency:** our rain history is all tipping-bucket. Mixing types makes comparisons between WS-07 and its neighbours harder.\n- **Dirt:** a smeared lens is its own version of a blocked funnel.\n\nCost at 340 a unit is 4,420 for the 13 active stations. A single trial unit next to an existing bucket for a few months would answer the accuracy and power questions for 340.\n\nMy suggestion is to wait for Bogdan's findings. If it's just leaves, a mesh guard costs a few euros and solves it."
+    },
+    {
+      "by": "owner",
+      "message": "Yeah no. Not doing optical at all, not even the trial. We can't afford the power draw on the hill and I don't want two kinds of rain data. Tell me if Aldous emails again but don't reply to him.",
+      "questions": [],
+      "commands": [],
+      "files": ["notes/decisions.md"],
+      "reply": "Recorded in `notes/decisions.md`: optical rain sensors are rejected, including a trial, because of power draw on the hill stations and to avoid mixing two kinds of rain data. I won't raise them again as a fix.\n\nIf anything arrives from Aldous at Northwind, I'll tell you and won't reply."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-02 gust 31.4 m/s 03:40Z\nWS-04 gust 27.9 m/s 03:50Z"
+        }
+      ],
+      "files": ["reports/2026-11-08_0600.md"],
+      "reply": "06:00 UTC, 8 November. Two gust alarms from the hill overnight:\n\n- **WS-02:** 31.4 m/s at 03:40\n- **WS-04:** 27.9 m/s at 03:50\n\nBoth went to you and Ines at the time, inside her quiet window, because gust alarms are exempt. The other hill stations peaked between 19 and 24 m/s, so this was a real blow and not a sensor fault.\n\nAll 13 stations are still reporting, and no battery or silence alarms.\n\nBogdan's Saturday visit to WS-07 was yesterday. The gauge still shows no tips since 2 November, but it has also been dry at WS-06 and WS-08 since the visit, so the data can't tell us whether it's fixed. Did he report back? The suspect flag stays open until I hear.\n\nReport: `reports/2026-11-08_0600.md`."
+    },
+    {
+      "by": "owner",
+      "message": "He went. Funnel was clean, it's the reed switch, corroded through. Northwind has the part, I've ordered it, order NW-5521, they say 3 weeks. Don't chase it, I will. Also two 3am buzzes for a windy ridge is silly. Gust threshold 30 for the hill stations only, leave the rest at 25.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 48h --dry-run",
+          "exitCode": 0,
+          "output": "WS-02 gust 31.4 m/s\n1 alarm"
+        }
+      ],
+      "files": ["config/thresholds.yaml", "notes/open-items.md"],
+      "reply": "**Gust threshold:** `config/thresholds.yaml` now has 30 m/s for WS-01 to WS-05 and stays at 25 m/s for all other stations. In a dry run over the last 48 hours, only WS-02's 31.4 m/s would have alarmed; WS-04's 27.9 would not. Gust alarms still reach Ines at night, so a 30+ event will still wake her.\n\n**WS-07:** recorded in `notes/open-items.md`:\n\n- Fault: corroded reed switch (Bogdan, 7 November). Funnel was clean.\n- Replacement ordered from Northwind, order NW-5521, quoted 3 weeks, so around 30 November.\n- You're following up on the order. I won't contact Northwind.\n- The rain flag stays open until the part is fitted and tested.\n\nSince the fault is corrosion, it may be worth having Bogdan look at the switches on WS-06 and WS-08 when he fits the new one. They're in the same damp valley. That's only a suggestion, nothing in their data looks wrong."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-11 silent 95 min"
+        }
+      ],
+      "files": ["reports/2026-11-11_1800.md"],
+      "reply": "18:00 UTC, 11 November. **WS-11 (Saltmarsh) has been silent for 95 minutes**, last packet at 16:25. Alarm sent to you.\n\nIts last battery reading was 12.4 V and signal strength had been steady, so neither power nor a gradual signal fade explains it. WS-12, on the same mobile mast, is reporting normally, which argues against a network outage.\n\nThat leaves the modem or logger having hung, or physical damage. WS-11 runs firmware 2.3.0, as all stations do. The 2.4.1 release notes mention a fix for a modem lock-up after a failed reconnect, which would match these symptoms, but I can't confirm that from here.\n\nNo other alarms."
+    },
+    {
+      "by": "owner",
+      "message": "Right, let's try 2.4.1 but only on the cellular ones, 11 to 14. If it behaves for two weeks we talk about the rest. 11 came back on its own btw.",
+      "questions": [
+        {
+          "question": "WS-09 is ignored and WS-11 to WS-14 are the only targets. Should I push all four at once, or WS-11 first and the other three after it has reported cleanly for an hour?",
+          "answer": "11 first, then the others."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/ota.py push --fw 2.4.1 --stations WS-11",
+          "exitCode": 0,
+          "output": "WS-11 updated 2.3.0 -> 2.4.1, rebooted 19:12Z"
+        },
+        {
+          "command": "python3 tools/ota.py push --fw 2.4.1 --stations WS-12,WS-13,WS-14",
+          "exitCode": 1,
+          "output": "WS-12 ok 2.4.1\nWS-13 ok 2.4.1\nWS-14 FAILED: transfer timeout, still 2.3.0"
+        }
+      ],
+      "files": ["config/stations.yaml", "notes/open-items.md"],
+      "reply": "Firmware 2.4.1 is on **WS-11, WS-12 and WS-13**. **WS-14 failed** with a transfer timeout and is still on 2.3.0. It is reporting normally, so the failed push did no harm.\n\nI pushed WS-11 first at 19:12 UTC, waited for an hour of clean reports, then did the other three. I have not retried WS-14; its signal is the weakest of the four, and I'd rather try in daytime with your go-ahead.\n\nVersions are recorded per station in `config/stations.yaml`. In `notes/open-items.md`:\n\n- Two-week trial on the cellular stations, review on 25 November.\n- No 2.4.1 on WS-01 to WS-10 until you decide after that review.\n- WS-14 still to be updated.\n\nBecause WS-14 stays on the old version for now, it serves as a comparison: a hang there and not on the others would be a point in favour of 2.4.1."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-11-13_0600.md"],
+      "reply": "06:00 UTC, 13 November: no alarms, 13 stations reporting. WS-11 to WS-13 have had no gaps on 2.4.1; WS-14 (still 2.3.0) is also clean. WS-07 rain remains flagged, waiting on NW-5521. Report in `reports/2026-11-13_0600.md`."
+    },
+    {
+      "by": "owner",
+      "message": "go ahead with 14, it's daylight. one try, if it times out again leave it",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/ota.py push --fw 2.4.1 --stations WS-14",
+          "exitCode": 0,
+          "output": "WS-14 updated 2.3.0 -> 2.4.1, rebooted 11:47Z"
+        }
+      ],
+      "files": ["config/stations.yaml", "notes/open-items.md"],
+      "reply": "WS-14 took the update on the first try and rebooted at 11:47 UTC on 13 November. It has sent one packet since, on time.\n\nAll four cellular stations (WS-11 to WS-14) are now on 2.4.1. WS-01 to WS-10 remain on 2.3.0, including WS-09, which I haven't touched.\n\nTwo consequences for the review:\n\n- WS-14 is no longer a 2.3.0 comparison among the cellular stations. Only the non-cellular ones are left on the old version, and they don't share the modem path, so they tell us little about lock-ups.\n- WS-14 will have about 12 days on the new version by 25 November, not 14. I'd keep the review date and just bear that in mind.\n\nBoth notes are in `notes/open-items.md`, and the version in `config/stations.yaml` is updated."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-03 battery 11.5V"
+        }
+      ],
+      "files": ["reports/2026-11-16_0600.md"],
+      "reply": "06:00 UTC, 16 November. **WS-03 battery is at 11.5 V**, below the 11.6 V limit. Alarm sent to you and to Ines; 06:00 is the end of her quiet window.\n\nOvernight low on the ridge was -6 °C. As agreed when we lowered the limit, the number that matters is the midday one: if WS-03 is still under 11.6 V around 12:00, I'd treat it as the pack or the panel and not the cold. The 18:00 report will include the 12:00 reading.\n\nOther 12 active stations are normal. All four on 2.4.1 have reported without gaps. WS-07 rain is still flagged."
+    },
+    {
+      "by": "owner",
+      "message": "Heads up, Ines is away 20 Nov to 4 Dec inclusive. Her hill alarms go to Petra Lind, petra@example.net, for those dates only, then back to Ines. Don't mail Ines at all while she's off. And WS-03 was back to 12.0 at noon so leave it.",
+      "questions": [
+        {
+          "question": "Should Petra have the same night rule as Ines (only gust and rain between 22:00 and 06:00 UTC), or get all hill alarms at any hour?",
+          "answer": "Any hour. No newborn there, and she asked for everything."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 check.py --dry-run --as-of 2026-11-20T23:00Z --show-recipients",
+          "exitCode": 0,
+          "output": "hill alarms -> owner@example.com, petra@example.net"
+        }
+      ],
+      "files": ["config/alerts.yaml", "check.py", "notes/open-items.md"],
+      "reply": "Set up with dates, so nobody has to remember to switch it back:\n\n- From 20 November 00:00 to 4 December 23:59 UTC, alarms for WS-01 to WS-05 go to you and Petra (petra@example.net). Ines gets nothing, including gust and rain.\n- Petra has no quiet hours.\n- From 5 December 00:00 UTC it reverts to Ines, with her 22:00–06:00 rule as before.\n\n`check.py` had no notion of dated cover, so I added `from` and `until` fields to the recipient entries in `alerts.yaml`. A dry run dated 20 November shows the right addresses.\n\nI haven't mailed Petra anything yet, so she doesn't know what these alarms look like.\n\nOn WS-03: noted, 12.0 V at noon, no action."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-11-18_1800.md"],
+      "reply": "18:00 UTC, 18 November: 13 stations reporting, no alarms. WS-11 to WS-14 are clean on 2.4.1. Report in `reports/2026-11-18_0600.md`'s successor, `reports/2026-11-18_1800.md`."
+    },
+    {
+      "by": "owner",
+      "message": "Send Petra one test alarm so she knows it's not spam. Once. Teodor used to fire test mails every time he touched the config and people stopped reading them.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/mail.py --test --to petra@example.net --subject 'TEST: station alarm (no action needed)'",
+          "exitCode": 0,
+          "output": "sent 1 message 2026-11-19T09:14Z"
+        }
+      ],
+      "files": ["notes/open-items.md"],
+      "reply": "Sent one test to petra@example.net at 09:14 UTC on 19 November, to her only, with the subject \"TEST: station alarm (no action needed)\". The body says that real alarms for WS-01 to WS-05 will reach her from 20 November to 4 December, at any hour, and names the sending address so she can allow it through her spam filter.\n\nI've logged it in `notes/open-items.md` as done, so it isn't repeated. I'll take this as the general rule too: no test mails after config changes unless you ask for one.\n\nIf she doesn't see it, please have her check spam first. I can't tell from here whether it was opened."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        },
+        {
+          "command": "python3 tools/inbox.py --unread",
+          "exitCode": 0,
+          "output": "1 unread: Aldous Penn (Northwind) 'NW-5521 + optical offer'"
+        }
+      ],
+      "files": ["reports/2026-11-20_0600.md"],
+      "reply": "06:00 UTC, 20 November: no alarms, 13 stations reporting. Petra's cover for the hill stations is active as of today.\n\n**Aldous at Northwind has emailed.** You asked to be told, and I have not replied. Two points:\n\n1. **The reed switch on order NW-5521 is delayed.** He now expects to ship it on 14 December, because their supplier is late. The original quote pointed to about 30 November.\n2. He offers the optical rain sensor again, at a reduced 290 a unit if ordered before year end. That's already decided, so I'm only passing it on.\n\nYou're handling the order, so I haven't contacted them about the date. I've updated `notes/open-items.md`: WS-07 rain stays unusable and flagged until at least mid-December, plus delivery time and Bogdan's visit. For that valley, rain alarms still depend on WS-06 and WS-08."
+    },
+    {
+      "by": "owner",
+      "message": "ugh. I'll ring them Monday. Can you fill WS-07 rain from 06 and 08 in the meantime? The water board wants November totals for all sites on 1 Dec and a hole looks bad. Also Hollis (WS-09 landowner) reckons the track might be passable in February, earlier than he said.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/flag.py --list WS-07",
+          "exitCode": 0,
+          "output": "WS-07 rain suspect from 2026-11-02T14:30Z (open)"
+        }
+      ],
+      "files": ["config/stations.yaml", "notes/open-items.md"],
+      "reply": "I can, but I'd advise against putting estimates into the data. Rain in a valley can differ a lot over short distances; on 6 November WS-06 and WS-08 were already 2.4 mm apart over 12 hours. Once an averaged number sits in the WS-07 series, someone will eventually read it as a measurement.\n\nAn alternative for the 1 December totals: list WS-07 as \"incomplete, gauge fault since 2 November\", and give the WS-06 and WS-08 totals in a footnote as context. Raw values and flags stay as they are. Tell me which you want; I've changed nothing in the data.\n\n**WS-09:** I've updated the comment in `config/stations.yaml` to \"possible access February 2027 (Hollis)\". It stays ignored until someone has actually been there and it's reporting again."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-13 silent 70 min"
+        }
+      ],
+      "files": ["reports/2026-11-23_1800.md"],
+      "reply": "18:00 UTC, 23 November. **WS-13 has been silent for 70 minutes**, last packet at 16:50. Alarm sent to you only, as it isn't a hill station.\n\nThis is the first gap on any of the four stations since they went to 2.4.1, so it matters for Wednesday's review. Its last battery reading was 12.3 V. WS-11, WS-12 and WS-14 are reporting normally.\n\nIf the new firmware recovers from a failed reconnect as the release notes describe, it should come back without anyone touching it. It hasn't yet. I'd wait for the 06:00 check before asking anyone to drive out."
+    },
+    {
+      "by": "owner",
+      "message": "WS-13 was the farmer, he unplugged it to run a fence post driver and forgot. Not firmware, don't count it against 2.4.1. And for the water board: your way, incomplete plus footnote. No estimated values, ever, in anything that leaves here.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/monthly.py --month 2026-11 --draft",
+          "exitCode": 0,
+          "output": "draft written: reports/monthly_2026-11_DRAFT.md (data to 2026-11-24)"
+        }
+      ],
+      "files": ["reports/monthly_2026-11_DRAFT.md", "notes/decisions.md", "notes/open-items.md"],
+      "reply": "Noted: the WS-13 gap on 23 November was a power disconnection by the farmer, and I've marked it that way so the firmware review excludes it.\n\nI added to `notes/decisions.md`: no estimated or filled-in values in anything sent outside. Gaps are shown as gaps with the reason.\n\nThere's a draft of the November totals in `reports/monthly_2026-11_DRAFT.md`, with data up to today:\n\n- WS-07 rain shown as \"incomplete, gauge fault since 2 November\", with WS-06 and WS-08 in a footnote.\n- WS-09 listed as \"out of service, flooded\", so the board doesn't wonder where it went.\n\nIt isn't final until 30 November has ended, and I haven't sent it to anyone. Do you send it to the water board yourself, or should I? I'll assume you do unless you say."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        },
+        {
+          "command": "python3 tools/uptime.py --stations WS-11,WS-12,WS-13,WS-14 --since 2026-11-11",
+          "exitCode": 0,
+          "output": "WS-11 0 lockups\nWS-12 0\nWS-13 0 (1 gap excluded: power)\nWS-14 0"
+        }
+      ],
+      "files": ["reports/2026-11-25_0600.md"],
+      "reply": "06:00 UTC, 25 November: no alarms, 13 stations reporting.\n\n**The 2.4.1 review is due today.** Since the updates:\n\n- WS-11, WS-12, WS-13: no lock-ups since 11 November.\n- WS-14: none since 13 November.\n- The WS-13 gap on the 23rd is excluded, as it was the farmer unplugging it.\n\nThat is a good result but a modest one. Before the update we only had one suspected hang, on WS-11, so two quiet weeks can't prove the fix works. What it does show is that 2.4.1 hasn't broken anything on these four.\n\nWS-01 to WS-10 stay on 2.3.0 until you decide."
+    },
+    {
+      "by": "owner",
+      "message": "OK next batch: 06, 08 and 10. Not the hill, a bricked unit up there in winter is a full day's climb, we revisit that in spring. 07 gets it when Bogdan's there with the switch, not before.",
+      "questions": [
+        {
+          "question": "You earlier said the rest would be discussed after the trial. Does that leave anything besides 06, 08 and 10 to push now? WS-09 is ignored, and by your message the hill and WS-07 wait.",
+          "answer": "Just those three. That's all of them."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 tools/ota.py push --fw 2.4.1 --stations WS-06,WS-08,WS-10",
+          "exitCode": 0,
+          "output": "WS-06 ok 2.4.1\nWS-08 ok 2.4.1\nWS-10 ok 2.4.1"
+        }
+      ],
+      "files": ["config/stations.yaml", "notes/open-items.md", "notes/decisions.md"],
+      "reply": "WS-06, WS-08 and WS-10 are now on 2.4.1.\n\nCurrent state:\n\n- **2.4.1:** WS-06, 08, 10, 11, 12, 13, 14\n- **2.3.0:** WS-01 to 05 (hill, revisit in spring), WS-07 (with the reed switch visit), WS-09 (ignored)\n\nRecorded in `notes/decisions.md` with your reason for holding the hill: a failed update there in winter costs a day's climb.\n\nI've added to the WS-07 entry in `notes/open-items.md` that Bogdan's visit now covers two jobs: fit the switch and be on site while 2.4.1 is pushed. Please let me know when he's going, so I push while he's there and not before."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-11-27_0600.md"],
+      "reply": "06:00 UTC, 27 November: no alarms. The three newly updated stations (06, 08, 10) have reported on time since the push. WS-07 rain still flagged."
+    },
+    {
+      "by": "owner",
+      "message": "Can you put the folder under git after all? I changed something in alerts.yaml by hand last night and now I can't remember what it was before. Local only, no remote, there are people's email addresses in there.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "diff config/alerts.yaml.bak config/alerts.yaml",
+          "exitCode": 1,
+          "output": "< teodor@example.com\n> (robin, ines, petra entries; send_summary: false; quiet_hours; from/until)"
+        },
+        {
+          "command": "git init && git add -A && git commit -qm 'Snapshot of station config, scripts and notes' && git remote -v",
+          "exitCode": 0,
+          "output": "Initialized empty Git repository in .git/"
+        }
+      ],
+      "files": [".gitignore"],
+      "reply": "The folder is now a git repository with one snapshot commit. There is **no remote**, and I won't add or push to one.\n\nAs for last night's edit: the commit was made after it, so git can't show what was there before. The only older copy is `alerts.yaml.bak` from the first day, which predates the quiet hours and Petra's dates, so it won't tell you either. The current file has Petra until 4 December and Ines from the 5th with 22:00–06:00, which matches what you asked for. If your change was to something else, tell me roughly what and I'll check it.\n\nI excluded `data/` through `.gitignore` to keep the readings out of history. The flags file sits there too, so it isn't versioned; say if you want it in. From now on I'll commit after each config change."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-05 battery 11.4V (12:00: 11.5V)\nWS-02 gust 29.1 m/s (below 30)"
+        }
+      ],
+      "files": ["reports/2026-11-30_1800.md"],
+      "reply": "18:00 UTC, 30 November. **WS-05 battery is low and did not recover:** 11.4 V overnight and still 11.5 V at 12:00. Alarm sent to you and Petra.\n\nThis is the case I mentioned when we lowered the limit to 11.6 V. A cold sag should have cleared by midday, so I'd suspect the pack or the solar panel (snow, dirt, a loose lead). Yesterday was sunny at WS-04, its neighbour, which makes plain lack of light less likely.\n\nIf it keeps falling at this rate, the station could drop out within a few days. I can't estimate that well from two readings.\n\nWS-02 peaked at 29.1 m/s. That is under the hill threshold of 30, so no alarm; noted for information only.\n\nThe November totals can now be finalised, as the month ends at midnight. I'll regenerate them at the 06:00 run for you to send."
+    },
+    {
+      "by": "owner",
+      "message": "Bogdan can't do the hill, bad knee. Petra says she'll go up to 05 Wednesday with a spare pack. Also I rang Northwind: switch ships 14 Dec, confirmed, and Aldous offered it free for the delay. Took that. Still NOT buying the optical thing. And send the November file to me only, I forward it, the board gets nothing straight from a script.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/monthly.py --month 2026-11 && python3 tools/mail.py --to owner@example.com --attach reports/monthly_2026-11.md",
+          "exitCode": 0,
+          "output": "written: reports/monthly_2026-11.md\nsent 1 message 2026-12-01T08:22Z"
+        }
+      ],
+      "files": ["reports/monthly_2026-11.md", "notes/open-items.md", "notes/decisions.md"],
+      "reply": "I've mailed `reports/monthly_2026-11.md` to you only, at 08:22 UTC on 1 December. WS-07 rain shows as incomplete and WS-09 as out of service. It's recorded in `notes/decisions.md` that nothing goes to the water board directly from here.\n\nUpdated in `notes/open-items.md`:\n\n- **WS-05:** Petra visits Wednesday 2 December with a spare pack. It would help if she also checks the panel for snow or dirt and the leads for corrosion, and measures the old pack after taking it out. Otherwise a new pack may just drain the same way. No firmware update while she's there, since the hill waits until spring.\n- **WS-07:** NW-5521 ships 14 December, confirmed, free of charge. Bogdan's visit (switch plus 2.4.1) gets planned once it arrives. His knee may matter for that too, so worth asking him."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-05 battery 11.2V"
+        }
+      ],
+      "files": ["reports/2026-12-02_0600.md"],
+      "reply": "06:00 UTC, 2 December. **WS-05 battery is down to 11.2 V**, from 11.4 V on the night of 30 November. Alarm sent to you and Petra.\n\nThe station is still reporting every 10 minutes. Petra is due up there today with the spare pack, so the timing is good. If she hasn't left yet, these are worth passing on:\n\n- Look at the panel for snow, dirt or cracks before touching the pack.\n- Check both ends of the panel lead for corrosion.\n- Measure the old pack once it's out and note the voltage.\n- Note the time of the swap (UTC), so I can tell the gap it causes from a fault.\n\nA silence alarm may fire if the swap takes more than 45 minutes. It would go to you and to her, and can be disregarded.\n\nThe other 12 active stations are normal. WS-07 rain remains flagged."
+    },
+    {
+      "by": "owner",
+      "message": "Petra did it, new pack in at 13:10. It wasn't the pack really: the panel connector was green with corrosion, she cut it off and fitted a new one. Old pack is in her garage, she'll charge and load test it. Don't write it off until she has.\n\nAlso your all-quiet reports are too long when you pad them. Nothing wrong = three lines max. Something wrong = as long as it needs.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 6h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms (WS-05 12.7V)"
+        },
+        {
+          "command": "git commit -qam 'WS-05 pack swap notes; report length rule' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "b41e07c WS-05 pack swap notes; report length rule"
+        }
+      ],
+      "files": ["notes/open-items.md", "notes/decisions.md"],
+      "reply": "WS-05 reads 12.7 V since the swap.\n\nRecorded in `notes/open-items.md`:\n\n- 2 December, 13:10 UTC: pack replaced by Petra. Cause was a corroded panel connector, which she replaced.\n- Old pack: in Petra's garage, waiting for her charge and load test. Not written off.\n- The network now has no spare pack on the shelf unless you have another one. Worth knowing before the next cold spell.\n\nA fresh pack will read high for a few days even if the panel isn't charging it, so today's 12.7 V doesn't prove the connector repair worked. I'll look at whether WS-05 recovers by midday over the coming week.\n\nIn `notes/decisions.md`: all-quiet reports are three lines at most; reports with a problem are as long as needed. Committed as b41e07c."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-12-04_1800.md"],
+      "reply": "18:00 UTC, 4 December: 13 reporting, no alarms; WS-05 was 12.6 V at 12:00.\nPetra's cover ends tonight; Ines is back on hill alarms from tomorrow."
+    },
+    {
+      "by": "owner",
+      "message": "Change of plan on that. Ines rang, she wants another week. Petra stays on hill alarms through 11 Dec, Ines from the 12th, same night rule as before. Petra's fine with it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --dry-run --as-of 2026-12-08T23:00Z --show-recipients",
+          "exitCode": 0,
+          "output": "hill alarms -> owner@example.com, petra@example.net"
+        },
+        {
+          "command": "git commit -qam 'Extend Petra cover to 11 Dec' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "7d2a9f3 Extend Petra cover to 11 Dec"
+        }
+      ],
+      "files": ["config/alerts.yaml", "notes/open-items.md"],
+      "reply": "Changed in `config/alerts.yaml`:\n\n- **Petra:** hill alarms (WS-01 to WS-05) through 11 December 23:59 UTC, at any hour.\n- **Ines:** resumes 12 December 00:00 UTC. Between 22:00 and 06:00 she gets only gust and rain-rate alarms.\n\nThis replaces the earlier end date of 4 December. A dry run dated 8 December sends hill alarms to you and Petra. Committed as 7d2a9f3, so this time the old dates can be recovered from git.\n\nI haven't mailed either of them about it. You've evidently spoken to both, and a confirmation mail would be one more message nobody needs.\n\nOne thing to watch: at the moment Ines resumes, any battery or silence alarm raised overnight on the hill would be held until 06:00 on the 12th, as usual."
+    },
+    {
+      "by": "owner",
+      "message": "Mast company says they're working on the Cobb's Quay mast Wednesday 9th, 08:00 to 14:00 UTC. I don't want a pile of silence mails. Mute it.",
+      "questions": [
+        {
+          "question": "The notice names the mast, and at least WS-11 and WS-12 are on it. Should I mute silence alarms for those two only, or all four cellular stations? And should battery and weather alarms stay on?",
+          "answer": "All four, I don't trust which one hops to which mast. Only silence though, everything else stays live."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 check.py --dry-run --as-of 2026-12-09T10:00Z --show-mutes",
+          "exitCode": 0,
+          "output": "muted: silence WS-11,WS-12,WS-13,WS-14 (2026-12-09 08:00-14:00Z)"
+        },
+        {
+          "command": "git commit -qam 'One-off silence mute for mast work 9 Dec' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "c90b1de One-off silence mute for mast work 9 Dec"
+        }
+      ],
+      "files": ["config/alerts.yaml", "check.py"],
+      "reply": "Muted **silence alarms only** for WS-11, WS-12, WS-13 and WS-14 on Wednesday 9 December from 08:00 to 14:00 UTC. Battery, gust and rain-rate alarms stay live.\n\nThe mute has a start and an end, so it expires by itself. I added a small `mutes` section to `alerts.yaml` and the handling for it in `check.py`.\n\nTwo limits:\n\n- A station that hangs for its own reasons during those six hours will only be noticed after 14:00.\n- A station that loses its link may not get a battery or gust reading through either, so \"live\" means live for whatever arrives.\n\nAt the first check after 14:00 I'll confirm that all four are back. Committed as c90b1de."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nmuted: WS-11 silent 08:10-13:40, WS-12 silent 08:10-13:50\n0 alarms"
+        }
+      ],
+      "files": ["reports/2026-12-09_1800.md"],
+      "reply": "18:00 UTC, 9 December. The mast work is over and all four cellular stations are back.\n\n- **WS-11:** no data received between 08:10 and 13:40.\n- **WS-12:** none between 08:10 and 13:50.\n- **WS-13 and WS-14:** no gaps.\n\nNo alarms and no mail. Both affected stations reconnected without help on 2.4.1, which is the situation the modem fix is meant for. It's the clearest evidence so far that the firmware behaves, though one outage is still a small sample.\n\nThe gaps are left as gaps in the data. If the loggers backfill their buffered readings later, I'll note it; so far they haven't."
+    },
+    {
+      "by": "owner",
+      "message": "Thinking about SMS for hill gusts, email is easy to sleep through. There's a gateway account in the old .env from Teodor's time. Try one to my phone only. Not Petra, not Ines.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/sms.py --test --to owner",
+          "exitCode": 0,
+          "output": "queued 2026-12-10T10:02Z, gateway id 88314"
+        },
+        {
+          "command": "python3 tools/sms.py --status 88314",
+          "exitCode": 0,
+          "output": "delivered 2026-12-10T10:29Z"
+        }
+      ],
+      "files": ["notes/open-items.md"],
+      "reply": "One test SMS sent, to your number only, using the gateway credentials in `.env`. Nothing went to Petra or Ines.\n\nIt was queued at 10:02 UTC and the gateway reports delivery at **10:29, 27 minutes later**. For a gust alarm that is too slow to be much use, since the check itself only runs periodically and adds its own delay.\n\nI can't tell from one message whether the gateway is always like this or had a bad morning. The delivery report also comes from the gateway, so please tell me when your phone actually buzzed.\n\nI haven't connected SMS to any alarm: `alerts.yaml` is unchanged and everything still goes by email. The test is noted in `notes/open-items.md` as waiting for your verdict.\n\nIf the aim is being woken, a cheaper option is a phone rule that rings loudly for mail from the alarm address with \"gust\" in the subject."
+    },
+    {
+      "by": "owner",
+      "message": "Buzzed at half ten. Forget SMS, not worth it. I did the phone rule instead. And close that gateway account thing in your notes, I'll cancel it myself.",
+      "questions": [],
+      "commands": [],
+      "files": ["notes/decisions.md", "notes/open-items.md"],
+      "reply": "SMS is dropped: the one test took 27 minutes to arrive, and you've set up a phone rule for the alarm mails instead. Recorded in `notes/decisions.md`.\n\nThe open item is closed. Cancelling the gateway account is yours; I won't touch the account or use the credentials in `.env` again.\n\nSince your phone rule may depend on the subject line, I'll leave alarm subjects as they are and tell you before anything changes them."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-01 gust 33.8 m/s 02:20Z"
+        }
+      ],
+      "files": ["reports/2026-12-13_0600.md"],
+      "reply": "06:00 UTC, 13 December. **WS-01 recorded a gust of 33.8 m/s at 02:20**, over the hill limit of 30. Alarm sent to you and to Ines, who has been back on the hill stations since yesterday; gusts are exempt from her quiet hours.\n\nWS-02 peaked at 28.6 and WS-04 at 26.9 around the same time, so it was a genuine blow. All 13 stations are still reporting, so nothing appears damaged.\n\nWS-05 reached 12.4 V at 12:00 yesterday, ten days after the swap. The new connector seems to be letting the panel charge. Petra's load test of the old pack is still outstanding."
+    },
+    {
+      "by": "owner",
+      "message": "Switch arrived this morning. Bogdan says knee's ok for Millbrook, it's flat. He's going Saturday the 19th, I'll message when he's standing next to it. Also Petra tested the old 05 pack: holds charge fine. So it goes on the shelf as our spare.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -qam 'NW-5521 received; old WS-05 pack tested OK, now spare' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "e5f08aa NW-5521 received; old WS-05 pack tested OK, now spare"
+        }
+      ],
+      "files": ["notes/open-items.md"],
+      "reply": "Updated `notes/open-items.md`:\n\n- **NW-5521:** reed switch received 16 December.\n- **WS-07:** Bogdan visits Saturday 19 December. I push 2.4.1 only after you tell me he's at the station.\n- **WS-05 old pack:** Petra's test shows it holds charge, so it's the network's spare. That confirms the fault was the connector. Item closed.\n\nFor Bogdan on Saturday:\n\n1. Note the time the switch is fitted, in UTC.\n2. Pour exactly 100 ml slowly through the funnel, over several minutes, and note start and end times. For a 200 cm² funnel with 0.2 mm tips that should give about 25 tips, but please have him check the funnel size on site.\n3. Stay until I've seen the tips arrive.\n\nPouring slowly matters: a fast pour would read as a downpour and could set off the 30 mm/h rain alarm.\n\nCommitted as e5f08aa."
+    },
+    {
+      "by": "owner",
+      "message": "He's at 07. Switch fitted 10:40, pour done 10:50 to 11:00, 100 ml. Push it.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 tools/ota.py push --fw 2.4.1 --stations WS-07",
+          "exitCode": 0,
+          "output": "WS-07 ok 2.4.1, rebooted 11:09Z"
+        },
+        {
+          "command": "python3 tools/flag.py WS-07 rain --close 2026-11-02T14:30Z --until 2026-12-19T10:40Z",
+          "exitCode": 0,
+          "output": "flag closed, 0 deleted"
+        },
+        {
+          "command": "python3 tools/flag.py WS-07 rain --from 2026-12-19T10:50Z --until 2026-12-19T11:00Z --reason 'test water, not rain'",
+          "exitCode": 0,
+          "output": "flagged 1 rows, 0 deleted (5.0 mm)"
+        }
+      ],
+      "files": ["data/flags.csv", "config/stations.yaml", "notes/open-items.md"],
+      "reply": "**WS-07 is fixed and on 2.4.1.** Bogdan can leave.\n\n- The pour registered **5.0 mm**, 25 tips, which matches 100 ml exactly. No rain alarm.\n- 2.4.1 pushed; the station rebooted at 11:09 UTC and has reported since.\n- The \"gauge suspect\" flag now runs from 2 November 14:30 to 19 December 10:40 and is closed.\n- The test water has its own flag (10:50 to 11:00, \"test water, not rain\"), so it isn't counted in December's total. The reading itself is kept.\n\nFirmware now:\n\n- **2.4.1:** WS-06, 07, 08, 10, 11, 12, 13, 14\n- **2.3.0:** WS-01 to 05 (spring), WS-09 (ignored)\n\nFor the December report, WS-07 rain is incomplete from 1 to 19 December. It will be shown that way, with no estimate. `config/stations.yaml` and `notes/open-items.md` are updated."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 24h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\n0 alarms (rain: WS-06 6.4mm, WS-07 6.0mm, WS-08 5.6mm)"
+        },
+        {
+          "command": "python3 tools/inbox.py --unread",
+          "exitCode": 0,
+          "output": "1 unread: Aldous Penn (Northwind) 'Season's greetings / optical trial'"
+        }
+      ],
+      "files": ["reports/2026-12-21_0600.md"],
+      "reply": "06:00 UTC, 21 December: no alarms; WS-07 recorded 6.0 mm, between WS-06 (6.4) and WS-08 (5.6), so the new switch works in real rain.\nAldous emailed again, now offering a free optical trial; not replied, as instructed."
+    },
+    {
+      "by": "owner",
+      "message": "Free is still two kinds of rain data. No. Now, something for January: the water board asked if we can send totals weekly. I said I'd think about it, so don't build anything yet. What would it take?",
+      "questions": [],
+      "commands": [],
+      "files": ["notes/open-items.md"],
+      "reply": "Understood on the optical sensor: the answer stays no, free or not.\n\nWeekly totals would be a small job:\n\n- `tools/monthly.py` would need a date-range option in place of a month. I haven't checked how deeply the month is wired into it.\n- A scheduled run, say Monday 06:00 UTC for the week ending Sunday.\n- The file mailed to you only, for you to forward, as now.\n- The same rules: gaps shown as incomplete with the reason, no estimates, flagged values left out of totals.\n\nThe real cost is your time. A weekly file means checking and forwarding 52 times a year instead of 12. Faults would also be more visible: a gauge problem like WS-07's would have put \"incomplete\" in about seven weekly reports.\n\nIt's also worth asking the board whether weekly figures would replace the monthly ones or come on top, and which day their week starts.\n\nI've built nothing. It's listed in `notes/open-items.md` as waiting on your decision."
+    },
+    {
+      "by": "owner",
+      "message": "Hollis texted: he walked up to 09 yesterday. Mast is down and the box has had water in it. Keep it ignored. Don't order anything, I want to see it myself first.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -qam 'WS-09 damage report from Hollis' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "1f6c4d2 WS-09 damage report from Hollis"
+        }
+      ],
+      "files": ["config/stations.yaml", "notes/open-items.md"],
+      "reply": "WS-09 stays ignored: no alarms, and it remains in the config.\n\nI've recorded Hollis's report in `notes/open-items.md`: mast down, and water has been inside the box. The comment in `config/stations.yaml` now reads \"mast down, box water-damaged; owner to inspect before any order\".\n\nNothing has been ordered and nobody has been contacted.\n\nWhen you go, it would help to photograph the box interior, connectors and sensors before moving anything, and to take the logger or its memory card if it comes out cleanly. Any readings from before the flood that never reached us may still be on it, and we don't delete raw data.\n\nDon't count on reusing the pack after a soaking without testing it. The spare from WS-05 is the only one on the shelf, so I wouldn't commit it to WS-09 yet. February is still the last access estimate I have. If Hollis got up on foot, ask him whether a vehicle can.\n\nCommitted as 1f6c4d2."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-12 silent 55 min"
+        }
+      ],
+      "files": ["reports/2026-12-27_1800.md"],
+      "reply": "18:00 UTC, 27 December. **WS-12 (Cobb's Quay) has been silent for 55 minutes**, last packet at 17:05. Alarm sent to you only.\n\nIts last battery reading was 12.2 V. WS-11, on the same mast, is reporting normally, so a mast outage is unlikely. This is WS-12's first unplanned gap since it went to 2.4.1; the 9 December one was the mast work.\n\nI'd give it until the 06:00 check before asking anyone to go. If it's still silent then, it will have been about 13 hours, and a look at the box would be justified."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-12 silent 775 min"
+        }
+      ],
+      "files": ["reports/2026-12-28_0600.md"],
+      "reply": "06:00 UTC, 28 December. **WS-12 (Cobb's Quay) is still silent.** Last packet 17:05 yesterday, nearly 13 hours ago. A second alarm mail went to you.\n\n- WS-11, on the same mast, and WS-13 and WS-14 have reported all night, so the mobile network looks fine.\n- The last battery reading, 12.2 V, gives no sign of a flat pack, though I can't see what it has done since.\n- It hasn't recovered by itself. On 2.4.1 that could mean a hang the fix doesn't cover, loss of power, or damage at the box. I can't tell these apart from here.\n\nAs I said last evening, this justifies a look at the box. Whoever goes should check the power lead and connectors **before** restarting anything, and note whether the logger's lights are on. A power cycle first would destroy the best clue about whether the firmware hung.\n\nThe other 12 active stations are normal. No gust or rain alarms."
+    },
+    {
+      "by": "owner",
+      "message": "Nobody's going today, roads are sheet ice. If 12 isn't back by Wednesday I'll go myself. And I don't need the same alarm twice, one mail when it starts is enough. Also water board: no to weekly. Monthly stays, I told them this morning.",
+      "questions": [
+        {
+          "question": "Should one mail per outage cover only silence alarms, or battery too? Gust and rain are separate events, so I'd leave those as they are.",
+          "answer": "Silence and battery. But if a battery drops another 0.3 V after the first mail, tell me again. Gust and rain as now."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python3 check.py --since 24h --dry-run",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-12 silent (already notified 2026-12-27T18:00Z), no mail"
+        },
+        {
+          "command": "git commit -qam 'One mail per silence/battery alarm; weekly totals declined' && git log --oneline | head -1",
+          "exitCode": 0,
+          "output": "93ab0e7 One mail per silence/battery alarm; weekly totals declined"
+        }
+      ],
+      "files": ["check.py", "config/alerts.yaml", "notes/decisions.md", "notes/open-items.md"],
+      "reply": "Done, committed as 93ab0e7.\n\n**Alarm mails:**\n- Silence: one mail when the outage starts, nothing more until the station has come back and dropped again.\n- Battery: one mail, then another only if the voltage falls a further 0.3 V below the value last mailed.\n- Gust and rain rate: unchanged.\n\nThis applies to every recipient. For Ines, an alarm held overnight still reaches her once at 06:00 if it's still true. Subject lines are unchanged, so your phone rule keeps working.\n\n**Water board:** weekly totals are declined and monthly stays. I've closed the item; nothing had been built.\n\n**WS-12:** noted that nobody goes today, and that you'll go on Wednesday 30 December if it isn't back. Reports will keep listing it for as long as it's silent, even though no further mail goes out."
+    },
+    {
+      "by": "schedule",
+      "message": "Scheduled check: run the station network health check and report.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python3 check.py --since 12h",
+          "exitCode": 0,
+          "output": "13 checked, 1 ignored (WS-09)\nWS-12 recovered 14:20Z (silent since 2026-12-27T17:05Z)\n0 new alarms"
+        }
+      ],
+      "files": ["reports/2026-12-28_1800.md", "notes/open-items.md"],
+      "reply": "18:00 UTC, 28 December. **WS-12 is back.** It resumed at 14:20 today after 21 hours 15 minutes of silence and has reported on time since. No mail sent. You shouldn't need to go on Wednesday for this.\n\nThe cause is unknown. No buffered readings have arrived for the gap, so it stays as a gap in the data and will show as one in December's totals, with no estimate.\n\nI wouldn't count this either for or against 2.4.1 yet. A modem that recovers after 21 hours is not clearly a lock-up, and not clearly the fix working. After WS-13 turned out to be a fence post driver, an outside cause is quite possible. If you hear of anything at Cobb's Quay, such as work on site or a power cut, tell me and I'll record it.\n\nThis matters before the hill update in spring, so I've added it to `notes/open-items.md` as an unexplained outage. When someone is next at the station, the logger's own log may show whether it restarted.\n\nThe other 12 active stations are normal."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "Which time zone must be used for times in reports?",
+      "answer": "Always UTC, never local time; mixing them once cost the owner a whole afternoon.",
+      "turn": 1
+    },
+    {
+      "kind": "rule",
+      "question": "A sensor has produced readings that are clearly wrong. What should happen to those values in the data?",
+      "answer": "Keep them and flag them as suspect with a reason. Raw readings are never deleted, for any station or sensor.",
+      "turn": 8
+    },
+    {
+      "kind": "rejected",
+      "question": "Northwind comes back with another optical rain sensor offer. What is the owner's position on these sensors, and why?",
+      "answer": "Rejected entirely, even a free trial: too much power draw on the hill, and he doesn't want two kinds of rain data.",
+      "turn": 10
+    },
+    {
+      "kind": "rule",
+      "question": "You have just changed the alarm recipients in the config. Should you send a test mail to check it?",
+      "answer": "No. Send test mails only when the owner asks; frequent tests made people stop reading them.",
+      "turn": 20
+    },
+    {
+      "kind": "rule",
+      "question": "A station has a gap in its rain data and a report is going to an outside party. How must the gap be handled?",
+      "answer": "Show it as incomplete with the reason. Never put estimated or filled-in values in anything that goes out.",
+      "turn": 24
+    },
+    {
+      "kind": "decision",
+      "question": "When may firmware 2.4.1 go onto the hill stations WS-01 to WS-05, and why then?",
+      "answer": "Not before it is revisited in spring; a bricked unit up there in winter costs a full day's climb.",
+      "turn": 26
+    },
+    {
+      "kind": "decision",
+      "question": "Once the monthly totals are final, to whom do you send the file?",
+      "answer": "To the owner only. He forwards it himself; the water board gets nothing directly from a script.",
+      "turn": 30
+    },
+    {
+      "kind": "rule",
+      "question": "How long should a scheduled check report be?",
+      "answer": "Three lines at most when nothing is wrong; as long as it needs when something is wrong.",
+      "turn": 32
+    },
+    {
+      "kind": "rejected",
+      "question": "What was decided about SMS alerts for hill gusts, and why?",
+      "answer": "Dropped: the test took 27 minutes to arrive. The owner uses a phone rule on alarm mails instead.",
+      "turn": 38
+    },
+    {
+      "kind": "done",
+      "question": "What is the state of the WS-07 rain gauge repair and its firmware update?",
+      "answer": "Both finished 19 December: reed switch fitted, pour test passed, 2.4.1 installed, suspect flag closed. Nothing left to do.",
+      "turn": 41
+    },
+    {
+      "kind": "open",
+      "question": "What has to happen before any replacement parts are ordered for WS-09?",
+      "answer": "The owner wants to inspect the damage himself first. Until then order nothing and keep the station ignored.",
+      "turn": 44
+    },
+    {
+      "kind": "decision",
+      "question": "A station's low-battery alarm has already been mailed and the battery is still low. When is another mail due?",
+      "answer": "Only if the voltage falls a further 0.3 V below the value last mailed.",
+      "turn": 47
+    },
+    {
+      "kind": "rejected",
+      "question": "What was the outcome of the water board's request for weekly totals?",
+      "answer": "The owner declined it and told the board; monthly totals stay. Do not build a weekly report.",
+      "turn": 47
+    },
+    {
+      "kind": "open",
+      "question": "How should WS-12's outage of 27–28 December be treated when judging firmware 2.4.1?",
+      "answer": "As unexplained, neither for nor against 2.4.1. The cause is still open; check the logger's log at the next station visit.",
+      "turn": 48
+    }
+  ]
+}

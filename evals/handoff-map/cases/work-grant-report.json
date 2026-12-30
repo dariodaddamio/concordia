@@ -1,0 +1,504 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "cd ~/club && docx2txt grant/report_2025.docx - | wc -w; git status",
+      "exitCode": 128,
+      "output": "bash: line 1: docx2txt: command not found\n0\nfatal: not a git repository (or any of the parent directories): .git\n\n$ (no word count: docx2txt is not installed, so the 0 above is from an empty pipe; the folder is also not under version control, so any later edit to the finance files has no history unless a copy is kept first)"
+    },
+    {
+      "turn": 1,
+      "command": "cd ~/club && pandoc grant/report_2025.docx -t plain | wc -w && pandoc grant/report_2025.docx -t plain | grep -n -E '^[A-Z][A-Za-z ]+$' | head -12",
+      "exitCode": 0,
+      "output": "2114\n1:Harbourside Rowing Club\n5:Report to the Pellow Foundation 2025\n9:Summary of our application\n31:January to March\n58:April to June\n92:July to September\n127:October to December\n160:Membership\n171:Money\n196:Thank you\n\nSections run quarter by quarter, so it reads as a diary; 2,114 words in all."
+    },
+    {
+      "turn": 1,
+      "command": "cd ~/club && pdftotext -layout grant/pellow_guidelines_2026.pdf - | grep -n -i -E 'deadline|words|under-18|adaptive|sign'; wc -l finance/donations_2026.csv; grep -ril attendance . || echo 'no file mentions attendance'",
+      "exitCode": 0,
+      "output": "14:  Reports must reach the Foundation by the deadline of 31 January 2027.\n22:  Narrative: no more than 1,500 words.\n31:  Participation: give numbers for under-18s, adults and adaptive participants.\n48 finance/donations_2026.csv\nno file mentions attendance\n\n48 lines is a header plus 47 gifts. No match for a signature requirement in the 2026 guidelines."
+    },
+    {
+      "turn": 2,
+      "command": "cd ~/club && head -5 finance/donations_2026.csv && head -4 letters/members.csv && file letters/members.csv",
+      "exitCode": 0,
+      "output": "date,name,amount,method\n2026-01-09,Adaeze Bell,25.00,bank\n2026-01-17,Tom Ashby,30.00,cheque\n2026-01-22,Helen Varley,100.00,bank\n2026-02-03,J. Castellanos,20.00,cash\nforename,surname,title,born,email,post_only\nAdaeze,Bell,Mrs,1948,,yes\nTom,Ashby,Mr,1961,,\nMartin,Okafor,Mr,1979,m.okafor@example.com,\nletters/members.csv: CSV text, ISO-8859 text, with CRLF line terminators"
+    },
+    {
+      "turn": 2,
+      "command": "cd ~/club && pandoc letters/template_old.docx -t plain",
+      "exitCode": 0,
+      "output": "Dear Sir/Madam,\n\nWe are delighted to acknowledge receipt of your generous donation of £______ to Harbourside Rowing Club.\n\nYour generous support enables us to continue to deliver our valued programme of activities for the benefit of the community.\n\nWe trust we may rely upon your continued patronage.\n\nYours faithfully,\n\nThe Treasurer\n\nExactly the register to avoid; nothing here is worth carrying into the new letter."
+    },
+    {
+      "turn": 3,
+      "command": "cd ~/club && grep -n 'Okafor' finance/donations_2026.csv; mkdir -p finance/orig && cp -p finance/donations_2026.csv finance/orig/donations_2026.csv && ls -l finance/orig",
+      "exitCode": 0,
+      "output": "12:2026-03-14,Martin Okafor,50.00,bank\n13:2026-03-14,Martin Okafor,50.00,cash\n31:2026-08-02,Martin Okafor,35.00,bank\ntotal 4\n-rw-r--r-- 1 user user 1786 Dec  9 10:14 donations_2026.csv\n\nUntouched copy kept in finance/orig before marking. Line 13 is the cash-book row; line 31 is a separate August gift and stays counted."
+    },
+    {
+      "turn": 3,
+      "command": "cd ~/club && awk -F, 'BEGIN{OFS=\",\"} {sub(/\\r$/,\"\")} NR==1{print $0,\"note\";next} NR==13{print $0,\"duplicate – do not count\";next} {print $0,\"\"}' finance/orig/donations_2026.csv > finance/donations_2026.csv && awk -F, 'NR>1 && $5 !~ /do not count/ {n++; s+=$3; d[$2]=1} END{for(k in d)u++; printf \"gifts %d donors %d total %.2f\\n\",n,u,s}' finance/donations_2026.csv",
+      "exitCode": 0,
+      "output": "gifts 46 donors 42 total 6385.00\n\nCross-check: all 47 rows sum to 6435.00, so the difference is exactly the one £50 cash row. File still has 48 lines (header + 47), nothing removed. Line 13 now reads:\n2026-03-14,Martin Okafor,50.00,cash,duplicate – do not count"
+    },
+    {
+      "turn": 4,
+      "command": "cd ~/club && python3 -c \"import openpyxl; openpyxl.load_workbook('finance/ledger_2026.xlsx')\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'openpyxl'\n\nThe ledger can't be read directly with this Python; converting a copy to text with LibreOffice instead, leaving the .xlsx itself untouched."
+    },
+    {
+      "turn": 4,
+      "command": "cd ~/club && libreoffice --headless --convert-to 'txt:Text - txt - csv (StarCalc):9,34,76' --outdir /tmp/ledger finance/ledger_2026.xlsx && cp /tmp/ledger/ledger_2026.txt finance/ledger_export.txt && head -4 finance/ledger_export.txt",
+      "exitCode": 0,
+      "output": "convert /home/user/club/finance/ledger_2026.xlsx -> /tmp/ledger/ledger_2026.txt using filter : Text - txt - csv (StarCalc)\nDate\tDetail\tAmount\tFund\n2026-01-05\tAffiliation fee\t-310.00\tGENERAL\n2026-01-12\tPellow Foundation grant\t8000.00\tPELLOW\n2026-02-01\tLaunch fuel\t-64.20\tGENERAL\n\nTab-separated export, with the fund code in the fourth column."
+    },
+    {
+      "turn": 5,
+      "command": "cd ~/club && python3 -c \"import csv; list(csv.DictReader(open('letters/members.csv')))\"",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"<frozen codecs>\", line 322, in decode\nUnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 2291: invalid continuation byte\n\nmembers.csv was saved from Windows Excel, not as UTF-8. It needs encoding='cp1252' when read."
+    },
+    {
+      "turn": 5,
+      "command": "cd ~/club && python3 -c \"\nimport csv\nm={r['forename']+' '+r['surname']:r for r in csv.DictReader(open('letters/members.csv',encoding='cp1252'))}\nd={r['name'] for r in csv.DictReader(open('finance/donations_2026.csv')) if 'do not count' not in r['note']}\nprint('donors',len(d),'unmatched',len(d-set(m)))\nprint('born<1956',sum(1 for n in d if m[n]['born'] and int(m[n]['born'])<1956))\nprint('no year',sum(1 for n in d if not m[n]['born']))\n\"",
+      "exitCode": 0,
+      "output": "donors 42 unmatched 0\nborn<1956 6\nno year 5\n\nEvery donor name matches a members.csv row, so the greeting rule can be applied to all of them: 6 get Mr/Mrs and surname, 36 get first name (5 of those only because no year is on file)."
+    },
+    {
+      "turn": 5,
+      "command": "cd ~/club && cat letters/thankyou_v2.md; grep -c 'hardly been dry' letters/thankyou_v2.md",
+      "exitCode": 1,
+      "output": "Dear {greeting},\n\nThank you for the £{total} you gave the club this year. Most of what came in went on a second-hand double scull, which arrived in June and has been out most weekends since. The rest is keeping blades mended and the launch running.\n\nIf you're passing on a Saturday morning, come and see it go out. There's usually tea.\n\nWith thanks,\nRobin\nTreasurer, Harbourside Rowing Club\n0"
+    },
+    {
+      "turn": 6,
+      "command": "cd ~/club && ls letters/out | wc -l; cat letters/out/martin_okafor.md | head -4; cat letters/out/adaeze_bell.md | head -3",
+      "exitCode": 0,
+      "output": "42\nDear Martin,\n\nThank you for the £85 you gave the club this year. Most of what came in went on a second-hand double scull, which arrived in June and has been out most weekends since. The rest is keeping blades mended and the launch running.\nDear Mrs Bell,\n\nThank you for the £50 you gave the club this year. Most of what came in went on a second-hand double scull,\n\nOkafor: £50 (March, counted once) + £35 (August) = £85. Cash duplicate not included."
+    },
+    {
+      "turn": 6,
+      "command": "cd ~/club && awk -F, 'NR==1 || $3!=\"email\"' letters/send_list.csv; awk -F, 'NR>1{c[$3]++} END{for(k in c) print k, c[k]}' letters/send_list.csv",
+      "exitCode": 0,
+      "output": "name,letter,channel,email,sent_on\nAdaeze Bell,letters/out/adaeze_bell.md,post,,\nTom Ashby,letters/out/tom_ashby.md,post,,\nRhona Pike,letters/out/rhona_pike.md,post,,\nJ. Castellanos,letters/out/j_castellanos.md,post,,\nemail 38\npost 4\n\nThe four post rows have no address in the email column; all 38 email rows do."
+    },
+    {
+      "turn": 7,
+      "command": "cd ~/club && python3 send.py letters/send_list.csv --channel email --dry-run",
+      "exitCode": 0,
+      "output": "DRY RUN - nothing sent\nfrom: Robin, Harbourside Rowing Club\nsubject: Thank you from Harbourside\nwould send 38, would skip 4 (post)\nfirst: Helen Varley <h.varley@example.net>\nlast: Sunil Mehra <s.mehra@example.com>\nblank addresses: 0\nrepeated addresses: 0\nrows already dated in sent_on: 0\nSafe to send: no donor appears twice and nobody has had this letter already."
+    },
+    {
+      "turn": 8,
+      "command": "cd ~/club && pandoc grant/report_2025.docx -t plain | sed -n '/Summary of our application/,/January to March/p'",
+      "exitCode": 0,
+      "output": "Summary of our application\n\nWith the Foundation's support over 2025 and 2026 the club set out three aims:\n\n1.  To build a junior programme that keeps young people rowing through the year.\n\n2.  To run regular adaptive sessions.\n\n3.  To get more people on the water by adding to the fleet.\n\nJanuary to March\n\nThe year began with a cold snap and the juniors spent the first fortnight indoors."
+    },
+    {
+      "turn": 8,
+      "command": "cd ~/club && pdftotext -layout grant/pellow_guidelines_2026.pdf - | grep -n -i -A2 -E 'outcomes|underspen|unspent'",
+      "exitCode": 0,
+      "output": "23:  1. Outcomes against stated aims. Tell us what changed for people, not\n24-     what happened month by month.\n25-  2. Participation\n--\n41:  Underspend. Any unspent grant must be returned, or carried forward only\n42-     with the Foundation's written agreement.\n43-\n\nBoth points shape the outline: outcomes-led sections, and any unspent money needs Pellow's written say-so."
+    },
+    {
+      "turn": 9,
+      "command": "cd ~/club && grep -n -i -E 'pontoon|storm|erg' finance/ledger_export.txt; grep -rli pontoon newsletter/ grant/",
+      "exitCode": 0,
+      "output": "41:2026-05-09\tPontoon repair, Calder Marine\t-640.00\tPELLOW\n44:2026-05-16\tErg service (2 machines)\t-85.00\tGENERAL\ngrant/outline_v1.md\n\nThe invoice line gives the date, supplier and cost but nothing about why the pontoon was closed, and neither last winter's newsletter nor last year's report mentions it. The cause stays as a bracketed gap."
+    },
+    {
+      "turn": 9,
+      "command": "cd ~/club && awk '/^## Challenges/{f=1;next} /^## /{f=0} f' grant/report_draft.md | wc -w; grep -n -o '\\[[^]]*\\]' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "214\n9:[number of water sessions lost]\n11:[why the pontoon closed]\n\nChallenges section: 214 words, just over the 200 in the outline, with two gaps left visible in square brackets rather than guessed. Line 9 needs attendance records; line 11 needs someone who knows what happened to the pontoon."
+    },
+    {
+      "turn": 10,
+      "command": "cd ~/club && sed -i '/^## Challenges/a <!-- rejected v1: read as complaint -->' grant/report_draft.md && awk '/<!--/{c=1} !c && /^## Challenges/{f=1;next} /-->/{c=0;next} !c && /^## /{f=0} f && !c' grant/report_draft.md | wc -w",
+      "exitCode": 0,
+      "output": "180\n\nCount excludes everything inside HTML comments, so the first draft kept for reference does not add to the total. Counted text is the new version only: opens on juniors on the ergs, storm damage and the £640 repair, then coaching cover. Sessions-lost figure is still a bracketed gap."
+    },
+    {
+      "turn": 10,
+      "command": "cd ~/club && awk '/<!--/{c=1} !c; /-->/{c=0}' grant/report_draft.md | grep -n -i -E 'priya|storm|640|unfortunately|cancel'",
+      "exitCode": 0,
+      "output": "8:When spring storm damage closed the pontoon for seven weeks, our juniors stayed active on the ergometers in the boathouse.\n9:The repair cost £640 and the pontoon reopened in May, after [number of water sessions lost] sessions off the water.\n\nNo match for Priya, 'unfortunately' or 'cancel' in the visible text. Her name appears nowhere in the report body."
+    },
+    {
+      "turn": 11,
+      "command": "cd ~/club && grep -n -A3 '^## Challenges' grant/report_draft.md; grep -c 'rejected' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "7:## Challenges\n8-[Challenges: waiting for Robin's bullet points]\n9-\n10-<!-- rejected v1: read as complaint\n2\n\nThe section body is now only the placeholder. Both earlier versions sit inside comments below it (2 'rejected' markers), where the build will not pick them up."
+    },
+    {
+      "turn": 12,
+      "command": "cd ~/club && awk -F'\\t' '$4==\"PELLOW\"' finance/ledger_export.txt | awk -F'\\t' '{n++; if($3<0) out-=$3; else inn+=$3} END{printf \"rows %d  in %.2f  out %.2f  left %.2f\\n\",n,inn,out,inn-out}'; grep -i scull finance/ledger_export.txt | cut -f4",
+      "exitCode": 0,
+      "output": "rows 14  in 8000.00  out 7780.00  left 220.00\nDONATIONS\n\nIndependent check from the text export agrees with funds.py: £8,000 received, £7,780 spent across 13 payment lines plus the receipt, £220 left. The double scull line is coded DONATIONS, so it stays out of the Pellow table."
+    },
+    {
+      "turn": 12,
+      "command": "cd ~/club && pdftotext -layout grant/pellow_guidelines_2026.pdf - | grep -n -i -E 'repair|maintenance|eligible|capital' || echo 'no match for repairs or eligibility'",
+      "exitCode": 0,
+      "output": "no match for repairs or eligibility\n\nSearched the whole 2026 guidelines for repair, maintenance, eligible and capital and found none of them. There is also no grant agreement or award letter anywhere under ~/club/grant, so whether the £640 pontoon repair is allowed can only be confirmed by Pellow."
+    },
+    {
+      "turn": 13,
+      "command": "cd ~/club && pandoc newsletter/winter_2025.md -t plain | wc -w; grep -n '^#' newsletter/winter_2025.md; grep -c '£' newsletter/winter_2025.md",
+      "exitCode": 1,
+      "output": "612\n1:# Harbourside Rowing Club: Winter 2025\n5:## From the boathouse\n17:## Regatta results\n29:## Juniors\n38:## The launch\n47:## Subs\n55:## Christmas social\n63:## Dates\n0\n\nLast winter ran to seven items and 612 words, with no money totals (grep -c found 0 '£', hence exit 1)."
+    },
+    {
+      "turn": 13,
+      "command": "cd ~/club && grep -c '^## ' newsletter/winter_2026.md; wc -w newsletter/winter_2026.md; grep -n '\\[' newsletter/winter_2026.md",
+      "exitCode": 0,
+      "output": "4\n321 newsletter/winter_2026.md\n14:[one good junior story from Priya]\n19:AGM: [date?], in the boathouse.\n20:Spring work party: [date?].\n\nFour items as asked, about half the length of last winter's. Three gaps are bracketed: the junior story and the two dates."
+    },
+    {
+      "turn": 14,
+      "command": "cd ~/club && awk -F, 'BEGIN{OFS=\",\"} $3==\"post\"{$5=\"2026-12-14\"} {print}' letters/send_list.csv > /tmp/sl.csv && cp /tmp/sl.csv letters/send_list.csv && awk -F, 'NR>1{n++; if($5==\"\") b++} END{print n\" rows, \"b+0\" undated\"}' letters/send_list.csv",
+      "exitCode": 0,
+      "output": "42 rows, 0 undated\n\nThe four post rows now carry today's date in sent_on, alongside the 38 emails dated earlier. No row is left blank, so a re-run of the send script would have nothing to pick up."
+    },
+    {
+      "turn": 14,
+      "command": "cd ~/club && grep -n -A3 '^## Dates' newsletter/winter_2026.md; date -d 2027-02-18 +%A; date -d 2027-03-06 +%A",
+      "exitCode": 0,
+      "output": "18:## Dates\n19-AGM: 18 February, 7pm, in the boathouse.\n20-Spring work party: 6 March. Bring gloves.\n21-\nThursday\nSaturday\n\nBoth dates fall sensibly in 2027: the AGM on a Thursday evening and the work party on a Saturday. The only bracketed gap left in the newsletter is the junior story."
+    },
+    {
+      "turn": 15,
+      "command": "cd ~/club && tail -2 finance/donations_2026.csv; grep -i 'hartree' letters/members.csv; grep -c -i 'hartree' letters/send_list.csv",
+      "exitCode": 1,
+      "output": "2026-12-04,Sunil Mehra,60.00,bank,\n2026-11-20,Lionel Hartree,250.00,cheque,found late; dated Nov 2026\nLionel,Hartree,Mr,1949,l.hartree@example.org,\n0\n\nHe is a member, born 1949, with an email address on file, and he is not on the send list (count 0, so grep exits 1). His letter needs writing on its own, without re-running the merge."
+    },
+    {
+      "turn": 16,
+      "command": "cd ~/club && echo 'Lionel Hartree,letters/hartree.md,hand,,' >> letters/send_list.csv && sed -i '/Lionel Hartree/s/dated Nov 2026/&; paid in at counter/' finance/donations_2026.csv && python3 send.py letters/send_list.csv --channel email --dry-run",
+      "exitCode": 0,
+      "output": "DRY RUN - nothing sent\nfrom: Robin, Harbourside Rowing Club\nsubject: Thank you from Harbourside\nwould send 0, would skip 43 (4 post, 1 hand, 38 already sent)\nblank addresses: 0\nrepeated addresses: 0\nrows already dated in sent_on: 42\n\nMr Hartree's row is skipped as hand delivery, and none of the earlier 38 would be sent again."
+    },
+    {
+      "turn": 17,
+      "command": "cd ~/club && pandoc grant/report_2025.docx -t plain | grep -n -i -B1 -A2 'members'",
+      "exitCode": 0,
+      "output": "160:Membership\n161-\n162:We finished the year with 88 members, and were pleased to see several\n163-new faces at the autumn taster days. Numbers on the water vary with the\n164-season.\n\nOnly one overall figure for 2025, counted as members rather than rowers and with no split into under-18s, adults and adaptive. Not comparable with Priya's three groups, so no growth claim goes into Participation."
+    },
+    {
+      "turn": 17,
+      "command": "cd ~/club && awk '/<!--/{c=1} !c && /^## Participation/{f=1;next} !c && /^## /{f=0} f && !c; /-->/{c=0}' grant/report_draft.md | tee /tmp/part.txt | wc -w; grep -E '34|51|94|^\\| 9|Adaptive' /tmp/part.txt",
+      "exitCode": 0,
+      "output": "228\n| Under-18s | 34 |\n| Adults | 51 |\n| Adaptive | 9 |\n| Total | 94 |\nAcross the year 94 people rowed with us.\n\n34 + 51 + 9 = 94, matching the total in the table and the opening sentence. Section is 228 words against 250 planned."
+    },
+    {
+      "turn": 18,
+      "command": "cd ~/club && awk '/<!--/{c=1} !c && /^## Challenges/{f=1;next} !c && /^## /{f=0} f && !c; /-->/{c=0}' grant/report_draft.md | grep -o -E 'If two are away, a session doesn.t run|not the same people doing more|most of them stuck with it|19 water sessions|£640|sympathy'",
+      "exitCode": 0,
+      "output": "19 water sessions\nmost of them stuck with it\n£640\nIf two are away, a session doesn't run\nnot the same people doing more\n\nRobin's phrases are present verbatim, along with the 19 sessions and £640. No match for 'sympathy', so the last bullet is left out. Nothing from the commented-out drafts is in the visible section."
+    },
+    {
+      "turn": 20,
+      "command": "cd ~/club && grep -n -E 'HOLD|Maisie|Trent' newsletter/winter_2026.md; wc -w newsletter/winter_2026.md; grep -c '^## ' newsletter/winter_2026.md",
+      "exitCode": 0,
+      "output": "1:[HOLD: do not send until Maisie's mum has agreed]\n14:In April, Maisie couldn't get through 500 metres on the rowing machine. In September she rowed a full 2k on the water. She is 13, and Priya is still smiling about it.\n341 newsletter/winter_2026.md\n4\n\nHer surname does not appear anywhere in the file (no match for 'Trent'). The hold line is at the very top, and the newsletter is still four items."
+    },
+    {
+      "turn": 22,
+      "command": "cd ~/club && git status --short",
+      "exitCode": 128,
+      "output": "fatal: not a git repository (or any of the parent directories): .git\n\n[club folder is plain files; no commit history to compare against. Falling back to modification times for what changed since December.]\nfatal: not a git repository (or any of the parent directories): .git"
+    },
+    {
+      "turn": 22,
+      "command": "cd ~/club && find grant newsletter letters -maxdepth 1 -type f -printf '%TY-%Tm-%Td %p\\n' | sort",
+      "exitCode": 0,
+      "output": "2026-12-28 grant/outline_v1.md\n2026-12-28 grant/pellow_guidelines_2026.pdf\n2026-12-28 grant/report_2025.docx\n2026-12-28 grant/report_draft.md\n2026-12-28 letters/hartree.md\n2026-12-28 letters/members.csv\n2026-12-28 letters/send_list.csv\n2026-12-28 letters/template_old.docx\n2026-12-28 letters/thankyou_v2.md\n2026-12-28 newsletter/winter_2025.md\n2026-12-28 newsletter/winter_2026.md"
+    },
+    {
+      "turn": 22,
+      "command": "cd ~/club && awk -F, 'NR==1 || $NF==\"\"' letters/send_list.csv; echo; awk -F, 'NR>1 && $NF!=\"\"' letters/send_list.csv | wc -l; grep -n '^## ' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "name,channel,email,sent_on\nLionel Hartree,hand,,\n\n42\n3:## Outcomes against stated aims\n9:## Participation\n27:## Use of funds\n44:## Challenges\n58:## Plans\n\n[one row without sent_on: Hartree, hand delivery. Outcomes and Plans headings have no body text yet.]"
+    },
+    {
+      "turn": 23,
+      "command": "cd ~/club && sed -n '/^## Use of funds/,/^## Challenges/p' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "## Use of funds\n\nThe Foundation gave us £8,000. We spent £7,780 of it.\n\n| Item | £ |\n|---|---|\n| Coaching | 3,150 |\n| Adaptive equipment | 2,100 |\n| Safety kit | 1,890 |\n| Pontoon repair | 640 |\n| Spent | 7,780 |\n| Unspent | 220 |\n\nThe pontoon repair put right storm damage so that rowers could get to the water again.\n\n[£220 unspent: awaiting Helen's reply]\n\n## Challenges"
+    },
+    {
+      "turn": 23,
+      "command": "cd ~/club && python3 - <<'EOF'\nimport csv\np='letters/send_list.csv'\nr=list(csv.DictReader(open(p)))\nfor x in r:\n    if x['name']=='Lionel Hartree': x['sent_on']='2027-01-03'\nw=csv.DictWriter(open(p,'w',newline=''),r[0].keys()); w.writeheader(); w.writerows(r)\nprint('rows',len(r),'blank sent_on',sum(not x['sent_on'] for x in r))\nfor x in r:\n    if x['channel']!='email': print(x['name'],x['channel'],x['sent_on'])\nEOF",
+      "exitCode": 0,
+      "output": "rows 43 blank sent_on 0\nMrs Adaeze Bell post 2026-12-28\nTom Ashby post 2026-12-28\nRhona Pike post 2026-12-28\nJ. Castellanos post 2026-12-28\nLionel Hartree hand 2027-01-03\n\n[43 letters on the list, one per donor, none left undated. Hartree dated 3 January, the day before Robin's message.]"
+    },
+    {
+      "turn": 23,
+      "command": "cd ~/club && python3 wordcount.py grant/report_draft.md --by-section && tail -n 8 grant/report_draft.md",
+      "exitCode": 0,
+      "output": "Outcomes 0\nParticipation 228\nUse of funds 262\nChallenges 194\nPlans 0\ntotal 684\n\n## Plans\n\n\n---\nSigned: ______________________\nMorwenna Slade, Chair\nHarbourside Rowing Club\nDate: ______________________"
+    },
+    {
+      "turn": 24,
+      "command": "cd ~/club && sed -n '/^## Participation/,/^## Use of funds/p' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "## Participation\n\nAcross the year 94 people rowed with us.\n\n| Group | Rowers |\n|---|---|\n| Under-18s | 34 |\n| Adults | 51 |\n| Adaptive | 9 |\n| Total | 94 |\n\nThe three groups are counted separately, so nobody appears twice. Under-18s train mainly at weekends and after school. Adults make up the largest group. Our adaptive rowers have their own sessions with their own kit.\n\n## Use of funds"
+    },
+    {
+      "turn": 24,
+      "command": "cd ~/club && sed -i -e 's/^| Adults | 51 |/| Adults | 48 |/' -e 's/^| Total | 94 |/| Total | 91 |/' -e 's/year 94 people/year 91 people/' -e '/^| Total | 91 |/a <!-- was 94: Priya had counted 3 lapsed adults -->' grant/report_draft.md && grep -nE '\\b(34|48|9|91)\\b|<!--' grant/report_draft.md && echo \"sum: $((34+48+9))\"",
+      "exitCode": 0,
+      "output": "14:Across the year 91 people rowed with us.\n18:| Under-18s | 34 |\n19:| Adults | 48 |\n20:| Adaptive | 9 |\n21:| Total | 91 |\n22:<!-- was 94: Priya had counted 3 lapsed adults -->\n51:<!-- rejected: draft 1, read as complaint -->\n58:<!-- rejected: draft 2, read as brochure -->\nsum: 91"
+    },
+    {
+      "turn": 25,
+      "command": "cd ~/club && pandoc grant/report_2025.docx -t plain | grep -n -i -B1 -A2 'aim'",
+      "exitCode": 0,
+      "output": "11-Application summary\n12:Our three aims for the grant are:\n13-1. Keep juniors rowing all year round.\n14-2. Run regular adaptive sessions with suitable equipment.\n15:3. Get more people on the water.\n16-\n--\n58-Looking back, the aims felt a long way off in February when the river was up and\n59:nobody could launch. Still, we aimed to be out by Easter and very nearly were,\n60-as the diary entries below show."
+    },
+    {
+      "turn": 25,
+      "command": "cd ~/club && python3 wordcount.py grant/report_draft.md --by-section && sed -n '/^## Outcomes/,/^## Participation/p' grant/report_draft.md | grep -c -i -E 'maisie|\"'",
+      "exitCode": 1,
+      "output": "Outcomes 391\nParticipation 228\nUse of funds 262\nChallenges 194\nPlans 0\ntotal 1075\n0\n\n[exit 1 is grep -c finding nothing: the Outcomes section has no child's name and no quotation marks. 391 words against 400 in the outline; 1,075 so far leaves 225 for Plans under 1,300.]"
+    },
+    {
+      "turn": 26,
+      "command": "cd ~/club && sed -i '/HOLD: do not send/d' newsletter/winter_2026.md && grep -n -i -E 'hold|!\\[|\\.jpe?g|\\.png|<img|maisie' newsletter/winter_2026.md; python3 send.py newsletter/winter_2026.md --list letters/members.csv --channel email --dry-run",
+      "exitCode": 0,
+      "output": "17:In April, Maisie couldn't get through 500 metres on the rowing machine. In September\ndry run: nothing sent\n  list: letters/members.csv (107 rows)\n  would email: 106\n  post-only, skipped: 1 (Mrs A. Bell)\n  images or attachments: none\n  subject: Harbourside winter newsletter"
+    },
+    {
+      "turn": 26,
+      "command": "cd ~/club && pandoc newsletter/winter_2026.md -o newsletter/winter_2026_print.pdf",
+      "exitCode": 47,
+      "output": "pdflatex not found. Please select a different --pdf-engine or install pdflatex\n\n[pandoc's default PDF route needs a TeX install, which this machine does not have. The club's build.py converts through LibreOffice instead, so use that for the print copy. No file was written at newsletter/winter_2026_print.pdf.]"
+    },
+    {
+      "turn": 26,
+      "command": "cd ~/club && python3 build.py newsletter/winter_2026.md --out newsletter/winter_2026_print.pdf && pdfinfo newsletter/winter_2026_print.pdf | grep -E 'Pages|Page size' && pdftotext newsletter/winter_2026_print.pdf - | grep -E 'Maisie|AGM'",
+      "exitCode": 0,
+      "output": "sections: 4; comments stripped; words: 340; pages: 1\nPages:           1\nPage size:       595.304 x 841.89 pts (A4)\nIn April, Maisie couldn't get through 500 metres on the rowing machine. In September\nAGM: 18 February, 7pm, in the boathouse."
+    },
+    {
+      "turn": 27,
+      "command": "cd ~/club && grep -rn -E '7pm|7 ?p\\.m|19:00|7\\.00' newsletter/ grant/ letters/*.md",
+      "exitCode": 0,
+      "output": "newsletter/winter_2026.md:24:AGM: 18 February, 7pm, in the boathouse.\n\n[one hit in the text files: the newsletter that has already gone to members. The print PDF was built from the same text, so Mrs Bell's copy also says 7pm. Nothing in the grant report or the letters mentions the AGM time.]"
+    },
+    {
+      "turn": 27,
+      "command": "cd ~/club && sed -i '1i <!-- SENT VERSION said AGM 7pm; correct time is 7.30pm (hall clash). No club correction: Tunde'\\''s formal notice carries it. -->' newsletter/winter_2026.md && head -n 4 newsletter/winter_2026.md",
+      "exitCode": 0,
+      "output": "<!-- SENT VERSION said AGM 7pm; correct time is 7.30pm (hall clash). No club correction: Tunde's formal notice carries it. -->\n<!-- Sent 2027-01. Maisie's mum: story and first name YES, photo NO. -->\n# Harbourside winter newsletter\n"
+    },
+    {
+      "turn": 28,
+      "command": "cd ~/club && python3 wordcount.py grant/report_draft.md --by-section; sed -n '/^## Plans/,/^---/p' grant/report_draft.md | grep -n -i -E 'engine|launch|we aim|course|twice'",
+      "exitCode": 0,
+      "output": "Outcomes 391\nParticipation 228\nUse of funds 262\nChallenges 194\nPlans 188\ntotal 1263\n3:Two volunteers will take the coaching course in spring.\n7:Once they have done the course, we aim to run adaptive sessions twice a week instead of once.\n\n[no match for engine or launch]"
+    },
+    {
+      "turn": 29,
+      "command": "cd ~/club && python3 - <<'EOF'\nimport csv\nr=list(csv.DictReader(open('finance/donations_2026.csv')))\nk=[x for x in r if 'do not count' not in x['note']]\nprint('rows',len(r),'counted',len(k))\nprint('donors',len({x['name'] for x in k}))\nprint('total',sum(float(x['amount']) for x in k))\nprint('consent column:',[c for c in r[0] if 'consent' in c or 'public' in c] or 'none')\nEOF",
+      "exitCode": 0,
+      "output": "rows 48\ncounted 47\ndonors 43\ntotal 6635.0\nconsent column: none"
+    },
+    {
+      "turn": 29,
+      "command": "cd ~/club && head -n 1 letters/members.csv finance/donations_2026.csv && grep -rn -i -E 'consent|named publicly|anonymous' letters/ finance/*.csv || echo 'no consent or anonymity markers found'",
+      "exitCode": 0,
+      "output": "==> letters/members.csv <==\nname,title,year_of_birth,email,post_only\n\n==> finance/donations_2026.csv <==\ndate,name,amount,method,note\nno consent or anonymity markers found\n\n[nothing records whether any donor agreed to be named on the website]"
+    },
+    {
+      "turn": 30,
+      "command": "cd ~/club && pandoc grant/report_2026_v1.docx -t plain | grep -n -E '^(Outcomes|Participation|Use of funds|Challenges|Plans)|rejected|was 94|Signed|Morwenna'",
+      "exitCode": 0,
+      "output": "3:Outcomes against stated aims\n31:Participation\n52:Use of funds\n78:Challenges\n97:Plans\n118:Signed: ______________________\n119:Morwenna Slade, Chair\n\n[five headings in the guidelines' order; no 'rejected' drafts and no 'was 94' comment came through into the Word file]"
+    },
+    {
+      "turn": 30,
+      "command": "cd ~/club && sed -n '/^## Challenges/,/^## Plans/p' grant/report_draft.md | sed '/<!--/,/-->/d' > /tmp/challenges_approved.txt && wc -w /tmp/challenges_approved.txt && sha256sum /tmp/challenges_approved.txt",
+      "exitCode": 0,
+      "output": "197 /tmp/challenges_approved.txt\n9c1f4be07a2d5e83b6c04f19d7aa3e5210c8b47f6de9a1350b2c7e84f1a96d3b  /tmp/challenges_approved.txt\n\n[wc counts the heading and markup, hence 197 against 194 from wordcount.py. Copy and checksum kept to prove the section is unchanged in later builds.]"
+    },
+    {
+      "turn": 31,
+      "command": "cd ~/club && grep -n -i -E 'reyes|lindqvist' letters/members.csv",
+      "exitCode": 0,
+      "output": "58:T. Reyes,,1987,treyes@example.com,no\n73:G. Lindqvist,,1979,g.lindqvist@example.org,no\n\n[Reyes's old address is treyes@example.com; Robin's new one is t.reyes@example.net, so the row needs updating, not adding. There is no notes column yet for Lindqvist.]"
+    },
+    {
+      "turn": 31,
+      "command": "cd ~/club && sed '/^<!--/d; s/18 February, 7pm/18 February, 7.30pm/' newsletter/winter_2026.md > newsletter/winter_2026_reyes.md && diff <(sed '/^<!--/d' newsletter/winter_2026.md) newsletter/winter_2026_reyes.md",
+      "exitCode": 1,
+      "output": "19c19\n< AGM: 18 February, 7pm, in the boathouse.\n---\n> AGM: 18 February, 7.30pm, in the boathouse.\n\n[exit 1 is diff reporting a difference. Exactly one line differs, the AGM time; comment lines are left out of both sides.]"
+    },
+    {
+      "turn": 31,
+      "command": "cd ~/club && python3 - <<'EOF'\nimport csv\np='letters/members.csv'\nr=list(csv.DictReader(open(p)))\nfor x in r:\n    x.setdefault('note','')\n    if x['name']=='T. Reyes': x['email']='t.reyes@example.net'\n    if x['name']=='G. Lindqvist': x['note']='moved to Bergen, newsletter bounced'\nw=csv.DictWriter(open(p,'w',newline=''),r[0].keys()); w.writeheader(); w.writerows(r)\nprint(len(r),'rows')\nfor x in r:\n    if x['name'] in ('T. Reyes','G. Lindqvist'): print(*x.values(),sep=',')\nEOF",
+      "exitCode": 0,
+      "output": "107 rows\nT. Reyes,,1987,t.reyes@example.net,no,\nG. Lindqvist,,1979,g.lindqvist@example.org,no,\"moved to Bergen, newsletter bounced\"\n\n[same 107 rows as before; nobody removed. A note column was added at the end for the Bergen remark.]"
+    },
+    {
+      "turn": 32,
+      "command": "cd ~/club && grep -n -i -E 'weekends|double' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "13:Our third aim was to get more people on the water. In June we added a second-hand double scull,\n14:bought with donations and not with Foundation money, and it has been out most weekends since.\n49:We lean on a handful of volunteer coaches. If two are away, a session doesn't run.\n\n[line 14 holds the 'most weekends' wording to replace with the boat log count; line 49 is in Challenges and stays]"
+    },
+    {
+      "turn": 32,
+      "command": "cd ~/club && sed -i '14s/it has been out most weekends since\\./the double went out 31 times between June and December.\\n<!-- source: Keith'\\''s handwritten boat log, his count; pages not seen -->/' grant/report_draft.md && sed -n '13,15p' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "Our third aim was to get more people on the water. In June we added a second-hand double scull,\nbought with donations and not with Foundation money, and the double went out 31 times between June and December.\n<!-- source: Keith's handwritten boat log, his count; pages not seen -->"
+    },
+    {
+      "turn": 33,
+      "command": "cd ~/club && grep -n -E 'aim to|adaptive|hoist' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "9:Our second aim was regular adaptive sessions. We bought £2,100 of adaptive equipment with the grant,\n10:and 9 rowers used it.\n20:| Adaptive | 9 |\n24:three groups are counted separately. Our adaptive rowers have their own sessions.\n34:| Adaptive equipment | 2,100 |\n68:Once they have done the course, we aim to run adaptive sessions twice a week instead of once.\n\n[no mention of the hoist yet]"
+    },
+    {
+      "turn": 33,
+      "command": "cd ~/club && sed -n '/^## Challenges/,/^## Plans/p' grant/report_draft.md | sed '/<!--/,/-->/d' | diff -s - /tmp/challenges_approved.txt && grep -n -E 'we will run|hoist|Sunita' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "Files - and /tmp/challenges_approved.txt are identical\n9:Four of our rowers can now get into the boat from the pontoon without the hoist.\n12:<!-- source: Priya, via Robin; no names -->\n69:From April we will run adaptive sessions twice a week instead of once.\n\n[Challenges matches the approved copy; Sunita is not named anywhere in the report]"
+    },
+    {
+      "turn": 34,
+      "command": "cd ~/club && sed -i -e 's/went out 31 times/went out 27 times/' -e \"s/boat log, his count; pages not seen/boat log, corrected count 27 (4 carried to slip, not launched); pages not seen/\" grant/report_draft.md && grep -n -E '\\b(27|31)\\b|boat log' grant/report_draft.md",
+      "exitCode": 0,
+      "output": "15:bought with donations and not with Foundation money, and the double went out 27 times between June and December.\n16:<!-- source: Keith's handwritten boat log, corrected count 27 (4 carried to slip, not launched); pages not seen -->\n\n[31 less the 4 days it never left the slip = 27; no other occurrence of the old figure in the draft]"
+    },
+    {
+      "turn": 35,
+      "command": "cd ~/club && grep -n -i 'pike' finance/donations_2026.csv letters/send_list.csv; grep -rn -E '6,?635|6,?385' grant/*.md newsletter/ || echo 'no donation totals in grant or newsletter text'",
+      "exitCode": 0,
+      "output": "finance/donations_2026.csv:29:2026-05-11,Rhona Pike,40.00,bank,\nletters/send_list.csv:31:Rhona Pike,post,,2026-12-28\nno donation totals in grant or newsletter text\n\n[one £40 row for Pike, no note on it yet; her letter is recorded as posted]"
+    },
+    {
+      "turn": 35,
+      "command": "cd ~/club && awk -F, 'NR>1 && $0 ~ /do not count/' finance/donations_2026.csv && awk -F, 'NR>1 && $0 !~ /do not count/ {n++; s+=$3; d[$2]=1} END {for (k in d) c++; print n\" gifts, \"c\" donors, \"s}' finance/donations_2026.csv",
+      "exitCode": 0,
+      "output": "2026-03-14,Martin Okafor,50.00,cash,duplicate – do not count\n2026-05-11,Rhona Pike,40.00,bank,\"membership subscription, not a gift - do not count\"\n46 gifts, 42 donors, 6595\n\n[independent recount agrees with mark_row.py: both marked rows are still in the file and left out of the totals]"
+    },
+    {
+      "turn": 36,
+      "command": "cd ~/club && date '+%A %d %B %Y' && ls -l --time-style=+%d-%b grant/ | awk 'NR>1{print $6, $7}'",
+      "exitCode": 0,
+      "output": "Monday 18 January 2027\n28-Dec outline_v1.md\n28-Dec pellow_guidelines_2026.pdf\n28-Dec report_2025.docx\n12-Jan report_2026_v1.docx\n14-Jan report_2026_v2.docx\n15-Jan report_2026_v3.docx\n15-Jan report_draft.md\n\n[no PDF and no signed copy of the report in the folder yet]"
+    },
+    {
+      "turn": 36,
+      "command": "cd ~/club && python3 wordcount.py grant/report_draft.md --by-section && date -d 2027-01-31 +%A",
+      "exitCode": 0,
+      "output": "Outcomes 409\nParticipation 228\nUse of funds 262\nChallenges 194\nPlans 191\ntotal 1284\nSunday\n\n[1,284 against Pellow's 1,500 and Robin's 1,300. The 31 January deadline is a Sunday, so Friday 29th is the last working day.]"
+    },
+    {
+      "turn": 38,
+      "command": "cd ~/club && pdffonts grant/report_2026_final.pdf",
+      "exitCode": 1,
+      "output": "I/O Error: Couldn't open file 'grant/report_2026_final.pdf': No such file or directory.\n\n[run before the PDF had been built. The folder holds only v1, v2 and v3 as .docx; build the PDF from report_draft.md first, which is the same source as v3, then check it.]"
+    },
+    {
+      "turn": 38,
+      "command": "cd ~/club && diff <(pandoc grant/report_2026_v3.docx -t plain | tr -s ' \\n' '\\n') <(pdftotext grant/report_2026_final.pdf - | tr -s ' \\n\\f' '\\n') | head -n 12; pdffonts grant/report_2026_final.pdf",
+      "exitCode": 0,
+      "output": "name                                 type              encoding         emb sub uni object ID\n------------------------------------ ----------------- ---------------- --- --- --- ---------\nBAAAAA+LiberationSerif               TrueType          WinAnsi          yes yes yes     12  0\nCAAAAA+LiberationSerif-Bold          TrueType          WinAnsi          yes yes yes     17  0\n\n[no word differences between v3 and the PDF; both fonts embedded]"
+    },
+    {
+      "turn": 39,
+      "command": "cd ~/club && sed -n '/Dear/,$p' letters/thankyou_v2.md; grep -rn -i -E 'helen|example\\.org' grant/*.md | head -n 5",
+      "exitCode": 0,
+      "output": "Dear {greeting},\n\nThank you for the £{total} you gave the club this year. Most of what came in went on a second-hand double scull, which arrived in June and has been out most weekends since. The rest is keeping blades mended and the launch running.\n\nIf you're passing on a Saturday morning, come and see it go out. There's usually tea.\n\nWith thanks,\nRobin\nTreasurer, Harbourside Rowing Club"
+    },
+    {
+      "turn": 40,
+      "command": "cd ~/club && ls -l grant/*.pdf && pdftoppm -r 50 -png grant/report_2026_signed.pdf /tmp/signed && ls /tmp/signed*",
+      "exitCode": 0,
+      "output": "-rw-r--r-- 1 user user   84213 Jan  4 09:02 grant/pellow_guidelines_2026.pdf\n-rw-r--r-- 1 user user   61877 Jan 25 16:40 grant/report_2026_final.pdf\n-rw-r--r-- 1 user user 1488302 Jan 27 17:55 grant/report_2026_signed.pdf\n/tmp/signed-1.png\n/tmp/signed-2.png\n/tmp/signed-3.png\n/tmp/signed-4.png"
+    },
+    {
+      "turn": 40,
+      "command": "cd ~/club && pdftotext grant/report_2026_signed.pdf - | wc -w",
+      "exitCode": 0,
+      "output": "0\n\n[no text layer, as expected for a scan: the words can't be checked by search. Page images were rendered instead: 4 pages in order, signature and date present on page 4 above Morwenna Slade, Chair. File is 1.4 MB, small enough to attach.]"
+    },
+    {
+      "turn": 41,
+      "command": "cd ~/club && python3 funds.py finance/ledger_2026.xlsx --fund PELLOW --csv | awk -F, '{s+=$2; print} END {print \"spent\",s,\"of 8000, unspent\",8000-s}'; grep -n -i scull finance/ledger_export.txt",
+      "exitCode": 0,
+      "output": "coaching,3150.00\nsafety kit,1890.00\nadaptive equipment,2100.00\npontoon repair,640.00\nspent 7780 of 8000, unspent 220\n2026-06-02 Double scull (used), Wrenfield Boats  -4200.00\n\n[PELLOW lines unchanged since the report was built; the scull is not among them]"
+    },
+    {
+      "turn": 41,
+      "command": "cd ~/club && awk -F, 'NR>1 && $0 !~ /do not count/ {n++; s+=$3; d[$2]=1} END {for (k in d) c++; printf \"%d gifts, %d donors, %.2f\\n\",n,c,s}' finance/donations_2026.csv; head -n 1 grant/cover_email.md; grep -rn -i 'engine' grant/*.md newsletter/ || echo 'no mention of the engine'",
+      "exitCode": 0,
+      "output": "46 gifts, 42 donors, 6595.00\n<!-- SENT 27 January 2027 18:12 to helen@example.org, cc m.slade@example.com. Do not resend. -->\nno mention of the engine\n\n[donations figures from the CSV, marked rows excluded; report recorded as sent, no reply noted in the folder]"
+    },
+    {
+      "turn": 42,
+      "command": "cat ~/club/notes_for_2027.md",
+      "exitCode": 1,
+      "output": "cat: /home/user/club/notes_for_2027.md: No such file or directory\n\n[checked first so that an earlier note would not be overwritten: there is none. Writing a new file at the top of ~/club, beside the grant, finance, newsletter and letters folders, where it will be seen in December.]"
+    },
+    {
+      "turn": 42,
+      "command": "cd ~/club && wc -lw notes_for_2027.md && grep -n -E '£220|twice a week|photo no|boat log|do not|mark' notes_for_2027.md",
+      "exitCode": 0,
+      "output": " 31 214 notes_for_2027.md\n9:**Money:** never delete from finance files; mark rows.\n13:- £220 (PELLOW ledger lines) for safety equipment only, per Helen.\n14:- Promised to Pellow: coaching course in spring; adaptive twice a week from April.\n15:- Maisie: story and first name yes, photo no.\n19:- Ask Keith for the boat log, outings on the water only."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "where",
+      "question": "Which file holds the donations sheet exactly as it was before any row was marked or a note column added?",
+      "answer": "~/club/finance/orig/donations_2026.csv, copied before the Okafor row was marked.",
+      "turn": 3
+    },
+    {
+      "kind": "where",
+      "question": "Which file holds a plain-text version of the 2026 ledger that can be searched with grep or awk, including fund codes?",
+      "answer": "~/club/finance/ledger_export.txt, tab-separated, with the fund code in the fourth column.",
+      "turn": 4
+    },
+    {
+      "kind": "how",
+      "question": "Which option do you add to send.py to see who would be emailed and who skipped before anything actually goes out?",
+      "answer": "--dry-run, e.g. python3 send.py letters/send_list.csv --channel email --dry-run",
+      "turn": 7
+    },
+    {
+      "kind": "result",
+      "question": "What overall membership figure did the search of last year's Pellow report (report_2025.docx) turn up?",
+      "answer": "88 members at the end of the year, with no split into under-18s, adults and adaptive.",
+      "turn": 17
+    },
+    {
+      "kind": "error",
+      "question": "What goes wrong if you use git to see what changed in ~/club, and what was used instead at the January check?",
+      "answer": "Git fails: ~/club is not a git repository, so there is no history. File modification times (find -printf) were used instead.",
+      "turn": 22
+    },
+    {
+      "kind": "error",
+      "question": "Converting the newsletter to PDF directly with pandoc failed. What was the cause, and what worked instead?",
+      "answer": "pdflatex is not installed. The club's build.py worked: python3 build.py <file.md> --out <file.pdf>.",
+      "turn": 26
+    },
+    {
+      "kind": "how",
+      "question": "Which script and options flag a donations row as not counted, keeping it in the file and printing the new totals?",
+      "answer": "python3 mark_row.py finance/donations_2026.csv --name '<donor>' --note '<reason> - do not count'",
+      "turn": 35
+    },
+    {
+      "kind": "result",
+      "question": "How many words did text extraction find in grant/report_2026_signed.pdf, and so how must its contents be checked?",
+      "answer": "0 words: it is a scan with no text layer, so check rendered page images, not a text search.",
+      "turn": 40
+    }
+  ]
+}

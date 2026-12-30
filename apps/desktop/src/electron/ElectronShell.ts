@@ -80,6 +80,16 @@ export class ElectronShell extends Context.Service<
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
     readonly showItemInFolder: (path: string) => Effect.Effect<void>;
+    /** Windows only. None when the shortcut cannot be read. */
+    readonly readShortcutLink: (
+      path: string,
+    ) => Effect.Effect<Option.Option<Electron.ShortcutDetails>>;
+    /** Windows only. False when the shortcut was not written. */
+    readonly writeShortcutLink: (
+      path: string,
+      operation: "create" | "update",
+      details: Electron.ShortcutDetails,
+    ) => Effect.Effect<boolean>;
   }
 >()("@concordia/desktop/electron/ElectronShell") {}
 
@@ -111,6 +121,17 @@ export const make = ElectronShell.of({
   showItemInFolder: Effect.fn("ElectronShell.showItemInFolder")(function (path) {
     return Effect.sync(() => Electron.shell.showItemInFolder(path));
   }),
+  readShortcutLink: Effect.fn("ElectronShell.readShortcutLink")(function (path) {
+    return Effect.sync(() => Electron.shell.readShortcutLink(path)).pipe(
+      Effect.catchDefect(() => Effect.undefined),
+      Effect.map(Option.fromNullishOr),
+    );
+  }),
+  writeShortcutLink: Effect.fn("ElectronShell.writeShortcutLink")(
+    function (path, operation, details) {
+      return Effect.sync(() => Electron.shell.writeShortcutLink(path, operation, details));
+    },
+  ),
 });
 
 export const layer = Layer.succeed(ElectronShell, make);

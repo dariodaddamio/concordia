@@ -23,6 +23,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@concordia/contracts";
+import { questionReply, questionRequestsById } from "@concordia/shared/questionAnswers";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -3645,6 +3646,14 @@ it.effect.each([
       assert.deepEqual(
         answer?.decisionReplyUserRanges?.map(({ start, end }) => answer.text.slice(start, end)),
         ["Tomorrow", "no prices, please"],
+      );
+      assert.equal(
+        answer &&
+          questionReply(
+            { messageId: answer.id, text: answer.text },
+            questionRequestsById(projection.turnItems),
+          )?.text,
+        "Tomorrow\n\nEmail, Chat\nno prices, please",
       );
     }
   }).pipe(Effect.provide(layerTest)),

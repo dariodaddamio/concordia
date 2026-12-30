@@ -40,6 +40,18 @@ export function freshSessionTokens(
   return tokens === Infinity ? undefined : tokens;
 }
 
+/** Whether a fresh session starts within `points` percent of the window from here. */
+export function contextIsNearlyFull(
+  usage: ContextUsage | null | undefined,
+  start: Parameters<typeof freshSessionTokens>[1],
+  points: number,
+): boolean {
+  const tokens = usage == null ? undefined : freshSessionTokens(usage, start);
+  if (tokens === undefined) return false;
+  const window = usage!.maxTokens ?? usage!.autoCompactThreshold!;
+  return usage!.usedTokens >= tokens - (window * points) / 100;
+}
+
 /**
  * Whether the next message starts a fresh session: early enough for one more turn, and before a
  * provider compacts by itself.

@@ -1,0 +1,492 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "ssh admin@web01.example.org \"mariadb -e 'SELECT table_schema, ROUND(SUM(data_length+index_length)/1e9,1) gb FROM information_schema.tables GROUP BY 1'\"",
+      "exitCode": 1,
+      "output": "ERROR 1045 (28000): Access denied for user 'admin'@'localhost' (using password: NO)\n\nThe admin account has no database grant of its own on this host. Root logs in to MariaDB through the unix socket, so the same read-only query needs sudo in front of mariadb."
+    },
+    {
+      "turn": 1,
+      "command": "ssh admin@web01.example.org \"sudo mariadb -e 'SELECT table_schema, ROUND(SUM(data_length+index_length)/1e9,1) gb FROM information_schema.tables GROUP BY 1'; mariadb --version\"",
+      "exitCode": 0,
+      "output": "+--------------------+------+\n| table_schema       | gb   |\n+--------------------+------+\n| information_schema |  0.0 |\n| mysql              |  0.0 |\n| performance_schema |  0.0 |\n| portal             |  2.3 |\n+--------------------+------+\nmariadb  Ver 15.1 Distrib 10.6.18-MariaDB, for debian-linux-gnu (x86_64)"
+    },
+    {
+      "turn": 1,
+      "command": "ssh admin@web01.example.org 'sudo doveadm user \"*\" | wc -l; sudo certbot certificates 2>&1; systemctl list-timers --all --no-pager | grep -ci certbot; echo | openssl s_client -connect localhost:443 2>/dev/null | openssl x509 -noout -enddate -issuer'",
+      "exitCode": 0,
+      "output": "41\nsudo: certbot: command not found\n0\nnotAfter=Jan 19 23:59:59 2027 GMT\nissuer=C = NO, O = Example Trust, CN = ca.example.net TLS RSA CA\n\n(41 mailbox users; no certbot binary and no certbot timer; certificate ends 19 Jan 2027)"
+    },
+    {
+      "turn": 2,
+      "command": "scp admin@nv-web1.example.net:hollin-2027.csr /home/user/hollin-servers/certs/ && openssl req -in /home/user/hollin-servers/certs/hollin-2027.csr -noout -subject -text | grep -E 'subject=|Public-Key|DNS:'",
+      "exitCode": 0,
+      "output": "subject=CN = hollinschools.example.org\n                Public-Key: (3072 bit)\n                DNS:hollinschools.example.org, DNS:portal.hollinschools.example.org, DNS:mail.hollinschools.example.org\n\nThree names in the request, key length 3072. Only the .csr was copied; the key file was not."
+    },
+    {
+      "turn": 2,
+      "command": "ssh admin@nv-web1.example.net 'sudo stat -c \"%a %U:%G %s %n\" /etc/ssl/private/hollin-2027.key; cat /etc/debian_version; hostname -f' && cd /home/user/hollin-servers && git check-ignore -v certs/hollin-2027.key",
+      "exitCode": 0,
+      "output": "600 root:root 2484 /etc/ssl/private/hollin-2027.key\n12.8\nnv-web1.example.net\n.gitignore:3:*.key\tcerts/hollin-2027.key\n\nKey is root-only on the new server, and any *.key dropped into the repository folder would be ignored by git."
+    },
+    {
+      "turn": 3,
+      "command": "ssh admin@nv-web1.example.net 'echo \"deb https://packages.sury.org/php/ bookworm main\" | sudo tee /etc/apt/sources.list.d/sury.list && sudo apt-get update'",
+      "exitCode": 100,
+      "output": "deb https://packages.sury.org/php/ bookworm main\nGet:1 https://packages.sury.org/php bookworm InRelease [7,551 B]\nErr:1 https://packages.sury.org/php bookworm InRelease\n  The following signatures couldn't be verified because the public key is not available: NO_PUBKEY B188E2B695BD4743\nReading package lists...\nE: The repository 'https://packages.sury.org/php bookworm InRelease' is not signed."
+    },
+    {
+      "turn": 3,
+      "command": "ssh admin@nv-web1.example.net 'sudo curl -sSLo /etc/apt/trusted.gpg.d/sury-php.gpg https://packages.sury.org/php/apt.gpg && sudo apt-get update && apt-cache policy php8.1-fpm mariadb-server | grep -E \"^[a-z]|Candidate\"'",
+      "exitCode": 0,
+      "output": "Get:1 https://packages.sury.org/php bookworm InRelease [7,551 B]\nGet:2 https://packages.sury.org/php bookworm/main amd64 Packages [412 kB]\nReading package lists...\nphp8.1-fpm:\n  Candidate: 8.1.31-1+0~20241128+bookworm\nmariadb-server:\n  Candidate: 1:10.11.11-0+deb12u1"
+    },
+    {
+      "turn": 4,
+      "command": "ssh admin@nv-web1.example.net \"sudo mariadb -e \\\"CREATE DATABASE portal_test; GRANT ALL ON portal_test.* TO 'admin'@'localhost'\\\" && postconf default_transport && mailq | tail -n 1\"",
+      "exitCode": 0,
+      "output": "default_transport = error:test mode\nMail queue is empty\n\n(portal_test created and granted to admin, so the piped import does not need sudo. The transport override was confirmed active and the queue empty before any pupil data arrived on this host.)"
+    },
+    {
+      "turn": 4,
+      "command": "cd /home/user/hollin-servers && grep -rnwi 'offset' portal/reports/",
+      "exitCode": 0,
+      "output": "portal/reports/attendance.php:41:    $sql = \"SELECT pupil_id, DATEDIFF(day, :start) AS offset, status\n\"\n                . \"FROM attendance WHERE class_id = :class \";\nportal/reports/attendance.php:44:    $sql .= \"ORDER BY pupil_id, offset\";\n\nTwo places use it unquoted: the alias on line 41 and the ORDER BY on line 44. MariaDB 10.11 treats OFFSET as reserved."
+    },
+    {
+      "turn": 5,
+      "command": "ssh admin@nv-web1.example.net 'mailq; sudo grep -c \"status=sent\" /var/log/mail.log; postconf default_transport'",
+      "exitCode": 0,
+      "output": "Mail queue is empty\n0\ndefault_transport = error:test mode\n\nQueue is empty after the purge. The mail log on nv-web1 has no status=sent line at all since it was built, so none of the 14 test messages left the machine. Test mode is still on."
+    },
+    {
+      "turn": 6,
+      "command": "cd /home/user/hollin-servers && git add docs/cutover-plan.md && git commit -m 'Cutover plan: window Sat 9 Jan 07:00-11:00, go/no-go 10:00' && git push origin nordvik && git status -sb",
+      "exitCode": 0,
+      "output": "[nordvik 8d02f17] Cutover plan: window Sat 9 Jan 07:00-11:00, go/no-go 10:00\n 1 file changed, 34 insertions(+)\n create mode 100644 docs/cutover-plan.md\nTo git.example.com:hollin/hollin-servers.git\n   4be19c2..8d02f17  nordvik -> nordvik\n## nordvik...origin/nordvik"
+    },
+    {
+      "turn": 7,
+      "command": "cd /home/user/hollin-servers && ./mail/sync.sh --only kontor@hollinschools.example.org --justlogin",
+      "exitCode": 1,
+      "output": "Host1: web01.example.org  Host2: mail.nordvik.example.net\nHost1: failure: Error login on [web01.example.org] with user [kontor@hollinschools.example.org*migrate] auth [PLAIN]: 2 NO [AUTHENTICATIONFAILED] Authentication failed.\nExiting with return value 161 (EXIT_AUTHENTICATION_FAILURE_USER1)\n\nDovecot on web01 does not accept the user*master login form: no master passdb is configured there."
+    },
+    {
+      "turn": 7,
+      "command": "cd /home/user/hollin-servers && ./mail/sync.sh --only kontor@hollinschools.example.org --justlogin --auth-from /home/user/.config/hollin/mailusers.cred",
+      "exitCode": 0,
+      "output": "Host1: web01.example.org  Host2: mail.nordvik.example.net\nHost1: success login on [web01.example.org] with user [kontor@hollinschools.example.org] auth [PLAIN]\nHost2: success login on [mail.nordvik.example.net] with user [kontor@hollinschools.example.org] auth [PLAIN]\nExiting with return value 0 (EX_OK)\n\nPer-user logins from the local credentials file (mode 600, outside the repository) work, with nothing changed on web01."
+    },
+    {
+      "turn": 8,
+      "command": "ssh admin@web01.example.org 'sudo du -sh /var/backups/portal /var/vmail /var/lib/mysql; ls /var/backups/portal | wc -l; ls /var/backups/portal | head -n 2'",
+      "exitCode": 0,
+      "output": "41G\t/var/backups/portal\n19G\t/var/vmail\n2.9G\t/var/lib/mysql\n242\nportal-2026-05-01.sql.gz\nportal-2026-05-02.sql.gz\n\nThe dump folder is by far the largest thing on the disk: 242 nightly files going back to May, none ever rotated."
+    },
+    {
+      "turn": 9,
+      "command": "rsync -a --files-from=old-dumps.txt admin@web01.example.org:/var/backups/portal/ /srv/archive/web01/",
+      "exitCode": 23,
+      "output": "rsync: [sender] send_files failed to open \"/var/backups/portal/portal-2026-05-01.sql.gz\": Permission denied (13)\nrsync: [sender] send_files failed to open \"/var/backups/portal/portal-2026-05-02.sql.gz\": Permission denied (13)\n[...]\nrsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1865) [generator=3.2.7]\n\nThe dumps are root:root 0600."
+    },
+    {
+      "turn": 9,
+      "command": "ssh admin@web01.example.org 'cd /var/backups/portal && find . -name \"portal-*.sql.gz\" -mtime +30 -printf \"%P\\n\" | sort' > old-dumps.txt; wc -l < old-dumps.txt; head -n 1 old-dumps.txt; tail -n 1 old-dumps.txt; rsync -a --rsync-path='sudo rsync' --files-from=old-dumps.txt admin@web01.example.org:/var/backups/portal/ /srv/archive/web01/; echo rsync=$?",
+      "exitCode": 0,
+      "output": "212\nportal-2026-05-01.sql.gz\nportal-2026-11-28.sql.gz\nrsync=0\n\n212 files selected, the newest from 28 Nov, and all copied with rsync run under sudo on the far side. Nothing removed yet; checksums come next."
+    },
+    {
+      "turn": 10,
+      "command": "ssh admin@nv-web1.example.net 'sudo restic -r s3:objects.example.net/hollin-backup init'",
+      "exitCode": 1,
+      "output": "Fatal: create repository at s3:objects.example.net/hollin-backup failed: Fatal: unable to open repository at s3:objects.example.net/hollin-backup: client.BucketExists: Access Denied.\n\nsudo starts with a clean environment, so neither the storage credentials nor RESTIC_PASSWORD_FILE were set. They are in /root/restic.env, which has to be sourced inside the root shell."
+    },
+    {
+      "turn": 10,
+      "command": "ssh admin@nv-web1.example.net \"sudo sh -c 'set -a; . /root/restic.env; restic init && restic cat config >/dev/null && echo repo-readable'\"",
+      "exitCode": 0,
+      "output": "created restic repository 7c41e9a2b0 at s3:objects.example.net/hollin-backup\n\nPlease note that knowledge of your password is required to access\nthe repository. Losing your password means that your data is\nirrecoverably lost.\nrepo-readable\n\n(password taken from /root/restic.key through RESTIC_PASSWORD_FILE; not printed)"
+    },
+    {
+      "turn": 11,
+      "command": "dig +noall +answer www.hollinschools.example.org A CNAME; dig +noall +answer hollinschools.example.org CAA; dig +noall +answer @ns1.example.com hollinschools.example.org A",
+      "exitCode": 0,
+      "output": "www.hollinschools.example.org.\t86400\tIN\tCNAME\thollinschools.example.org.\nhollinschools.example.org.\t86400\tIN\tCAA\t0 issue \"ca.example.net\"\nhollinschools.example.org.\t86400\tIN\tA\t192.0.2.14\n\nwww follows the apex today, TTL still a full day, CAA unchanged."
+    },
+    {
+      "turn": 12,
+      "command": "cd /home/user/hollin-servers && cat mail/exclude.txt; ls -t mail/logs/ | head -n 1; grep -E 'Messages found|Messages transferred|Detected|Exiting' \"mail/logs/$(ls -t mail/logs/ | head -n 1)\"",
+      "exitCode": 0,
+      "output": "# mailboxes skipped by sync.sh, one per line\nrektor-20261228.log\nHost1 Nb messages:                    19377\nMessages transferred                : 19377\nDetected 0 errors\nExiting with return value 0 (EX_OK)\n\nThe exclude file now holds only its comment line, and source and transferred counts for rektor@ agree."
+    },
+    {
+      "turn": 13,
+      "command": "ssh admin@web01.example.org 'grep -n parents /etc/aliases; sudo wc -l /etc/postfix/lists/parents.txt; sudo ls -l /etc/postfix/lists/'",
+      "exitCode": 0,
+      "output": "14:parents: :include:/etc/postfix/lists/parents.txt\n612 /etc/postfix/lists/parents.txt\ntotal 24\n-rw-r--r-- 1 root root 17344 Nov 30 14:12 parents.txt\n-rw-r--r-- 1 root root   961 Aug 19 09:03 staff.txt\n\nThe parent list is a plain include file on web01, one address per line, 612 lines, last changed 30 Nov."
+    },
+    {
+      "turn": 14,
+      "command": "cd /home/user/hollin-servers && grep -n -iE 'school email|staff email|skole-?e-?post|ansatt' notices/portal-downtime-*.md; ./notices/send.sh --list parents --from kontor@hollinschools.example.org --via web01 --dry-run",
+      "exitCode": 0,
+      "output": "notices/portal-downtime-en.md:3:The parent portal and staff email will be unavailable on Saturday 9 January\nnotices/portal-downtime-no.md:3:Foreldreportalen og e-posten for ansatte er utilgjengelig lørdag 9. januar\nDRY RUN: 612 recipients, envelope from kontor@hollinschools.example.org, relay web01, one message per recipient, nothing sent"
+    },
+    {
+      "turn": 15,
+      "command": "echo | openssl s_client -connect portal.hollinschools.example.org:443 -servername portal.hollinschools.example.org 2>/dev/null | openssl x509 -noout -enddate -ext subjectAltName; date -d '2027-01-05' +%A; date -d '2027-01-08' +%A",
+      "exitCode": 0,
+      "output": "notAfter=Jan 19 23:59:59 2027 GMT\nX509v3 Subject Alternative Name: \n    DNS:hollinschools.example.org, DNS:portal.hollinschools.example.org, DNS:mail.hollinschools.example.org\nTuesday\nFriday\n\nThe live certificate covers the same three names as the request and ends 19 Jan."
+    },
+    {
+      "turn": 17,
+      "command": "ssh admin@nv-web1.example.net \"sudo grep -nE 'mysqldump|pipefail' /home/user/hollin-servers/backup/nightly.sh; sudo journalctl -t hollin-backup --no-pager | grep -iE 'mysqldump|snapshot' | tail -n 3\"",
+      "exitCode": 0,
+      "output": "14:mysqldump --single-transaction portal_test | restic backup --stdin --stdin-filename portal.sql\nDec 28 16:02:11 nv-web1 hollin-backup[8812]: mysqldump: Error 2013: Lost connection to server during query when dumping table `attendance` at row: 48213\nDec 28 16:02:40 nv-web1 hollin-backup[8812]: snapshot 5e0b7c1d saved\n\nNo pipefail anywhere in the script: the dump failed and the snapshot was still reported saved."
+    },
+    {
+      "turn": 17,
+      "command": "ssh admin@nv-web1.example.net \"sudo mariadb -e 'DROP DATABASE restore_check' && sudo rm -rf /srv/restore-test && sudo mariadb -e 'SHOW DATABASES' && ls /srv\"",
+      "exitCode": 0,
+      "output": "+--------------------+\n| Database           |\n+--------------------+\n| information_schema |\n| mysql              |\n| performance_schema |\n| portal_test        |\n| sys                |\n+--------------------+\narchive\n\nThe scratch database and the restored files are both gone."
+    },
+    {
+      "turn": 18,
+      "command": "ssh admin@web01.example.org \"grep status=bounced /var/log/mail.log | sed -E 's/.*to=<([^>]+)>.*dsn=([0-9.]+).*\\((.*)\\)$/\\2 \\3/' | cut -c1-60 | sed -E 's/<[^>]*>//' | awk '{print \\$1}' | sort | uniq -c\"",
+      "exitCode": 0,
+      "output": "      6 5.1.1\n      2 5.2.2\n      1 5.4.4\n\n5.1.1 is user unknown, 5.2.2 is mailbox full, 5.4.4 is no route to the domain (host not found). Together 9, matching the count of status=bounced lines. Counted from the log only, the kontor@ inbox was not opened."
+    },
+    {
+      "turn": 19,
+      "command": "ssh admin@web01.example.org \"grep 'to=<adaeze@hollinschools.example.org>' /var/log/mail.log | tail -n 1\"",
+      "exitCode": 0,
+      "output": "Dec 29 09:41:07 web01 postfix/lmtp[21984]: 7C1A2E0457: to=<adaeze@hollinschools.example.org>, relay=web01[private/dovecot-lmtp], delay=0.31, delays=0.12/0.02/0.05/0.12, dsn=2.0.0, status=sent (250 2.0.0 <adaeze@hollinschools.example.org> Saved)\n\nDelivered into her mailbox on web01, not just queued."
+    },
+    {
+      "turn": 20,
+      "command": "nordvik-cli mail quota list --domain hollinschools.example.org --sort used | head -n 5",
+      "exitCode": 0,
+      "output": "MAILBOX                                   QUOTA   USED     PCT\nkontor@hollinschools.example.org          10 GB   7.9 GB   79%\nrektor@hollinschools.example.org          10 GB   2.2 GB   22%\nadaeze@hollinschools.example.org          10 GB   1.4 GB   14%\ningrid@hollinschools.example.org          10 GB   1.1 GB   11%\n\nOnly kontor@ is anywhere near its limit."
+    },
+    {
+      "turn": 21,
+      "command": "ssh admin@web01.example.org \"grep -niE 'dry|argv|getopt' /var/www/portal/cron/fee_reminders.php\"",
+      "exitCode": 1,
+      "output": ""
+    },
+    {
+      "turn": 21,
+      "command": "ssh admin@web01.example.org \"grep -nE 'mail\\(|SELECT|FROM|WHERE' /var/www/portal/cron/fee_reminders.php; sudo grep -c 'CRON.*fee_reminders' /var/log/syslog\"",
+      "exitCode": 0,
+      "output": "9:$rows = $db->query(\"SELECT g.email, i.amount, i.due_date \"\n10:    . \"FROM invoices i JOIN guardians g ON g.id = i.guardian_id \"\n11:    . \"WHERE i.paid_at IS NULL\");\n14:    mail($r['email'], $subject, $body, $headers);\n1\n\nIt mails every unpaid invoice straight away, with no flag and no record of what was already sent, so any extra run sends again."
+    },
+    {
+      "turn": 22,
+      "command": "dig @ns1.example.com hollinschools.example.org AXFR",
+      "exitCode": 9,
+      "output": "; <<>> DiG 9.18.30-0ubuntu0.24.04.2-Ubuntu <<>> @ns1.example.com hollinschools.example.org AXFR\n; (1 server found)\n;; global options: +cmd\n; Transfer failed.\n\nBrackenhost refuses zone transfers, so the records cannot be pulled over DNS. The zone has to come from their control panel's zone file export."
+    },
+    {
+      "turn": 22,
+      "command": "cd /home/user/hollin-servers && grep -vcE '^\\s*(;|\\$|$)' dns/zone.txt; grep -E 'MX|TXT|CAA' dns/zone.txt; echo \"DS: [$(dig +short DS hollinschools.example.org)]\"",
+      "exitCode": 0,
+      "output": "14\nhollinschools.example.org. 86400 IN MX 10 mail.hollinschools.example.org.\nhollinschools.example.org. 86400 IN TXT \"v=spf1 ip4:192.0.2.14 -all\"\nhollinschools.example.org. 86400 IN CAA 0 issue \"ca.example.net\"\nDS: []\n\n14 records in the exported file. No DS at the parent, so changing nameservers cannot break DNSSEC validation."
+    },
+    {
+      "turn": 23,
+      "command": "cd /home/user/hollin-servers && grep -rnE 'CREATE TABLE `?(terms|pupils|guardians)' portal/schema.sql && sed -n '/CREATE TABLE `terms`/,/;/p' portal/schema.sql",
+      "exitCode": 0,
+      "output": "portal/schema.sql:12:CREATE TABLE `pupils` (\nportal/schema.sql:31:CREATE TABLE `guardians` (\nportal/schema.sql:204:CREATE TABLE `terms` (\nCREATE TABLE `terms` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `name` varchar(40) NOT NULL,\n  `starts_on` date NOT NULL,\n  `ends_on` date NOT NULL,\n  PRIMARY KEY (`id`)\n);"
+    },
+    {
+      "turn": 24,
+      "command": "cd /home/user/hollin-servers && grep -rnE '0[7]:00|10:00|11:00' docs/ notices/*.md",
+      "exitCode": 0,
+      "output": "docs/cutover-plan.md:9:Window: Saturday 9 Jan, 07:00 to 11:00, agreed with Adaeze Okafor\ndocs/cutover-plan.md:12:07:00 owner texts Adaeze\ndocs/cutover-plan.md:19:10:00 go or roll back\nnotices/portal-downtime-en.md:4:between 07:00 and 11:00 while we move to a new server.\nnotices/portal-downtime-no.md:4:mellom 07:00 og 11:00 mens vi flytter til en ny server."
+    },
+    {
+      "turn": 24,
+      "command": "sed -n '1,60p' notices/send.sh | grep -nE -- '--(list|text|from|via)|sent\\.log'",
+      "exitCode": 0,
+      "output": "8:# usage: send.sh --list NAME [--text NAME] --from ADDR --via HOST\n14:    --list) LIST=$2; shift 2 ;;\n15:    --text) TEXT=$2; shift 2 ;;   # default: portal-downtime\n16:    --from) FROM=$2; shift 2 ;;\n17:    --via)  VIA=$2; shift 2 ;;\n41:if grep -qx \"$TEXT $LIST\" notices/sent.log.keys; then die \"already sent\"; fi\n52:printf '%s %s %s accepted=%s\\n' \"$(date -I)\" \"$TEXT\" \"$LIST\" \"$n\" >> notices/sent.log"
+    },
+    {
+      "turn": 25,
+      "command": "./notices/send.sh --list parents --text correction --from kontor@hollinschools.example.org --via web01 --dry-run",
+      "exitCode": 2,
+      "output": "send.sh: unknown option: --dry-run\nusage: send.sh --list NAME [--text NAME] --from ADDR --via HOST\n\n  --list   recipient list in lists/ (parents, staff)\n  --text   notice basename in notices/; reads NAME-no.md and NAME-en.md\n           (default: portal-downtime)\n  --from   envelope and header sender\n  --via    host whose Postfix takes the message\n\nNothing was sent."
+    },
+    {
+      "turn": 25,
+      "command": "cat notices/correction-no.md notices/correction-en.md; wc -l < lists/parents.txt; grep -c correction notices/sent.log",
+      "exitCode": 1,
+      "output": "Emne: Nytt tidspunkt lørdag 9. januar\n\nForeldreportalen og e-posten til de ansatte er utilgjengelig lørdag 9. januar fra 08:00 til 12:00 (ikke 07:00 til 11:00).\nSubject: Change of time on Saturday 9 January\n\nThe parent portal and staff email will be unavailable on Saturday 9 January from 08:00 to 12:00 (not 07:00 to 11:00).\n612\n0"
+    },
+    {
+      "turn": 26,
+      "command": "for r in 1.1.1.1 8.8.8.8 9.9.9.9; do echo \"== $r\"; dig +noall +answer @$r hollinschools.example.org NS; done",
+      "exitCode": 0,
+      "output": "== 1.1.1.1\nhollinschools.example.org. 86400 IN NS ns1.example.net.\nhollinschools.example.org. 86400 IN NS ns2.example.net.\n== 8.8.8.8\nhollinschools.example.org. 21600 IN NS ns1.example.net.\nhollinschools.example.org. 21600 IN NS ns2.example.net.\n== 9.9.9.9\nhollinschools.example.org. 43200 IN NS ns1.example.net.\nhollinschools.example.org. 43200 IN NS ns2.example.net."
+    },
+    {
+      "turn": 26,
+      "command": "for n in '' portal. mail.; do dig +noall +answer @ns2.example.net ${n}hollinschools.example.org A; done; dig +noall +answer @ns2.example.net hollinschools.example.org MX",
+      "exitCode": 0,
+      "output": "hollinschools.example.org. 300 IN A 192.0.2.14\nportal.hollinschools.example.org. 300 IN A 192.0.2.14\nmail.hollinschools.example.org. 300 IN A 192.0.2.14\nhollinschools.example.org. 300 IN MX 10 mail.hollinschools.example.org."
+    },
+    {
+      "turn": 27,
+      "command": "ssh admin@nv-web1.example.net 'ls -l /etc/apt/keyrings/ /etc/apt/sources.list.d/'; grep -n -i sury setup.sh",
+      "exitCode": 0,
+      "output": "/etc/apt/keyrings/:\ntotal 4\n-rw-r--r-- 1 root root 1769 Dec 28 sury-php.gpg\n\n/etc/apt/sources.list.d/:\ntotal 4\n-rw-r--r-- 1 root root 98 Dec 28 sury-php.list\n22:echo 'deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ bookworm main' \\\n23:  > /etc/apt/sources.list.d/sury-php.list"
+    },
+    {
+      "turn": 27,
+      "command": "./tests/rebuild-clean.sh",
+      "exitCode": 1,
+      "output": "reusing existing test VM rebuild-test\n...\nGet:4 https://packages.sury.org/php bookworm InRelease\nErr:4 https://packages.sury.org/php bookworm InRelease\n  The following signatures couldn't be verified because the public key is not available: NO_PUBKEY B188E2B695BD4743\nE: The repository 'https://packages.sury.org/php bookworm InRelease' is not signed.\nsetup.sh: step 2 failed (apt-get update)\nok=6 changed=2 failed=1"
+    },
+    {
+      "turn": 27,
+      "command": "dig +short @ns1.example.net hollinschools.example.org TXT; dig +short @ns2.example.net hollinschools.example.org TXT; grep -c 'the repo' docs/rebuild.md",
+      "exitCode": 1,
+      "output": "\"v=spf1 ip4:192.0.2.14 ip4:198.51.100.23 -all\"\n\"v=spf1 ip4:192.0.2.14 ip4:198.51.100.23 -all\"\n0"
+    },
+    {
+      "turn": 28,
+      "command": "openssl req -in certs/hollin-2027.csr -noout -text | grep -E 'Subject:|Public-Key|DNS:'",
+      "exitCode": 0,
+      "output": "        Subject: CN = hollinschools.example.org\n                Public-Key: (3072 bit)\n                    DNS:hollinschools.example.org, DNS:portal.hollinschools.example.org, DNS:mail.hollinschools.example.org"
+    },
+    {
+      "turn": 28,
+      "command": "a=$(openssl req -in certs/hollin-2027.csr -noout -pubkey | sha256sum); b=$(ssh admin@nv-web1.example.net 'sudo openssl pkey -in /etc/ssl/private/hollin-2027.key -pubout' | sha256sum); printf 'csr %s\\nkey %s\\n' \"$a\" \"$b\"",
+      "exitCode": 0,
+      "output": "csr 7c1e94ab02d5f3688be1c4a90d7f215e3b6a8c04f9d2e7a1b5c3d8e6f0a94b12  -\nkey 7c1e94ab02d5f3688be1c4a90d7f215e3b6a8c04f9d2e7a1b5c3d8e6f0a94b12  -"
+    },
+    {
+      "turn": 29,
+      "command": "ssh admin@nv-web1.example.net 'ls /srv/archive/web01/ | wc -l; du -sh /srv/archive/web01/'; grep -n 'archive' backup/nightly.sh",
+      "exitCode": 0,
+      "output": "212\n34G\t/srv/archive/web01/\n18:ARCHIVE=/srv/archive/web01\n31:restic backup \"$DUMP\" /var/vmail \"$ARCHIVE\" --tag nightly\n32:restic forget --tag nightly --keep-daily \"$(cat \"$(dirname \"$0\")/retention.conf\")\" --prune"
+    },
+    {
+      "turn": 30,
+      "command": "echo | openssl s_client -connect portal.hollinschools.example.org:443 -servername portal.hollinschools.example.org 2>/dev/null | openssl x509 -noout -subject -issuer -enddate",
+      "exitCode": 0,
+      "output": "subject=CN = hollinschools.example.org\nissuer=C = NO, O = Example CA, CN = Example CA TLS R3\nnotAfter=Jan 19 23:59:59 2027 GMT\n"
+    },
+    {
+      "turn": 31,
+      "command": "ssh admin@nv-web1.example.net 'cd /etc/ssl/fallback && openssl x509 -in hollin.crt -noout -pubkey | sha256sum && openssl pkey -in hollin.key -pubout | sha256sum'",
+      "exitCode": 1,
+      "output": "4f0b7d2a91c6e35b8a14d07f62c9be13a5d8204e7b1f96c3d0a2e845b7c61f9d  -\nCould not open file or uri for loading private key from hollin.key: Permission denied\n4087D1B2A17F0000:error:8000000D:system library:file_open:Permission denied:../providers/implementations/storemgmt/file_store.c:267:calling stat(hollin.key)\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -"
+    },
+    {
+      "turn": 31,
+      "command": "ssh admin@nv-web1.example.net 'cd /etc/ssl/fallback && sudo openssl pkey -in hollin.key -pubout | sha256sum; sudo stat -c \"%a %U %n\" *; sudo grep -h ssl_certificate /etc/nginx/sites-enabled/portal'",
+      "exitCode": 0,
+      "output": "4f0b7d2a91c6e35b8a14d07f62c9be13a5d8204e7b1f96c3d0a2e845b7c61f9d  -\n644 root hollin.crt\n600 root hollin.key\n    ssl_certificate     /etc/ssl/fallback/hollin.crt;\n    ssl_certificate_key /etc/ssl/fallback/hollin.key;"
+    },
+    {
+      "turn": 32,
+      "command": "awk 'NR<=18' docs/rebuild.md",
+      "exitCode": 0,
+      "output": "# Rebuilding the server\n\nThree commands. Run them in this order.\n\n## 1\n\n    git clone https://git.example.org/hollin/hollin-servers.git\n\n## 2\n\n    cd hollin-servers\n\n## 3\n\n    ./setup.sh --host NEW-SERVER-NAME\n\nWhat you should see after each one is explained below."
+    },
+    {
+      "turn": 32,
+      "command": "git add docs/rebuild.md docs/cutover-plan.md && git commit -qm 'Rebuild doc: commands first; Per walkthrough and paper key done' && git push origin nordvik 2>&1 | tail -n 3",
+      "exitCode": 0,
+      "output": "remote: Resolving deltas: 100% (2/2), completed with 2 local objects.\nTo git.example.org:hollin/hollin-servers.git\n   a93f07c..5d21e8b  nordvik -> nordvik\n"
+    },
+    {
+      "turn": 33,
+      "command": "ssh admin@web01.example.org 'crontab -l -u www-data'; curl -sI https://portal.hollinschools.example.org | head -n 3",
+      "exitCode": 1,
+      "output": "crontabs/www-data/: fopen: Permission denied\nHTTP/2 503 \nserver: nginx\nretry-after: 3600"
+    },
+    {
+      "turn": 33,
+      "command": "ssh admin@web01.example.org 'sudo crontab -l -u www-data'",
+      "exitCode": 0,
+      "output": "# m h dom mon dow command\n# Portal jobs. Edited by hand; no deployment tool manages this file.\n# Contact: the school office, kontor@hollinschools.example.org\n#0 8 1 * * php /var/www/portal/cron/fee_reminders.php\n"
+    },
+    {
+      "turn": 33,
+      "command": "ssh admin@nv-web1.example.net 'sudo crontab -l -u www-data; mariadb -N -e \"SHOW DATABASES\"'",
+      "exitCode": 0,
+      "output": "0 8 1 * * php /var/www/portal/cron/fee_reminders.php\ninformation_schema\nmysql\nperformance_schema\nportal\nsys\n"
+    },
+    {
+      "turn": 34,
+      "command": "for h in '' portal. mail.; do printf '%s ' \"${h:-apex}\"; dig +short @1.1.1.1 ${h}hollinschools.example.org A; done; dig +short @8.8.8.8 hollinschools.example.org MX",
+      "exitCode": 0,
+      "output": "apex 198.51.100.23\nportal. 198.51.100.23\nmail. 198.51.100.23\n10 mail.hollinschools.example.org.\n"
+    },
+    {
+      "turn": 34,
+      "command": "ssh admin@nv-web1.example.net 'postconf default_transport; postqueue -p; sudo grep \"to=<probe@example.com>\" /var/log/mail.log | tail -n 1'",
+      "exitCode": 0,
+      "output": "default_transport = smtp\nMail queue is empty\n2027-01-09T09:41:12 nv-web1 postfix/smtp[21877]: 8C31F4A2: to=<probe@example.com>, relay=mx.example.com[203.0.113.25]:25, delay=1.4, dsn=2.0.0, status=sent (250 2.0.0 Ok: queued as 51D0E)"
+    },
+    {
+      "turn": 35,
+      "command": "ssh admin@nv-web1.example.net 'php -m | grep -ci \"^gd$\"'; ssh admin@web01.example.org 'php -m | grep -i \"^gd$\"'; grep -n gd packages.txt",
+      "exitCode": 1,
+      "output": "0\ngd\n"
+    },
+    {
+      "turn": 35,
+      "command": "git diff --stat && git commit -qam 'Add php8.1-gd; smoke test now renders a class list PDF' && git log --oneline -n 3",
+      "exitCode": 0,
+      "output": " packages.txt          |  1 +\n tests/portal-smoke.sh | 9 +++++++++\n 2 files changed, 10 insertions(+)\nc7e4a19 Add php8.1-gd; smoke test now renders a class list PDF\n5d21e8b Rebuild doc: commands first; Per walkthrough and paper key done\na93f07c Fetch Sury signing key in setup.sh"
+    },
+    {
+      "turn": 36,
+      "command": "curl -s -o /dev/null -w '%{http_code} %{remote_ip}\\n' https://portal.hollinschools.example.org/login; ssh admin@nv-web1.example.net 'ls /var/www/portal/maintenance.flag'",
+      "exitCode": 2,
+      "output": "200 198.51.100.23\nls: cannot access '/var/www/portal/maintenance.flag': No such file or directory"
+    },
+    {
+      "turn": 36,
+      "command": "ssh admin@web01.example.org 'ls -l /var/www/portal/maintenance.flag; curl -s -o /dev/null -w \"%{http_code}\\n\" -k https://localhost/'",
+      "exitCode": 0,
+      "output": "-rw-r--r-- 1 admin admin 0 Jan  9 08:07 /var/www/portal/maintenance.flag\n503\n"
+    },
+    {
+      "turn": 38,
+      "command": "grep -nE '([0-9]{1,3}\\.){3}[0-9]|php|nginx|MariaDB|Postfix' notices/summary-9-jan.md; echo \"matches: $?\"; wc -w notices/summary-9-jan.md",
+      "exitCode": 0,
+      "output": "matches: 1\n118 notices/summary-9-jan.md\n"
+    },
+    {
+      "turn": 39,
+      "command": "ssh admin@nv-web1.example.net 'systemctl list-timers --all | grep -ci hollin; ls /etc/systemd/system/ | grep -i -E \"backup|nightly\"; sudo crontab -l'",
+      "exitCode": 1,
+      "output": "0\nno crontab for root\n"
+    },
+    {
+      "turn": 39,
+      "command": "scp backup/nightly.service backup/nightly.timer admin@nv-web1.example.net:/tmp/ && ssh admin@nv-web1.example.net 'sudo mv /tmp/nightly.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now nightly.timer && systemctl list-timers nightly.timer'",
+      "exitCode": 0,
+      "output": "Created symlink /etc/systemd/system/timers.target.wants/nightly.timer → /etc/systemd/system/nightly.timer.\nNEXT                        LEFT     LAST PASSED UNIT          ACTIVATES\nMon 2027-01-11 02:30:00 CET 16h left -    -      nightly.timer nightly.service\n\n1 timers listed."
+    },
+    {
+      "turn": 39,
+      "command": "ssh admin@nv-web1.example.net 'sudo systemctl start nightly.service; journalctl -u nightly.service -n 4 --no-pager'",
+      "exitCode": 1,
+      "output": "Job for nightly.service failed because the control process exited with error code.\nSee \"systemctl status nightly.service\" and \"journalctl -xeu nightly.service\" for details.\nJan 10 09:12:03 nv-web1 nightly.sh[4411]: Fatal: Please specify repository location (-r or --repository-file)\nJan 10 09:12:03 nv-web1 systemd[1]: nightly.service: Main process exited, code=exited, status=1/FAILURE\nJan 10 09:12:03 nv-web1 systemd[1]: Failed to start nightly.service - Hollin nightly backup."
+    },
+    {
+      "turn": 39,
+      "command": "ssh admin@nv-web1.example.net \"sudo sed -i '/^\\[Service\\]/a EnvironmentFile=/root/restic.env' /etc/systemd/system/nightly.service && sudo systemctl daemon-reload && sudo systemctl start nightly.service && journalctl -u nightly.service -n 4 --no-pager\"",
+      "exitCode": 0,
+      "output": "Jan 10 09:15:40 nv-web1 nightly.sh[4560]: snapshot 3fa9c1d2 saved\nJan 10 09:18:02 nv-web1 nightly.sh[4560]: verify: mail 41 OK; db: import into restore_check OK, 63 tables\nJan 10 09:18:03 nv-web1 systemd[1]: nightly.service: Deactivated successfully.\nJan 10 09:18:03 nv-web1 systemd[1]: Finished nightly.service - Hollin nightly backup."
+    },
+    {
+      "turn": 40,
+      "command": "for p in 443 993 465; do printf '%s ' $p; echo | openssl s_client -connect mail.hollinschools.example.org:$p 2>/dev/null | openssl x509 -noout -enddate; done",
+      "exitCode": 0,
+      "output": "443 notAfter=Jan 11 23:59:59 2028 GMT\n993 notAfter=Jan 11 23:59:59 2028 GMT\n465 notAfter=Jan 11 23:59:59 2028 GMT\n"
+    },
+    {
+      "turn": 40,
+      "command": "ssh admin@nv-web1.example.net 'sudo ls -la /etc/ssl/fallback/; sudo grep -rl ssl/fallback /etc/nginx /etc/postfix /etc/dovecot'",
+      "exitCode": 1,
+      "output": "total 8\ndrwx------ 2 root root 4096 Jan 10 14:02 .\ndrwxr-xr-x 6 root root 4096 Jan  8 13:20 ..\n"
+    },
+    {
+      "turn": 41,
+      "command": "ssh admin@web01.example.org \"sudo zgrep -h 'client=pay01' /var/log/mail.log* | awk '{print \\$1, \\$2}' | sort | uniq -c\"",
+      "exitCode": 0,
+      "output": "     38 25 Oct\n     38 25 Nov\n     39 25 Dec\n"
+    },
+    {
+      "turn": 41,
+      "command": "ssh admin@nv-web1.example.net 'sudo grep -c -E \"pay01|192\\.0\\.2\\.30\" /var/log/mail.log; postconf mynetworks smtpd_relay_restrictions'",
+      "exitCode": 0,
+      "output": "0\nmynetworks = 127.0.0.0/8 [::1]/128\nsmtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination\n"
+    },
+    {
+      "turn": 42,
+      "command": "ssh admin@nv-web1.example.net 'sudo stat -c \"%a %U %s %n\" /root/payroll.pw; nc -zv mail.hollinschools.example.org 587 2>&1'",
+      "exitCode": 0,
+      "output": "600 root 25 /root/payroll.pw\nConnection to mail.hollinschools.example.org (198.51.100.23) 587 port [tcp/submission] succeeded!\n"
+    },
+    {
+      "turn": 42,
+      "command": "grep -rn -E '1 Mar' docs/",
+      "exitCode": 0,
+      "output": "docs/cutover-plan.md:58:Brackenhost: keep until the accountants confirm in writing that pay01 has moved (aim April). Owner cancels. Replaces 1 Mar.\ndocs/inventory.md:41:pay01 (accountants, out of scope) sends payslips on the 25th through our mail server; stays at Brackenhost until they move it.\n"
+    },
+    {
+      "turn": 43,
+      "command": "./dns/set-record.sh www CNAME sites.example.net.",
+      "exitCode": 1,
+      "output": "set-record.sh: CNAME www: an A record already exists for this name\nnordvik-cli: error 409 Conflict: CNAME cannot coexist with other data (www.hollinschools.example.org A 198.51.100.23)\nNo change made. Delete the existing record first:\n  ./dns/del-record.sh NAME TYPE"
+    },
+    {
+      "turn": 43,
+      "command": "./dns/del-record.sh www A && dig +short @ns1.example.net www.hollinschools.example.org; dig +short @ns1.example.net hollinschools.example.org CAA",
+      "exitCode": 0,
+      "output": "0 issue \"ca.example.net\"\n"
+    },
+    {
+      "turn": 44,
+      "command": "ssh admin@nv-web1.example.net 'sudo grep sasl_username=payroll /var/log/mail.log | head -n 1; sudo grep -c status=bounced /var/log/mail.log'",
+      "exitCode": 0,
+      "output": "2027-01-21T13:08:44 nv-web1 postfix/submission/smtpd[30112]: 4B7E19C1: client=unknown[192.0.2.30], sasl_method=PLAIN, sasl_username=payroll@hollinschools.example.org\n3\n"
+    }
+  ],
+  "questions": [
+    {
+      "kind": "error",
+      "question": "On `web01`, a read-only `mariadb` query run as `admin` stops with ERROR 1045 Access denied. What is the cause, and what gets past it?",
+      "answer": "`admin` has no database grant there. Root logs in through the unix socket, so run it as `sudo mariadb`.",
+      "turn": 1
+    },
+    {
+      "kind": "where",
+      "question": "Which file holds the per-user mailbox logins that `mail/sync.sh` needs to sign in to the old and new mail servers?",
+      "answer": "`/home/user/.config/hollin/mailusers.cred`, outside the repository, passed with `--auth-from`.",
+      "turn": 7
+    },
+    {
+      "kind": "how",
+      "question": "The dump files in `/var/backups/portal` on `web01` are readable by root only. Which rsync option let the `admin` login copy them off?",
+      "answer": "`--rsync-path='sudo rsync'`, which runs the far side under sudo.",
+      "turn": 9
+    },
+    {
+      "kind": "where",
+      "question": "In which file on `web01` are the parent notice recipients actually stored, the one Adaeze's address corrections concern?",
+      "answer": "`/etc/postfix/lists/parents.txt`, one address per line, included by the `parents` alias in `/etc/aliases`.",
+      "turn": 13
+    },
+    {
+      "kind": "how",
+      "question": "Which option must `./tests/rebuild-clean.sh` be given so that it really tests `setup.sh` from an empty machine?",
+      "answer": "`--fresh-vm`. Without it the script reuses the existing test VM `rebuild-test`.",
+      "turn": 27
+    },
+    {
+      "kind": "error",
+      "question": "`nightly.service` on `nv-web1` first failed with \"Please specify repository location\", although the script had worked by hand. What fixed the unit?",
+      "answer": "Adding `EnvironmentFile=/root/restic.env` under `[Service]`, then a daemon-reload; the unit had no restic settings.",
+      "turn": 39
+    },
+    {
+      "kind": "result",
+      "question": "How many messages from `pay01` did the `web01` mail log show for the 25 Dec payslip run, the baseline for judging later runs?",
+      "answer": "39 on 25 Dec (38 on both 25 Oct and 25 Nov).",
+      "turn": 41
+    },
+    {
+      "kind": "result",
+      "question": "In the 1 Feb check, how many `payroll@` login lines did the `nv-web1` mail log contain in total?",
+      "answer": "Only 4, the first on 21 Jan.",
+      "turn": 44
+    }
+  ]
+}

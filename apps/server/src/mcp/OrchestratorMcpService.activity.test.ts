@@ -576,6 +576,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             .readThread({ ...makeScope(), capabilities: new Set() }, { threadId: parentThreadId })
             .pipe(Effect.flip);
           expect(denied.code).toBe("capability_denied");
+          const deniedSearch = yield* service
+            .searchThread(
+              { ...makeScope(), capabilities: new Set() },
+              { threadId: parentThreadId, query: "anything" },
+            )
+            .pipe(Effect.flip);
+          expect(deniedSearch.code).toBe("capability_denied");
           const missingCaller = yield* service
             .readThread(makeScope(), { threadId: parentThreadId })
             .pipe(Effect.flip);
@@ -980,8 +987,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           const inputs: string[] = [];
           const outputs: string[] = [];
           let textOffset: number | null = 0;
+          const outside: McpInvocationContext.McpInvocationScope = {
+            ...makeScope(),
+            thread: undefined,
+            client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+          };
           while (textOffset !== null) {
-            const result: OrchestratorMcpThreadReadResult = yield* service.readThread(makeScope(), {
+            const result: OrchestratorMcpThreadReadResult = yield* service.readThread(outside, {
               threadId: parentThreadId,
               view: "activity",
               itemId: rows[0]!.sourceItemId,
@@ -1000,6 +1012,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(pages.join("")).toBe(`$ ${redacted}\n${output}`);
           expect(inputs.join("")).toBe(redacted);
           expect(outputs.join("")).toBe(output);
+          // An agent in a chat reads the command once.
+          const inChat = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: rows[0]!.sourceItemId,
+          });
+          expect(inChat.items[0]?.text).toContain(redacted);
+          expect(inChat.items[0]).not.toHaveProperty("commandInput");
+          expect(inChat.items[0]).not.toHaveProperty("commandOutput");
 
           threadTitle = "標".repeat(30_000);
           const underHugeTitle = yield* service.readThread(makeScope(), {

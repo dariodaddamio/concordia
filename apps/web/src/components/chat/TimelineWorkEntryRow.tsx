@@ -446,6 +446,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
+  const jump =
+    workEntry.questionAnswer !== undefined &&
+    ctx.citationRequest?.citation.messageId === workEntry.id
+      ? ctx.citationRequest.key
+      : null;
+  const [openedBy, setOpenedBy] = useState(jump);
+  // Going to a question opens it once; the user can close it again.
+  if (jump !== openedBy) {
+    setOpenedBy(jump);
+    if (jump !== null) setExpanded(true);
+  }
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);

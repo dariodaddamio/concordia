@@ -125,6 +125,36 @@ export function FreshSessionPercentRow() {
   );
 }
 
+export function HandoffBriefRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.handoffBrief !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["handoffBrief"]}
+      {...setting("handoff-brief")}
+      description={gt`Shortly before a chat moves to a fresh session, a model on its account notes rules, decisions, open work and how things are done for the map. It reads messages and commands with the end of their output, up to about 110,000 tokens a brief, which count toward your limit.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["handoffBrief"]}
+          checked={settings.handoffBrief}
+          onCheckedChange={(checked) => updateSettings({ handoffBrief: Boolean(checked) })}
+          aria-label={gt`Brief for the fresh session`}
+        />
+      }
+    />
+  );
+}
+
 export function ShowUsageConsumedRow() {
   const setting = useSearchableSetting();
   const gt = useGT();

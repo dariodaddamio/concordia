@@ -77,6 +77,7 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "SweepLimits" }
+  | { readonly _tag: "BriefSaved" }
   | {
       readonly _tag: "Account";
       readonly key: string;
@@ -204,6 +205,9 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 /** One scheduler tick of the workers that look at usage limits. */
 export const sweepLimits = (): Step => ({ _tag: "SweepLimits" });
+
+/** Waits until the brief for the next session is stored; needs `textGeneration` to write it. */
+export const briefSaved = (): Step => ({ _tag: "BriefSaved" });
 
 /** Changes what the server knows about one provider instance, such as its sign-in. */
 export const account = (key: string, patch: Partial<ServerProvider> | null): Step => ({

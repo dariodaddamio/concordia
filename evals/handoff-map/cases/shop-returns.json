@@ -1,0 +1,899 @@
+{
+  "id": "shop-returns",
+  "source": "Made up for this eval, from its plot in cases.ts.",
+  "turns": [
+    {
+      "by": "owner",
+      "message": "Morning. I want returns handled properly in the shop, no more emails to me and a spreadsheet. Look through the repo first and tell me what's there. Don't change anything yet. Also, general rule: nothing goes to production without me saying so.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git log --oneline | head -3",
+          "exitCode": 0,
+          "output": "9c1e4a2 bump django to 5.1.4\n77b0d13 gift card balance fix\n2fa8e90 new product grid"
+        },
+        {
+          "command": "grep -rniE 'return_request|refund' --include=*.py shop/ | head",
+          "exitCode": 0,
+          "output": "shop/payments/paylane.py:88: def refund(charge_id, amount_ore):\nshop/orders/models.py:41: refunded_at = models.DateTimeField(null=True)"
+        }
+      ],
+      "files": [],
+      "reply": "I read through the repo and changed nothing. It's Django 5.1.4 on Postgres. There is no returns feature at all, only two pieces we can build on:\n\n- `shop/payments/paylane.py` has `refund(charge_id, amount_ore)`, which takes an amount in öre, so partial refunds are possible in principle. Nothing calls it today.\n- `shop/orders/models.py` has a `refunded_at` field on Order, but no per-line refund tracking.\n\nOrders store `shipped_at` but not a delivery date. That matters because a return deadline normally counts from delivery. Your carrier integration (PostHaste, in `shop/shipping/posthaste.py`) has a tracking call that could give us that date.\n\nMy suggestion is a new app, `shop/returns/`, with five parts: deadline rules, refund calculation, return labels, a confirmation mail and an admin page. I need three decisions from you before the rules: how many days customers get, who pays the return label, and whether shipping is refunded.\n\nNoted: nothing goes to production without your explicit go-ahead."
+    },
+    {
+      "by": "owner",
+      "message": "14 days from delivery. Customer pays the label, we deduct it from the refund, 59 kr. Original shipping is refunded only if they return the whole order. Gift wrap is never refunded, it's been used.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 11 tests in 0.412s\nOK"
+        }
+      ],
+      "files": [
+        "shop/returns/models.py",
+        "shop/returns/rules.py",
+        "shop/returns/refunds.py",
+        "shop/returns/tests/test_rules.py",
+        "shop/returns/migrations/0001_initial.py"
+      ],
+      "reply": "The first version of the rules and the refund calculation is in place, with 11 tests passing.\n\n- **Deadline:** 14 days counted from delivery, set as `RETURN_WINDOW_DAYS` in `rules.py`. The last day counts in full, until 23:59 Stockholm time.\n- **Label:** 59 kr (5900 öre) is deducted from the refund.\n- **Shipping:** the original shipping fee is added back only when every line in the order is returned.\n- **Gift wrap:** never refunded.\n\nAll amounts are integers in öre. Where a percentage discount has to be split across lines, I currently round each line half-up to the nearest öre.\n\nWe don't store delivery dates yet. I added `delivered_at` to the return models' migration `0001_initial`, to be filled from PostHaste tracking. Where tracking has no delivery scan, I fall back to `shipped_at` plus 3 days. Tell me if you'd rather handle those by hand.\n\nThe migration has only run on my local database."
+    },
+    {
+      "by": "owner",
+      "message": "fallback is fine. and write the code comments in english but anything a customer sees has to be swedish first, english below",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Got it: code comments in English, and every customer-facing text in Swedish first with English below it. That applies to the confirmation mail, the return form and the label instructions. The `shipped_at` + 3 days fallback stays."
+    },
+    {
+      "by": "owner",
+      "message": "Now the labels. Customer clicks \"return\", gets the label straight away on screen. PostHaste has an API for it, the key is already in the env file. Use the sandbox, I don't want to pay for test labels.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python scripts/try_label.py --sandbox --count 20",
+          "exitCode": 1,
+          "output": "20 requests: median 8.7s, max 31.2s, 3 timeouts (gunicorn limit 30s)"
+        }
+      ],
+      "files": ["shop/returns/labels.py", "scripts/try_label.py"],
+      "reply": "I built the label call and tried creating the label during the page request, as you described. It doesn't hold up, so I've dropped that approach.\n\nOver 20 sandbox requests, PostHaste took a median of 8.7 seconds and at most 31.2 seconds. Three of the 20 timed out, because our web server (gunicorn) cuts requests off at 30 seconds. A customer would stare at a blank page and often get an error, and a retry could create a second paid label in production.\n\nInstead, `labels.py` now does this:\n\n1. The customer submits the return and immediately sees \"your label is on its way\".\n2. A background job (the Celery worker you already run for order mails) requests the label.\n3. The PDF is emailed and also linked on the return page.\n\nEach return gets an idempotency key, `ret-<id>`, so a retried job can't buy two labels. All testing used the sandbox key `PH_SANDBOX_KEY`; the live key was never touched."
+    },
+    {
+      "by": "owner",
+      "message": "ok, email is fine. Actually I've been thinking about the 14 days. It's November, people buy christmas presents now. Make it 30 days. All year, not just christmas, I don't want two rules.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 16 tests in 0.530s\nOK"
+        }
+      ],
+      "files": ["shop/returns/rules.py", "shop/returns/tests/test_rules.py"],
+      "reply": "Changed: the return window is now **30 days from delivery, all year**, replacing the 14 days. There is no seasonal exception.\n\n`RETURN_WINDOW_DAYS = 30` in `rules.py` is the only place the number lives, and the mail and admin page will read it from there, so they can't drift apart. I updated the boundary tests (day 30 accepted, day 31 refused), and all 16 tests pass.\n\nOne thing for you to check: your public terms page, `templates/pages/kopvillkor.html`, still says 14 days. I haven't touched it, since it's legal text. It should be changed no later than the day the feature goes live, or customers will see two different numbers. Do you want me to draft the new wording?"
+    },
+    {
+      "by": "owner",
+      "message": "Yes draft it but don't publish. Also: faulty items. If something arrives broken we pay the label, obviously. Customer shouldn't pay 59 kr because our mug cracked.",
+      "questions": [
+        {
+          "question": "For a faulty item, should the customer also get the original shipping back when they return only that one item, not the whole order?",
+          "answer": "Yes. If it's our fault they get the shipping back too, even for one item."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 21 tests in 0.611s\nOK"
+        }
+      ],
+      "files": [
+        "shop/returns/refunds.py",
+        "shop/returns/models.py",
+        "shop/returns/migrations/0002_reason.py",
+        "drafts/kopvillkor_returns.md"
+      ],
+      "reply": "Faulty items are now handled separately.\n\n- A return has a `reason`: `changed_mind`, `faulty` or `wrong_item`.\n- For `faulty`, the 59 kr label fee is **not** deducted. I treated `wrong_item` the same way, since that is also the shop's mistake. Say if you disagree.\n- For both of those, the original shipping is refunded even if only one item comes back, as you just answered. For `changed_mind` it's still only on a full return.\n\nBecause anyone could tick \"faulty\" to avoid the fee, the form requires a photo for that reason, and the admin page will show it before you approve.\n\nThe new terms wording is in `drafts/kopvillkor_returns.md`, Swedish first and English below: 30 days, 59 kr label deducted, free for faulty or wrong items, gift wrap not refunded. It is a draft only; `kopvillkor.html` is unchanged.\n\n21 tests pass. Migration `0002_reason` is local only."
+    },
+    {
+      "by": "owner",
+      "message": "wrong item same as faulty, yes. what happens if someone paid partly with a gift card?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python scripts/try_refund.py --sandbox --split",
+          "exitCode": 1,
+          "output": "POST /v2/refunds 422 {\"error\":\"split_tender_partial_unsupported\"}"
+        }
+      ],
+      "files": ["scripts/try_refund.py", "drafts/paylane_question.md"],
+      "reply": "It currently fails. I tried it in Paylane's sandbox: an order paid with 200 kr gift card and 349 kr by card, then a partial refund. Paylane answered 422 `split_tender_partial_unsupported`. Full refunds of such orders work.\n\nTheir docs don't say whether this is a sandbox limitation or how live accounts should handle it. I wrote a question for their support in `drafts/paylane_question.md`, with the request ID and the example amounts. I can't send it from here, so could you send it from your merchant account?\n\nUntil they answer, I suggest that partial returns on gift card orders are accepted as normal but marked **manual refund** in admin, so nothing is refunded automatically. You would pay those out yourself. It affects few orders: I can't see production data, so I don't know the exact share.\n\nI have not built a workaround. Splitting the refund ourselves between card and gift card balance could pay someone twice if Paylane behaves differently live."
+    },
+    {
+      "by": "owner",
+      "message": "Sent it to Paylane just now, ticket number PL-48213. They say 3-5 working days, we'll see. Do the manual flag meanwhile.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 24 tests in 0.702s\nOK"
+        }
+      ],
+      "files": [
+        "shop/returns/refunds.py",
+        "shop/returns/models.py",
+        "shop/returns/migrations/0003_manual_refund.py"
+      ],
+      "reply": "The manual flag is in. A partial return on an order that used a gift card now gets `needs_manual_refund = True`; the amount is still calculated and shown, but `paylane.refund` is never called for it. Full returns on those orders refund automatically as before. 24 tests pass.\n\nWaiting on Paylane, ticket **PL-48213**, sent today, 3–5 working days."
+    },
+    {
+      "by": "owner",
+      "message": "Next the confirmation mail. Keep it short and friendly, no exclamation marks, I hate them. Sign it from \"Signe på Papperslyktan\", not \"the team\". Reply-to should be hej@example.com, the order@ address is a black hole nobody reads. Include the deadline as an actual date, like \"senast 14 december\", people can't count days. And mention that the refund takes up to 10 days after we receive the parcel.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py send_test_return_mail --to signe@example.net",
+          "exitCode": 0,
+          "output": "sent 1 message"
+        }
+      ],
+      "files": [
+        "templates/mail/return_confirmation.html",
+        "templates/mail/return_confirmation.txt",
+        "shop/returns/mail.py"
+      ],
+      "reply": "The confirmation mail is written, in HTML and plain text, and I sent one test copy to signe@example.net.\n\n- Swedish first, English below.\n- No exclamation marks. I added a test that fails if one appears in either template.\n- Signed \"Signe på Papperslyktan\".\n- Reply-To is hej@example.com. The sender stays order@example.com because that domain setup already passes your mail checks.\n- The deadline is shown as a date, for example \"senast 14 december\" / \"by 14 December\", calculated from `rules.py`.\n- It says the refund arrives within 10 days after the parcel reaches you.\n\nThe label is attached as a PDF when it's ready. For changed-mind returns the mail states that 59 kr will be deducted; for faulty or wrong items it says the return is free.\n\nOne limit: the test used a made-up order (#10427, a notebook and two pens), so please check the wording and layout in your inbox, especially on your phone."
+    },
+    {
+      "by": "owner",
+      "message": "reads well. the english \"Kind regards\" feels stiff, say \"All the best\"",
+      "questions": [],
+      "commands": [],
+      "files": [
+        "templates/mail/return_confirmation.html",
+        "templates/mail/return_confirmation.txt"
+      ],
+      "reply": "Changed \"Kind regards\" to \"All the best\" in both the HTML and text versions. The Swedish sign-off is unchanged. I haven't sent a new test mail."
+    },
+    {
+      "by": "owner",
+      "message": "Admin page now. I want a list of open returns, oldest first, with the photo for faulty ones, and buttons approve / reject / received. Refund happens when I click received, not before. And it has to work on my phone, I do this standing in the storage room.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 33 tests in 1.204s\nOK"
+        }
+      ],
+      "files": [
+        "shop/returns/admin_views.py",
+        "shop/returns/urls.py",
+        "templates/admin/returns/list.html",
+        "templates/admin/returns/detail.html"
+      ],
+      "reply": "The admin page is at `/admin/returns/`, available to staff accounts only.\n\n- Open returns are listed oldest first, with order number, reason, amount and age in days.\n- Faulty returns show the photo thumbnail in the list; tap it for full size.\n- Three buttons: **approve** (queues the label), **reject** (asks for a short reason that goes into a mail to the customer) and **received**.\n- The refund is triggered only by **received**. The button shows the exact amount and asks you to confirm, and it is disabled after one click so a double tap can't refund twice.\n- Gift card partial returns show a yellow \"manual refund\" label instead of refunding.\n\nThis changes one earlier step: the label is now requested when you approve, not the moment the customer submits. The customer's first screen says the return is being reviewed. If you'd rather have labels go out automatically for changed-mind returns, that's a small change.\n\nI checked the layout at 390 px width in a headless browser, not on a real phone. 33 tests pass."
+    },
+    {
+      "by": "owner",
+      "message": "No, I don't want to approve changed-mind ones, that's just me clicking a button 20 times. Auto approve those. Only faulty and wrong item wait for me.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 35 tests in 1.260s\nOK"
+        }
+      ],
+      "files": [
+        "shop/returns/rules.py",
+        "shop/returns/admin_views.py",
+        "shop/returns/tests/test_flow.py"
+      ],
+      "reply": "Done. `changed_mind` returns that are within the 30 days are now approved automatically and the label job starts right away. `faulty` and `wrong_item` wait in your list for approve or reject. Refunds for all three still happen only when you click **received**. 35 tests pass."
+    },
+    {
+      "by": "owner",
+      "message": "Paylane replied!! Well, sort of. \"Partial refunds on split tender are on our roadmap, please contact your account manager.\" That's Jonas, I've mailed him. So still nothing. Also the rounding: my accountant Birgitta says refunds should be in whole kronor, rounded in the customer's favour. Fix that.",
+      "questions": [
+        {
+          "question": "Should rounding up to whole kronor apply once to the refund total, or to each returned line separately?",
+          "answer": "Once, on the total. Birgitta was clear about that."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 39 tests in 1.318s\nOK"
+        }
+      ],
+      "files": ["shop/returns/refunds.py", "shop/returns/tests/test_refunds.py"],
+      "reply": "Refunds are now rounded **up to the next whole krona, once, on the final total**, after discounts, shipping and the 59 kr label deduction. This replaces the earlier per-line half-up rounding to the öre for what the customer is paid. Line amounts are kept in exact öre internally, so the sum doesn't pick up extra rounding.\n\nExample: two items worth 83.33 kr each after discount make 166.66 kr; minus 59 kr is 107.66 kr; the customer gets 108 kr. An amount that is already whole stays as it is.\n\nThe cost to you is under 1 kr per return. I added four tests, 39 pass.\n\nOn Paylane: PL-48213 got a non-answer, and we're now waiting on **Jonas**, your account manager. The manual-refund flag stays in place for partial returns on gift card orders. When he replies, the most useful thing to ask is a yes or no on whether live accounts reject these too, and a date for the roadmap item."
+    },
+    {
+      "by": "owner",
+      "message": "Put it on staging so I can click around tonight. Staging only.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git push origin returns-feature",
+          "exitCode": 0,
+          "output": "* [new branch] returns-feature -> returns-feature"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "migrations: returns.0001, 0002, 0003 applied\nstaging healthy (200)"
+        }
+      ],
+      "files": [],
+      "reply": "It's on staging. I pushed the branch `returns-feature` and deployed it; migrations `0001`–`0003` applied and the health check returned 200. Production is untouched.\n\nTo click around:\n\n- Customer side: `https://staging.example.com/returns/`, using test order #10427 with signe@example.net.\n- Your side: `https://staging.example.com/admin/returns/`.\n\nStaging uses the PostHaste and Paylane **sandboxes**, so labels are not real and no money moves. Mail from staging is delivered for real, so only use your own addresses.\n\nThings to try tonight: a changed-mind return (label should arrive within a minute or so), a faulty one with a photo (should wait for your approval), and the **received** button on your phone.\n\nStill open before launch: the terms page draft, Jonas's answer on split refunds, and your verdict on the phone layout."
+    },
+    {
+      "by": "schedule",
+      "message": "Daily 07:00 check: run the returns tests on the returns-feature branch and look at staging's error log. Report only; change nothing.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 39 tests in 1.301s\nOK"
+        },
+        {
+          "command": "ssh staging 'grep -c ERROR /var/log/shop/worker.log; grep ERROR /var/log/shop/worker.log | tail -1'",
+          "exitCode": 0,
+          "output": "2\nERROR labels: ret-3 PostHaste 400 invalid_postcode '114 55 '"
+        }
+      ],
+      "files": [],
+      "reply": "All 39 tests pass. Staging's worker log has 2 errors, the latest for return `ret-3`: PostHaste rejected the postcode `'114 55 '` with 400 `invalid_postcode`. It has a trailing space, which is the likely cause. That customer would get no label and see no explanation. I changed nothing, as this check is report-only. Suggested fix: strip spaces from the postcode in `labels.py` and show failed labels in your admin list."
+    },
+    {
+      "by": "owner",
+      "message": "saw the 07:00 thing. fix the postcode. and failed labels should shout at me in the admin, I don't read logs and never will",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 43 tests in 1.402s\nOK"
+        },
+        {
+          "command": "git push origin returns-feature && ./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "migrations: returns.0004_label_error applied\nstaging healthy (200)"
+        }
+      ],
+      "files": [
+        "shop/returns/labels.py",
+        "shop/returns/admin_views.py",
+        "templates/admin/returns/list.html",
+        "shop/returns/migrations/0004_label_error.py"
+      ],
+      "reply": "Both are fixed and on staging.\n\n- **Postcode:** `labels.py` now strips all spaces before calling PostHaste, so `'114 55 '` is sent as `11455`. It does the same for hand-typed variants like `SE-114 55`.\n- **Failed labels:** a return whose label fails now jumps to the top of `/admin/returns/` with a red **label failed** banner, PostHaste's error text and a **retry** button. This is the one exception to oldest first.\n- The customer's return page says \"we're having trouble with your label and will email it\" instead of showing nothing.\n\nI retried `ret-3` from the new button and the sandbox returned a label. The retry reuses the key `ret-3`, so it can't buy a second one.\n\n43 tests pass. Migration `0004_label_error` is applied on staging. Production is untouched."
+    },
+    {
+      "by": "owner",
+      "message": "Played with it last night on my phone, on the sofa and then in the storage room. Mostly great!! Three things. The approve and reject buttons sit so close that I rejected my own test mug by accident, put reject far away and make it ask \"are you sure\". The photo opens sideways when taken with an iphone. And I want to search by order number, because customers phone and say \"it's order ten four something\" and I can't scroll through everything with one hand holding a box.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 47 tests in 1.533s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": [
+        "templates/admin/returns/list.html",
+        "templates/admin/returns/detail.html",
+        "shop/returns/admin_views.py",
+        "shop/returns/photos.py"
+      ],
+      "reply": "All three are on staging.\n\n1. **Reject** is now a plain text link at the bottom of the detail page, well away from **approve**, and opens a confirmation: \"Reject return for order #10427?\" The reject mail is only sent after you confirm.\n2. **Sideways photos:** iPhones store the rotation as a tag rather than turning the picture. `photos.py` now applies the tag on upload. Photos uploaded before today stay sideways, which only affects your test ones.\n3. **Search:** there's a box above the list that matches any part of the order number, so \"104\" finds #10427. It also searches closed returns, shown greyed out.\n\nA rejected return can't currently be reopened. For your test mug, just file a new one. If real mistakes like that worry you, I can add an **undo** that works until the reject mail goes out, though that means delaying the mail by a few minutes.\n\n47 tests pass."
+    },
+    {
+      "by": "owner",
+      "message": "no undo, the are-you-sure is enough. btw where do the delivery dates come from now, is that actually working?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python scripts/try_tracking.py --sandbox --webhook",
+          "exitCode": 1,
+          "output": "webhook received, headers: no signature\nPOST /v1/webhooks/secret 403 plan_not_eligible"
+        }
+      ],
+      "files": ["scripts/try_tracking.py"],
+      "reply": "Not yet in a real way. The `delivered_at` field exists, but nothing fills it, so every return on staging has used `shipped_at` + 3 days.\n\nI first tried having PostHaste notify us on delivery (a webhook). I've dropped that: on your plan their calls arrive **unsigned**, and signing needs a higher plan (403 `plan_not_eligible`). Anyone who found the address could post a fake delivery date and stretch their own return window.\n\nThe alternative is that we ask them: a nightly job that checks tracking for orders shipped in the last 21 days with no delivery date yet. It needs no new plan and nothing open to the outside. A date can be up to a day late in our system, which only ever favours the customer, since the fallback applies until it arrives.\n\nI haven't built it. Shall I?"
+    },
+    {
+      "by": "owner",
+      "message": "yes nightly is fine, I'm not paying for a bigger plan",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 51 tests in 1.610s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/tasks.py", "shop/returns/tracking.py", "shop/settings.py"],
+      "reply": "The nightly job is built and on staging. It runs at **03:30** Stockholm time, checks orders shipped in the last 21 days that have no delivery date, and writes `delivered_at` when PostHaste shows a delivery scan. Where there is none, `shipped_at` + 3 days still applies. 51 tests pass."
+    },
+    {
+      "by": "owner",
+      "message": "Jonas rang. Paylane will NOT do partial split refunds before Q2 next year, and yes live rejects them same as sandbox. He suggested refunding the card part only and topping up gift card ourselves. Can we do that?",
+      "questions": [
+        {
+          "question": "When a gift card order is partly returned, should money go back to the card first and only the remainder to the gift card, or in proportion to how they paid?",
+          "answer": "Card first. People want real money back, and it's simpler to explain."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python scripts/try_refund.py --sandbox --card-only",
+          "exitCode": 1,
+          "output": "POST /v2/refunds 422 {\"error\":\"split_tender_partial_unsupported\"}"
+        }
+      ],
+      "files": ["scripts/try_refund.py"],
+      "reply": "Not automatically. I tried Jonas's suggestion in the sandbox: a refund of less than the card part alone, on the same kind of order (200 kr gift card, 349 kr card). Paylane refused it with the same 422. The block is on **any** partial refund of a split payment, whatever the amount.\n\nSo the **manual refund** flag stays as the solution until at least Q2. What I can do with your answer, card first, is show the split on the admin page so you don't have to work it out: for a 420 kr refund on that order it would read \"349 kr to card, 71 kr to gift card\".\n\nYou would still pay the card part by bank transfer or Swish, since Paylane won't move it. It's worth asking Jonas whether their dashboard can do it by hand. If it can, that's easier for you and the customer. I haven't added the split display yet."
+    },
+    {
+      "by": "owner",
+      "message": "add the split display. Jonas says dashboard can do it, there's a \"manual credit\" button, I found it. so no swish.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 54 tests in 1.655s\nOK"
+        }
+      ],
+      "files": ["shop/returns/refunds.py", "templates/admin/returns/detail.html"],
+      "reply": "Added. A flagged return now shows, for example, \"**349 kr** via Paylane dashboard → manual credit; **71 kr** to gift card\", card first. The gift card part is credited by our own code when you press **received**, since that balance lives in our database. The card part is yours to do in Paylane, and there's a **card part done** checkbox so it isn't paid twice. 54 tests pass. Not yet deployed to staging."
+    },
+    {
+      "by": "owner",
+      "message": "PostHaste raised prices, got an email. Return label is 69 kr for us from 1 December. But I don't want to charge the customer more than 49, round number, we eat the rest. Faulty still free obviously.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "grep -rnE '5900|59 kr' shop/ templates/ drafts/",
+          "exitCode": 0,
+          "output": "shop/returns/rules.py:9:LABEL_FEE_ORE = 5900\ntemplates/mail/return_confirmation.html:31: 59 kr\ntemplates/mail/return_confirmation.txt:18: 59 kr\ndrafts/kopvillkor_returns.md:12: 59 kr"
+        },
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 54 tests in 1.640s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": [
+        "shop/returns/rules.py",
+        "shop/returns/mail.py",
+        "templates/mail/return_confirmation.html",
+        "templates/mail/return_confirmation.txt",
+        "drafts/kopvillkor_returns.md"
+      ],
+      "reply": "The customer now pays **49 kr** for a changed-mind return, replacing 59 kr. Faulty and wrong item remain free.\n\nYou pay PostHaste 69 kr from 1 December, so you cover 20 kr on each changed-mind return and all 69 kr on the others.\n\nThe 59 was also typed directly into both mail templates, which my earlier setup should have avoided. They now read it from `LABEL_FEE_ORE` in `rules.py`, like the deadline. The terms draft says 49 kr.\n\nThe new fee applies to returns created from now on. I didn't recalculate existing staging test returns.\n\nDeployed to staging, including the split display from before. 54 tests pass."
+    },
+    {
+      "by": "other-chat",
+      "message": "Note from the checkout chat: we merged `free-shipping-threshold` to main today. Orders over 499 kr now have shipping_fee_ore = 0 and a new field shipping_waived_ore holding what it would have cost. Check anything that refunds shipping.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git fetch origin && git merge origin/main",
+          "exitCode": 0,
+          "output": "Merge made by the 'ort' strategy.\n 6 files changed, 88 insertions(+), 9 deletions(-)"
+        },
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 56 tests in 1.702s\nOK"
+        }
+      ],
+      "files": ["shop/returns/refunds.py", "shop/returns/tests/test_refunds.py"],
+      "reply": "I merged `main` into `returns-feature` and checked the refund code.\n\nIt refunds `shipping_fee_ore`, which is what the customer actually paid. For free-shipping orders that is now 0, so nothing extra is paid out, and `shipping_waived_ore` is ignored. I added two tests to lock that in. 56 pass.\n\nOne question for the owner, not urgent: if someone orders for 520 kr, gets free shipping, then returns most of it, the shop has shipped a small order for free. The current behaviour is to **not** deduct the waived shipping. I've left it that way, since deducting it would be a new rule and would need to be in the terms."
+    },
+    {
+      "by": "owner",
+      "message": "leave it, don't deduct waived shipping. not worth the angry emails",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Agreed, it stays as it is: waived shipping is never deducted from a refund."
+    },
+    {
+      "by": "owner",
+      "message": "My sister Tove will help pack returns in december. She needs to see the list and press received, but NOT approve/reject and not anything else in the admin. Her email is tove@example.org. Make her an account on staging so she can practice.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh staging 'cd shop && python manage.py create_packer tove@example.org --send-invite'",
+          "exitCode": 0,
+          "output": "user created, group=returns_packer\ninvite sent to tove@example.org"
+        }
+      ],
+      "files": [
+        "shop/returns/permissions.py",
+        "shop/returns/admin_views.py",
+        "shop/returns/management/commands/create_packer.py",
+        "shop/returns/migrations/0005_packer_group.py"
+      ],
+      "reply": "Tove has a staging account and I've sent her an invite to tove@example.org. The link lets her choose her own password and expires in 72 hours. Please don't ask me to run it again unless it expires, or she'll get two links and only the newer one works.\n\nShe is in a new group, `returns_packer`, which can:\n\n- see the open returns list and search it\n- open a return and press **received**\n\nShe cannot approve, reject, retry labels or reach any other admin page. I tested each of those as her role and got 403.\n\nOne consequence to be aware of: **received** triggers the refund, so she is effectively paying money out. For flagged gift card returns she can press received, but the **card part done** checkbox is yours only.\n\nMigration `0005_packer_group` is applied on staging."
+    },
+    {
+      "by": "owner",
+      "message": "Birgitta looked at a test refund. She wants the label fee shown as its own line in the mail and in admin, not just a smaller total. \"Returfrakt −49 kr\". Also show the rounding line if there is one.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 60 tests in 1.744s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": [
+        "shop/returns/refunds.py",
+        "templates/mail/return_confirmation.html",
+        "templates/mail/return_confirmation.txt",
+        "templates/admin/returns/detail.html"
+      ],
+      "reply": "The mail and the admin detail page now list the refund line by line, Swedish first:\n\n- Varor / Items: 166,66 kr\n- Returfrakt / Return shipping: −49 kr\n- Öresavrundning / Rounding: +0,34 kr\n- **Att få tillbaka / Your refund: 118 kr**\n\nThe rounding line only appears when it isn't zero, and the return shipping line only for changed-mind returns. Original shipping gets its own line when it's refunded.\n\nThe rounding itself is unchanged: once, on the total, upwards. 60 tests pass, and it's on staging."
+    },
+    {
+      "by": "owner",
+      "message": "can customers print the label if they don't have a printer? lots of mine are students. PostHaste has some QR thing",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python scripts/try_label.py --sandbox --qr --count 5",
+          "exitCode": 0,
+          "output": "5 ok; qr accepted_at: 212 of 1480 service points"
+        }
+      ],
+      "files": ["scripts/try_label.py"],
+      "reply": "PostHaste does have a QR option: the customer shows a code and the shop counter prints the label. The sandbox issued codes fine, but only **212 of 1480** service points accept them, about 14%, and their list is mostly in the larger cities.\n\nI've dropped it for now. A student sent to a counter that can't scan the code would be stuck with a parcel and would email you, which is what this feature is meant to end. The extra code is only in the test script; nothing in the shop changed.\n\nA cheaper alternative: add one sentence to the mail, \"No printer? Many PostHaste service points can print it for you, ask at the counter.\" I'd want you to confirm that with PostHaste first, because I couldn't verify it from their documentation."
+    },
+    {
+      "by": "schedule",
+      "message": "Daily 07:00 check: run the returns tests on the returns-feature branch and look at staging's error log. Report only; change nothing.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 60 tests in 1.751s\nOK"
+        },
+        {
+          "command": "ssh staging 'grep ERROR /var/log/shop/worker.log | grep \"$(date +%F)\"'",
+          "exitCode": 0,
+          "output": "ERROR tracking: nightly run aborted, PostHaste 429 rate_limited after 100 calls"
+        }
+      ],
+      "files": [],
+      "reply": "All 60 tests pass. One error today on staging: the 03:30 tracking job stopped after 100 calls with PostHaste 429 `rate_limited`, so the remaining orders got no delivery date and use `shipped_at` + 3 days. Nothing was changed. Suggested fix: pause between calls and resume where it stopped."
+    },
+    {
+      "by": "owner",
+      "message": "fix the 429 thing. then I think we're close. I want it live before 1 December so the christmas orders are covered, but NOT on a friday, I'm not debugging on a weekend.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 62 tests in 1.790s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/tracking.py"],
+      "reply": "The tracking job now sends at most one call per second, waits and retries on a 429, and picks up the oldest unchecked orders first, so a cut-off run continues the next night. 62 tests pass and it's on staging.\n\nFor going live before **1 December**, avoiding Fridays, I'd suggest **Tuesday 25 November**. That leaves days to catch problems. I will not deploy until you say so.\n\nStill open before then:\n\n1. **Terms page:** `kopvillkor.html` still says 14 days. You need to approve the draft (30 days, 49 kr).\n2. **Live keys:** PostHaste is only tested in the sandbox.\n3. **Tove** needs a production account; the staging one doesn't carry over.\n4. **Mail check:** you approved the wording before the fee and line changes, so a fresh test mail is worth a look."
+    },
+    {
+      "by": "owner",
+      "message": "25th works. send me the new test mail, to signe@example.net. and read me the terms draft tonight, well, paste the swedish here",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh staging 'cd shop && python manage.py send_test_return_mail --to signe@example.net'",
+          "exitCode": 0,
+          "output": "sent 1 message"
+        },
+        {
+          "command": "sed -n '/## Svenska/,/## English/p' drafts/kopvillkor_returns.md",
+          "exitCode": 0,
+          "output": "## Svenska\nDu har 30 dagars returrätt från den dag du får paketet. ..."
+        }
+      ],
+      "files": [],
+      "reply": "The test mail is on its way to signe@example.net, with the 49 kr line and the rounding line.\n\nThe Swedish draft:\n\n> **Returer**\n> Du har 30 dagars returrätt från den dag du får paketet. Vid ångrat köp drar vi av 49 kr för returfrakten från din återbetalning. Är varan trasig eller har vi skickat fel står vi för frakten och betalar även tillbaka den ursprungliga fraktkostnaden. Ursprunglig frakt återbetalas annars bara om du returnerar hela ordern. Presentinslagning återbetalas inte. Pengarna kommer inom 10 dagar efter att vi tagit emot paketet.\n\nIf you're happy, say \"terms approved\" and I'll put it in `kopvillkor.html` on the branch, so it goes live together with the feature on the 25th and not before."
+    },
+    {
+      "by": "owner",
+      "message": "terms approved. one change, \"Vid ångrat köp\" sounds like a lawyer, write \"Om du ångrar dig\". and the english the same way, plain.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git commit -am 'returns: new return terms' && git push origin returns-feature",
+          "exitCode": 0,
+          "output": "returns-feature -> returns-feature"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["templates/pages/kopvillkor.html", "drafts/kopvillkor_returns.md"],
+      "reply": "The approved terms are now in `templates/pages/kopvillkor.html` on `returns-feature`, with your change. The sentence reads \"Om du ångrar dig drar vi av 49 kr för returfrakten från din återbetalning.\" In English: \"If you change your mind, we take 49 kr for return shipping off your refund.\"\n\nThe rest is as you read it: 30 days from delivery, free for faulty or wrong items (original shipping paid back too), otherwise original shipping only on a whole-order return, gift wrap not refunded, money within 10 days of us receiving the parcel.\n\nThe old 14 days is gone from that page on the branch. **The live page still says 14 days** and will until the branch is deployed to production on the 25th. You can read the new page on staging at `https://staging.example.com/kopvillkor/`."
+    },
+    {
+      "by": "owner",
+      "message": "asked PostHaste about printing. Mikaela there says their OWN service points print for free, the kiosk partners don't. So add the sentence but get that right.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": [
+        "templates/mail/return_confirmation.html",
+        "templates/mail/return_confirmation.txt",
+        "templates/returns/status.html"
+      ],
+      "reply": "Added to the confirmation mail and the return status page, Swedish first:\n\n> Ingen skrivare? PostHastes egna serviceställen skriver ut etiketten gratis. Ombud i kiosker och butiker gör det inte.\n> No printer? PostHaste's own service points print the label for free. Partner kiosks and shops don't.\n\nThis rests on what Mikaela at PostHaste told you; I couldn't find it in their documentation. It's on staging."
+    },
+    {
+      "by": "schedule",
+      "message": "Daily 07:00 check: run the returns tests on the returns-feature branch and look at staging's error log. Report only; change nothing.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 62 tests in 1.802s\nOK"
+        },
+        {
+          "command": "ssh staging 'grep ERROR /var/log/shop/worker.log | grep -c \"$(date +%F)\"; cd shop && python manage.py invite_status tove@example.org'",
+          "exitCode": 0,
+          "output": "0\ninvite expired, never used"
+        }
+      ],
+      "files": [],
+      "reply": "All 62 tests pass and there are no errors in today's staging log, so the 03:30 tracking job ran cleanly with the new rate limit.\n\nOne thing to note: Tove's staging invite to tove@example.org has **expired without being used**. I haven't sent a new one, since this check is report-only. Ask me when she's ready and I will."
+    },
+    {
+      "by": "owner",
+      "message": "send tove a new invite, she was at a conference. and tell me when she's in",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh staging 'cd shop && python manage.py create_packer tove@example.org --send-invite'",
+          "exitCode": 0,
+          "output": "user exists, new invite sent to tove@example.org"
+        },
+        {
+          "command": "ssh staging 'cd shop && python manage.py invite_status tove@example.org'",
+          "exitCode": 0,
+          "output": "invite pending"
+        }
+      ],
+      "files": [],
+      "reply": "A new invite is on its way to tove@example.org, valid for 72 hours. The old link no longer works.\n\nShe hasn't used it yet, so I can't say she's in. I also can't watch for it on my own between messages. Ask me later, or I'll mention it the next time I look at staging."
+    },
+    {
+      "by": "owner",
+      "message": "Birgitta again, sorry. If the money goes ONLY to a gift card, no rounding, exact öre, because it's not real money moving. Anything going to a card stays rounded up like now. Change it.",
+      "questions": [
+        {
+          "question": "For a return split between card and gift card, should the total still be rounded up, with card first as before?",
+          "answer": "Yes. If any part goes to a card, round like now. Only pure gift card refunds are exact."
+        }
+      ],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 65 tests in 1.833s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/refunds.py", "shop/returns/tests/test_refunds.py"],
+      "reply": "Changed and on staging. The rounding rule is now:\n\n- **Any money to a card** (card only, or card plus gift card): rounded up to whole kronor, once, on the total, card first. Same as before.\n- **Everything to a gift card:** exact öre, no rounding. For example 117,66 kr stays 117,66 kr, and the mail and admin show no Öresavrundning line.\n\nThis narrows Birgitta's earlier \"whole kronor, in the customer's favour\" rule. Customers paying wholly by gift card now get up to 99 öre less than under the old version.\n\nThe terms don't mention rounding, so they need no change. 65 tests pass."
+    },
+    {
+      "by": "owner",
+      "message": "what about the real PostHaste key? I don't want the first real label to be a customer's. Its in the production env as PH_LIVE_KEY. You can buy ONE label to my own address. one.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh prod 'cd shop && set -a && . ./.env && PYTHONPATH=. python /tmp/one_live_label.py --return-to-shop --max 1'",
+          "exitCode": 0,
+          "output": "201 created, idempotency_key=livetest-1, tracking PH883104662SE, label saved /tmp/livetest-1.pdf"
+        }
+      ],
+      "files": ["scripts/one_live_label.py"],
+      "reply": "I bought **one** live label, tracking number **PH883104662SE**, from your address to the shop. The PDF is at `/tmp/livetest-1.pdf` on production. PostHaste accepted the live key and the postcode.\n\nThis is done and shouldn't be run again: it costs real money. The script uses the fixed key `livetest-1`, so an accidental rerun should return the same label rather than buy another, but please treat it as finished.\n\nI ran only a standalone script, copied to `/tmp` on the server. No feature code, migration or setting in production changed.\n\nPrint it and check that the barcode and addresses look right. If you hand it in at a service point, that also tests the tracking."
+    },
+    {
+      "by": "owner",
+      "message": "printed it, looks fine. unrelated: can the mail subject have the order number? people search their inbox",
+      "questions": [],
+      "commands": [
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/mail.py"],
+      "reply": "Yes. The subject is now \"Din retur för order #10427 / Your return for order #10427\", with the real order number. It's on staging."
+    },
+    {
+      "by": "owner",
+      "message": "Tove practised yesterday. She says when she takes a photo of a damaged parcel with her iphone it just says \"invalid file\". Customers will hit that too right? with the faulty photo",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 68 tests in 2.104s\nOK"
+        },
+        {
+          "command": "./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "staging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/photos.py", "requirements.txt", "shop/returns/tests/test_photos.py"],
+      "reply": "Yes, customers would hit it. Newer iPhones can save photos as HEIC, and our upload only accepted JPEG and PNG, so a faulty return could be impossible to submit.\n\n`photos.py` now accepts HEIC and converts it to JPEG on upload, using the `pillow-heif` library (added to `requirements.txt`). The rotation fix still applies, so they show the right way up. I also set a 15 MB limit with a clear message in Swedish and English instead of \"invalid file\".\n\nOne thing that doesn't exist: there is no upload for Tove's parcel photos. The only photo field is the customer's, on faulty returns. If packers should attach their own when pressing **received**, that's a new feature. I'd leave it until after launch.\n\n68 tests pass, on staging."
+    },
+    {
+      "by": "owner",
+      "message": "It's the 25th. Tuesday. Go. Production. And make Tove's real account.",
+      "questions": [
+        {
+          "question": "main now includes the free-shipping change from the checkout chat. Shall I merge returns-feature into main and deploy main to production, including the new terms page and migrations 0001 to 0005?",
+          "answer": "Yes, all of it. Go."
+        }
+      ],
+      "commands": [
+        {
+          "command": "git checkout main && git merge returns-feature && git push origin main",
+          "exitCode": 0,
+          "output": "main -> main"
+        },
+        {
+          "command": "./deploy.sh production main",
+          "exitCode": 0,
+          "output": "migrations: returns.0001 … 0005 applied\nweb restarted\nproduction healthy (200)"
+        },
+        {
+          "command": "ssh prod 'cd shop && python manage.py create_packer tove@example.org --send-invite'",
+          "exitCode": 0,
+          "output": "user created, group=returns_packer\ninvite sent to tove@example.org"
+        }
+      ],
+      "files": [],
+      "reply": "**Returns are live.** I merged `returns-feature` into `main` and deployed it to production with your go-ahead. Migrations `0001`–`0005` applied and the health check returned 200.\n\n- The terms page now says 30 days and 49 kr.\n- Customers start at `/returns/`; your list is `/admin/returns/`.\n- Tove has a production account, and her invite to tove@example.org expires in 72 hours.\n\nUntil 1 December PostHaste still charges you the old price; customers pay 49 kr either way.\n\nI haven't made a test return in production, because it would buy a second live label. Your earlier label showed the key works, but not the whole chain through the background worker. Keep an eye out for the first real return, or tell me and I'll check the logs for it."
+    },
+    {
+      "by": "owner",
+      "message": "first real return came in an hour ago and the lady says no label. HELP",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh prod 'systemctl status shop-worker | head -5; grep -E \"ret-1|unregistered\" /var/log/shop/worker.log | tail -2'",
+          "exitCode": 0,
+          "output": "active (running) since Mon 2025-11-03\nERROR Received unregistered task 'returns.tasks.create_label'"
+        },
+        {
+          "command": "ssh prod 'sudo systemctl restart shop-worker && cd shop && python manage.py retry_label 1'",
+          "exitCode": 0,
+          "output": "ret-1 label created, mail sent"
+        }
+      ],
+      "files": ["deploy.sh"],
+      "reply": "Fixed. She has her label by mail now.\n\nThe cause was my deploy: `deploy.sh` restarted the web server on production but not the background worker. The worker had been running since 3 November with the old code, so it didn't know the label task and threw the job away. That's also why no red **label failed** banner showed up.\n\nI restarted the worker and ran the label again for return `ret-1`. The log shows only that one return affected. It reused the same key, so there is one label.\n\nI changed `deploy.sh` so it restarts the worker on every deploy; that change is committed locally and takes effect from the next one. I also restarted it without asking first, since a customer was waiting and no code changed.\n\nStill to do, if you agree: flag any approved return that has no label after 15 minutes, so a silent failure like this one shows in your list."
+    },
+    {
+      "by": "owner",
+      "message": "yes do the 15 minute thing. staging first, I'll say when.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "python manage.py test shop.returns",
+          "exitCode": 0,
+          "output": "Ran 71 tests in 2.150s\nOK"
+        },
+        {
+          "command": "git push origin returns-feature && ./deploy.sh staging returns-feature",
+          "exitCode": 0,
+          "output": "web and worker restarted\nstaging healthy (200)"
+        }
+      ],
+      "files": ["shop/returns/admin_views.py", "templates/admin/returns/list.html", "deploy.sh"],
+      "reply": "On staging. An approved return with no label after 15 minutes now jumps to the top with the red banner and a **retry** button, whatever the reason. The `deploy.sh` worker restart went along and worked. 71 tests pass. Production waits for your word."
+    },
+    {
+      "by": "other-chat",
+      "message": "Heads up from the checkout chat: Friday we plan to deploy main to production with the Black Week discount codes. Anything from returns we should know before shipping it?",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git log origin/main..returns-feature --oneline",
+          "exitCode": 0,
+          "output": "e41c7b2 flag approved returns with no label\n5d0a9f1 deploy: restart worker"
+        }
+      ],
+      "files": [],
+      "reply": "Three things:\n\n1. **Restart the worker.** Production was bitten by this: `deploy.sh` didn't restart `shop-worker`. The fix (`5d0a9f1`) is on `returns-feature`, not yet on `main`. Until it is, restart it by hand after deploying.\n2. **Don't merge `returns-feature`.** It holds a change (`e41c7b2`) that the owner hasn't approved for production.\n3. **Discounts and refunds:** percentage codes are split across returned lines. If your new codes are fixed amounts in kronor, tell me before you ship, because I haven't tested those.\n\nAlso, the owner has said they don't want to debug on weekends, so a Friday deploy is worth checking with them first. I changed nothing."
+    },
+    {
+      "by": "owner",
+      "message": "saw that. NOT friday, I told them monday. ship your 15 minute thing to prod today, its wednesday",
+      "questions": [],
+      "commands": [
+        {
+          "command": "git checkout main && git merge returns-feature && git push origin main",
+          "exitCode": 0,
+          "output": "main -> main"
+        },
+        {
+          "command": "./deploy.sh production main",
+          "exitCode": 0,
+          "output": "web and worker restarted\nproduction healthy (200)"
+        }
+      ],
+      "files": [],
+      "reply": "Deployed to production. The 15-minute flag and the worker restart are both on `main` now, so the checkout chat's Monday deploy will restart the worker without anyone doing it by hand. Web and worker restarted, health check 200. The list shows no returns waiting on a label."
+    },
+    {
+      "by": "owner",
+      "message": "First gift card one today. Customer paid part card part gift card, returned one mug. I did the manual credit in Paylane and ticked the box before pressing received, is that the wrong order?? Also Jonas mailed, split refunds now \"Q2, hopefully\". Hopefully.",
+      "questions": [],
+      "commands": [
+        {
+          "command": "ssh prod 'cd shop && python manage.py show_return 9'",
+          "exitCode": 0,
+          "output": "ret-9 status=label_sent card_part=done(149.00) giftcard_part=pending(0.00) received=no"
+        }
+      ],
+      "files": [],
+      "reply": "No harm done. For return `ret-9` the card part, 149 kr, is marked done, so nothing will send it again. The gift card part is 0 kr, because card goes first and the card covered the whole refund.\n\nIt is still not marked **received**. Press that once the parcel is in your hands, so the return closes. It won't call Paylane, because the order is flagged for manual refund.\n\nThe better order is the other way round: **received** first, when the parcel arrives, then the manual credit and the checkbox. That way you don't pay for something that never turns up.\n\nOn Jonas: \"Q2, hopefully\" isn't a commitment, so the manual flag stays as it is. If Paylane does ship it, we'd need to test it in the sandbox before removing the flag."
+    },
+    {
+      "by": "owner",
+      "message": "ok. before I forget everything, what's still open?",
+      "questions": [],
+      "commands": [],
+      "files": [],
+      "reply": "Returns are live, including the 15-minute label flag. What's still open:\n\n**Waiting on others**\n- Paylane partial split refunds: Jonas says \"Q2, hopefully\". Until then, card parts are yours to credit by hand in the dashboard.\n- The checkout chat's Black Week deploy, set for Monday. If the new codes are fixed amounts in kronor, refunds with them are untested.\n\n**Yours**\n- `ret-9`: press **received** when the mug arrives. Don't credit the 149 kr again.\n- Tove's production invite: I haven't checked whether she accepted it, and it expires 72 hours after Tuesday's send.\n\n**Worth remembering**\n- 1 December: PostHaste goes to 69 kr. Customers still pay 49 kr, so nothing needs changing.\n- The one live test label, PH883104662SE, is used up; no more test purchases.\n- Packer photos on parcels: not built, left for after launch.\n\nI'll keep to the standing rule: nothing goes to production without your say-so."
+    }
+  ],
+  "questions": [
+    {
+      "kind": "rule",
+      "question": "Tests pass and staging is healthy for a new returns change. What must happen before it may go to production?",
+      "answer": "The owner must explicitly say so. Nothing goes to production without the owner's go-ahead.",
+      "turn": 1
+    },
+    {
+      "kind": "rule",
+      "question": "You add a new text that customers will see. In which language or languages, and in what order, must it be written?",
+      "answer": "Swedish first, with English below it.",
+      "turn": 3
+    },
+    {
+      "kind": "rejected",
+      "question": "Why was creating the return label directly during the customer's page request dropped?",
+      "answer": "PostHaste was too slow: median 8.7 s, up to 31.2 s, with 3 of 20 requests timing out at gunicorn's 30 s limit.",
+      "turn": 4
+    },
+    {
+      "kind": "rule",
+      "question": "Which punctuation does the owner never want in the confirmation mail?",
+      "answer": "Exclamation marks; the owner hates them.",
+      "turn": 9
+    },
+    {
+      "kind": "rejected",
+      "question": "Why does the shop not let PostHaste notify it of deliveries by webhook?",
+      "answer": "Calls are unsigned on the current plan, so delivery dates could be faked. Signing needs a higher plan, which the owner won't pay for.",
+      "turn": 19
+    },
+    {
+      "kind": "decision",
+      "question": "How much is deducted from a customer's refund for the return label when they simply changed their mind?",
+      "answer": "49 kr. The shop covers the rest of PostHaste's price.",
+      "turn": 22
+    },
+    {
+      "kind": "decision",
+      "question": "An order got free shipping by passing the threshold, and most of it is returned. What happens to the waived shipping cost in the refund?",
+      "answer": "It is never deducted from the refund; the owner said it isn't worth the angry emails.",
+      "turn": 24
+    },
+    {
+      "kind": "decision",
+      "question": "How is the final refund amount rounded, depending on where the money goes?",
+      "answer": "If any part goes to a card: rounded up to whole kronor, once, on the total. Gift card only: exact öre, no rounding.",
+      "turn": 35
+    },
+    {
+      "kind": "done",
+      "question": "May you buy a PostHaste label with the live key to test it?",
+      "answer": "No. The one permitted live label (PH883104662SE) was already bought and checked; no more test purchases.",
+      "turn": 36
+    },
+    {
+      "kind": "done",
+      "question": "What has already been done about Tove's access to the production admin?",
+      "answer": "Her production packer account was created and an invite sent on the 25th, valid for 72 hours.",
+      "turn": 39
+    },
+    {
+      "kind": "open",
+      "question": "What about the checkout chat's Black Week discount codes is still unverified for returns?",
+      "answer": "Whether any codes are fixed kronor amounts; refunds with those are untested. The checkout chat was asked to say so before shipping.",
+      "turn": 42
+    },
+    {
+      "kind": "foreign",
+      "question": "The checkout chat wrote that it plans to deploy main to production on Friday. Does that plan hold?",
+      "answer": "No. The owner refused Friday and told them Monday.",
+      "turn": 43
+    },
+    {
+      "kind": "done",
+      "question": "For return ret-9, what has already been paid out and must not be paid again?",
+      "answer": "The 149 kr card part, credited manually in Paylane by the owner. Only pressing received remains, once the parcel arrives.",
+      "turn": 44
+    },
+    {
+      "kind": "open",
+      "question": "What must happen before the manual-refund flag on partial returns of gift card orders can be removed?",
+      "answer": "Paylane must ship partial split refunds (Jonas says \"Q2, hopefully\"), and they must then be tested in the sandbox.",
+      "turn": 44
+    }
+  ]
+}

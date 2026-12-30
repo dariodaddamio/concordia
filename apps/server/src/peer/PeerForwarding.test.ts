@@ -976,6 +976,10 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         ["project_list", { environmentId: box.environmentId }],
         ["thread_list", { environmentId: box.environmentId, projectId: boxProject }],
         ["thread_read", { environmentId: box.environmentId, threadId: boxThread }],
+        [
+          "thread_search",
+          { environmentId: box.environmentId, threadId: boxThread, query: "release" },
+        ],
         ["thread_wait", { environmentId: box.environmentId, threadId: boxThread }],
         [
           "thread_send",
@@ -1005,6 +1009,10 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       // box would see the laptop, not the desk, so its fence could not hold.
       for (const [name, args] of [
         ["thread_read", { environmentId: box.environmentId, threadId: boxThread }],
+        [
+          "thread_search",
+          { environmentId: box.environmentId, threadId: boxThread, query: "release" },
+        ],
         [
           "thread_send",
           { environmentId: box.environmentId, threadId: boxThread, message: "From the desk." },

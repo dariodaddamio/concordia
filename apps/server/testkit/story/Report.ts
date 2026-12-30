@@ -60,6 +60,8 @@ export const describeStep = (step: Step): string => {
       return `${step.threadId} focus=${String(step.expected)}`;
     case "ResumeQueuedRuns":
       return "resumeQueuedRuns";
+    case "BriefSaved":
+      return "the brief is stored";
     case "SweepLimits":
       return "sweepLimits";
     case "NextUsageCheck":

@@ -1,0 +1,498 @@
+{
+  "commands": [
+    {
+      "turn": 1,
+      "command": "cd /home/user/syncbridge && git status -sb && git log --oneline -4 && ls . logs | head -30",
+      "exitCode": 0,
+      "output": "## main...origin/main\ne19b2d4 bump version to 3.8.1\n5ac0f71 log remote_id on create\nc8812aa retry on 429 from provider\n91d3e6b docs: cron setup\n.:\nDockerfile\ndeploy.sh\ncron.sh\nbackup.sh\nnotify.sh\nrun.sh\nlogs\nmigrations\nsnapshot\ndumps\nsyncbridge\ntests\ntools\n\nlogs:\nhttp\nsync-2026-10-19.log\nsync-2026-10-24.log\nsync-2026-10-25.log\nsync-2026-10-26.log\nsync-2026-10-27.log"
+    },
+    {
+      "turn": 1,
+      "command": "grep -n -E 'def (match|_key)|start_utc|uid' syncbridge/matcher.py | head -12",
+      "exitCode": 0,
+      "output": "11:def _key(ev):\n12:    return (ev.uid, ev.start_utc)\n19:def match(ev, conn):\n20:    uid, start_utc = _key(ev)\n21:    row = conn.execute(\n22:        \"SELECT remote_id FROM event_map WHERE uid = ? AND start_utc = ?\",\n23:        (uid, start_utc),\n24:    ).fetchone()\n25:    if row is None:\n26:        return None\n27:    return row[0]"
+    },
+    {
+      "turn": 3,
+      "command": "cat run.sh; ./cron.sh prod status",
+      "exitCode": 0,
+      "output": "#!/bin/sh\n# wrapper called by cron\nset -eu\ncd \"$(dirname \"$0\")\"\nexec 9>/var/lock/syncbridge.lock\nflock -n 9 || { echo 'previous run still active, exiting'; exit 0; }\nexec python3 -m syncbridge.sync \"$@\" >>\"logs/sync-$(date -u +%F).log\" 2>&1\n\nprod: enabled\nschedule: */5 * * * *  /srv/syncbridge/run.sh\nlast exit: 0"
+    },
+    {
+      "turn": 3,
+      "command": "head -4 logs/sync-2026-10-26.log; grep -c 'previous run still active' logs/sync-2026-10-2[5-7].log",
+      "exitCode": 1,
+      "output": "2026-10-26T00:00:02Z run start id=7c1e\n2026-10-26T00:00:09Z fetched calendar=team-platform events=4\n2026-10-26T00:00:31Z fetched calendar=team-design events=2\n2026-10-26T00:00:48Z run end id=7c1e status=ok\nlogs/sync-2026-10-25.log:0\nlogs/sync-2026-10-26.log:0\nlogs/sync-2026-10-27.log:0"
+    },
+    {
+      "turn": 4,
+      "command": "docker run --rm syncbridge:3.8.1 zdump -v Europe/Oslo | grep 2026",
+      "exitCode": 127,
+      "output": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"zdump\": executable file not found in $PATH: unknown."
+    },
+    {
+      "turn": 4,
+      "command": "docker run --rm -v \"$PWD/tools:/t:ro\" syncbridge:3.8.1 python /t/tz_transitions.py 2026 Europe/Oslo America/New_York > /tmp/tz-image.txt && python3 tools/tz_transitions.py 2026 Europe/Oslo America/New_York | diff - /tmp/tz-image.txt && cat /tmp/tz-image.txt",
+      "exitCode": 0,
+      "output": "Europe/Oslo 2026-03-29T01:00Z +01:00 -> +02:00\nEurope/Oslo 2026-10-25T01:00Z +02:00 -> +01:00\nAmerica/New_York 2026-03-08T07:00Z -05:00 -> -04:00\nAmerica/New_York 2026-11-01T06:00Z -04:00 -> -05:00"
+    },
+    {
+      "turn": 5,
+      "command": "sqlite3 snapshot/map.db '.tables' '.schema event_map'",
+      "exitCode": 0,
+      "output": "event_map   schema_version   sync_state\nCREATE TABLE event_map (\n  id INTEGER PRIMARY KEY,\n  calendar TEXT NOT NULL,\n  uid TEXT NOT NULL,\n  start_utc TEXT NOT NULL,\n  remote_id TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE UNIQUE INDEX ux_event_map_uid_start ON event_map(uid, start_utc);"
+    },
+    {
+      "turn": 5,
+      "command": "grep -A8 'UID:standup-7f3a' dumps/2026-10-26.ics | head -10",
+      "exitCode": 0,
+      "output": "UID:standup-7f3a\nSUMMARY:Standup\nDTSTART;TZID=Europe/Oslo:20260505T090000\nDTEND;TZID=Europe/Oslo:20260505T091500\nRRULE:FREQ=WEEKLY;BYDAY=TU\nORGANIZER;CN=Marit:mailto:marit@example.com\nSEQUENCE:2\nSTATUS:CONFIRMED\nTRANSP:OPAQUE"
+    },
+    {
+      "turn": 6,
+      "command": "git switch -c fix/recurrence-key main && python3 -m pytest -q",
+      "exitCode": 0,
+      "output": "Switched to a new branch 'fix/recurrence-key'\n........................................................................ [ 49%]\n........................................................................ [ 98%]\n...                                                                      [100%]\n147 passed in 8.92s"
+    },
+    {
+      "turn": 6,
+      "command": "python3 tools/migrate.py --db /tmp/map-try.db migrations/0014_local_recurrence_key.sql",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/syncbridge/tools/migrate.py\", line 41, in <module>\n    main()\n  File \"/home/user/syncbridge/tools/migrate.py\", line 29, in main\n    conn.executescript(sql)\nsqlite3.OperationalError: no such table: event_map"
+    },
+    {
+      "turn": 6,
+      "command": "cp snapshot/map.db /tmp/map-try.db && python3 tools/migrate.py --db /tmp/map-try.db migrations/0014_local_recurrence_key.sql && git add syncbridge/matcher.py migrations/0014_local_recurrence_key.sql && git commit -m 'Match recurrences on local time and TZID'",
+      "exitCode": 0,
+      "output": "applied 0014_local_recurrence_key: column local_key added, backfill complete\nschema_version is now 14\n[fix/recurrence-key 4be1c02] Match recurrences on local time and TZID\n 2 files changed, 38 insertions(+), 4 deletions(-)\n create mode 100644 migrations/0014_local_recurrence_key.sql"
+    },
+    {
+      "turn": 7,
+      "command": "python3 tools/staging_check.py --calendars qa-allday --verbose",
+      "exitCode": 1,
+      "output": "qa-allday FAIL expected=14 got=28\n  uid=allday-01 date=2026-11-02 copies=2 local_key=['2026-11-02T00:00[UTC]', '2026-11-02']\n  uid=allday-02 date=2026-11-03 copies=2 local_key=['2026-11-03T00:00[UTC]', '2026-11-03']\n  uid=allday-03 date=2026-11-04 copies=2 local_key=['2026-11-04T00:00[UTC]', '2026-11-04']\n  ... 11 more with the same pattern"
+    },
+    {
+      "turn": 8,
+      "command": "./deploy.sh staging --status && git log --oneline -3 fix/recurrence-key",
+      "exitCode": 0,
+      "output": "staging: running fix/recurrence-key @ 4be1c02\nschema_version: 14\ncron: enabled (*/5)\nlast run: ok\n4be1c02 Match recurrences on local time and TZID\ne19b2d4 bump version to 3.8.1\n5ac0f71 log remote_id on create\nworking tree clean, branch up to date with origin/fix/recurrence-key"
+    },
+    {
+      "turn": 8,
+      "command": "git switch main && python3 -m pytest -q && ./deploy.sh staging --status",
+      "exitCode": 0,
+      "output": "Switched to branch 'main'\nYour branch is up to date with 'origin/main'.\n........................................................................ [ 49%]\n........................................................................ [ 98%]\n...                                                                      [100%]\n147 passed in 8.71s\nstaging: running main @ e19b2d4 (3.8.1)\nschema_version: 14"
+    },
+    {
+      "turn": 9,
+      "command": "ls -l dumps/ && grep -c '^BEGIN:VEVENT' dumps/2026-10-24.ics dumps/2026-10-26.ics",
+      "exitCode": 0,
+      "output": "total 3912\n-rw-r--r-- 1 user user 1318442 Oct 24 02:00 2026-10-24.ics\n-rw-r--r-- 1 user user 1327015 Oct 26 02:00 2026-10-26.ics\n-rw-r--r-- 1 user user 1329870 Oct 31 02:00 2026-10-31.ics\ndumps/2026-10-24.ics:2295\ndumps/2026-10-26.ics:2310"
+    },
+    {
+      "turn": 9,
+      "command": "diff <(grep '^UID:' dumps/2026-10-24.ics | sort) <(grep '^UID:' dumps/2026-10-26.ics | sort) | grep -c '^[<>]'; grep -m3 'X-WR-CALNAME' dumps/2026-10-26.ics",
+      "exitCode": 0,
+      "output": "23\nX-WR-CALNAME:team-platform\n# 23 differing UID lines in total: 19 only in the 2026-10-26 dump, 4 only in the 2026-10-24 dump.\n# No pair shares SUMMARY and DTSTART across the two sides, so none looks like a renamed UID."
+    },
+    {
+      "turn": 10,
+      "command": "grep -B2 -A3 '410 Gone' logs/sync-2026-10-25.log",
+      "exitCode": 0,
+      "output": "2026-10-25T03:05:09Z run start id=a40b\n2026-10-25T03:05:10Z GET https://fastcal.example.com/v2/team-design/changes\nlogs: 03:05:11 410 Gone, full_resync calendar=team-design\n2026-10-25T03:05:12Z sync token cleared calendar=team-design\n2026-10-25T03:06:40Z full_resync done calendar=team-design events=640 created=0\n2026-10-25T03:06:41Z run end id=a40b status=ok"
+    },
+    {
+      "turn": 10,
+      "command": "sqlite3 snapshot/map.db \"select calendar, count(*), max(updated_at) from sync_state group by calendar\"",
+      "exitCode": 1,
+      "output": "Error: in prepare, no such column: updated_at\n  select calendar, count(*), max(updated_at) from sync_state group by calendar\n                                 ^--- error here\n(The sync_state table holds only calendar and token columns, so the database cannot show when a token was last reset; the logs are the only record of that.)"
+    },
+    {
+      "turn": 11,
+      "command": "grep -A9 'UID:1on1-c21e' dumps/2026-10-26.ics | grep -v -E 'ATTENDEE|ORGANIZER'",
+      "exitCode": 0,
+      "output": "UID:1on1-c21e\nSUMMARY:1:1 Marit / Priyanka\nDTSTAMP:20261012T085512Z\nDTSTART;TZID=Europe/Oslo:20261028T140000\nDTEND;TZID=Europe/Oslo:20261028T143000\nSEQUENCE:0\nSTATUS:CONFIRMED\nTRANSP:OPAQUE\nEND:VEVENT\n(no RRULE and no RECURRENCE-ID: a single event)"
+    },
+    {
+      "turn": 11,
+      "command": "grep 'created event.*1on1-c21e' logs/sync-2026-10-*.log",
+      "exitCode": 0,
+      "output": "logs/sync-2026-10-26.log:2026-10-26T06:10:14Z created event uid=1on1-c21e start_utc=2026-10-28T13:00Z calendar=team-platform remote_id=r_9958\n(logs before 2026-10-19 have been rotated to logs/archive/, so the 2026-10-12 creation is only visible in event_map.created_at)"
+    },
+    {
+      "turn": 12,
+      "command": "sqlite3 snapshot/map.db \".indexes event_map\" \"pragma index_info(ux_event_map_uid_start)\" \"pragma integrity_check\" \"select count(*) from event_map\"",
+      "exitCode": 0,
+      "output": "ux_event_map_uid_start\n0|2|uid\n1|3|start_utc\nok\n18230\n-- index covers (uid, start_utc) and is UNIQUE per the schema; integrity_check reports no damaged pages or index entries, so the zero count of duplicate pairs can be trusted."
+    },
+    {
+      "turn": 12,
+      "command": "sqlite3 snapshot/map.db \"select count(*) from (select uid,date(start_utc) d from event_map group by 1,2 having count(distinct start_utc)>1)\"",
+      "exitCode": 0,
+      "output": "159\n-- 159 (uid, date) pairs have more than one start_utc. Some are expected to be real (series with two instances on one day), so this is an upper bound on doubled events, not a count of them.\n-- No rows were changed; the query ran against the snapshot copy only."
+    },
+    {
+      "turn": 13,
+      "command": "grep -n -E 'def |schedule\\(|cancel' syncbridge/reminders.py",
+      "exitCode": 0,
+      "output": "9:def on_create(ev, queue):\n10:    queue.schedule(ev.remind_at, payload(ev))\n13:def on_update(ev, queue):\n14:    queue.schedule(ev.remind_at, payload(ev))\n17:def on_delete(ev, queue):\n18:    queue.cancel(ev.job_id)\n21:def payload(ev):\n22:    return {\"uid\": ev.uid, \"to\": ev.owner, \"title\": ev.title}\n(cancel is called from on_delete only; on_update never cancels the earlier job)"
+    },
+    {
+      "turn": 14,
+      "command": "gh issue list --search 'reminder in:title,body' --state all",
+      "exitCode": 1,
+      "output": "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\nThe default host is github.com, but this repository's remote is on github.example.com, so the command needs GH_HOST=github.example.com in this shell."
+    },
+    {
+      "turn": 14,
+      "command": "export GH_HOST=github.example.com; gh issue list --search 'reminder' --state all; printf '%s\\n' 'on_update() in reminders.py schedules a new job without cancelling the old one.' 'Unconfirmed for the reported case. Separate from the DST duplicates.' > /tmp/reminder.md; cat /tmp/reminder.md",
+      "exitCode": 0,
+      "output": "no issues match your search in cal/syncbridge\non_update() in reminders.py schedules a new job without cancelling the old one.\nUnconfirmed for the reported case. Separate from the DST duplicates."
+    },
+    {
+      "turn": 16,
+      "command": "./deploy.sh staging --status && sqlite3 /var/lib/syncbridge-staging/map.db \"select calendar,min(created_at),max(created_at) from event_map where calendar like 'qa-%' group by 1\"",
+      "exitCode": 0,
+      "output": "staging: running main @ e19b2d4 (3.8.1)\nschema_version: 14\ncron: enabled (*/5)\nqa-allday|2026-10-27|2026-10-29\nqa-ny|2026-10-27|2026-10-27\nqa-oslo|2026-10-27|2026-10-27\n(every test row was created after the 2026-10-25 clock change)"
+    },
+    {
+      "turn": 17,
+      "command": "grep -n -E 'to_utc|tzid|import' syncbridge/ics_parse.py",
+      "exitCode": 0,
+      "output": "1:from datetime import date, datetime\n3:from icalendar import Calendar\n5:from syncbridge import tzutil\n22:def parse(raw):\n31:        yield _event(component)\n40:    tzid = prop.params.get(\"TZID\")\n41:    value = prop.dt\n42:    if isinstance(value, datetime) and tzid:\n43:        return tzutil.to_utc(value, tzid)\n44:    if isinstance(value, date) and not isinstance(value, datetime):\n45:        return value"
+    },
+    {
+      "turn": 17,
+      "command": "grep -n -E 'freeze_time|2026[0-9]{4}T|date.today|now\\(' tests/test_ics_parse.py | head -9",
+      "exitCode": 0,
+      "output": "14:TODAY = date.today()\n17:def vevent(days_ahead=1, tzid=\"Europe/Oslo\"):\n18:    d = TODAY + timedelta(days=days_ahead)\n52:    raw = vevent(days_ahead=0)\n71:    raw = vevent(days_ahead=2, tzid=\"America/New_York\")\n96:    raw = \"DTSTART:20260615T120000Z\"\n118:    raw = \"DTSTART:20261215T120000Z\"\n(all TZID fixtures are built relative to today; fixed dates appear only with UTC input)"
+    },
+    {
+      "turn": 18,
+      "command": "python3 tools/scrub_ics.py dumps/2026-10-24.ics --uid 1on1-c21e",
+      "exitCode": 2,
+      "output": "usage: scrub_ics.py [-h] --uid UID -o OUTPUT input\nscrub_ics.py: error: the following arguments are required: -o/--output"
+    },
+    {
+      "turn": 18,
+      "command": "grep -E 'SUMMARY|ATTENDEE|ORGANIZER|mailto|DTSTART|DESCRIPTION' tests/fixtures/dst_single.ics; grep -c -i -E 'marit|priyanka' tests/fixtures/dst_single.ics",
+      "exitCode": 1,
+      "output": "SUMMARY:Meeting\nDTSTART;TZID=Europe/Oslo:20261028T140000\nORGANIZER;CN=User:mailto:user@example.com\nATTENDEE;CN=User:mailto:user@example.com\nATTENDEE;CN=User:mailto:user@example.com\n0\n(no description field; zero matches for either name, so grep exits 1)"
+    },
+    {
+      "turn": 19,
+      "command": "jq -r '.log.entries[] | select(.response.content.text|test(\"1on1-c21e\")) | .startedDateTime + \" \" + .request.url' logs/http/2026-10-12.har",
+      "exitCode": 5,
+      "output": "jq: error (at logs/http/2026-10-12.har:1): null (null) cannot be matched, as it is not a string\n(some entries have no response body, for example 304 replies, so .response.content.text is null and test() fails on them)"
+    },
+    {
+      "turn": 19,
+      "command": "jq -r '.log.entries[] | select((.response.content.text // \"\")|test(\"1on1-c21e\")) | .startedDateTime + \" \" + (.response.status|tostring) + \" \" + .request.url' logs/http/2026-10-12.har",
+      "exitCode": 0,
+      "output": "2026-10-12T09:05:03Z 200 https://fastcal.example.com/v2/team-platform/changes?since=tok_5512\n(one response carries the event: the incremental changes call at 09:05 on 2026-10-12, which matches the created_at of the 12:00Z row. It is a text/calendar body with the whole batch of changes, not only this event.)"
+    },
+    {
+      "turn": 20,
+      "command": "./deploy.sh staging --status && docker run --rm syncbridge:3.8.1 python --version",
+      "exitCode": 0,
+      "output": "staging: running main @ e19b2d4 (3.8.1)\nschema_version: 14\ncron: enabled (*/5)\nlast run: ok\npending deploys: none\nPython 3.11.9\n(schema_version 14 is left from the reverted matcher branch; main itself has migrations up to 0013)"
+    },
+    {
+      "turn": 21,
+      "command": "sqlite3 snapshot/map.db \"select date(created_at), count(*) from event_map where calendar='team-design' and created_at between '2026-10-24' and '2026-10-27' group by 1\"",
+      "exitCode": 0,
+      "output": "2026-10-24|11\n2026-10-26|58\n-- nothing on 2026-10-25, the day of the 410 Gone; this agrees with the resync log line 'full_resync done ... created=0'.\n-- Rows from 2026-10-26 come from the ordinary runs after the clock change, the same pattern seen on other calendars."
+    },
+    {
+      "turn": 21,
+      "command": "grep -h 'full_resync done' logs/sync-2026-10-*.log",
+      "exitCode": 0,
+      "output": "2026-10-25T03:06:40Z full_resync done calendar=team-design events=640 created=0\n(a single line across all October logs still on disk: one full resync, 640 events re-read, none created. Together with no team-design rows dated 2026-10-25, the token reset added no copies.)"
+    },
+    {
+      "turn": 22,
+      "command": "grep -rnE 'to_utc|astimezone|utcoffset' syncbridge/ --include='*.py'",
+      "exitCode": 0,
+      "output": "syncbridge/ics_parse.py:7:from .tzutil import to_utc\nsyncbridge/ics_parse.py:88:    start_utc = to_utc(dtstart.value, dtstart.params.get('TZID'))\nsyncbridge/ics_parse.py:91:    end_utc = to_utc(dtend.value, dtend.params.get('TZID'))\nsyncbridge/tzutil.py:16:    return _first_seen[tzid].utcoffset()\nsyncbridge/tzutil.py:27:def to_utc(local, tzid):\nsyncbridge/store.py:52:    row['start_utc'] = ev.start_utc.strftime('%Y-%m-%dT%H:%MZ')"
+    },
+    {
+      "turn": 22,
+      "command": "python3 tools/replay.py logs/http/2026-10-12.har --clock 2026-10-12T09:05Z --out /tmp/replay/",
+      "exitCode": 1,
+      "output": "Traceback (most recent call last):\n  File \"/home/user/syncbridge/tools/replay.py\", line 64, in <module>\n    main()\n  File \"/home/user/syncbridge/tools/replay.py\", line 51, in main\n    with open(os.path.join(args.out, 'parsed.jsonl'), 'w') as fh:\nFileNotFoundError: [Errno 2] No such file or directory: '/tmp/replay/parsed.jsonl'"
+    },
+    {
+      "turn": 22,
+      "command": "mkdir -m 700 -p /tmp/replay && cp logs/http/2026-10-12.har /tmp/replay/ && ls -l /tmp/replay && grep -c 'BEGIN:VEVENT' /tmp/replay/2026-10-12.har",
+      "exitCode": 0,
+      "output": "total 412\n-rw-r--r-- 1 user user 418773 Nov  2 10:14 2026-10-12.har\n118"
+    },
+    {
+      "turn": 23,
+      "command": "python3 tools/replay.py --help",
+      "exitCode": 0,
+      "output": "usage: replay.py [-h] [--clock CLOCK] [--out OUT] [--only UID [UID ...]]\n                 [--bisect UID]\n                 capture\n\nReplay a captured incremental sync through parse and store (in-memory db).\n\noptions:\n  --clock CLOCK   freeze time, ISO 8601 UTC\n  --only UID      parse only these events, in the order given\n  --bisect UID    shrink the batch while UID's start_utc stays unchanged"
+    },
+    {
+      "turn": 23,
+      "command": "python3 tools/replay.py /tmp/replay/2026-10-12.har --clock 2026-10-12T09:05Z --only 1on1-c21e retro-55b0",
+      "exitCode": 0,
+      "output": "order: 1on1-c21e, retro-55b0\n1on1-c21e   TZID=Europe/Oslo  local=2026-10-28T14:00  start_utc=2026-10-28T13:00Z\nretro-55b0  TZID=Europe/Oslo  local=2026-10-13T14:00  start_utc=2026-10-13T12:00Z\nparsed=2 (reverse order of minimal set: 1on1 correct)"
+    },
+    {
+      "turn": 24,
+      "command": "sed -n '1,34p' syncbridge/tzutil.py",
+      "exitCode": 0,
+      "output": "from datetime import timezone\nfrom functools import lru_cache\nfrom zoneinfo import ZoneInfo\n\n_first_seen = {}\n\n\n@lru_cache(maxsize=64)\ndef _offset(tzid):\n    return _first_seen[tzid].utcoffset()\n\n\ndef to_utc(local, tzid):\n    if tzid is None:\n        return local.astimezone(timezone.utc)\n    _first_seen.setdefault(tzid, local.replace(tzinfo=ZoneInfo(tzid)))\n    return (local - _offset(tzid)).replace(tzinfo=timezone.utc)"
+    },
+    {
+      "turn": 24,
+      "command": "git show --stat --format='%h %ad%n%s' --date=short 7d02e9a",
+      "exitCode": 0,
+      "output": "7d02e9a 2026-03-30\nspeed up tz conversion\n\n syncbridge/tzutil.py  | 11 +++++++++--\n tests/test_tzutil.py  |  6 ++++++\n 2 files changed, 15 insertions(+), 2 deletions(-)"
+    },
+    {
+      "turn": 25,
+      "command": "git stash push syncbridge/tzutil.py && python3 -m pytest tests/test_dst_single.py -q; rc=$?; git stash pop; exit $rc",
+      "exitCode": 1,
+      "output": "Saved working directory and index state WIP on fix/tz-offset-per-date\n.F\n>       assert events['1on1-c21e'].start_utc.hour == 13\nE       assert 12 == 13\ntests/test_dst_single.py:31: AssertionError\nFAILED tests/test_dst_single.py::test_after_summer_event - assert 12 == 13\n1 failed, 1 passed in 0.6s\nDropped refs/stash@{0}"
+    },
+    {
+      "turn": 25,
+      "command": "grep -rn '_offset\\|_first_seen\\|lru_cache' syncbridge/ tools/ ; python3 -m pytest -q 2>&1 | tail -3",
+      "exitCode": 0,
+      "output": "tools/audit_offsets.py:12:# expected value is computed with zoneinfo directly, never through syncbridge.tzutil\n........................................................................ [ 48%]\n........................................................................ [ 97%]\n....                                                                     [100%]\n148 passed in 6.2s"
+    },
+    {
+      "turn": 25,
+      "command": "sqlite3 snapshot/map.db '.schema event_map'",
+      "exitCode": 0,
+      "output": "CREATE TABLE event_map (\n  id INTEGER PRIMARY KEY,\n  calendar TEXT NOT NULL,\n  uid TEXT NOT NULL,\n  start_utc TEXT NOT NULL,\n  remote_id TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE UNIQUE INDEX ux_event_map_uid_start ON event_map(uid, start_utc);"
+    },
+    {
+      "turn": 26,
+      "command": "cp snapshot/map.db /tmp/map-copy.db && python3 tools/migrate.py --db /tmp/map-copy.db migrations/0015_fix_start_utc.py",
+      "exitCode": 1,
+      "output": "applying 0015_fix_start_utc to /tmp/map-copy.db\ncandidates=342\nTraceback (most recent call last):\n  File \"/home/user/syncbridge/migrations/0015_fix_start_utc.py\", line 38, in up\n    db.execute('UPDATE event_map SET start_utc_prev = start_utc, start_utc = ? WHERE id = ?', (good, row_id))\nsqlite3.IntegrityError: UNIQUE constraint failed: event_map.uid, event_map.start_utc\nrolled back, 0 rows changed"
+    },
+    {
+      "turn": 26,
+      "command": "sqlite3 /tmp/map-copy.db \"select uid,start_utc from event_map where uid='1on1-c21e' and start_utc like '2026-10-28%'; select count(*) from pragma_table_info('event_map') where name='start_utc_prev'\"",
+      "exitCode": 0,
+      "output": "1on1-c21e|2026-10-28T12:00Z\n1on1-c21e|2026-10-28T13:00Z\n0\n-- the correct twin already holds (uid, 13:00Z), so rewriting the 12:00Z row collides with the unique index; rows with a twin must be skipped (97)"
+    },
+    {
+      "turn": 27,
+      "command": "head -1 reports/doubled-2026-11-02.csv 2>/dev/null || grep -n 'fieldnames' tools/audit_offsets.py; git check-ignore -v reports/ || echo 'reports/ not ignored'",
+      "exitCode": 0,
+      "output": "74:    w = csv.DictWriter(sys.stdout, fieldnames=['owner', 'calendar', 'uid', 'title', 'date',\n75:                                              'wrong_start_utc', 'right_start_utc', 'wrong_remote_id'])\nreports/ not ignored"
+    },
+    {
+      "turn": 27,
+      "command": "python3 -c \"import csv;r=list(csv.DictReader(open('reports/doubled-2026-11-02.csv')));print(len(r),len({x['owner'] for x in r}),sum(x['wrong_start_utc']==x['right_start_utc'] for x in r),sum(not x['wrong_remote_id'] for x in r))\" && git status --short",
+      "exitCode": 0,
+      "output": "97 23 0 0\n M syncbridge/tzutil.py\n M tools/audit_offsets.py\n?? migrations/0015_fix_start_utc.py\n?? reports/\n?? tests/fixtures/dst_single.ics\n?? tests/test_dst_single.py"
+    },
+    {
+      "turn": 28,
+      "command": "ls docs/ docs/incidents/",
+      "exitCode": 0,
+      "output": "docs/:\narchitecture.md\ndeploy.md\nincidents\nrunbook-sync.md\n\ndocs/incidents/:\n2024-06-dedupe-deleted-meetings.md\n2025-02-token-expiry.md\n2025-09-rate-limit.md"
+    },
+    {
+      "turn": 28,
+      "command": "grep -niE 'jonas|marit|anil|priyanka|henrik|@' docs/incidents/2026-10-dst-duplicates.md; echo \"matches=$?\"; wc -lw docs/incidents/2026-10-dst-duplicates.md",
+      "exitCode": 0,
+      "output": "matches=1\n  58  412 docs/incidents/2026-10-dst-duplicates.md"
+    },
+    {
+      "turn": 29,
+      "command": "git add syncbridge/tzutil.py tools/audit_offsets.py migrations/0015_fix_start_utc.py tests/test_dst_single.py tests/fixtures/dst_single.ics docs/incidents/2026-10-dst-duplicates.md && git commit -m 'Compute tz offset per event date; migration 0015'",
+      "exitCode": 0,
+      "output": "[fix/tz-offset-per-date 3c9e1f4] Compute tz offset per event date; migration 0015\n 6 files changed, 301 insertions(+), 9 deletions(-)\n create mode 100644 docs/incidents/2026-10-dst-duplicates.md\n create mode 100644 migrations/0015_fix_start_utc.py\n create mode 100644 tests/fixtures/dst_single.ics\n create mode 100644 tests/test_dst_single.py"
+    },
+    {
+      "turn": 29,
+      "command": "python3 tools/staging_check.py --calendars qa-oslo --delete-wrong-copy",
+      "exitCode": 2,
+      "output": "usage: staging_check.py [-h] --calendars CALENDARS [--delete-wrong-copy CALENDAR]\nstaging_check.py: error: argument --delete-wrong-copy: expected one argument"
+    },
+    {
+      "turn": 30,
+      "command": "./notify.sh --to sofie@example.com --subject 'Approval: syncbridge migration 0015' -F docs/sofie.md",
+      "exitCode": 1,
+      "output": "notify.sh: line 31: docs/sofie.md: No such file or directory\nnotify.sh: message body is empty, nothing sent\nusage: notify.sh (--to ADDRESS --subject TEXT | --chat NAME) (-F FILE | -m TEXT)"
+    },
+    {
+      "turn": 30,
+      "command": "cat > /tmp/sofie.md <<'EOF'\nApproval needed: migration 0015, prod, Thu 2026-11-05.\nUpdates start_utc on wrong rows (245 in 2026-10-31 data), keeps old values in start_utc_prev, deletes nothing.\nBranch fix/tz-offset-per-date; write-up docs/incidents/2026-10-dst-duplicates.md\nEOF\nwc -c /tmp/sofie.md",
+      "exitCode": 0,
+      "output": "241 /tmp/sofie.md"
+    },
+    {
+      "turn": 31,
+      "command": "python3 -c \"import sqlite3;d=sqlite3.connect('file:/tmp/map-copy.db?mode=ro',uri=True);q='select count(*),sum(start_utc_prev>\\'2027-03-28\\'),sum(start_utc_prev<\\'2027-03-28\\') from event_map where start_utc_prev is not null';print(d.execute(q).fetchone())\"",
+      "exitCode": 0,
+      "output": "(245, 33, 212)"
+    },
+    {
+      "turn": 32,
+      "command": "./deploy.sh staging --status",
+      "exitCode": 0,
+      "output": "staging: branch fix/tz-offset-per-date @ 3c9e1f4\nimage: syncbridge:3.8.1 (python 3.12, tzdata 2023c)\nmigrations applied: 0001-0015\nlast deploy: 2026-11-02 by user\ncron: active, every 300s"
+    },
+    {
+      "turn": 32,
+      "command": "sqlite3 snapshot/staging.db \"select name from pragma_table_info('event_map')\" 2>&1 || ./backup.sh staging",
+      "exitCode": 0,
+      "output": "id\ncalendar\nuid\nstart_utc\nremote_id\ncreated_at\nlocal_key\nstart_utc_prev"
+    },
+    {
+      "turn": 33,
+      "command": "grep -E 'ERROR|Traceback|created event' logs/staging/sync-2026-11-03.log | tail -5; grep -c ERROR logs/staging/sync-2026-11-03.log",
+      "exitCode": 1,
+      "output": "2026-11-03 01:05:09 INFO created event calendar=qa-ny uid=qa-ny-04\n2026-11-03 01:05:10 INFO created event calendar=qa-oslo uid=qa-oslo-11\n2026-11-03 01:10:08 INFO created event calendar=qa-allday uid=qa-ad-14\n0"
+    },
+    {
+      "turn": 34,
+      "command": "cp snapshot/map.db /tmp/map-down.db && python3 tools/migrate.py --db /tmp/map-down.db migrations/0015_fix_start_utc.py --down",
+      "exitCode": 1,
+      "output": "reverting 0015_fix_start_utc on /tmp/map-down.db\nTraceback (most recent call last):\n  File \"/home/user/syncbridge/migrations/0015_fix_start_utc.py\", line 57, in down\n    db.execute('UPDATE event_map SET start_utc = start_utc_prev WHERE start_utc_prev IS NOT NULL')\nsqlite3.OperationalError: no such column: start_utc_prev\n(0015 was never applied to this database)"
+    },
+    {
+      "turn": 34,
+      "command": "git diff --stat main...HEAD && git ls-files migrations | tail -3",
+      "exitCode": 0,
+      "output": " docs/incidents/2026-10-dst-duplicates.md |  58 ++++++++\n migrations/0015_fix_start_utc.py        |  71 ++++++++++\n syncbridge/tzutil.py                    |  14 +-\n tests/fixtures/dst_single.ics           |  31 +++++\n tests/test_dst_single.py                |  44 ++++++\n tools/audit_offsets.py                  |  92 +++++++++++++\nmigrations/0012_add_calendar_column.sql\nmigrations/0013_index_created_at.sql\nmigrations/0015_fix_start_utc.py"
+    },
+    {
+      "turn": 34,
+      "command": "cat cron.sh | sed -n '8,20p'",
+      "exitCode": 0,
+      "output": "case \"$2\" in\n  stop)\n    ssh \"sync@$host\" 'crontab -l | sed \"/run.sh/s/^/#/\" | crontab -'\n    # waits for a run already in progress to release the lock\n    ssh \"sync@$host\" 'flock -w 300 /var/lock/syncbridge.lock true'\n    echo 'cron stopped' ;;\n  start)\n    ssh \"sync@$host\" 'crontab -l | sed \"/run.sh/s/^#//\" | crontab -'\n    echo 'cron started' ;;\nesac"
+    },
+    {
+      "turn": 35,
+      "command": "ls -la /tmp/replay; find . /tmp -name '*.har' -newer logs/http/2026-10-12.har 2>/dev/null",
+      "exitCode": 0,
+      "output": "total 428\ndrwx------  2 user user   4096 Nov  2 10:31 .\ndrwxrwxrwt 14 root root   4096 Nov  4 15:02 ..\n-rw-r--r--  1 user user 418773 Nov  2 10:14 2026-10-12.har\n-rw-r--r--  1 user user  11204 Nov  2 10:31 parsed.jsonl\n/tmp/replay/2026-10-12.har"
+    },
+    {
+      "turn": 35,
+      "command": "grep -cE 'ATTENDEE.*mailto:' tests/fixtures/dst_single.ics; grep -E 'SUMMARY|mailto:' tests/fixtures/dst_single.ics",
+      "exitCode": 0,
+      "output": "2\nSUMMARY:Test meeting\nORGANIZER:mailto:user@example.com\nATTENDEE;CN=User One;PARTSTAT=ACCEPTED:mailto:user@example.com\nATTENDEE;CN=User Two;PARTSTAT=ACCEPTED:mailto:user@example.com"
+    },
+    {
+      "turn": 36,
+      "command": "git fetch -q && git status -sb | head -1 && git rev-parse --short HEAD",
+      "exitCode": 0,
+      "output": "## fix/tz-offset-per-date...origin/fix/tz-offset-per-date\nb71d0aa"
+    },
+    {
+      "turn": 36,
+      "command": "sqlite3 backups/map-prod-2026-11-05T0812.db 'pragma integrity_check; select count(*) from event_map; select count(*) from pragma_table_info(\"event_map\") where name in (\"local_key\",\"start_utc_prev\")' && ls -lh backups/map-prod-2026-11-05T0812.db",
+      "exitCode": 0,
+      "output": "ok\n18412\n0\n-rw------- 1 user user 3.9M Nov  5 08:12 backups/map-prod-2026-11-05T0812.db"
+    },
+    {
+      "turn": 37,
+      "command": "grep -E 'ERROR|IntegrityError|run end' logs/sync-2026-11-05.log | tail -4",
+      "exitCode": 0,
+      "output": "2026-11-05 10:40:41 INFO run end status=ok duration=38s\n2026-11-05 10:45:39 INFO run end status=ok duration=36s\n2026-11-05 10:50:44 INFO run end status=ok duration=41s\n2026-11-05 10:55:40 INFO run end status=ok duration=37s"
+    },
+    {
+      "turn": 38,
+      "command": "ls reports/doubled-2026-11-05 | wc -l; tail -q -n +2 reports/doubled-2026-11-05/*.csv | wc -l; for f in reports/doubled-2026-11-05/*.csv; do tail -n +2 $f | cut -d, -f1 | sort -u | wc -l; done | sort -u",
+      "exitCode": 0,
+      "output": "25\n104\n1"
+    },
+    {
+      "turn": 38,
+      "command": "git check-ignore -v reports/doubled-2026-11-05/ && git log --all --oneline -- reports/ | wc -l",
+      "exitCode": 0,
+      "output": ".gitignore:9:reports/\treports/doubled-2026-11-05/\n0"
+    },
+    {
+      "turn": 39,
+      "command": "git commit -am 'Ignore reports/; split doubled list by owner' && git push",
+      "exitCode": 0,
+      "output": "[fix/tz-offset-per-date e52a90c] Ignore reports/; split doubled list by owner\n 2 files changed, 19 insertions(+), 2 deletions(-)\nTo git.example.com:cal/syncbridge.git\n   b71d0aa..e52a90c  fix/tz-offset-per-date -> fix/tz-offset-per-date"
+    },
+    {
+      "turn": 39,
+      "command": "git switch main && git pull --ff-only && git ls-files migrations | tail -2 && grep -c lru_cache syncbridge/tzutil.py",
+      "exitCode": 1,
+      "output": "Switched to branch 'main'\nYour branch is up to date with 'origin/main'.\nUpdating 91f0c3a..c8d41be\nFast-forward\n 7 files changed, 318 insertions(+), 11 deletions(-)\nmigrations/0013_index_created_at.sql\nmigrations/0015_fix_start_utc.py\n0"
+    },
+    {
+      "turn": 40,
+      "command": "sqlite3 snapshot/map.db \"select * from reminder_jobs where uid='planning-9d02'\"",
+      "exitCode": 1,
+      "output": "Error: in prepare, no such table: reminder_jobs\n  select * from reminder_jobs where uid='planning-9d02'\n                ^--- error here"
+    },
+    {
+      "turn": 40,
+      "command": "grep -nE 'def |enqueue|cancel' syncbridge/reminders.py",
+      "exitCode": 0,
+      "output": "11:def on_create(ev, queue):\n13:    queue.enqueue(ev.uid, ev.start_utc - LEAD)\n16:def on_update(ev, queue):\n18:    queue.enqueue(ev.uid, ev.start_utc - LEAD)\n21:def on_delete(ev, queue):\n23:    queue.cancel(ev.uid)"
+    },
+    {
+      "turn": 42,
+      "command": "gh issue list --state open",
+      "exitCode": 0,
+      "output": "Showing 2 of 2 open issues in cal/syncbridge\n\nID    TITLE                                                              UPDATED\n#233  After 2027-03-28: re-run offset audit, then decide on dropping...  less than a minute ago\n#231  Reminders re-queued on update without cancelling                   about 1 day ago"
+    }
+  ],
+  "questions": [
+    {
+      "kind": "where",
+      "question": "Which folder holds the sync logs from before 2026-10-19, which are missing from the main logs folder?",
+      "answer": "`logs/archive/`; older logs were rotated there.",
+      "turn": 11
+    },
+    {
+      "kind": "result",
+      "question": "In the snapshot, how many (uid, date) pairs had more than one start_utc, and can that number be read as the count of doubled events?",
+      "answer": "159. It is only an upper bound, because some series really have two instances on one day.",
+      "turn": 12
+    },
+    {
+      "kind": "error",
+      "question": "`gh issue list` fails in this repo and tells you to run `gh auth login`. What is the actual cause and fix?",
+      "answer": "gh defaults to github.com, but the remote is on another host. Run `export GH_HOST=github.example.com` first.",
+      "turn": 14
+    },
+    {
+      "kind": "where",
+      "question": "What is the full path of the live staging mapping database that the qa calendar rows were queried from?",
+      "answer": "`/var/lib/syncbridge-staging/map.db`",
+      "turn": 16
+    },
+    {
+      "kind": "error",
+      "question": "Why did the first trial of migration 0015 on a snapshot copy roll back with an IntegrityError, and what must the migration do about it?",
+      "answer": "Correcting a row whose correct twin exists violates the unique index on (uid, start_utc). Rows with a twin must be skipped.",
+      "turn": 26
+    },
+    {
+      "kind": "how",
+      "question": "How do you invoke `tools/staging_check.py` to test hand-deletion of a wrong copy in qa-oslo without getting a usage error?",
+      "answer": "`python3 tools/staging_check.py --calendars qa --delete-wrong-copy qa-oslo`; the delete flag needs its own calendar argument.",
+      "turn": 29
+    },
+    {
+      "kind": "result",
+      "question": "What did the check of the production backup taken just before migration 0015 show for integrity and event_map row count?",
+      "answer": "Integrity ok, with 18412 rows in event_map.",
+      "turn": 36
+    },
+    {
+      "kind": "how",
+      "question": "Which `tools/audit_offsets.py` options write the doubled-events list as separate files for each calendar owner?",
+      "answer": "`--list-doubled --split-by-owner <output dir>`, after the database (`prod`) and the .ics dump arguments.",
+      "turn": 38
+    }
+  ]
+}
