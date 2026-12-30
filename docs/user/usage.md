@@ -12,7 +12,7 @@ The meter at the top right shows the fullest limit of the account the chat runs 
 
 Click **Usage** in the sidebar or press `Ctrl+U`, then choose **Limits**.
 
-![Two accounts with their 5-hour, weekly and monthly limits](./images/usage-limits.webp)
+![Three accounts with their 5-hour and weekly limits](./images/usage-limits.webp)
 
 - **The line on a bar** shows where you would be with even use.
 - **Couldn't check** means that the last reading is shown in gray. Choose **Check again**. By itself, Concordia reads a Codex account at most every 15 minutes.
