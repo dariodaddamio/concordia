@@ -2,7 +2,7 @@
 
 When an agent needs a decision, it shows a card with the question and what you need to answer it.
 
-![A decision card with a table and two options](./images/decision-card.webp)
+![A question card with two options, and the old and the new page beside the chat](./images/decision-card.webp)
 
 ## Answer
 

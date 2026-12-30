@@ -31,7 +31,7 @@ The provider can have lower limits. Of a video, most agents get only the path.
 
 To answer a part of a reply, select it and click **Cite**. The pencil on the quote adds a comment. You can quote several parts in one message.
 
-![Two comments that wait in the message box](./images/comments.webp)
+![A comment on a quote that waits in the message box](./images/comments.webp)
 
 ### Attach a window
 
