@@ -668,6 +668,35 @@ it.each(["Ask", "Answer"] as const)(
   },
 );
 
+it("sends the text of a question back as the answer with one click", async () => {
+  const requestId = RuntimeRequestId.make("request:composer-decision");
+  const text = "Release it on Monday";
+  const waiting = withOpenQuestion(threadWithHistory("decision-taken-back", 1), requestId);
+  const thread = {
+    ...waiting,
+    runtimeRequests: waiting.runtimeRequests.map((request) => ({
+      ...request,
+      clarification: { questionId: "release", text },
+    })),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await userEvent.click(page.getByRole("button", { name: "Send as answer" }));
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().filter(({ type }) => type === "runtime-request.respond"),
+    ).toMatchObject([{ requestId, answers: { release: text } }]),
+  );
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };

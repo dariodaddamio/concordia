@@ -25,6 +25,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  initialQuestionIndex,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -194,6 +195,7 @@ describe("announcing resolved thread requests", () => {
         pendingRequestIds: [first],
         unansweredRequestIds: [],
         answeredRequests: [],
+        repeatedRequests: [],
       },
       {
         environmentId,
@@ -201,6 +203,7 @@ describe("announcing resolved thread requests", () => {
         pendingRequestIds: [second],
         unansweredRequestIds: [first],
         answeredRequests: [],
+        repeatedRequests: [],
       },
       {
         environmentId,
@@ -208,6 +211,7 @@ describe("announcing resolved thread requests", () => {
         pendingRequestIds: [],
         unansweredRequestIds: [first],
         answeredRequests: [{ requestId: second, sentTexts: ["Small", "Large", "Red"] }],
+        repeatedRequests: [],
       },
     ]);
   });
@@ -290,6 +294,30 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  it("opens an asked-back card at its question and keeps listening for the reply", () => {
+    const clarification = { questionId: "second", text: "What does it do?" };
+    const askedAt = projection.updatedAt;
+    const [input] = derivePendingThreadRequests({
+      runtimeRequests: projection.runtimeRequests.map((request) => ({ ...request, clarification })),
+      turnItems: projection.turnItems.map((item) =>
+        item.type === "user_input_request"
+          ? {
+              ...item,
+              startedAt: askedAt,
+              questions: [item.questions[0]!, { ...item.questions[0]!, id: "second" }],
+              clarificationWindow: { askedAt },
+            }
+          : item,
+      ),
+    }).userInputs;
+    expect(input).toMatchObject({
+      previousClarification: clarification,
+      awaitsRepeat: true,
+      clarificationWindow: { before: Infinity },
+    });
+    expect(initialQuestionIndex(input)).toBe(1);
+  });
+
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([

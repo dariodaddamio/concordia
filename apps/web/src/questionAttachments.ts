@@ -65,6 +65,7 @@ const decodeStoredAnswers = Schema.decodeUnknownOption(
       Schema.Struct({
         customAnswer: Schema.optionalKey(Schema.String),
         selectedOptionValues: Schema.optionalKey(Schema.Array(Schema.String)),
+        optionsBeforeText: Schema.optionalKey(Schema.Array(Schema.String)),
         skipped: Schema.optionalKey(Schema.Boolean),
       }),
     ),
@@ -624,6 +625,53 @@ function returnUnsentAnswersToThreadDraft(
   for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
 }
 
+/** Moves everything typed, chosen, attached or skipped on a card to the one that repeats it. */
+function moveDraftsToRepeatedRequest(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  { from, requestId, questionIds }: ThreadRequestsResolved["repeatedRequests"][number],
+): void {
+  const fromKey = userInputDraftKey(environmentId, threadId, from);
+  const toKey = userInputDraftKey(environmentId, threadId, requestId);
+  const drafts = usePendingUserInputAnswers.getState()[fromKey];
+  if (drafts !== undefined) {
+    const editedHere = answersEditedHere.has(fromKey);
+    usePendingUserInputAnswers.setState(
+      ({ [fromKey]: _moved, ...rest }) => ({
+        ...rest,
+        [toKey]: {
+          ...Object.fromEntries(
+            Object.entries(drafts).flatMap(([id, draft]) =>
+              questionIds[id] === undefined ? [] : [[questionIds[id], draft]],
+            ),
+          ),
+          ...rest[toKey],
+        },
+      }),
+      true,
+    );
+    if (!editedHere) answersEditedHere.delete(toKey);
+  }
+  usePendingUserInputQuestionIndex.setState(({ [fromKey]: _moved, ...rest }) => rest, true);
+  const threadRef = scopeThreadRef(environmentId, threadId);
+  useChosenUserInputRequest.setState((existing) =>
+    existing[scopedThreadKey(threadRef)] === from
+      ? { [scopedThreadKey(threadRef)]: requestId }
+      : existing,
+  );
+  const store = useComposerDraftStore.getState();
+  for (const [fromId, toId] of Object.entries(questionIds)) {
+    const source = questionAttachmentDraftId(environmentId, threadId, from, fromId);
+    const target = questionAttachmentDraftId(environmentId, threadId, requestId, toId);
+    const contexts = store.getComposerDraft(source)?.threadContexts ?? [];
+    if (contexts.length > 0) store.addThreadContexts(target, contexts, { appendReference: false });
+    moveDraftAttachments(source, target);
+    movePendingKeys(source, target);
+    // A picture that is still compressing knows only its own question or the chat.
+    movePreparingComposerImagesToThread(source, threadRef);
+  }
+}
+
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests resolved meanwhile. One listener,
 // so unsent answers and their chips are read before their drafts are pruned.
@@ -632,6 +680,9 @@ onThreadRequestsResolved((event) => {
   pruneResolvedTrackedPendingRequests(environmentId, threadId, pendingRequestIds);
   // Another window that returned its answer to the shared draft has removed the entry.
   adoptStoredAnswers(Object.keys(usePendingUserInputAnswers.getState()));
+  for (const repeated of event.repeatedRequests) {
+    moveDraftsToRepeatedRequest(environmentId, threadId, repeated);
+  }
   const answeredElsewhere = requestsAnsweredElsewhere(event);
   returnUnsentAnswersToThreadDraft(
     environmentId,

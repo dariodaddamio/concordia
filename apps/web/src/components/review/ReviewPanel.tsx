@@ -34,8 +34,8 @@ export interface ReviewPanelProps {
   readonly selectedPin: string | null;
   readonly onSelectPin: (id: string | null) => void;
   readonly commentRef: RefObject<HTMLTextAreaElement | null>;
-  /** The agent's chat message after the last question about this item. */
-  readonly reply: string | undefined;
+  /** What the agent told the user after the last question about this item, oldest first. */
+  readonly replies: ReadonlyArray<string>;
   /** On a phone the verdicts sit at the bottom, under the thumb. */
   readonly narrow: boolean;
   readonly onVerdict: (verdict: string) => void;
@@ -150,7 +150,7 @@ export function ReviewCommentField({
   actions,
   commentRef,
   narrow,
-}: Omit<ReviewPanelProps, "selectedPin" | "onSelectPin" | "reply" | "onVerdict">) {
+}: Omit<ReviewPanelProps, "selectedPin" | "onSelectPin" | "replies" | "onVerdict">) {
   const gt = useGT();
   const m = useMessages();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -308,14 +308,16 @@ export function ReviewAsk({
   draftKey,
   draft,
   actions,
-  reply,
-}: Pick<ReviewPanelProps, "review" | "question" | "draftKey" | "draft" | "actions" | "reply">) {
+  replies,
+}: Pick<ReviewPanelProps, "review" | "question" | "draftKey" | "draft" | "actions" | "replies">) {
   const gt = useGT();
   const text = draft?.question ?? "";
   const [opened, setOpened] = useState(false);
   const open = opened || text.length > 0;
   const asked = review.pending?.previousClarification;
   const askedHere = asked?.questionId === question.id ? asked.text : undefined;
+  const earlierReplies = replies.slice(0, -1);
+  const lastReply = replies.at(-1);
   if (review.pending?.supportsClarification !== true) return null;
   const setText = (next: string) =>
     updateReviewItemDraft(draftKey, question, (item) => ({ ...item, question: next }));
@@ -334,13 +336,26 @@ export function ReviewAsk({
             </span>{" "}
             {askedHere}
           </p>
-          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap wrap-anywhere">
-            {reply ?? (
-              <span className="text-muted-foreground">
-                <T>The agent answers here and in the chat.</T>
-              </span>
-            )}
-          </p>
+          {lastReply === undefined ? (
+            <p className="text-muted-foreground">
+              <T>The agent answers here and in the chat.</T>
+            </p>
+          ) : (
+            <div className="flex max-h-48 flex-col gap-1">
+              {earlierReplies.length > 0 ? (
+                <div className="max-h-22.5 shrink-0 space-y-1 overflow-y-auto">
+                  {earlierReplies.map((text) => (
+                    <p key={text} className="whitespace-pre-wrap wrap-anywhere">
+                      {text}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+              <p className="min-h-0 overflow-y-auto whitespace-pre-wrap wrap-anywhere">
+                {lastReply}
+              </p>
+            </div>
+          )}
         </div>
       )}
       {open ? (

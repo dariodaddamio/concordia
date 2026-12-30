@@ -7,6 +7,7 @@ import {
   setPendingUserInputCustomAnswer,
   skippedPendingUserInputQuestionIds,
   togglePendingUserInputOptionSelection,
+  withoutAskedText,
 } from "./pendingUserInput.ts";
 
 const singleSelectQuestion = {
@@ -93,6 +94,19 @@ describe("togglePendingUserInputOptionSelection", () => {
 });
 
 describe("setPendingUserInputCustomAnswer", () => {
+  it("brings back the choice that a question back was typed over", () => {
+    const question = { id: "go", options: [{ label: "Lint" }, { label: "CI" }] };
+    const chosen = togglePendingUserInputOptionSelection(question, undefined, "Lint");
+    const typed = ["What", "What is it?"].reduce(
+      (draft, text) => setPendingUserInputCustomAnswer(question, draft, text),
+      chosen,
+    );
+    expect(buildPendingUserInputAnswers([question], { go: typed })).toEqual({ go: "What is it?" });
+    expect(
+      buildPendingUserInputAnswers([question], { go: withoutAskedText(typed, "What is it?") }),
+    ).toEqual({ go: "Lint" });
+  });
+
   it("keeps checked options and typed text together, in either order", () => {
     const question = { id: "go", options: [{ label: "Lint" }, { label: "CI" }], multiSelect: true };
     const typedLast = setPendingUserInputCustomAnswer(

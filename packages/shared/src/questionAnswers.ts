@@ -118,10 +118,16 @@ export function formatQuestionReplyText(
 
 type UserInputRequest = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
 
+/** What an agent does with a question back. It stands in the tool result and in the chat message. */
+export const clarificationInstruction = (requestId: string) =>
+  `This is a question back, not an answer. If its text already decides the matter, act on it, do not ask that question again, and close the card: call ask_question with afterClarification ${requestId} and only the questions it leaves open, or an empty list. Otherwise answer it in chat first, then call ask_question with afterClarification ${requestId} and the questions that are still open. Keep the question text and option labels, and use a new clientRequestId.`;
+
 /** What stands around the follow-up question a user sends from a card, for the agent to read. */
 export function clarificationReplyFrame(
   request: Pick<UserInputRequest, "questions" | "requestId">,
   questionId: string,
+  /** The words of an earlier version, which stored messages still have. */
+  earlier = false,
 ) {
   if (isReview(request.questions)) {
     const header = request.questions.find((question) => question.id === questionId)?.header;
@@ -136,10 +142,11 @@ export function clarificationReplyFrame(
       "The user has not answered these questions:\n" +
       request.questions.map((question) => question.question).join("\n") +
       "\n\nClarification from the user:\n",
-    after:
-      "\n\nReply in chat. To repeat the decision, call ask_question with the same question text and option labels, afterClarification " +
-      request.requestId +
-      ", and a fresh clientRequestId.",
+    after: earlier
+      ? "\n\nReply in chat. To repeat the decision, call ask_question with the same question text and option labels, afterClarification " +
+        request.requestId +
+        ", and a fresh clientRequestId."
+      : "\n\n" + clarificationInstruction(request.requestId),
   };
 }
 
@@ -247,13 +254,15 @@ export function questionReply(
   if (requestId === undefined) {
     for (const request of requests.values()) {
       for (const { id } of request.questions) {
-        const { before, after } = clarificationReplyFrame(request, id);
-        if (
-          text.length >= before.length + after.length &&
-          text.startsWith(before) &&
-          text.endsWith(after)
-        ) {
-          return { request, text: text.slice(before.length, -after.length) };
+        for (const earlier of [false, true]) {
+          const { before, after } = clarificationReplyFrame(request, id, earlier);
+          if (
+            text.length >= before.length + after.length &&
+            text.startsWith(before) &&
+            text.endsWith(after)
+          ) {
+            return { request, text: text.slice(before.length, -after.length) };
+          }
         }
       }
     }

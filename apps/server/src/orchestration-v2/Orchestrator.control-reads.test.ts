@@ -3318,6 +3318,7 @@ it.effect.each([
   "repeat",
   "native repeat",
   "dismiss after Ask",
+  "take back Ask",
   "answer during handover",
   "answer before process loss",
   "tool claims an answer",
@@ -3513,6 +3514,55 @@ it.effect.each([
       assert.notEqual(closed.request?.status, "pending");
       return;
     }
+    if (scenario === "take back Ask") {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("answer-with-asked-text"),
+        threadId,
+        requestId,
+        answers: { ship: clarification.text, report: "Email" },
+      });
+      // The question back was still on its way to the agent.
+      const [asked] = yield* outbox.listByCommandId(CommandId.make("clarify-decision"));
+      assert.equal(asked?.request.type, "decision-question.deliver");
+      if (asked?.request.type !== "decision-question.deliver") return;
+      yield* orchestrator.dispatch({
+        type: "decision_question.deliver",
+        commandId: CommandId.make("late-question-back"),
+        threadId,
+        requestId,
+        responseCommandId: CommandId.make("clarify-decision"),
+        delivery: { type: "chat", message: asked.request.message },
+      });
+      const repeat = yield* orchestrator
+        .dispatch({
+          type: "decision_question.record",
+          commandId: CommandId.make("repeat-answered-decision"),
+          threadId,
+          runId: run.id,
+          rootNodeId,
+          requestId,
+          questions,
+          previousClarification: clarification,
+        })
+        .pipe(Effect.result);
+      assert.isTrue(Result.isFailure(repeat));
+      const state = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(
+        state.messages
+          .filter(({ id }) => id !== MessageId.make("message:start-deferred-decision"))
+          .map(({ id, text }) => ({ id, text })),
+        [
+          {
+            id: MessageId.make(`async-answer:${requestId}`),
+            text: `Ship now?\n${clarification.text}\n\nSend a report?\nEmail`,
+          },
+        ],
+      );
+      assert.equal(state.runtimeRequests.find(({ id }) => id === requestId)?.status, "resolved");
+      return;
+    }
     if (scenario === "native repeat") {
       const eventSink = yield* EventSink.EventSinkV2;
       assert.isTrue(pending.item?.type === "user_input_request");
@@ -3574,6 +3624,10 @@ it.effect.each([
         updated.runtimeRequests.filter(({ status }) => status === "pending").map(({ id }) => id),
         [nativeRequestId],
       );
+      assert.deepEqual(updated.runtimeRequests.find(({ id }) => id === requestId)?.repeatedAs, {
+        requestId: nativeRequestId,
+        questionIds: { ship: "Ship now?", report: "Send a report?" },
+      });
       assert.deepInclude(
         updated.turnItems.find((value) => value.id === TurnItemId.make("item:claude-repeat")),
         { previousClarification: { ...clarification, questionId: "Ship now?" } },

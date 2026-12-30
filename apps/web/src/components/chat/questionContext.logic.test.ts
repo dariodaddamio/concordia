@@ -14,7 +14,7 @@ import { textDigest } from "@concordia/shared/textDigest";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectQuestionContext } from "./questionContext.logic";
+import { clarificationReplies, selectQuestionContext } from "./questionContext.logic";
 
 type Input = Parameters<typeof selectQuestionContext>[0];
 type Projection = NonNullable<Input["projection"]>;
@@ -372,4 +372,57 @@ describe("states", () => {
     // A later reply is the last one now, so the one before the question can be missing.
     expect(texts(ask([owner(0), agent(40, "Later")], { gaps }, open))).toBe("notLoaded");
   });
+});
+
+const sentItem = (row: Row): OrchestrationV2TurnItem => ({
+  id: TurnItemId.make(row.text),
+  threadId: chat,
+  runId,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: row.minute,
+  status: "completed",
+  title: null,
+  startedAt: at(row.minute),
+  completedAt: at(row.changed ?? row.minute),
+  updatedAt: at(row.changed ?? row.minute),
+  type: "dynamic_tool",
+  toolName: "mcp__concordia__send_to_user",
+  input: null,
+  output: { sentMessage: row.text },
+});
+
+it("finds the reply to a question back however the agent sent it", () => {
+  const window = (anchor?: { readonly messageId: string; readonly end: number }) => ({
+    after: DateTime.toEpochMillis(at(10)),
+    before: DateTime.toEpochMillis(at(20)),
+    ...(anchor === undefined ? {} : { anchor }),
+  });
+  const replies = (rows: ReadonlyArray<Row>, anchor?: { messageId: string; end: number }) =>
+    clarificationReplies(
+      {
+        messages: rows.filter(({ from }) => from !== "sent").map(message),
+        turnItems: rows.filter(({ from }) => from === "sent").map(sentItem),
+      },
+      window(anchor),
+    );
+  const before = agent(5, "I compared both ways.");
+  const lead: Row = agent(11, "I look at it.");
+  const outro: Row = agent(14, "I show you the card again.");
+  const all = [lead.text, long, outro.text];
+  expect(replies([before, lead, { minute: 12, from: "sent", text: long }, outro])).toEqual(all);
+  expect(replies([before, lead, agent(12, long), outro])).toEqual(all);
+  const short: Row = { minute: 13, from: "sent", text: "Yes, it is free." };
+  expect(replies([agent(12, long), short])).toEqual([long, short.text]);
+  // Two sent at once: the short one can arrive first.
+  const slow: Row = { minute: 12, changed: 14, from: "sent", text: long };
+  expect(replies([slow, short])).toEqual([long, short.text]);
+  expect(replies([agent(11, short.text), agent(12, long), short])).toEqual([long, short.text]);
+  // The agent went on writing in the message that was open when the question came.
+  const open = { ...agent(5, `Two ways. ${long}`), changed: 12 };
+  expect(replies([open], { messageId: idOf(open.text), end: 9 })).toEqual([long]);
+  expect(replies([before])).toEqual([]);
 });

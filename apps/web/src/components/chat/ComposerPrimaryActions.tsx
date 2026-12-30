@@ -9,7 +9,14 @@ import {
   type Ref,
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, Minimize2Icon, PlayIcon, CornerUpRightIcon, ListPlusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  Minimize2Icon,
+  PlayIcon,
+  CornerUpRightIcon,
+  ListPlusIcon,
+  MessageCircleQuestionMarkIcon,
+} from "lucide-react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
@@ -28,7 +35,7 @@ import {
 } from "@concordia/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
-  /** Answers are sent from the last question; the others have no button here. */
+  /** Answers are sent from the last question; the others go on to the next one. */
   isLastQuestion: boolean;
   questionIndex: number;
   canAdvance: boolean;
@@ -347,7 +354,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
 
   if (pendingAction) {
     const pendingInputMissing =
-      (pendingAction.explicitAnswer || !voiceInputActive) && !pendingAction.isComplete;
+      (pendingAction.explicitAnswer || !voiceInputActive) &&
+      !(pendingAction.isLastQuestion ? pendingAction.isComplete : pendingAction.canAdvance);
     const pendingSubmit = (
       <button
         type="submit"
@@ -369,20 +377,22 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           pendingInputMissing
         }
       >
-        {pendingAction.explicitAnswer && !pendingAction.isResponding
-          ? pendingAction.answerCount !== undefined && pendingAction.answerCount > 1
-            ? gt`Send ${{ count: pendingAction.answerCount }} answers`
-            : pendingAction.answerCount === 1 && pendingAction.skippedCount
-              ? gt`Send 1 answer`
-              : gt`Answer`
-          : formatPendingPrimaryActionLabel(
-              {
-                compact,
-                isResponding: pendingAction.isResponding,
-                questionIndex: pendingAction.questionIndex,
-              },
-              m,
-            )}
+        {!pendingAction.isLastQuestion && !pendingAction.isResponding
+          ? gt({ context: "verb, goes to the next question" })`Next`
+          : pendingAction.explicitAnswer && !pendingAction.isResponding
+            ? pendingAction.answerCount !== undefined && pendingAction.answerCount > 1
+              ? gt`Send ${{ count: pendingAction.answerCount }} answers`
+              : pendingAction.answerCount === 1 && pendingAction.skippedCount
+                ? gt`Send 1 answer`
+                : gt`Answer`
+            : formatPendingPrimaryActionLabel(
+                {
+                  compact,
+                  isResponding: pendingAction.isResponding,
+                  questionIndex: pendingAction.questionIndex,
+                },
+                m,
+              )}
         {pendingAction.explicitAnswer && !pendingAction.isResponding ? (
           <Kbd
             aria-hidden
@@ -397,7 +407,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <div
         className={cn("flex flex-wrap items-center justify-end", compact ? "gap-1.5" : "gap-2")}
-        data-skip-and-send={pendingAction.onSkip && pendingAction.isLastQuestion ? "" : undefined}
+        data-skip-and-send={pendingAction.onSkip ? "" : undefined}
       >
         {children}
         {pendingAction.onSkip ? (
@@ -416,6 +426,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                 variant="ghost-muted"
                 className="min-h-11 sm:min-h-0"
                 {...pointerFocusProps}
+                // With focus here, Enter on the next question would skip it instead of going on.
+                onMouseDown={(event) => event.preventDefault()}
                 disabled={
                   !canOperateThread || isEnvironmentUnavailable || pendingAction.isResponding
                 }
@@ -432,31 +444,39 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           </SharedTooltipTrigger>
         ) : null}
         {pendingAction.onAsk ? (
-          <Button
-            type="button"
-            aria-keyshortcuts={isMacPlatform(navigator.platform) ? "Meta+Enter" : "Control+Enter"}
-            size="sm"
-            variant="ghost-muted"
-            className="min-h-11 sm:min-h-0"
-            {...pointerFocusProps}
-            disabled={
-              !canOperateThread ||
-              isEnvironmentUnavailable ||
-              pendingAction.isResponding ||
-              !pendingAction.canAsk
+          <SharedTooltipTrigger
+            label={gt`The agent replies and shows this question again. Nothing is decided yet.`}
+            render={
+              <Button
+                type="button"
+                aria-keyshortcuts={
+                  isMacPlatform(navigator.platform) ? "Meta+Enter" : "Control+Enter"
+                }
+                size="sm"
+                variant="ghost-muted"
+                className="min-h-11 sm:min-h-0"
+                {...pointerFocusProps}
+                disabled={
+                  !canOperateThread ||
+                  isEnvironmentUnavailable ||
+                  pendingAction.isResponding ||
+                  !pendingAction.canAsk
+                }
+                onClick={pendingAction.onAsk}
+              />
             }
-            onClick={pendingAction.onAsk}
           >
+            <MessageCircleQuestionMarkIcon aria-hidden />
             {gt`Ask`}
             <Kbd aria-hidden className="hidden @lg/composer-surface:inline-flex">
               {isMacPlatform(navigator.platform) ? "⌘ Enter" : "Ctrl Enter"}
             </Kbd>
-          </Button>
+          </SharedTooltipTrigger>
         ) : null}
-        {!pendingAction.isLastQuestion ? null : pendingInputMissing &&
-          canOperateThread &&
-          !isEnvironmentUnavailable &&
-          !pendingAction.isResponding ? (
+        {pendingInputMissing &&
+        canOperateThread &&
+        !isEnvironmentUnavailable &&
+        !pendingAction.isResponding ? (
           <SharedTooltipTrigger
             label={
               pendingAction.answerCount === 0 && pendingAction.skipped

@@ -1313,9 +1313,12 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
           "Id from show_beside_chat. Keeps those items in front while the question is open.",
       }),
     }),
-  ).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
+  ).check(Schema.isMaxLength(4)),
   clientRequestId: Schema.optionalKey(decisionQuestionId),
-  afterClarification: Schema.optionalKey(RuntimeRequestId),
+  afterClarification: Schema.optionalKey(RuntimeRequestId).annotate({
+    description:
+      "The requestId of a card the user asked back on. With an empty `questions` it closes the card.",
+  }),
 });
 export type OrchestratorMcpAskQuestionInput = typeof OrchestratorMcpAskQuestionInput.Type;
 
@@ -1338,7 +1341,7 @@ export const OrchestratorMcpAskQuestionResult = Schema.Union([
     requestId: RuntimeRequestId,
     instruction: Schema.String,
   }),
-  Schema.Struct({ status: Schema.Literal("dismissed") }),
+  Schema.Struct({ status: Schema.Literals(["dismissed", "closed"]) }),
 ]);
 export type OrchestratorMcpAskQuestionResult = typeof OrchestratorMcpAskQuestionResult.Type;
 

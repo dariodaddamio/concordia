@@ -760,7 +760,17 @@ const layerBase: Layer.Layer<
           ...old,
           id: EventId.make(`${event.id}:replaced-request`),
           type: "runtime-request.updated",
-          payload: { ...superseded, status: "resolved", resolvedAt: event.occurredAt },
+          payload: {
+            ...superseded,
+            status: "resolved",
+            resolvedAt: event.occurredAt,
+            repeatedAs: {
+              requestId: next.requestId,
+              questionIds: Object.fromEntries(
+                (earlierQuestions ?? []).map(({ id }, index) => [id, next.questions[index]!.id]),
+              ),
+            },
+          },
         },
         ...(node === undefined
           ? []

@@ -13188,7 +13188,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "That clarification is no longer waiting for a repeated decision.",
+        cause:
+          "The user has answered or dismissed these questions. An answer arrives as a chat message, so do not ask them again.",
       });
     const now = yield* DateTime.now;
     const nodeId = earlier?.item?.nodeId ?? NodeId.make("decision:" + command.requestId);

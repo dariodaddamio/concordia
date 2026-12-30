@@ -19,6 +19,7 @@ import {
 } from "@concordia/contracts";
 import {
   derivePendingThreadRequests,
+  initialQuestionIndex,
   questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
@@ -48,6 +49,7 @@ import {
   takesOptionsWithText,
   skippedPendingUserInputQuestionIds,
   togglePendingUserInputOptionSelection,
+  withoutAskedText,
   type PendingUserInputDraftAnswer,
 } from "@concordia/client-runtime/state/pending-user-input";
 import {
@@ -255,7 +257,7 @@ export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
     (state) => state[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
   );
   const activePendingQuestionIndex = usePendingUserInputQuestionIndex(
-    (state) => state[requestKey] ?? 0,
+    (state) => state[requestKey] ?? initialQuestionIndex(scope.activePendingUserInput),
   );
   const questionComposerDrafts = useComposerDraftStore(
     useShallow(selectQuestionComposerDrafts(keys)),
@@ -285,7 +287,8 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   return deriveActivePendingDraft(
     scope,
     usePendingUserInputAnswers.getState()[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
-    usePendingUserInputQuestionIndex.getState()[requestKey] ?? 0,
+    usePendingUserInputQuestionIndex.getState()[requestKey] ??
+      initialQuestionIndex(scope.activePendingUserInput),
     questionComposerDrafts,
     selectQuestionUploadsBlocked(
       keys,
@@ -970,11 +973,8 @@ export function usePendingThreadRequests(input: {
         setPendingUserInputAnswersByRequestId((existing) => {
           const draft = existing[key];
           const answer = draft?.[questionId];
-          if (answer?.customAnswer?.trim() !== text) return existing;
-          return {
-            ...existing,
-            [key]: { ...draft, [questionId]: { ...answer, customAnswer: "" } },
-          };
+          if (answer === undefined) return existing;
+          return { ...existing, [key]: { ...draft, [questionId]: withoutAskedText(answer, text) } };
         });
         return true;
       };
@@ -1035,6 +1035,17 @@ export function usePendingThreadRequests(input: {
     setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
   };
 
+  /** Takes a question back: its text becomes the answer, and a card with one question is sent. */
+  const onAnswerWithAskedText = useStableCallback(() => {
+    const asked = activePendingUserInput?.previousClarification;
+    const index =
+      activePendingUserInput?.questions.findIndex(({ id }) => id === asked?.questionId) ?? -1;
+    if (!activePendingUserInput || !asked || index < 0 || activePendingIsResponding) return;
+    setActivePendingUserInputQuestionIndex(index);
+    onChangeActivePendingUserInputCustomAnswer(asked.questionId, asked.text);
+    if (activePendingUserInput.questions.length === 1) onAdvanceActivePendingUserInput();
+  });
+
   /** Leaves the question open on purpose and goes on; a second time takes that back. */
   const onSkipActivePendingUserInput = useStableCallback(() => {
     const { activePendingProgress } = readPendingUserInputDraft(draftScope);
@@ -1091,6 +1102,7 @@ export function usePendingThreadRequests(input: {
     onAnswerCommandTaken,
     onAdvanceActivePendingUserInput,
     onSkipActivePendingUserInput,
+    onAnswerWithAskedText,
     onAskActivePendingUserInput: activePendingUserInput?.supportsClarification
       ? onAskActivePendingUserInput
       : undefined,

@@ -1914,6 +1914,14 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   answers: Schema.optional(ProviderUserInputAnswers),
   clarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
   clarificationProviderSessionId: Schema.optionalKey(ProviderSessionId),
+  /** The provider asked the same questions again under a new id, so clients move their drafts. */
+  repeatedAs: Schema.optionalKey(
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      /** Each repeated question's id by its id in this request. */
+      questionIds: Schema.Record(Schema.String, Schema.String),
+    }),
+  ),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -2265,11 +2273,15 @@ type DecisionQuestionLabels = Pick<OrchestrationV2UserInputQuestion, "question">
   readonly options: ReadonlyArray<{ readonly label: string }>;
 };
 
+/**
+ * The original of each repeated question, or undefined when one was not on the first card. An
+ * agent may leave out questions that are settled by now.
+ */
 export function matchRepeatedDecisionQuestions<Q extends DecisionQuestionLabels>(
   originals: ReadonlyArray<Q>,
   replacements: ReadonlyArray<DecisionQuestionLabels>,
 ): ReadonlyArray<Q> | undefined {
-  if (originals.length !== replacements.length) return undefined;
+  if (originals.length < replacements.length) return undefined;
   const remaining = [...originals];
   const matched: Q[] = [];
   for (const replacement of replacements) {

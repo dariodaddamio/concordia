@@ -575,7 +575,9 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
-  clarificationReply?: string | undefined;
+  clarificationReplies?: ReadonlyArray<string> | undefined;
+  /** Uses the text of the last question back as the answer. */
+  onAnswerWithAskedText?: (() => void) | undefined;
   questionContext?: QuestionContext | undefined;
   /** The skills the chat draws as chips, so the message before a question reads the same. */
   chatSkills?: ReadonlyArray<ProviderMentionSkill> | undefined;
@@ -800,7 +802,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingApprovals,
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
-    clarificationReply,
+    clarificationReplies,
+    onAnswerWithAskedText,
     questionContext,
     chatSkills,
     onLoadQuestionContext,
@@ -2539,6 +2542,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingUserInput !== null &&
     activePendingProgress?.activeQuestion != null &&
     canSkipPendingUserInputQuestion(activePendingUserInput, activePendingProgress.activeQuestion);
+  const canAskActiveQuestion =
+    onAskActivePendingUserInput !== undefined &&
+    activePendingProgress !== null &&
+    activePendingProgress.activeQuestion?.allowCustomAnswer !== false;
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
@@ -2566,8 +2573,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               skipped: activePendingProgress.activeDraft?.skipped === true,
             }
           : {}),
-        ...(onAskActivePendingUserInput === undefined ||
-        activePendingProgress.activeQuestion?.allowCustomAnswer === false
+        ...(!canAskActiveQuestion
           ? {}
           : {
               onAsk: () => askPendingQuestion(),
@@ -3370,6 +3376,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { questionAsks: canAskActiveQuestion },
       );
     },
   });
@@ -3531,11 +3538,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingDecision: activePendingProgress
         ? {
             answer: () => submitComposer(event),
-            ask:
-              onAskActivePendingUserInput &&
-              activePendingProgress.activeQuestion?.allowCustomAnswer !== false
-                ? () => submitComposer(event, undefined, undefined, { questionAsks: true })
-                : undefined,
+            ask: canAskActiveQuestion
+              ? () => submitComposer(event, undefined, undefined, { questionAsks: true })
+              : undefined,
           }
         : undefined,
       readPromptHistory,
@@ -5268,7 +5273,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel
                     pendingUserInputs={pendingUserInputs}
-                    clarificationReply={clarificationReply}
+                    clarificationReplies={clarificationReplies}
+                    onAnswerWithAskedText={onAnswerWithAskedText}
                     questionContext={questionContext}
                     chatSkills={chatSkills}
                     onLoadQuestionContext={onLoadQuestionContext}
@@ -5571,11 +5577,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? gt`Choose an option above`
-                            : onAskActivePendingUserInput
-                              ? gt`Type an answer, or ask a question`
-                              : activePendingProgress.activeQuestion?.options.length === 0
-                                ? gt`Type your answer`
-                                : gt`Type your own answer, or leave this blank to use the selected option`
+                            : canAskActiveQuestion ||
+                                activePendingProgress.activeQuestion?.options.length === 0
+                              ? gt`Type your answer`
+                              : gt`Type your own answer, or leave this blank to use the selected option`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a chat`
                             : showProviderUnavailable
@@ -5663,6 +5668,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
+            {canAskActiveQuestion && !isComposerCollapsedMobile ? (
+              <p
+                data-chat-composer-ask-hint
+                className="px-3.5 pb-1 text-end text-xs text-muted-foreground"
+              >
+                <T>Ask sends your text as a question. The card stays open.</T>
+              </p>
+            ) : null}
             {isComposerCollapsedMobile &&
             speechInput.state.phase === "idle" &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.

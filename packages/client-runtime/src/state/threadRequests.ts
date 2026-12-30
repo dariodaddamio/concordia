@@ -386,6 +386,8 @@ export interface ThreadPendingUserInput {
   /** The agent can be told that a question was left open on purpose. */
   readonly supportsSkippedAnswers?: boolean;
   readonly previousClarification?: import("@concordia/contracts").OrchestrationV2QuestionClarification;
+  /** The agent has the question back and has not shown the card again yet. */
+  readonly awaitsRepeat?: boolean;
   readonly clarificationWindow?: {
     readonly after: number;
     readonly before: number;
@@ -407,6 +409,14 @@ export function questionAnswerModel(
     pick.instanceId !== saved.instanceId
     ? { modelSelection: pick }
     : {};
+}
+
+/** The question a card opens at: the one that was asked back on, otherwise the first. */
+export function initialQuestionIndex(
+  request: Pick<ThreadPendingUserInput, "questions" | "previousClarification"> | null | undefined,
+): number {
+  const askedId = request?.previousClarification?.questionId;
+  return Math.max(0, request?.questions.findIndex(({ id }) => id === askedId) ?? 0);
 }
 
 export interface PendingThreadRequests {
@@ -516,11 +526,15 @@ export interface ThreadRequestsResolved {
     readonly requestId: RuntimeRequestId;
     readonly sentTexts: ReadonlyArray<string>;
   }>;
+  /** Requests a provider asked again under a new id that is pending, so their drafts move there. */
+  readonly repeatedRequests: ReadonlyArray<
+    { readonly from: RuntimeRequestId } & NonNullable<OrchestrationV2RuntimeRequest["repeatedAs"]>
+  >;
 }
 
 type AnnouncedRequest = Pick<
   OrchestrationV2ThreadProjection["runtimeRequests"][number],
-  "id" | "status" | "answers" | "clarification"
+  "id" | "status" | "answers" | "clarification" | "repeatedAs"
 >;
 
 function sentRequestTexts({ answers, clarification }: AnnouncedRequest): string[] {
@@ -575,6 +589,8 @@ export function makeThreadRequestsResolvedAnnouncer(
       request.status === "pending" ? [request.id] : [],
     );
     const pending = new Set(pendingRequestIds);
+    const isRepeated = ({ repeatedAs }: AnnouncedRequest) =>
+      repeatedAs !== undefined && pending.has(repeatedAs.requestId);
     const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
     announced = pending;
     if (!resolvedSome) return;
@@ -587,9 +603,12 @@ export function makeThreadRequestsResolvedAnnouncer(
       pendingRequestIds,
       unansweredRequestIds,
       answeredRequests: runtimeRequests.flatMap((request) =>
-        request.status === "resolved"
+        request.status === "resolved" && !isRepeated(request)
           ? [{ requestId: request.id, sentTexts: sentRequestTexts(request) }]
           : [],
+      ),
+      repeatedRequests: runtimeRequests.flatMap((request) =>
+        isRepeated(request) ? [{ from: request.id, ...request.repeatedAs! }] : [],
       ),
     });
   };
@@ -633,9 +652,11 @@ export function derivePendingThreadRequests(
         );
       // A review stays open while the agent answers in chat, so its own last question is the one shown.
       const review = isReview(item.questions);
+      const awaitsRepeat = !review && request.clarification !== undefined;
       const previousClarification = review
         ? request.clarification
-        : (item.previousClarification ??
+        : (request.clarification ??
+          item.previousClarification ??
           (sameDecision ? lastClarification?.clarification : undefined));
       userInputs.push({
         requestId: request.id,
@@ -656,12 +677,13 @@ export function derivePendingThreadRequests(
         dismissible: item.responseMode === "message" || responseCapability === "message",
         ...(item.questionAnswer === undefined ? {} : { questionAnswer: item.questionAnswer }),
         ...(previousClarification === undefined ? {} : { previousClarification }),
+        ...(awaitsRepeat ? { awaitsRepeat } : {}),
         ...(item.clarificationWindow === undefined || item.startedAt === null
           ? {}
           : {
               clarificationWindow: {
                 after: DateTime.toEpochMillis(item.clarificationWindow.askedAt),
-                before: review ? Infinity : DateTime.toEpochMillis(item.startedAt),
+                before: review || awaitsRepeat ? Infinity : DateTime.toEpochMillis(item.startedAt),
                 ...(item.clarificationWindow.anchor === undefined
                   ? {}
                   : { anchor: item.clarificationWindow.anchor }),

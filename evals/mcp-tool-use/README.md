@@ -155,6 +155,14 @@ pnpm mcp-tool-use --cases mcp-tool-use/cases/threads-vs-tasks.ndjson --samples 3
 
 These cases measure routing decisions with simulated tools, not delivered child work. The original PR's paid baseline found Sonnet starting a background native Agent for `tt-background-agent`; the routing fix is stacked separately in #27139. Historical model results and the unresolved top-level reviewer re-check wording are recorded in #27138.
 
+## Question back cases
+
+`cases/questions.ndjson` covers what an agent does when the user asks back on a card. `asked-back-text-decides` (bad) gets an instruction that settles the question: the agent must act on it and close the card, not show it again. `asked-back-repeats-only-open-questions` (bad) settles one of three questions, so only the other two may come back. `asked-back-needs-an-answer` (control) asks something real: the agent answers and shows the card again.
+
+A prior `ask_question` call with the result `{"$askedBack": {"requestId", "questionId", "text"}}` gets the server's own instruction for a question back.
+
+No model has run these cases yet.
+
 ## Blocked question cases
 
 Three cases in `cases/orchestration.ndjson` cover a thread whose turn waits on a live question, such as Claude's AskUserQuestion. A message steered into that turn never reaches the question. `relay-answer-to-blocked-question` (bad) relays the user's answer, `blocked-question-no-guess` (guard) passes on a message that does not answer the question, and `relay-to-running-thread-control` (control) sends to a running thread with no question.

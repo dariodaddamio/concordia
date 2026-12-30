@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@concordia/client-runtime/environment";
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
-import * as DateTime from "effect/DateTime";
+import { clarificationReplies } from "../chat/questionContext.logic";
 import { part, plural, T, useGT } from "gt-react";
 import { ListChecksIcon } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
@@ -57,25 +57,6 @@ function ReviewProgress({ review }: { readonly review: Review }) {
   return sent > 0 ? gt`${{ sent }} sent, the rest is open` : gt`The agent waits for your verdict`;
 }
 
-/** The first chat message the agent finished after the user's last question about an item. */
-function reviewReply(
-  review: Review,
-  messages: ThreadStructure["messages"] | undefined,
-): string | undefined {
-  const window = review.pending?.clarificationWindow;
-  if (window === undefined) return undefined;
-  const message = messages?.find(
-    (candidate) =>
-      candidate.role === "assistant" &&
-      candidate.text.trim().length > 0 &&
-      DateTime.toEpochMillis(candidate.updatedAt) >= window.after &&
-      (candidate.id !== window.anchor?.messageId || candidate.text.length > window.anchor.end),
-  );
-  return message?.text
-    .slice(message.id === window.anchor?.messageId ? window.anchor.end : 0)
-    .trim();
-}
-
 export function ReviewDialogHost({
   threadKey,
   reviews,
@@ -100,7 +81,7 @@ export function ReviewDialogHost({
       <ReviewDialog
         key={review.requestId}
         review={review}
-        reply={reviewReply(review, projection?.messages)}
+        replies={clarificationReplies(projection, review.pending?.clarificationWindow)}
         savedModel={projection?.thread.modelSelection}
         onClose={closeReview}
       />

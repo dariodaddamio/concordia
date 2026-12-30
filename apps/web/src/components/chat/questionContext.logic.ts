@@ -1,4 +1,5 @@
 import type { ThreadHistoryMeta } from "@concordia/client-runtime/state/threads";
+import type { ThreadPendingUserInput } from "@concordia/client-runtime/state/thread-requests";
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
 import {
   QUESTION_CONTEXT_MIN_LENGTH,
@@ -47,6 +48,48 @@ function sentContext(item: ThreadStructure["turnItems"][number]) {
     updatedAt: shownAt,
     text,
   };
+}
+
+const NO_REPLIES: ReadonlyArray<string> = [];
+
+/**
+ * What the agent told the user between a question back and `window.before`, oldest first: its
+ * chat messages, and texts it sent with `send_to_user`, which are tool items. Show all of them:
+ * neither place nor length says which one is the answer.
+ */
+export function clarificationReplies(
+  projection: Pick<ThreadStructure, "messages" | "turnItems"> | null,
+  window: ThreadPendingUserInput["clarificationWindow"],
+): ReadonlyArray<string> {
+  if (projection === null || window === undefined) return NO_REPLIES;
+  const written = projection.messages.flatMap((message) =>
+    message.role === "assistant" &&
+    DateTime.toEpochMillis(message.updatedAt) >= window.after &&
+    DateTime.toEpochMillis(message.createdAt) <= window.before
+      ? [
+          {
+            at: DateTime.toEpochMillis(message.createdAt),
+            text: message.text.slice(
+              message.id === window.anchor?.messageId ? window.anchor.end : 0,
+            ),
+          },
+        ]
+      : [],
+  );
+  const sent = projection.turnItems.flatMap((item) => {
+    const context = sentContext(item);
+    if (context === undefined) return [];
+    const shownAt = DateTime.toEpochMillis(context.createdAt);
+    if (shownAt < window.after || shownAt > window.before) return [];
+    // Of two texts sent at once, the later one can arrive first.
+    return [
+      { at: DateTime.toEpochMillis(item.startedAt ?? context.createdAt), text: context.text },
+    ];
+  });
+  return [...written, ...sent]
+    .toSorted((left, right) => left.at - right.at)
+    .map(({ text }) => text.trim())
+    .filter((text, index, texts) => text.length > 0 && texts.lastIndexOf(text) === index);
 }
 
 /**

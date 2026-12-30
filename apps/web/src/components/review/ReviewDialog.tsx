@@ -92,12 +92,12 @@ function useStateLabel() {
 
 export default function ReviewDialog({
   review,
-  reply,
+  replies,
   savedModel,
   onClose,
 }: {
   readonly review: Review;
-  readonly reply: string | undefined;
+  readonly replies: ReadonlyArray<string>;
   readonly savedModel: ModelSelection | undefined;
   readonly onClose: () => void;
 }) {
@@ -240,7 +240,7 @@ export default function ReviewDialog({
       draftKey={draftKey}
       draft={itemDraft}
       actions={actions}
-      reply={reply}
+      replies={replies}
     />
   );
   const heading = (

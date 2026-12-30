@@ -1,4 +1,3 @@
-import * as DateTime from "effect/DateTime";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -404,7 +403,7 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
-import { selectQuestionContext } from "./chat/questionContext.logic";
+import { clarificationReplies, selectQuestionContext } from "./chat/questionContext.logic";
 import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
@@ -1846,6 +1845,7 @@ export default function ChatView(props: ChatViewProps) {
     onAnswerCommandTaken,
     onAdvanceActivePendingUserInput,
     onSkipActivePendingUserInput,
+    onAnswerWithAskedText,
     onAskActivePendingUserInput,
     waitingQuestions,
     onMoveBetweenPendingQuestions,
@@ -1870,28 +1870,10 @@ export default function ChatView(props: ChatViewProps) {
       optimisticBlobPreviews.release(threadId, message);
     },
   });
-  const clarificationWindow = activePendingUserInput?.clarificationWindow;
-  const pendingQuestionContext = activePendingUserInput?.previousClarification
-    ? clarificationWindow &&
-      serverProjection?.messages.findLast(
-        (message) =>
-          message.role === "assistant" &&
-          message.text.trim().length > 0 &&
-          DateTime.toEpochMillis(message.updatedAt) >= clarificationWindow.after &&
-          DateTime.toEpochMillis(message.createdAt) <= clarificationWindow.before &&
-          (message.id !== clarificationWindow.anchor?.messageId ||
-            message.text.length > clarificationWindow.anchor.end),
-      )
-    : undefined;
-  const clarificationReply = pendingQuestionContext
-    ? pendingQuestionContext.text
-        .slice(
-          pendingQuestionContext.id === clarificationWindow?.anchor?.messageId
-            ? clarificationWindow.anchor.end
-            : 0,
-        )
-        .trim()
-    : undefined;
+  const askedBackReplies = clarificationReplies(
+    serverProjection,
+    activePendingUserInput?.clarificationWindow,
+  );
   const questionContext = activePendingUserInput
     ? selectQuestionContext({
         projection: serverProjection,
@@ -5003,7 +4985,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onHeldRequestIdsChange={onHeldRequestIdsChange}
                                   pendingUserInputs={pendingUserInputs}
                                   decisionEvidenceContext={decisionEvidenceContext}
-                                  clarificationReply={clarificationReply}
+                                  clarificationReplies={askedBackReplies}
                                   questionContext={questionContext}
                                   chatSkills={timelineSkills}
                                   onLoadQuestionContext={onLoadQuestionContext}
@@ -5059,6 +5041,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onSelectActivePendingUserInputOption={
                                     onSelectActivePendingUserInputOptionStable
                                   }
+                                  onAnswerWithAskedText={onAnswerWithAskedText}
                                   onAskActivePendingUserInput={onAskActivePendingUserInput}
                                   onSkipActivePendingUserInput={onSkipActivePendingUserInput}
                                   onDismissActivePendingUserInput={onDismissUserInputStable}

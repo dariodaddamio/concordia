@@ -281,6 +281,54 @@ it.each(["cancelled", "resolved"] as const)(
   },
 );
 
+it("keeps every draft of a card that a provider asks again under a new id", () => {
+  const store = useComposerDraftStore.getState();
+  const from = RuntimeRequestId.make("asked");
+  const requestId = RuntimeRequestId.make("asked-again");
+  store.addFiles(questionAttachmentDraftId(environmentId, threadId, from, "file"), [
+    {
+      type: "file",
+      id: "plan",
+      name: "plan.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: new File(["plan"], "plan.txt", { type: "text/plain" }),
+    },
+  ]);
+  usePendingUserInputAnswers.setState({
+    [userInputDraftKey(environmentId, threadId, from)]: {
+      typed: { customAnswer: "Only on weekdays" },
+      chosen: { selectedOptionValues: ["Euro"] },
+      open: { skipped: true },
+    },
+  });
+  const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+  announce([{ id: from, status: "pending" }]);
+  announce([
+    {
+      id: from,
+      status: "resolved",
+      repeatedAs: {
+        requestId,
+        questionIds: { typed: "Typed?", chosen: "Chosen?", open: "Open?", file: "File?" },
+      },
+    },
+    { id: requestId, status: "pending" },
+  ]);
+  expect(usePendingUserInputAnswers.getState()).toEqual({
+    [userInputDraftKey(environmentId, threadId, requestId)]: {
+      "Typed?": { customAnswer: "Only on weekdays" },
+      "Chosen?": { selectedOptionValues: ["Euro"] },
+      "Open?": { skipped: true },
+    },
+  });
+  expect(
+    store.getComposerDraft(questionAttachmentDraftId(environmentId, threadId, requestId, "File?"))
+      ?.files,
+  ).toEqual([expect.objectContaining({ id: "plan" })]);
+  expect(store.getComposerDraft({ environmentId, threadId })).toBeNull();
+});
+
 it("persists question voice drafts while pending and stops writing once resolved", () => {
   const request = RuntimeRequestId.make("voice-question");
   const requestKey = userInputDraftKey(environmentId, threadId, request);
@@ -308,6 +356,7 @@ it("persists question voice drafts while pending and stops writing once resolved
   draft.commitStoredText("dictated answer");
   expect(usePendingUserInputAnswers.getState()[requestKey]?.q2).toEqual({
     customAnswer: "dictated answer",
+    optionsBeforeText: ["a"],
   });
 
   draft.open();

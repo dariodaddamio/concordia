@@ -197,11 +197,12 @@ it("shows when a question was asked and expands a long clarification in place", 
     dismissible: true,
     previousClarification: { questionId: "question", text: "How much can we roll back?" },
   };
-  await using screen = await render(
+  const card = (replies: ReadonlyArray<string>) => (
     <div style={{ width: 400 }}>
-      {panel(() => true, undefined, currentPrompt, undefined, undefined, reply)}
-    </div>,
+      {panel(() => true, undefined, currentPrompt, undefined, undefined, replies)}
+    </div>
   );
+  await using screen = await render(card([reply]));
   const time = screen.getByText("Asked 8 hours ago", { exact: true });
   await expect.element(time).toBeVisible();
   expect(time.element().closest("time")?.getAttribute("datetime")).toBe(createdAt);
@@ -221,6 +222,18 @@ it("shows when a question was asked and expands a long clarification in place", 
     .element(screen.getByRole("button", { name: "Show less" }))
     .toHaveAttribute("aria-expanded", "true");
   expect(replyText.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight);
+
+  await screen.getByRole("button", { name: "Show less" }).click();
+  await screen.rerender(card([reply, "Yes, it is free."]));
+  const answer = screen.getByText("Yes, it is free.", { exact: true });
+  await expect.element(answer).toBeVisible();
+  const note = answer.element().parentElement!;
+  expect(note.getBoundingClientRect().height).toBeCloseTo(collapsedHeight, 0);
+  expect(answer.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    note.getBoundingClientRect().bottom + 1,
+  );
+  await screen.getByRole("button", { name: "Show all" }).click();
+  await expect.poll(() => note.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight * 2);
 });
 
 it("stacks labeled table cells at phone width and reports unavailable evidence", async () => {
@@ -275,14 +288,14 @@ function panel(
   currentPrompt = prompt,
   onAskQuestion?: (questionId: string, text: string) => Promise<boolean>,
   onLoadQuestionContext: (gapSeamItemId: string | undefined) => void = vi.fn(),
-  clarificationReply?: string,
+  clarificationReplies?: ReadonlyArray<string>,
   cwd?: string,
   chatSkills?: ReadonlyArray<ProviderMentionSkill>,
 ) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[currentPrompt]}
-      clarificationReply={clarificationReply}
+      clarificationReplies={clarificationReplies}
       questionContext={questionContext}
       onLoadQuestionContext={onLoadQuestionContext}
       cwd={cwd}

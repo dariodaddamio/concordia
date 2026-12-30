@@ -7,7 +7,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { SHOWCASE_ACCOUNTS, SHOWCASE_CHATS, type ShowcaseAccount, showcaseCloud } from "./chats.ts";
+import {
+  SHOWCASE_ACCOUNTS,
+  type ShowcaseAccount,
+  type ShowcaseChat,
+  showcaseCloud,
+} from "./chats.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -16,7 +21,10 @@ export const showcaseHome = (home: string) =>
   Effect.map(Path.Path, (path) => path.join(home, "showcase"));
 
 /** The settings that name the accounts, in place of the ones a new install has. */
-export const showcaseSettings = Effect.fn("uiShowcase.settings")(function* (home: string) {
+export const showcaseSettings = Effect.fn("uiShowcase.settings")(function* (
+  home: string,
+  chats: ReadonlyArray<ShowcaseChat>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const folder = yield* showcaseHome(home);
@@ -24,7 +32,7 @@ export const showcaseSettings = Effect.fn("uiShowcase.settings")(function* (home
   yield* fs.makeDirectory(folder, { recursive: true });
   yield* fs.writeFileString(
     path.join(folder, "chats.json"),
-    encodeJson({ accounts: SHOWCASE_ACCOUNTS, chats: SHOWCASE_CHATS }),
+    encodeJson({ accounts: SHOWCASE_ACCOUNTS, chats }),
   );
   const names = Object.keys(SHOWCASE_ACCOUNTS) as ReadonlyArray<ShowcaseAccount>;
   const instances = yield* Effect.forEach(names, (name) =>

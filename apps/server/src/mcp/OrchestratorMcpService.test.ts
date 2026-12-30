@@ -2298,6 +2298,115 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   );
 
   it.effect.each([
+    "repeats without the id",
+    "closes the card",
+    "repeats what was answered since",
+    "repeats what was dismissed since",
+  ] as const)("keeps one card when an agent %s after a question back", (scenario) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const requestId = RuntimeRequestId.make("request:asked-back");
+      const nodeId = NodeId.make("node:asked-back");
+      const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const recorded = yield* Deferred.make<void>();
+      const question = (id: string, text: string) => ({
+        id,
+        header: "Shop",
+        question: text,
+        options: [{ label: "Yes", description: "Do it." }],
+      });
+      const answered = scenario === "repeats what was answered since";
+      const dismissed = scenario === "repeats what was dismissed since";
+      const projection = {
+        ...parentProjection([]),
+        runtimeRequests: [
+          {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: answered || dismissed ? "resolved" : "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: answered || dismissed ? now : null,
+            clarification: { questionId: "currency", text: "Take euros." },
+            ...(answered ? { answers: { currency: "Take euros.", launch: "Yes" } } : {}),
+            ...(dismissed ? { decision: "cancel" } : {}),
+          },
+        ],
+        turnItems: [
+          {
+            id: TurnItemId.make("item:asked-back"),
+            threadId: parentThreadId,
+            runId: parentRunId,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: answered || dismissed ? "completed" : "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_input_request",
+            requestId,
+            responseMode: "message",
+            questions: [question("currency", "Euros?"), question("launch", "Open today?")],
+          },
+        ],
+      } satisfies Partial<ReturnType<typeof parentProjection>>;
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const repeat = service.askQuestion(scope, {
+          questions: scenario === "closes the card" ? [] : [question("open", "Open today?")],
+          ...(scenario === "repeats without the id" ? {} : { afterClarification: requestId }),
+        });
+        if (scenario === "repeats without the id") {
+          const waiting = yield* repeat.pipe(Effect.forkChild);
+          yield* Deferred.await(recorded);
+          yield* Fiber.interrupt(waiting);
+          const [record] = yield* Ref.get(commands);
+          assert.deepInclude(record, {
+            type: "decision_question.record",
+            requestId,
+            previousClarification: { questionId: "currency", text: "Take euros." },
+          });
+          assert.deepEqual(
+            record?.type === "decision_question.record" ? record.questions.map(({ id }) => id) : [],
+            ["launch"],
+          );
+          return;
+        }
+        const result = yield* repeat;
+        assert.equal(result.status, answered ? "pending" : dismissed ? "dismissed" : "closed");
+        assert.deepEqual(
+          (yield* Ref.get(commands)).map(({ type }) => type),
+          scenario === "closes the card" ? ["thread.user-input.dismiss"] : [],
+        );
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () => Effect.succeed(projection),
+                streamStoredEventsFrom: () => Stream.never,
+                dispatch: (command) =>
+                  Ref.update(commands, (sent) => [...sent, command]).pipe(
+                    Effect.andThen(Deferred.succeed(recorded, undefined)),
+                    Effect.as(emptyDispatchResult),
+                  ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
     {
       block: {
         _tag: "quote",

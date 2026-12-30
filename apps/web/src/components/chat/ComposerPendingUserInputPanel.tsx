@@ -2,6 +2,7 @@ import { type RuntimeRequestId, type ScopedThreadRef } from "@concordia/contract
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { T, useGT, useLocale } from "gt-react";
 import {
+  Fragment,
   memo,
   use,
   useEffect,
@@ -40,7 +41,7 @@ import {
   useSoftwareKeyboardOpen,
 } from "../../hooks/useSoftwareKeyboardOpen";
 import { ChevronsUpDownIcon, PanelRightIcon } from "lucide-react";
-import { DecisionScroll } from "./DecisionScroll";
+import { DecisionMoreButton, DecisionScroll } from "./DecisionScroll";
 import { optionTexts, questionHasDetails, shownOptionTexts } from "./questionDetails.logic";
 import type { ProviderMentionSkill } from "@concordia/client-runtime/providerSkills";
 import { QuestionContextNote } from "./QuestionContextNote";
@@ -59,7 +60,8 @@ type ClarificationPasteHandler = (
 
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
-  clarificationReply?: string | undefined;
+  clarificationReplies?: ReadonlyArray<string> | undefined;
+  onAnswerWithAskedText?: (() => void) | undefined;
   questionContext?: QuestionContext | undefined;
   chatSkills?: ReadonlyArray<ProviderMentionSkill> | undefined;
   onLoadQuestionContext?: ((gapSeamItemId: string | undefined) => void) | undefined;
@@ -86,7 +88,8 @@ interface PendingUserInputPanelProps {
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
   pendingUserInputs,
-  clarificationReply,
+  clarificationReplies,
+  onAnswerWithAskedText,
   questionContext,
   chatSkills,
   onLoadQuestionContext,
@@ -115,7 +118,8 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
       prompt={activePrompt}
-      clarificationReply={clarificationReply}
+      clarificationReplies={clarificationReplies}
+      onAnswerWithAskedText={onAnswerWithAskedText}
       questionContext={questionContext}
       chatSkills={chatSkills}
       onLoadQuestionContext={onLoadQuestionContext}
@@ -141,7 +145,8 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   prompt,
-  clarificationReply,
+  clarificationReplies,
+  onAnswerWithAskedText,
   questionContext,
   chatSkills,
   onLoadQuestionContext,
@@ -163,7 +168,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onDismiss,
 }: {
   prompt: PendingUserInput;
-  clarificationReply?: string | undefined;
+  clarificationReplies?: ReadonlyArray<string> | undefined;
+  onAnswerWithAskedText?: (() => void) | undefined;
   questionContext?: QuestionContext | undefined;
   chatSkills?: ReadonlyArray<ProviderMentionSkill> | undefined;
   onLoadQuestionContext?: ((gapSeamItemId: string | undefined) => void) | undefined;
@@ -195,6 +201,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const cardRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyCut, setBodyCut] = useState(false);
+  const measureBody = useStableCallback(() => {
+    const body = bodyRef.current;
+    if (body) setBodyCut(body.scrollHeight - body.clientHeight - body.scrollTop > 2);
+  });
   const questionTextId = useId();
   const questionCount = prompt.questions.length;
   const advance = useStableCallback(onAdvance);
@@ -367,7 +379,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     const card = cardRef.current;
     const cardHeader = headerRef.current;
     const column = card?.closest("[data-chat-column]");
-    if (isCollapsed || !card || !cardHeader || !column) return;
+    // Another question brings other parts to observe.
+    if (isCollapsed || activeQuestionId === undefined || !card || !cardHeader || !column) return;
     const chatHeader = column.querySelector("[data-chat-header]");
     const form = column.querySelector("[data-chat-composer-form]");
     const window = card.ownerDocument.defaultView;
@@ -375,16 +388,27 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       const top = chatHeader?.getBoundingClientRect().bottom ?? column.getBoundingClientRect().top;
       const room = card.getBoundingClientRect().bottom - top - cardHeader.offsetHeight - 3;
       card.style.setProperty("--decision-tall-room", `${Math.max(0, Math.floor(room))}px`);
+      // The chat keeps room for its last lines. A window too low for both gives it to the card.
+      card.style.setProperty(
+        "--decision-room",
+        `${Math.floor(Math.max(Math.min(room, 160), room - CHAT_ROOM_PX))}px`,
+      );
+      measureBody();
     };
     measure();
-    const stopObserving = observeResize([column, cardHeader, ...(form ? [form] : [])], measure);
+    const body = bodyRef.current;
+    const stopObserving = observeResize(
+      [column, cardHeader, ...(form ? [form] : []), ...(body ? [body, ...body.children] : [])],
+      measure,
+    );
     window?.addEventListener("resize", measure);
     return () => {
       stopObserving();
       window?.removeEventListener("resize", measure);
       card.style.removeProperty("--decision-tall-room");
+      card.style.removeProperty("--decision-room");
     };
-  }, [isCollapsed]);
+  }, [isCollapsed, measureBody, activeQuestionId]);
 
   if (!activeQuestion) {
     return null;
@@ -401,9 +425,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
 
+  const asked = prompt.previousClarification;
+  const askedHere = asked?.questionId === activeQuestion.id;
+  // The repeated card may leave out the question it was about; the reply then stands on the first.
   const clarification =
-    prompt.previousClarification?.questionId === activeQuestion.id
-      ? prompt.previousClarification
+    askedHere ||
+    (progress.questionIndex === 0 &&
+      !prompt.questions.some((question) => question.id === asked?.questionId))
+      ? asked
       : undefined;
   const compactClarification = Boolean(clarification && !taller);
   // The last question sends every answer, so it says which one is still missing.
@@ -612,11 +641,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </div>
       <CollapsiblePanel animate={!taller}>
         <ComposerBanner.Body
+          ref={bodyRef}
+          onScroll={measureBody}
           className={cn(
-            "@container/decision flex min-h-0 flex-col ps-3 pe-3 pb-1 wrap-anywhere sm:ps-5.5 sm:pe-4",
+            "@container/decision flex min-h-0 flex-col overflow-y-auto ps-3 pe-3 pb-1 wrap-anywhere sm:ps-5.5 sm:pe-4",
             taller
-              ? "max-h-[var(--decision-tall-room,calc(100dvh-8rem))] overflow-y-auto"
-              : "max-h-[min(73dvh,calc(100dvh-10rem),var(--decision-tall-room,100dvh))]",
+              ? "max-h-[var(--decision-tall-room,calc(100dvh-8rem))]"
+              : "max-h-[min(73dvh,calc(100dvh-10rem),var(--decision-room,100dvh))]",
           )}
         >
           {navigation && !taller ? (
@@ -663,54 +694,60 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             <div
               id={questionTextId}
               className={cn(
-                "max-h-[18dvh] min-w-0 flex-1 overflow-y-auto leading-tight font-bold text-foreground",
+                "min-w-0 flex-1 leading-tight font-bold text-foreground",
                 taller ? "text-base max-[359px]:text-sm sm:text-lg" : "text-lg sm:text-xl",
               )}
             >
-              {prompt.responseMode === "tool" ? (
-                <>
-                  {compactClarification ? (
-                    <button
-                      type="button"
-                      aria-expanded={mobileQuestionExpanded}
-                      onClick={() =>
-                        setExpandedMobileQuestionId(
-                          mobileQuestionExpanded ? null : activeQuestion.id,
-                        )
-                      }
+              <DecisionScroll
+                key={"question:" + activeQuestion.id}
+                kind="text"
+                className="max-h-[max(18dvh,7rem)]"
+              >
+                {prompt.responseMode === "tool" ? (
+                  <>
+                    {compactClarification ? (
+                      <button
+                        type="button"
+                        aria-expanded={mobileQuestionExpanded}
+                        onClick={() =>
+                          setExpandedMobileQuestionId(
+                            mobileQuestionExpanded ? null : activeQuestion.id,
+                          )
+                        }
+                        className={cn(
+                          "block w-full text-start text-base/5 sm:hidden",
+                          !mobileQuestionExpanded && "truncate",
+                        )}
+                      >
+                        {activeQuestion.question}
+                      </button>
+                    ) : null}
+                    <p
                       className={cn(
-                        "block w-full text-start text-base/5 sm:hidden",
-                        !mobileQuestionExpanded && "truncate",
+                        "whitespace-pre-wrap wrap-anywhere",
+                        compactClarification && "hidden sm:block",
                       )}
                     >
                       {activeQuestion.question}
-                    </button>
-                  ) : null}
-                  <p
+                    </p>
+                  </>
+                ) : (
+                  <ChatMarkdown
+                    text={activeQuestion.question}
+                    parseRawHtml={false}
+                    loadInlineMedia={false}
+                    externalLinksOnly
+                    cwd={cwd}
+                    threadRef={threadRef}
+                    lineBreaks
                     className={cn(
-                      "whitespace-pre-wrap wrap-anywhere",
-                      compactClarification && "hidden sm:block",
+                      "leading-tight font-bold text-foreground",
+                      taller ? "text-base max-[359px]:text-sm sm:text-lg" : "text-lg sm:text-xl",
+                      questionTextAlign,
                     )}
-                  >
-                    {activeQuestion.question}
-                  </p>
-                </>
-              ) : (
-                <ChatMarkdown
-                  text={activeQuestion.question}
-                  parseRawHtml={false}
-                  loadInlineMedia={false}
-                  externalLinksOnly
-                  cwd={cwd}
-                  threadRef={threadRef}
-                  lineBreaks
-                  className={cn(
-                    "leading-tight font-bold text-foreground",
-                    taller ? "text-base max-[359px]:text-sm sm:text-lg" : "text-lg sm:text-xl",
-                    questionTextAlign,
-                  )}
-                />
-              )}
+                  />
+                )}
+              </DecisionScroll>
             </div>
             {questionCount === 1 && !taller ? tallerButton : null}
             {detailsButton}
@@ -731,15 +768,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             </p>
           ) : null}
           {activeQuestion.evidence?.reason ? (
-            <p
+            <DecisionScroll
+              key={"reason:" + activeQuestion.id}
+              kind="text"
               className={cn(
-                "mt-2 max-h-[14dvh] shrink-0 overflow-y-auto text-sm whitespace-pre-wrap text-foreground",
-                taller &&
-                  "max-sm:mt-1 max-[359px]:max-h-9 max-[359px]:text-2xs/3 min-[359px]:max-xl:text-xs",
+                "mt-2 max-h-[max(14dvh,6rem)] shrink-0 text-sm text-foreground",
+                taller && "max-sm:mt-1 max-[359px]:text-2xs/3 min-[359px]:max-xl:text-xs",
               )}
             >
-              {activeQuestion.evidence.reason}
-            </p>
+              <p className="whitespace-pre-wrap">{activeQuestion.evidence.reason}</p>
+            </DecisionScroll>
           ) : null}
           {hasScrollableEvidence ? (
             <DecisionScroll
@@ -769,8 +807,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   <ClarificationNote
                     key={clarification.text}
                     question={clarification.text}
-                    reply={clarificationReply}
+                    replies={clarificationReplies}
+                    awaitsRepeat={prompt.awaitsRepeat === true}
                     compactPhone={compactClarification}
+                    sendsAnswer={questionCount === 1}
+                    disabled={responseDisabled}
+                    // Text typed since then would be lost.
+                    onAnswer={
+                      askedHere &&
+                      activeQuestion.allowCustomAnswer !== false &&
+                      progress.customAnswer.trim() === ""
+                        ? onAnswerWithAskedText
+                        : undefined
+                    }
                   />
                 ) : null}
                 {evidenceInBox ? (
@@ -994,11 +1043,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               onAnswer={onAdvance}
             />
           ) : null}
+          {bodyCut ? (
+            <DecisionMoreButton
+              label={gt`More below`}
+              className="sticky -bottom-1 z-10 bg-(--chat-composer-attached-surface,var(--card))"
+              onClick={() => {
+                const body = bodyRef.current;
+                body?.scrollBy({ top: Math.max(40, body.clientHeight - 44) });
+              }}
+            />
+          ) : null}
         </ComposerBanner.Body>
       </CollapsiblePanel>
     </Collapsible>
   );
 });
+
+/** The last row of the chat and a line or two before it. */
+const CHAT_ROOM_PX = 120;
 
 const wholeMinutesBetween = (start: Date, endMs: number) =>
   Math.max(0, Math.floor((endMs - start.getTime()) / 60_000));
@@ -1046,46 +1108,99 @@ function AskedTime({
 
 function ClarificationNote({
   question,
-  reply,
+  replies,
+  awaitsRepeat,
   compactPhone,
+  sendsAnswer,
+  disabled,
+  onAnswer,
 }: {
   readonly question: string;
-  readonly reply: string | null | undefined;
+  readonly replies: ReadonlyArray<string> | undefined;
+  readonly awaitsRepeat: boolean;
   readonly compactPhone: boolean;
+  /** The click sends the card; otherwise it fills in this question. */
+  readonly sendsAnswer: boolean;
+  readonly disabled: boolean;
+  readonly onAnswer: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
-  const replyRef = useRef<HTMLParagraphElement>(null);
+  const replyRef = useRef<HTMLDivElement>(null);
   const replyId = useId();
+  const earlier = replies?.slice(0, -1) ?? [];
+  const last = replies?.at(-1);
+  const allText = replies?.join("\n");
   // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- a resize can change whether the reply wraps past two lines
   useLayoutEffect(() => {
     const replyElement = replyRef.current;
-    if (!reply || !replyElement || expanded) return;
+    if (!allText || !replyElement || expanded) return;
     return observeResize(replyElement, () => {
-      setClipped(replyElement.scrollHeight > replyElement.clientHeight + 1);
+      setClipped(
+        Array.from(replyElement.children).some((part) => part.scrollHeight > part.clientHeight + 1),
+      );
     });
-  }, [reply, expanded]);
+  }, [allText, expanded]);
   return (
     <div aria-live="polite" className="space-y-1 rounded-md bg-muted/35 px-2 py-1.5 text-xs">
-      <p className="truncate text-foreground">
-        <span className="font-medium">
-          <T>You asked</T>
-        </span>{" "}
-        {question}
-      </p>
-      {reply ? (
+      <div className="flex items-start gap-2">
+        <p className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-foreground">
+          <span className="font-medium">
+            <T>You asked</T>
+          </span>{" "}
+          {question}
+        </p>
+        {onAnswer ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="min-h-9 shrink-0 sm:min-h-0"
+            disabled={disabled}
+            onClick={onAnswer}
+          >
+            {sendsAnswer ? <T>Send as answer</T> : <T>Use as answer</T>}
+          </Button>
+        ) : null}
+      </div>
+      {awaitsRepeat && last === undefined ? (
+        <p className="text-muted-foreground">
+          <T>The agent has your question. Its reply will be here.</T>
+        </p>
+      ) : null}
+      {last !== undefined ? (
         <div className="relative">
-          <p
+          {/* Folded, the last text keeps its lines and the earlier ones get the line it leaves. */}
+          <div
             id={replyId}
             ref={replyRef}
             className={cn(
-              "whitespace-pre-wrap wrap-anywhere",
-              !expanded && "line-clamp-2 pe-16",
-              compactPhone && !expanded && "max-sm:line-clamp-1",
+              "flex flex-col",
+              expanded ? "gap-1.5" : "max-h-[2lh]",
+              compactPhone && !expanded && "max-sm:max-h-[1lh]",
             )}
           >
-            {reply}
-          </p>
+            {earlier.length > 0 ? (
+              <div className={expanded ? "space-y-1.5" : "line-clamp-1"}>
+                {earlier.map((text) => (
+                  <Fragment key={text}>
+                    <p className={cn("whitespace-pre-wrap wrap-anywhere", !expanded && "inline")}>
+                      {text}
+                    </p>{" "}
+                  </Fragment>
+                ))}
+              </div>
+            ) : null}
+            <p
+              className={cn(
+                "shrink-0 whitespace-pre-wrap wrap-anywhere",
+                !expanded && "line-clamp-2 pe-16",
+                compactPhone && !expanded && "max-sm:line-clamp-1",
+              )}
+            >
+              {last}
+            </p>
+          </div>
           {clipped || expanded ? (
             <button
               type="button"

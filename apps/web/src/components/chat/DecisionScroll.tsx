@@ -15,8 +15,9 @@ export function DecisionScroll({
 }: {
   readonly children: ReactNode;
   readonly className?: string;
-  readonly kind: "evidence" | "options";
-  readonly label: string;
+  /** Text only says that there is more; the others count it. */
+  readonly kind: "evidence" | "options" | "text";
+  readonly label?: string;
   readonly unbounded?: boolean;
   /** Whether the content is longer than its area. Pass a stable function. */
   readonly onCutChange?: (cut: boolean) => void;
@@ -111,12 +112,10 @@ export function DecisionScroll({
     <div className={cn("relative flex min-h-0 flex-col", className)}>
       <div
         ref={viewportRef}
-        role="region"
-        aria-label={label}
-        tabIndex={0}
+        {...(kind === "text" ? {} : { role: "region", "aria-label": label, tabIndex: 0 })}
         className="min-h-0 overflow-auto overscroll-contain"
       >
-        <div ref={contentRef} className="pe-3">
+        <div ref={contentRef} className={kind === "text" ? undefined : "pe-3"}>
           {children}
         </div>
       </div>
@@ -127,25 +126,43 @@ export function DecisionScroll({
         />
       ) : null}
       {moreLabel !== null ? (
-        <div className="relative flex min-h-7 shrink-0 justify-center">
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-full h-5 bg-linear-to-t from-(--chat-composer-attached-surface,var(--card)) to-transparent"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const viewport = viewportRef.current;
-              viewport?.focus({ preventScroll: true });
-              viewport?.scrollBy({ top: Math.max(40, viewport.clientHeight - 16) });
-            }}
-            className="flex items-center gap-1 px-2 py-1 text-center text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            {moreLabel}
-            <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
-          </button>
-        </div>
+        <DecisionMoreButton
+          label={moreLabel}
+          onClick={() => {
+            const viewport = viewportRef.current;
+            viewport?.focus({ preventScroll: true });
+            viewport?.scrollBy({ top: Math.max(40, viewport.clientHeight - 16) });
+          }}
+        />
       ) : null}
+    </div>
+  );
+}
+
+/** Says at the edge of a cut part of a card that there is more, and shows it. */
+export function DecisionMoreButton({
+  label,
+  className,
+  onClick,
+}: {
+  readonly label: string;
+  readonly className?: string;
+  readonly onClick: () => void;
+}) {
+  return (
+    <div className={cn("relative flex min-h-7 shrink-0 justify-center", className)}>
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-full h-5 bg-linear-to-t from-(--chat-composer-attached-surface,var(--card)) to-transparent"
+      />
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex items-center gap-1 px-2 py-1 text-center text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+      >
+        {label}
+        <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
+      </button>
     </div>
   );
 }

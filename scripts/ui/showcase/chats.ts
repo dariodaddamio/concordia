@@ -12,6 +12,16 @@ export interface ShowcaseStep {
   readonly show?: Readonly<Record<string, unknown>>;
   /** Input of `ask_question`. */
   readonly ask?: Readonly<Record<string, unknown>>;
+  /** What the agent does when the person asks back instead of answering `ask`. */
+  readonly clarified?: ReadonlyArray<ShowcaseStep>;
+  /** It then shows the same questions again. */
+  readonly asksAgain?: true;
+  /** Asks with the program's own question tool. Claude only. */
+  readonly native?: true;
+  /** Input of `send_to_user`. */
+  readonly send?: Readonly<Record<string, unknown>>;
+  /** Seconds in which nothing happens. */
+  readonly pause?: number;
   /** Started a cloud agent by this schedule. */
   readonly cloud?: string;
   /** The share of the context that is used from here on. */
@@ -83,6 +93,197 @@ export const SHOWCASE_PICTURES = {
 const OPUS = "claude-opus-5-6";
 const SONNET = "claude-sonnet-5-6";
 const GUIDE_SCHEDULE = "trig_madeUpSetupGuide";
+
+const BRANCH_REPLY =
+  "Delete removes the twelve branches from this computer and from the server. Nine of them are merged, so nothing is lost there.\n\nThree are not merged:\n\n- `price-table` has the new layout of the price page, 14 commits.\n- `try-cache` is an experiment that made the page slower.\n- `old-footer` changes one line that no longer exists.\n\nA deleted branch can be brought back for 90 days. After that its commits are gone. If you keep all twelve, nothing changes, but the list stays long and the nightly check goes on building each of them.";
+const askBack = (reply: ReadonlyArray<ShowcaseStep>, questions: ReadonlyArray<unknown>) => ({
+  ask: { questions },
+  clarified: reply,
+  asksAgain: true as const,
+});
+const SHOP_OPTIONS = {
+  currency: ["Euro", "US dollar", "Both"],
+  shipping: ["The customer", "The shop", "Free from 50 euros"],
+  launch: ["This week", "Next month", "After the holidays"],
+  returns: ["14 days", "30 days", "100 days"],
+};
+
+/** Questions that a person can ask back on: the agent answers and shows the card again. */
+export const ASK_BACK_CHATS: ReadonlyArray<ShowcaseChat> = [
+  {
+    title: "Clean up the old branches",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Look at the old branches and tell me what we can remove.",
+        steps: [
+          { say: "I looked at all twelve branches and compared each one with `main`." },
+          askBack(
+            [
+              { pause: 5 },
+              { send: { message: BRANCH_REPLY } },
+              { say: "I show you the decision again." },
+            ],
+            [
+              {
+                id: "branches",
+                header: "Old branches",
+                question: "What should happen to the twelve old branches?",
+                options: [
+                  { label: "Delete all", description: "The list is short again." },
+                  { label: "Delete the merged ones", description: "Nine go, three stay." },
+                  { label: "Keep them", description: "Nothing changes." },
+                ],
+              },
+            ],
+          ),
+          { say: "Done. The list is up to date." },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Set up the shop",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Set up the shop.",
+        steps: [
+          { say: "The pages are ready. Four things are yours to decide." },
+          askBack(
+            [
+              { pause: 5 },
+              {
+                say: "Shipping costs about 5 euros for each box. If the shop pays, every product has to cost a little more, and small orders earn less. If the customer pays, the price on the page looks lower, but some people leave when they see the total.",
+              },
+            ],
+            (["currency", "shipping", "launch", "returns"] as const).map((id) => ({
+              id,
+              header: {
+                currency: "Currency",
+                shipping: "Shipping",
+                launch: "Launch",
+                returns: "Returns",
+              }[id],
+              question: {
+                currency: "Which currency do the prices use?",
+                shipping: "Who pays for shipping?",
+                launch: "When does the shop open?",
+                returns: "How long can people send things back?",
+              }[id],
+              options: SHOP_OPTIONS[id].map((label) => ({
+                label,
+                description: "Can be changed later in the settings.",
+              })),
+            })),
+          ),
+          { say: "The shop is set up." },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Choose the search",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Which search should the shop get?",
+        steps: [
+          { say: "I tried three searches with the real product list." },
+          {
+            native: true,
+            ...askBack(
+              [
+                { pause: 5 },
+                {
+                  say: "All three find misspelled words. Only the first one runs without another service.",
+                },
+              ],
+              [
+                {
+                  header: "Search",
+                  question: "Which search should the shop get?",
+                  multiSelect: false,
+                  options: [
+                    { label: "Built in", description: "Runs in the shop itself." },
+                    { label: "Hosted", description: "Costs 20 euros a month." },
+                  ],
+                },
+                {
+                  header: "Language",
+                  question: "Which languages should it know?",
+                  multiSelect: true,
+                  options: [
+                    { label: "English", description: "Most products have it." },
+                    { label: "German", description: "Half of them have it." },
+                  ],
+                },
+              ],
+            ),
+          },
+          { say: "The search is in." },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Plan the deliveries",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "How should we send the orders?",
+        steps: [
+          { say: `${BRANCH_REPLY}\n\nFor the deliveries I compared four ways to send a box.` },
+          askBack(
+            [{ pause: 5 }, { say: `${BRANCH_REPLY}\n\nThis is the last line of the reply.` }],
+            [
+              {
+                id: "delivery",
+                header: "Deliveries",
+                question:
+                  "Which of the four ways should the shop use to send its orders in the first year, before we know how many boxes there are?",
+                evidence: {
+                  reason:
+                    "The first orders go out next week. Whatever we choose is printed on every bill, so a change later costs a new design. If you don't answer, the boxes wait.",
+                  blocks: [
+                    {
+                      _tag: "table",
+                      title: "What each way costs for 100 boxes",
+                      columns: ["Way", "Cost", "Days"],
+                      rows: [
+                        ["Post", "490 euros", "2 to 4"],
+                        ["Courier", "890 euros", "1"],
+                        ["Pick up", "0 euros", "0"],
+                        ["Own car", "310 euros", "1 to 2"],
+                      ],
+                    },
+                  ],
+                },
+                options: ["Post", "Courier", "Pick up", "Own car"].map((label) => ({
+                  label,
+                  description: `${label} for every order. Works from the first day, needs a contract for a year, and can be combined with the others once there are more than 200 orders in a month.`,
+                })),
+              },
+            ],
+          ),
+          { say: "The deliveries are set up." },
+        ],
+      },
+    ],
+  },
+];
 
 /** The first one is open when the app starts. */
 export const SHOWCASE_CHATS: ReadonlyArray<ShowcaseChat> = [

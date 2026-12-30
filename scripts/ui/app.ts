@@ -23,6 +23,7 @@ import { madeUpIssues } from "./issues.ts";
 import { serveRemotes } from "./remotes.ts";
 import { OWNER_FILE, removeAbandonedRuns } from "./janitor.ts";
 import { showcaseSettings } from "./showcase/accounts.ts";
+import { ASK_BACK_CHATS, SHOWCASE_CHATS } from "./showcase/chats.ts";
 import { makeState, computerMonitor, providerInstances, type StateName, STATES } from "./states.ts";
 
 export class UiError extends Schema.TaggedError<UiError>()("UiError", {
@@ -306,7 +307,8 @@ export const startApp = Effect.fn("ui.startApp")(function* (input: {
   yield* prepareHome(base);
   const settingsFile = path.join(base, "userdata/settings.json");
   const settings = yield* fs.readFileString(settingsFile).pipe(Effect.flatMap(decodeSettings));
-  const showcase = input.state === "showcase" ? yield* showcaseSettings(base) : undefined;
+  const played = { showcase: SHOWCASE_CHATS, "ask-back": ASK_BACK_CHATS }[input.state as string];
+  const showcase = played === undefined ? undefined : yield* showcaseSettings(base, played);
   yield* fs.writeFileString(
     settingsFile,
     yield* encodeSettings({

@@ -28,7 +28,12 @@ import { connectRpc } from "../scenarios/rpc.ts";
 import { run } from "../scenarios/shell.ts";
 import { ISSUE_LABEL } from "./issues.ts";
 import { showcaseHome } from "./showcase/accounts.ts";
-import { SHOWCASE_CHATS, SHOWCASE_PICTURES, type ShowcaseChat } from "./showcase/chats.ts";
+import {
+  ASK_BACK_CHATS,
+  SHOWCASE_CHATS,
+  SHOWCASE_PICTURES,
+  type ShowcaseChat,
+} from "./showcase/chats.ts";
 
 /** How the thread row looks once the state is there. */
 type Reached = (thread: OrchestrationV2ThreadShell) => boolean;
@@ -163,6 +168,17 @@ const PRICES_BOARD: Board = {
 };
 
 const SHOWCASE_ENDS = { working: running, asks: waits, finished, paused };
+const playedChats = (chats: ReadonlyArray<ShowcaseChat>): ReadonlyArray<Chat> =>
+  chats.map(({ title, project, account, model, ends, seen, turns }) => ({
+    title,
+    project,
+    instance: account,
+    recording: model,
+    reached: SHOWCASE_ENDS[ends],
+    fullAccess: !turns.some(({ steps }) => steps.some(({ approve }) => approve)),
+    messages: turns,
+    ...(seen === undefined ? {} : { seen }),
+  }));
 
 const PAGE = "made-up-0b54a1de-6a53-4c0e-9d43-0d6d1c0a5e01-html";
 const PLAN_PAGES = [
@@ -495,16 +511,12 @@ export const STATES = {
   },
   showcase: {
     description: "ten chats in four projects on three accounts, for pictures of the app",
-    chats: SHOWCASE_CHATS.map(({ title, project, account, model, ends, seen, turns }) => ({
-      title,
-      project,
-      instance: account,
-      recording: model,
-      reached: SHOWCASE_ENDS[ends],
-      fullAccess: !turns.some(({ steps }) => steps.some(({ approve }) => approve)),
-      messages: turns,
-      ...(seen === undefined ? {} : { seen }),
-    })),
+    chats: playedChats(SHOWCASE_CHATS),
+  },
+  "ask-back": {
+    description:
+      "four chats that wait for an answer, to ask back on: one question, four on one card, two from Claude's own question tool, and one long question. The agent replies and shows the card again",
+    chats: playedChats(ASK_BACK_CHATS),
   },
   long: {
     description: "a finished chat with 2,000 rows, folded under 'Worked for'",

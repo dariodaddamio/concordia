@@ -66,6 +66,9 @@ describe("orchestration V2 contracts", () => {
     };
     expect(original.id.length).toBeGreaterThan(256);
     expect(matchRepeatedDecisionQuestions([original], [repeated])).toEqual([original]);
+    const settled = { ...original, id: "settled", question: "Is this settled?" };
+    expect(matchRepeatedDecisionQuestions([settled, original], [repeated])).toEqual([original]);
+    expect(matchRepeatedDecisionQuestions([original], [repeated, settled])).toBeUndefined();
     expect(
       matchRepeatedDecisionQuestions(
         [original],

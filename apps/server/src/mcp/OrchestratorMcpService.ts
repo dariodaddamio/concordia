@@ -96,6 +96,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@conco
 import { backgroundWorkHoldsCompletion } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@concordia/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@concordia/shared/projectSettings";
+import { clarificationInstruction } from "@concordia/shared/questionAnswers";
 import { entryById, reviewPinPercent, reviewPinTarget } from "@concordia/shared/reviewCard";
 import { resolveModelFavoriteSlug } from "@concordia/shared/serverSettings";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
@@ -3535,31 +3536,78 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const prior =
-        input.afterClarification === undefined
-          ? undefined
-          : yield* threadManagement
-              .getThreadRecords(threadId, ["runtimeRequests", "turnItems"], {
-                turnItemTypes: ["user_input_request"],
-              })
-              .pipe(
-                Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
-              );
-      const previousRequest = prior?.runtimeRequests.find(
-        (candidate) => candidate.id === input.afterClarification,
+      const prior = yield* threadManagement
+        .getThreadRecords(threadId, ["runtimeRequests", "turnItems"], {
+          turnItemTypes: ["user_input_request"],
+          ...(input.afterClarification === undefined
+            ? { runtimeRequestStatuses: ["pending"], turnItemStatuses: ["waiting"] }
+            : {}),
+        })
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      // An agent that leaves out the id still means the card the user asked back on. A second card
+      // with the same questions would lose what the user already chose on the first one.
+      const waitsForRepeat = (requestId: RuntimeRequestId) =>
+        prior.runtimeRequests.some(
+          (request) =>
+            request.id === requestId &&
+            request.status === "pending" &&
+            request.clarification !== undefined,
+        );
+      const afterClarification =
+        input.afterClarification ??
+        prior.turnItems
+          .flatMap((item) =>
+            input.questions.length > 0 &&
+            item.type === "user_input_request" &&
+            waitsForRepeat(item.requestId) &&
+            matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined
+              ? [item.requestId]
+              : [],
+          )
+          .at(-1);
+      const previousRequest = prior.runtimeRequests.find(
+        (candidate) => candidate.id === afterClarification,
       );
-      const previousClarification =
-        previousRequest?.answers === undefined ? previousRequest?.clarification : undefined;
-      const previousItem = prior?.turnItems.find(
+      const previousItem = prior.turnItems.find(
         (candidate) =>
-          candidate.type === "user_input_request" &&
-          candidate.requestId === input.afterClarification,
+          candidate.type === "user_input_request" && candidate.requestId === afterClarification,
       );
+      if (previousRequest?.decision === "cancel") return { status: "dismissed" } as const;
+      if (previousRequest?.answers !== undefined) {
+        return {
+          status: "pending",
+          requestId: previousRequest.id,
+          instruction:
+            "The user has answered these questions since. The answer arrives as a chat message, so do not ask them again.",
+        } as const;
+      }
+      const previousClarification = previousRequest?.clarification;
+      if (input.questions.length === 0) {
+        if (previousRequest === undefined || previousClarification === undefined) {
+          return yield* failure(
+            "invalid_request",
+            "Ask at least one question. An empty list only closes a card the user asked back on.",
+          );
+        }
+        yield* threadManagement
+          .dispatch({
+            type: "thread.user-input.dismiss",
+            commandId: stableCommandId({
+              scope,
+              requestKey: previousRequest.id + ":" + previousClarification.text,
+              operation: "decision-question-close",
+            }),
+            threadId,
+            requestId: previousRequest.id,
+          })
+          .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+        return { status: "closed" } as const;
+      }
       const earlierQuestions =
         previousItem?.type === "user_input_request"
           ? matchRepeatedDecisionQuestions(previousItem.questions, input.questions)
           : undefined;
-      if (input.afterClarification !== undefined && (!previousClarification || !earlierQuestions)) {
+      if (afterClarification !== undefined && (!previousClarification || !earlierQuestions)) {
         return yield* failure(
           "invalid_request",
           "Repeat the same question text and option labels from this chat after a clarification.",
@@ -3632,7 +3680,7 @@ const make = Effect.gen(function* () {
       );
       const key = run.id + ":" + (yield* requestKey(input.clientRequestId));
       const commandId = stableCommandId({ scope, requestKey: key, operation: "decision-question" });
-      const requestId = input.afterClarification ?? RuntimeRequestId.make(commandId);
+      const requestId = afterClarification ?? RuntimeRequestId.make(commandId);
       const pending = {
         status: "pending",
         requestId,
@@ -3657,8 +3705,7 @@ const make = Effect.gen(function* () {
                 status: "clarification",
                 requestId,
                 clarification: request.clarification,
-                instruction:
-                  "Not answered yet. Answer the user's clarification in chat, then repeat the same question text and option labels with afterClarification set to this requestId and use a new clientRequestId.",
+                instruction: clarificationInstruction(requestId),
               } as const;
             }
             if (request.status === "resolved" && request.answers !== undefined) {

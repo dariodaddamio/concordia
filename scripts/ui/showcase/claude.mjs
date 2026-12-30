@@ -76,9 +76,17 @@ const ask = (request) =>
     send({ type: "control_request", request_id: id, request });
   });
 
+async function playAll(steps = []) {
+  for (const step of steps) {
+    await sleep(STEP_MS);
+    await play(step);
+  }
+}
+
 /** Resolves with true when the account's limit ended the turn. */
 async function play(step) {
   const cwd = process.cwd();
+  if (step.pause !== undefined) await sleep(step.pause * 1_000);
   if (step.say !== undefined) assistant({ type: "text", text: step.say });
   if (step.context !== undefined) tokens = Math.round(step.context * WINDOW);
   if (step.run !== undefined) {
@@ -111,7 +119,8 @@ async function play(step) {
   }
   for (const [name, input] of [
     ["show_beside_chat", step.show && showInput(cwd, step.show)],
-    ["ask_question", step.ask],
+    ["send_to_user", step.send],
+    ["ask_question", step.native ? undefined : step.ask],
   ]) {
     if (input === undefined) continue;
     const id = useTool(`mcp__concordia__${name}`, input);
@@ -119,6 +128,25 @@ async function play(step) {
     await sleep(500);
     const { content, structuredContent } = await callTool(concordia, name, input);
     toolResult(id, content, structuredContent);
+    if (structuredContent?.status === "clarification") {
+      await playAll(step.clarified);
+      const { requestId: afterClarification } = structuredContent;
+      if (step.asksAgain) await play({ ...step, ask: { ...input, afterClarification } });
+    }
+  }
+  if (step.native) {
+    const id = useTool("AskUserQuestion", step.ask);
+    const answer = await ask({
+      subtype: "can_use_tool",
+      tool_name: "AskUserQuestion",
+      input: step.ask,
+      tool_use_id: id,
+    });
+    toolResult(id, answer?.message ?? JSON.stringify(answer?.updatedInput?.answers));
+    if (answer?.behavior === "deny") {
+      await playAll(step.clarified);
+      if (step.asksAgain) await play(step);
+    }
   }
   if (step.limit !== true) return false;
   useUp();

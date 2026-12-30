@@ -14,6 +14,8 @@ export interface PendingUserInputDraftAnswer {
   readonly customAnswer?: string;
   readonly attachmentCount?: number;
   readonly attachmentsBlocked?: boolean;
+  /** What typing replaced. A question back is no answer, so sending one brings the choice back. */
+  readonly optionsBeforeText?: ReadonlyArray<string>;
   /** Left open on purpose. Choosing or typing an answer replaces it. */
   readonly skipped?: boolean;
 }
@@ -130,9 +132,30 @@ export function setPendingUserInputCustomAnswer(
     (customAnswer.trim().length > 0 && !takesOptionsWithText(question))
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const optionsBeforeText =
+    selectedOptionValues === undefined && draft?.selectedOptionValues?.length
+      ? draft.selectedOptionValues
+      : draft?.optionsBeforeText;
   return {
     customAnswer,
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
+    ...(optionsBeforeText === undefined ? {} : { optionsBeforeText }),
+  };
+}
+
+/** The draft after its text went to the agent as a question: the text goes, the choice stays. */
+export function withoutAskedText(
+  draft: PendingUserInputDraftAnswer,
+  text: string,
+): PendingUserInputDraftAnswer {
+  if (draft.customAnswer?.trim() !== text) return draft;
+  const { optionsBeforeText, ...rest } = draft;
+  return {
+    ...rest,
+    customAnswer: "",
+    ...(rest.selectedOptionValues === undefined && optionsBeforeText !== undefined
+      ? { selectedOptionValues: optionsBeforeText }
+      : {}),
   };
 }
 

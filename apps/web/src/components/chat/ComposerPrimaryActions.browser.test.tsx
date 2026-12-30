@@ -278,7 +278,7 @@ it("asks without submitting the decision and leaves a separate Answer button", a
   expect(onAnswer).toHaveBeenCalledTimes(1);
 });
 
-it("sends an explicit decision only from the last question, once every question has an answer", async () => {
+it("has one main button on every question, which sends only from the last one", async () => {
   const pendingAction = {
     questionIndex: 1,
     isLastQuestion: true,
@@ -312,10 +312,12 @@ it("sends an explicit decision only from the last question, once every question 
       pendingAction={{
         ...pendingAction,
         isLastQuestion: false,
-        isComplete: true,
         canAdvance: true,
+        canAsk: true,
+        onAsk: vi.fn(),
       }}
     />,
   );
   await expect.element(screen.getByRole("button", { name })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Next" })).toBeEnabled();
 });

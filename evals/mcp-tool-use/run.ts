@@ -57,6 +57,7 @@ import {
   sidebarRowLayoutProblem,
   type StoredSidebarRowLayout,
 } from "@concordia/shared/sidebarRowLayout";
+import { clarificationInstruction } from "@concordia/shared/questionAnswers";
 import { THEME_GUIDE } from "@concordia/shared/themeCss";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
@@ -189,6 +190,26 @@ export type SampleRun = {
   readonly launchers?: ReadonlyArray<string>;
 };
 
+const decodeAskedBack = Schema.decodeUnknownOption(
+  Schema.Struct({
+    $askedBack: Schema.Struct({
+      requestId: Schema.String,
+      questionId: Schema.String,
+      text: Schema.String,
+    }),
+  }),
+);
+const askedBackResult = (result: unknown) =>
+  Option.match(decodeAskedBack(result), {
+    onNone: () => result,
+    onSome: ({ $askedBack: { requestId, ...clarification } }) => ({
+      status: "clarification",
+      requestId,
+      clarification,
+      instruction: clarificationInstruction(requestId),
+    }),
+  });
+
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
 
 const PriorToolCall = Schema.Struct({
@@ -196,7 +217,8 @@ const PriorToolCall = Schema.Struct({
   input: Schema.Unknown,
   /**
    * For a device tool or background_wait, `"default"` runs the call on the world's devices or
-   * background tasks for Concordia's result.
+   * background tasks for Concordia's result. For ask_question, `{"$askedBack": {"requestId",
+   * "questionId", "text"}}` is a question back, with Concordia's instruction for it.
    */
   result: Schema.Unknown,
   /** Repository-relative file whose current contents supply this tool result. */
@@ -3569,7 +3591,7 @@ const main = Effect.gen(function* () {
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.succeed({ ...call, result: askedBackResult(call.result) })
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),
