@@ -14,9 +14,9 @@
     },
     {
       "turn": 1,
-      "command": "grep -n '^def \\|^class ' shop/shipping/posthaste.py; grep -rn 'paylane.refund\\|refund(' shop/ --include=*.py",
+      "command": "grep -n '^def \\|^class ' shop/shipping/posthaste.py; grep -rn 'mockpay.refund\\|refund(' shop/ --include=*.py",
       "exitCode": 0,
-      "output": "9:class PostHasteError(Exception):\n18:def _client():\n27:def book_shipment(order):\n64:def get_tracking(tracking_number):\n81:def service_points(postcode):\nshop/payments/paylane.py:88:def refund(charge_id, amount_ore):\n\n(no call sites for refund outside its definition)"
+      "output": "9:class PostHasteError(Exception):\n18:def _client():\n27:def book_shipment(order):\n64:def get_tracking(tracking_number):\n81:def service_points(postcode):\nshop/payments/mockpay.py:88:def refund(charge_id, amount_ore):\n\n(no call sites for refund outside its definition)"
     },
     {
       "turn": 2,
@@ -88,7 +88,7 @@
       "turn": 7,
       "command": "grep -rn 'gift_card' shop/payments/ shop/orders/models.py | head",
       "exitCode": 0,
-      "output": "shop/payments/giftcard.py:14:class GiftCard(models.Model):\nshop/payments/giftcard.py:19:    balance_ore = models.PositiveIntegerField()\nshop/payments/giftcard.py:41:def credit(card, amount_ore, reference):\nshop/payments/paylane.py:52:    if order.gift_card_ore:\nshop/payments/paylane.py:53:        payload['tenders'] = [{'type': 'gift_card', 'amount': order.gift_card_ore},\nshop/orders/models.py:36:    gift_card_ore = models.PositiveIntegerField(default=0)"
+      "output": "shop/payments/giftcard.py:14:class GiftCard(models.Model):\nshop/payments/giftcard.py:19:    balance_ore = models.PositiveIntegerField()\nshop/payments/giftcard.py:41:def credit(card, amount_ore, reference):\nshop/payments/mockpay.py:52:    if order.gift_card_ore:\nshop/payments/mockpay.py:53:        payload['tenders'] = [{'type': 'gift_card', 'amount': order.gift_card_ore},\nshop/orders/models.py:36:    gift_card_ore = models.PositiveIntegerField(default=0)"
     },
     {
       "turn": 8,
@@ -448,7 +448,7 @@
       "turn": 44,
       "command": "ssh prod 'grep \"ret-9\" /var/log/shop/web.log /var/log/shop/worker.log | tail -4'",
       "exitCode": 0,
-      "output": "/var/log/shop/web.log:INFO returns: ret-9 manual refund flagged (split tender, partial)\n/var/log/shop/worker.log:INFO labels: ret-9 label created, mail sent\n/var/log/shop/web.log:INFO returns: ret-9 card_part marked done 149.00 by staff\n# no paylane.refund call and no gift card credit logged for ret-9"
+      "output": "/var/log/shop/web.log:INFO returns: ret-9 manual refund flagged (split tender, partial)\n/var/log/shop/worker.log:INFO labels: ret-9 label created, mail sent\n/var/log/shop/web.log:INFO returns: ret-9 card_part marked done 149.00 by staff\n# no mockpay.refund call and no gift card credit logged for ret-9"
     },
     {
       "turn": 45,

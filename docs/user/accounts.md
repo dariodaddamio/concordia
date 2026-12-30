@@ -12,7 +12,7 @@ For other providers, and for a Claude or Codex folder in an unusual place, choos
 
 A new account ignores API keys in the variables of the computer. Add those it needs on its card under **Environment → Variables**.
 
-To change the account of a chat, pick a model of the other account in the model picker. Your next message starts there with a [map of the chat](./portable-handoffs.md).
+To change the account of a chat, pick a model of the other account in the model picker. Your next message starts there with a [map of the chat](./portable-handoffs.md). Codex accounts that [share their sessions](./providers-codex.md#share-sessions-between-accounts) go on without one.
 
 ## Go on at a usage limit
 

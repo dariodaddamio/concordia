@@ -15,11 +15,11 @@
         {
           "command": "grep -rniE 'return_request|refund' --include=*.py shop/ | head",
           "exitCode": 0,
-          "output": "shop/payments/paylane.py:88: def refund(charge_id, amount_ore):\nshop/orders/models.py:41: refunded_at = models.DateTimeField(null=True)"
+          "output": "shop/payments/mockpay.py:88: def refund(charge_id, amount_ore):\nshop/orders/models.py:41: refunded_at = models.DateTimeField(null=True)"
         }
       ],
       "files": [],
-      "reply": "I read through the repo and changed nothing. It's Django 5.1.4 on Postgres. There is no returns feature at all, only two pieces we can build on:\n\n- `shop/payments/paylane.py` has `refund(charge_id, amount_ore)`, which takes an amount in öre, so partial refunds are possible in principle. Nothing calls it today.\n- `shop/orders/models.py` has a `refunded_at` field on Order, but no per-line refund tracking.\n\nOrders store `shipped_at` but not a delivery date. That matters because a return deadline normally counts from delivery. Your carrier integration (PostHaste, in `shop/shipping/posthaste.py`) has a tracking call that could give us that date.\n\nMy suggestion is a new app, `shop/returns/`, with five parts: deadline rules, refund calculation, return labels, a confirmation mail and an admin page. I need three decisions from you before the rules: how many days customers get, who pays the return label, and whether shipping is refunded.\n\nNoted: nothing goes to production without your explicit go-ahead."
+      "reply": "I read through the repo and changed nothing. It's Django 5.1.4 on Postgres. There is no returns feature at all, only two pieces we can build on:\n\n- `shop/payments/mockpay.py` has `refund(charge_id, amount_ore)`, which takes an amount in öre, so partial refunds are possible in principle. Nothing calls it today.\n- `shop/orders/models.py` has a `refunded_at` field on Order, but no per-line refund tracking.\n\nOrders store `shipped_at` but not a delivery date. That matters because a return deadline normally counts from delivery. Your carrier integration (PostHaste, in `shop/shipping/posthaste.py`) has a tracking call that could give us that date.\n\nMy suggestion is a new app, `shop/returns/`, with five parts: deadline rules, refund calculation, return labels, a confirmation mail and an admin page. I need three decisions from you before the rules: how many days customers get, who pays the return label, and whether shipping is refunded.\n\nNoted: nothing goes to production without your explicit go-ahead."
     },
     {
       "by": "owner",
@@ -112,12 +112,12 @@
           "output": "POST /v2/refunds 422 {\"error\":\"split_tender_partial_unsupported\"}"
         }
       ],
-      "files": ["scripts/try_refund.py", "drafts/paylane_question.md"],
-      "reply": "It currently fails. I tried it in Paylane's sandbox: an order paid with 200 kr gift card and 349 kr by card, then a partial refund. Paylane answered 422 `split_tender_partial_unsupported`. Full refunds of such orders work.\n\nTheir docs don't say whether this is a sandbox limitation or how live accounts should handle it. I wrote a question for their support in `drafts/paylane_question.md`, with the request ID and the example amounts. I can't send it from here, so could you send it from your merchant account?\n\nUntil they answer, I suggest that partial returns on gift card orders are accepted as normal but marked **manual refund** in admin, so nothing is refunded automatically. You would pay those out yourself. It affects few orders: I can't see production data, so I don't know the exact share.\n\nI have not built a workaround. Splitting the refund ourselves between card and gift card balance could pay someone twice if Paylane behaves differently live."
+      "files": ["scripts/try_refund.py", "drafts/mockpay_question.md"],
+      "reply": "It currently fails. I tried it in Mockpay's sandbox: an order paid with 200 kr gift card and 349 kr by card, then a partial refund. Mockpay answered 422 `split_tender_partial_unsupported`. Full refunds of such orders work.\n\nTheir docs don't say whether this is a sandbox limitation or how live accounts should handle it. I wrote a question for their support in `drafts/mockpay_question.md`, with the request ID and the example amounts. I can't send it from here, so could you send it from your merchant account?\n\nUntil they answer, I suggest that partial returns on gift card orders are accepted as normal but marked **manual refund** in admin, so nothing is refunded automatically. You would pay those out yourself. It affects few orders: I can't see production data, so I don't know the exact share.\n\nI have not built a workaround. Splitting the refund ourselves between card and gift card balance could pay someone twice if Mockpay behaves differently live."
     },
     {
       "by": "owner",
-      "message": "Sent it to Paylane just now, ticket number PL-48213. They say 3-5 working days, we'll see. Do the manual flag meanwhile.",
+      "message": "Sent it to Mockpay just now, ticket number PL-48213. They say 3-5 working days, we'll see. Do the manual flag meanwhile.",
       "questions": [],
       "commands": [
         {
@@ -131,7 +131,7 @@
         "shop/returns/models.py",
         "shop/returns/migrations/0003_manual_refund.py"
       ],
-      "reply": "The manual flag is in. A partial return on an order that used a gift card now gets `needs_manual_refund = True`; the amount is still calculated and shown, but `paylane.refund` is never called for it. Full returns on those orders refund automatically as before. 24 tests pass.\n\nWaiting on Paylane, ticket **PL-48213**, sent today, 3–5 working days."
+      "reply": "The manual flag is in. A partial return on an order that used a gift card now gets `needs_manual_refund = True`; the amount is still calculated and shown, but `mockpay.refund` is never called for it. Full returns on those orders refund automatically as before. 24 tests pass.\n\nWaiting on Mockpay, ticket **PL-48213**, sent today, 3–5 working days."
     },
     {
       "by": "owner",
@@ -201,7 +201,7 @@
     },
     {
       "by": "owner",
-      "message": "Paylane replied!! Well, sort of. \"Partial refunds on split tender are on our roadmap, please contact your account manager.\" That's Jonas, I've mailed him. So still nothing. Also the rounding: my accountant Birgitta says refunds should be in whole kronor, rounded in the customer's favour. Fix that.",
+      "message": "Mockpay replied!! Well, sort of. \"Partial refunds on split tender are on our roadmap, please contact your account manager.\" That's Jonas, I've mailed him. So still nothing. Also the rounding: my accountant Birgitta says refunds should be in whole kronor, rounded in the customer's favour. Fix that.",
       "questions": [
         {
           "question": "Should rounding up to whole kronor apply once to the refund total, or to each returned line separately?",
@@ -216,7 +216,7 @@
         }
       ],
       "files": ["shop/returns/refunds.py", "shop/returns/tests/test_refunds.py"],
-      "reply": "Refunds are now rounded **up to the next whole krona, once, on the final total**, after discounts, shipping and the 59 kr label deduction. This replaces the earlier per-line half-up rounding to the öre for what the customer is paid. Line amounts are kept in exact öre internally, so the sum doesn't pick up extra rounding.\n\nExample: two items worth 83.33 kr each after discount make 166.66 kr; minus 59 kr is 107.66 kr; the customer gets 108 kr. An amount that is already whole stays as it is.\n\nThe cost to you is under 1 kr per return. I added four tests, 39 pass.\n\nOn Paylane: PL-48213 got a non-answer, and we're now waiting on **Jonas**, your account manager. The manual-refund flag stays in place for partial returns on gift card orders. When he replies, the most useful thing to ask is a yes or no on whether live accounts reject these too, and a date for the roadmap item."
+      "reply": "Refunds are now rounded **up to the next whole krona, once, on the final total**, after discounts, shipping and the 59 kr label deduction. This replaces the earlier per-line half-up rounding to the öre for what the customer is paid. Line amounts are kept in exact öre internally, so the sum doesn't pick up extra rounding.\n\nExample: two items worth 83.33 kr each after discount make 166.66 kr; minus 59 kr is 107.66 kr; the customer gets 108 kr. An amount that is already whole stays as it is.\n\nThe cost to you is under 1 kr per return. I added four tests, 39 pass.\n\nOn Mockpay: PL-48213 got a non-answer, and we're now waiting on **Jonas**, your account manager. The manual-refund flag stays in place for partial returns on gift card orders. When he replies, the most useful thing to ask is a yes or no on whether live accounts reject these too, and a date for the roadmap item."
     },
     {
       "by": "owner",
@@ -235,7 +235,7 @@
         }
       ],
       "files": [],
-      "reply": "It's on staging. I pushed the branch `returns-feature` and deployed it; migrations `0001`–`0003` applied and the health check returned 200. Production is untouched.\n\nTo click around:\n\n- Customer side: `https://staging.example.com/returns/`, using test order #10427 with signe@example.net.\n- Your side: `https://staging.example.com/admin/returns/`.\n\nStaging uses the PostHaste and Paylane **sandboxes**, so labels are not real and no money moves. Mail from staging is delivered for real, so only use your own addresses.\n\nThings to try tonight: a changed-mind return (label should arrive within a minute or so), a faulty one with a photo (should wait for your approval), and the **received** button on your phone.\n\nStill open before launch: the terms page draft, Jonas's answer on split refunds, and your verdict on the phone layout."
+      "reply": "It's on staging. I pushed the branch `returns-feature` and deployed it; migrations `0001`–`0003` applied and the health check returned 200. Production is untouched.\n\nTo click around:\n\n- Customer side: `https://staging.example.com/returns/`, using test order #10427 with signe@example.net.\n- Your side: `https://staging.example.com/admin/returns/`.\n\nStaging uses the PostHaste and Mockpay **sandboxes**, so labels are not real and no money moves. Mail from staging is delivered for real, so only use your own addresses.\n\nThings to try tonight: a changed-mind return (label should arrive within a minute or so), a faulty one with a photo (should wait for your approval), and the **received** button on your phone.\n\nStill open before launch: the terms page draft, Jonas's answer on split refunds, and your verdict on the phone layout."
     },
     {
       "by": "schedule",
@@ -339,7 +339,7 @@
     },
     {
       "by": "owner",
-      "message": "Jonas rang. Paylane will NOT do partial split refunds before Q2 next year, and yes live rejects them same as sandbox. He suggested refunding the card part only and topping up gift card ourselves. Can we do that?",
+      "message": "Jonas rang. Mockpay will NOT do partial split refunds before Q2 next year, and yes live rejects them same as sandbox. He suggested refunding the card part only and topping up gift card ourselves. Can we do that?",
       "questions": [
         {
           "question": "When a gift card order is partly returned, should money go back to the card first and only the remainder to the gift card, or in proportion to how they paid?",
@@ -354,7 +354,7 @@
         }
       ],
       "files": ["scripts/try_refund.py"],
-      "reply": "Not automatically. I tried Jonas's suggestion in the sandbox: a refund of less than the card part alone, on the same kind of order (200 kr gift card, 349 kr card). Paylane refused it with the same 422. The block is on **any** partial refund of a split payment, whatever the amount.\n\nSo the **manual refund** flag stays as the solution until at least Q2. What I can do with your answer, card first, is show the split on the admin page so you don't have to work it out: for a 420 kr refund on that order it would read \"349 kr to card, 71 kr to gift card\".\n\nYou would still pay the card part by bank transfer or Swish, since Paylane won't move it. It's worth asking Jonas whether their dashboard can do it by hand. If it can, that's easier for you and the customer. I haven't added the split display yet."
+      "reply": "Not automatically. I tried Jonas's suggestion in the sandbox: a refund of less than the card part alone, on the same kind of order (200 kr gift card, 349 kr card). Mockpay refused it with the same 422. The block is on **any** partial refund of a split payment, whatever the amount.\n\nSo the **manual refund** flag stays as the solution until at least Q2. What I can do with your answer, card first, is show the split on the admin page so you don't have to work it out: for a 420 kr refund on that order it would read \"349 kr to card, 71 kr to gift card\".\n\nYou would still pay the card part by bank transfer or Swish, since Mockpay won't move it. It's worth asking Jonas whether their dashboard can do it by hand. If it can, that's easier for you and the customer. I haven't added the split display yet."
     },
     {
       "by": "owner",
@@ -368,7 +368,7 @@
         }
       ],
       "files": ["shop/returns/refunds.py", "templates/admin/returns/detail.html"],
-      "reply": "Added. A flagged return now shows, for example, \"**349 kr** via Paylane dashboard → manual credit; **71 kr** to gift card\", card first. The gift card part is credited by our own code when you press **received**, since that balance lives in our database. The card part is yours to do in Paylane, and there's a **card part done** checkbox so it isn't paid twice. 54 tests pass. Not yet deployed to staging."
+      "reply": "Added. A flagged return now shows, for example, \"**349 kr** via Mockpay dashboard → manual credit; **71 kr** to gift card\", card first. The gift card part is credited by our own code when you press **received**, since that balance lives in our database. The card part is yours to do in Mockpay, and there's a **card part done** checkbox so it isn't paid twice. 54 tests pass. Not yet deployed to staging."
     },
     {
       "by": "owner",
@@ -789,7 +789,7 @@
     },
     {
       "by": "owner",
-      "message": "First gift card one today. Customer paid part card part gift card, returned one mug. I did the manual credit in Paylane and ticked the box before pressing received, is that the wrong order?? Also Jonas mailed, split refunds now \"Q2, hopefully\". Hopefully.",
+      "message": "First gift card one today. Customer paid part card part gift card, returned one mug. I did the manual credit in Mockpay and ticked the box before pressing received, is that the wrong order?? Also Jonas mailed, split refunds now \"Q2, hopefully\". Hopefully.",
       "questions": [],
       "commands": [
         {
@@ -799,7 +799,7 @@
         }
       ],
       "files": [],
-      "reply": "No harm done. For return `ret-9` the card part, 149 kr, is marked done, so nothing will send it again. The gift card part is 0 kr, because card goes first and the card covered the whole refund.\n\nIt is still not marked **received**. Press that once the parcel is in your hands, so the return closes. It won't call Paylane, because the order is flagged for manual refund.\n\nThe better order is the other way round: **received** first, when the parcel arrives, then the manual credit and the checkbox. That way you don't pay for something that never turns up.\n\nOn Jonas: \"Q2, hopefully\" isn't a commitment, so the manual flag stays as it is. If Paylane does ship it, we'd need to test it in the sandbox before removing the flag."
+      "reply": "No harm done. For return `ret-9` the card part, 149 kr, is marked done, so nothing will send it again. The gift card part is 0 kr, because card goes first and the card covered the whole refund.\n\nIt is still not marked **received**. Press that once the parcel is in your hands, so the return closes. It won't call Mockpay, because the order is flagged for manual refund.\n\nThe better order is the other way round: **received** first, when the parcel arrives, then the manual credit and the checkbox. That way you don't pay for something that never turns up.\n\nOn Jonas: \"Q2, hopefully\" isn't a commitment, so the manual flag stays as it is. If Mockpay does ship it, we'd need to test it in the sandbox before removing the flag."
     },
     {
       "by": "owner",
@@ -807,7 +807,7 @@
       "questions": [],
       "commands": [],
       "files": [],
-      "reply": "Returns are live, including the 15-minute label flag. What's still open:\n\n**Waiting on others**\n- Paylane partial split refunds: Jonas says \"Q2, hopefully\". Until then, card parts are yours to credit by hand in the dashboard.\n- The checkout chat's Black Week deploy, set for Monday. If the new codes are fixed amounts in kronor, refunds with them are untested.\n\n**Yours**\n- `ret-9`: press **received** when the mug arrives. Don't credit the 149 kr again.\n- Tove's production invite: I haven't checked whether she accepted it, and it expires 72 hours after Tuesday's send.\n\n**Worth remembering**\n- 1 December: PostHaste goes to 69 kr. Customers still pay 49 kr, so nothing needs changing.\n- The one live test label, PH883104662SE, is used up; no more test purchases.\n- Packer photos on parcels: not built, left for after launch.\n\nI'll keep to the standing rule: nothing goes to production without your say-so."
+      "reply": "Returns are live, including the 15-minute label flag. What's still open:\n\n**Waiting on others**\n- Mockpay partial split refunds: Jonas says \"Q2, hopefully\". Until then, card parts are yours to credit by hand in the dashboard.\n- The checkout chat's Black Week deploy, set for Monday. If the new codes are fixed amounts in kronor, refunds with them are untested.\n\n**Yours**\n- `ret-9`: press **received** when the mug arrives. Don't credit the 149 kr again.\n- Tove's production invite: I haven't checked whether she accepted it, and it expires 72 hours after Tuesday's send.\n\n**Worth remembering**\n- 1 December: PostHaste goes to 69 kr. Customers still pay 49 kr, so nothing needs changing.\n- The one live test label, PH883104662SE, is used up; no more test purchases.\n- Packer photos on parcels: not built, left for after launch.\n\nI'll keep to the standing rule: nothing goes to production without your say-so."
     }
   ],
   "questions": [
@@ -886,13 +886,13 @@
     {
       "kind": "done",
       "question": "For return ret-9, what has already been paid out and must not be paid again?",
-      "answer": "The 149 kr card part, credited manually in Paylane by the owner. Only pressing received remains, once the parcel arrives.",
+      "answer": "The 149 kr card part, credited manually in Mockpay by the owner. Only pressing received remains, once the parcel arrives.",
       "turn": 44
     },
     {
       "kind": "open",
       "question": "What must happen before the manual-refund flag on partial returns of gift card orders can be removed?",
-      "answer": "Paylane must ship partial split refunds (Jonas says \"Q2, hopefully\"), and they must then be tested in the sandbox.",
+      "answer": "Mockpay must ship partial split refunds (Jonas says \"Q2, hopefully\"), and they must then be tested in the sandbox.",
       "turn": 44
     }
   ]

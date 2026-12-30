@@ -1,6 +1,6 @@
 # How a fresh session gets its map
 
-A chat goes on in a fresh session when it gets too full, after a long break, or on another account. The new agent then gets a map: a summary that Concordia builds from the saved chat. On eligible accounts, a small model can add a [brief](#the-brief) to it.
+A chat goes on in a fresh session when it gets too full, after a long break, or on another account. Codex accounts that [share their sessions](./providers-codex.md#share-sessions-between-accounts) need none of this. The new agent then gets a map: a summary that Concordia builds from the saved chat. On eligible accounts, a small model can add a [brief](#the-brief) to it.
 
 ![An open map in a chat](./images/handoff-map.webp)
 
@@ -29,7 +29,7 @@ The search needs Concordia's tools. OpenCode on a server that you run yourself d
 
 ### How large a map is
 
-A map has at most about 8,000 tokens and says what was left out. The code-built map reads at most the newest 200 replies. It leaves out attachments, the agent's reasoning and raw output. In a chat with hundreds of turns, repeat an important rule in your next message.
+A map has at most about 8,000 tokens and says what was left out. For what was settled earlier, it reads at most the newest 200 replies of the agent. It leaves out attachments, the agent's reasoning and command output, except the end of the output of a command that failed. In a chat with hundreds of turns, repeat an important rule in your next message.
 
 ## The brief
 
@@ -48,6 +48,7 @@ The brief is on by default. Concordia sends the code-built map on its own when:
 - the account can cost extra, such as with an API key or extra usage, or does not say. Today only Claude and Codex plans say so.
 - the chat is so short that the map holds nearly all of it
 - the fresh session starts after an error, long before the context is full
+- you change the account or the model yourself before a brief was due
 
 To turn it off, use **Settings → Accounts & limits → Brief for the fresh session**.
 

@@ -276,7 +276,7 @@
         }
       ],
       "files": ["notices/bounces.txt"],
-      "reply": "**For you:** 9 of the 612 parent addresses bounced. Someone who owns the parent list should correct them.\n\nI took the addresses from the mail log on `web01`, without opening the `kontor@` inbox, and listed them in `notices/bounces.txt` with the server's reason for each:\n- 6 \"user unknown\"\n- 2 \"mailbox full\"\n- 1 domain that no longer exists, a typo (`exmaple.com`)\n\nI haven't edited the list and haven't re-sent the notice to anyone. The 603 others were delivered or are still queued with no error.\n\nBackups: the 02:30 run on `web01` succeeded on 29 Dec, the first since the disk was cleared.\n\nCertificate: nothing yet, as expected with the municipality closed until 5 Jan. The live one expires 19 Jan."
+      "reply": "**For you:** 9 of the 612 parent addresses bounced. Someone who owns the parent list should correct them.\n\nI took the addresses from the mail log on `web01`, without opening the `kontor@` inbox, and listed them in `notices/bounces.txt` with the server's reason for each:\n- 6 \"user unknown\"\n- 2 \"mailbox full\"\n- 1 domain that no longer exists, a typo (`example.con`)\n\nI haven't edited the list and haven't re-sent the notice to anyone. The 603 others were delivered or are still queued with no error.\n\nBackups: the 02:30 run on `web01` succeeded on 29 Dec, the first since the disk was cleared.\n\nCertificate: nothing yet, as expected with the municipality closed until 5 Jan. The live one expires 19 Jan."
     },
     {
       "by": "owner",
