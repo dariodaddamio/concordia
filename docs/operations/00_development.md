@@ -1,6 +1,6 @@
 # Development
 
-Use Node.js 26.14.0 and pnpm 12.26.0. Install dependencies with pnpm install --frozen-lockfile.
+Use Node.js 26.15.1 and pnpm 12.26.0. Install dependencies with pnpm install --frozen-lockfile.
 
 Run pnpm dev for the server and its proxied web client. Run pnpm dev:desktop for Electron. The standalone server defaults to port 3873, and the development web and server defaults are 45733 and 43773.
 
