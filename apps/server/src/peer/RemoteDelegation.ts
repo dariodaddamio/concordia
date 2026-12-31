@@ -56,6 +56,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import { remoteQuestionNotice } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -363,6 +364,21 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
+      const repositories = input.isolation === "worktree" ? (input.repositories ?? []) : [];
+      // An older server drops them and copies its default selection instead.
+      if (
+        repositories.length > 0 &&
+        !(yield* links.resolve(target.environmentId).pipe(
+          Effect.map((peer) => peer.capabilities.delegatedTaskRepositories === true),
+          Effect.mapError(PeerMcpClient.fromLinkError),
+        ))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "This linked environment does not yet support `repositories` on delegate_task. Update the peer, or leave out isolation and repositories to work in its project folder.",
+        });
+      }
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -378,7 +394,15 @@ const make = Effect.gen(function* () {
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
           ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
+            ? {
+                workspaceStrategy: {
+                  type: "worktree" as const,
+                  startFromOrigin: true,
+                  ...(repositories.length === 0
+                    ? {}
+                    : { repositories: repositories.map((path) => ({ path })) }),
+                },
+              }
             : {}),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,

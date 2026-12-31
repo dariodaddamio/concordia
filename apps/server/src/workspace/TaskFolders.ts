@@ -6,6 +6,7 @@ import {
   linkOriginIsFenced,
   managedPolicyDeniedMessage,
   managedRuntimeModeDenial,
+  type OrchestrationV2BranchNotice,
   type OrchestrationV2LinkOrigin,
   type ProjectId,
   type ProjectTrackedFolder,
@@ -31,10 +32,12 @@ import {
 } from "@concordia/shared/git";
 import * as HostProcess from "@concordia/shared/HostProcess";
 import { windowsSystem32Path } from "@concordia/shared/windowsSystem";
+import { writeFileStringAtomically } from "@concordia/shared/atomicWrite";
 import * as KeyedLock from "@concordia/shared/KeyedLock";
 import { findProjectFile, parseConcordiaProjectFile } from "@concordia/shared/concordiaProjectFile";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -62,6 +65,7 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { t3CodeHome } from "../t3CodeImport/t3CodeHome.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
+import { findLostBranch, type LostBranch, PendingBranchNotice } from "./lostBranch.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
@@ -71,6 +75,9 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 const REPOSITORY_CONCURRENCY = 4;
 const LAYOUT_COMMAND_TIMEOUT_MS = 600_000;
 const BRANCH_NAME_ATTEMPTS = 50;
+// A snapshot of an older commit than these counts as uncommitted, so its repository comes back.
+const COMMITTED_TREES_MAX = 5_000;
+const REFLOG_CONCURRENCY = 16;
 
 /** What a new task folder will hold, decided before anything is created. */
 export interface TaskFolderPlan {
@@ -85,6 +92,8 @@ export interface TaskFolderPlan {
    * anyone. One that cannot get a worktree is left out of the folder instead of failing it.
    */
   readonly optionalRepositories?: ReadonlyArray<string>;
+  /** Someone named or picked `repositories`, so a resumed thread gets every one of them back. */
+  readonly repositoriesChosen?: boolean;
   /** Every tracked Git folder. None is linked into a plain project folder: a link is the original. */
   readonly trackedRepositories: ReadonlyArray<string>;
   /** The project's own `worktreeLayout.create` makes the checkouts, whichever were selected. */
@@ -173,6 +182,8 @@ export class TaskFolders extends Context.Service<
        */
       readonly baseBranch?: string | undefined;
       readonly startFromOrigin: boolean;
+      /** A plain project folder's own folders are left out instead of linked to the originals. */
+      readonly linksOnlyFiles?: boolean | undefined;
       /**
        * Whether the project's own layout command may run for whoever asks. A project that
        * declares one gets no worktree without it: the default layout is not what it asked for.
@@ -270,16 +281,29 @@ export class TaskFolders extends Context.Service<
       readonly exactName?: boolean;
     }) => Effect.Effect<{ readonly branch: string }, TaskFolderError>;
     /**
-     * Puts back whatever is missing; `recreate` checks a branch out again at a path. When the
-     * project's layout command may not run, every missing checkout comes back plain.
+     * Puts back what the thread needs; `recreate` checks a branch out again at a path. A missing
+     * repository nobody chose comes back only when it may hold work of the thread, and otherwise
+     * leaves the record. A branch that is gone is noted in `branchNotices` before anything changes.
+     * When the project's layout command may not run, every missing checkout comes back plain.
      */
     readonly restore: <E>(input: {
+      /** The thread that resumes, which is told about branches that are gone. */
+      readonly threadId: ThreadId;
       readonly taskFolder: TaskFolder;
       readonly projectCommands: ProjectCommandsNow;
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
     }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    /** What restores found for this thread and no turn has delivered yet. */
+    readonly branchNotices: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<PendingBranchNotice>, TaskFolderError>;
+    /** Replaces them; an empty list forgets them all. */
+    readonly setBranchNotices: (
+      threadId: ThreadId,
+      notices: ReadonlyArray<PendingBranchNotice>,
+    ) => Effect.Effect<void, TaskFolderError>;
     /** The project's layout commands as its `concordia.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -439,6 +463,10 @@ const layoutAnchor = (
 };
 
 const isGitCommandError = Schema.is(GitCommandError);
+
+const BranchNoticesFile = Schema.fromJsonString(Schema.Array(PendingBranchNotice));
+const decodeBranchNotices = Schema.decodeEffect(BranchNoticesFile);
+const encodeBranchNotices = Schema.encodeEffect(BranchNoticesFile);
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -820,6 +848,7 @@ const make = Effect.gen(function* () {
       anchor,
       repositories: repositories.map(({ name, path: folderPath }) => ({ name, path: folderPath })),
       optionalRepositories,
+      repositoriesChosen: input.repositories !== undefined && input.discoveredOptional !== true,
       trackedRepositories: reachable.map((folder) => folder.path),
       laysOutFolder: layout?.create !== undefined,
     };
@@ -921,17 +950,26 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Follows links: a project's own link to a folder leads out of the task folder just the same.
+  const isFile = (target: string) =>
+    fileSystem.stat(target).pipe(
+      Effect.map((info) => info.type === "File"),
+      Effect.orElseSucceed(() => false),
+    );
+
   /**
    * Stands in for a folder that is not a repository: every entry links to the original, so
    * nothing is copied, except the folders that lead to a tracked repository, which are real so a
-   * worktree can sit in them.
+   * worktree can sit in them. With `onlyFiles`, no other folder is there: writing through its link
+   * would change the original.
    */
   const linkFolder: (
     source: string,
     target: string,
     trackedRepositories: ReadonlyArray<string>,
+    onlyFiles: boolean,
   ) => Effect.Effect<void, PlatformError.PlatformError> = Effect.fnUntraced(
-    function* (source, target, trackedRepositories) {
+    function* (source, target, trackedRepositories, onlyFiles) {
       yield* fileSystem.makeDirectory(target, { recursive: true });
       for (const name of yield* fileSystem.readDirectory(source)) {
         const entry = path.join(source, name);
@@ -939,8 +977,8 @@ const make = Effect.gen(function* () {
         if (name === ".git" || trackedRepositories.includes(entry)) continue;
         if (yield* exists(link)) continue;
         if (trackedRepositories.some((repository) => isWithinRoot(path, repository, entry))) {
-          yield* linkFolder(entry, link, trackedRepositories);
-        } else {
+          yield* linkFolder(entry, link, trackedRepositories, onlyFiles);
+        } else if (!onlyFiles || (yield* isFile(entry))) {
           yield* linkEntry(entry, link);
         }
       }
@@ -955,6 +993,7 @@ const make = Effect.gen(function* () {
     source: string,
     target: string,
     relative: string,
+    onlyFiles: boolean,
   ) {
     const destination = path.join(source, relative);
     const segments = relative.split(path.sep);
@@ -966,7 +1005,7 @@ const make = Effect.gen(function* () {
       if (Option.isSome(link)) {
         if (path.resolve(path.dirname(target), link.value) !== source) return false;
         yield* fileSystem.remove(target);
-        if (!last) yield* linkFolder(source, target, [destination]);
+        if (!last) yield* linkFolder(source, target, [destination], onlyFiles);
       } else if (!last) {
         yield* fileSystem.makeDirectory(target, { recursive: true });
       }
@@ -1273,6 +1312,7 @@ const make = Effect.gen(function* () {
     branch: string,
     startFromOrigin: boolean,
     baseBranch: string | undefined,
+    chosen: boolean,
     recordBranch: <A, E>(exit: Exit.Exit<A, E>) => Effect.Effect<void>,
     onClaimed: (repository: TaskFolderRepository) => Effect.Effect<void>,
   ) {
@@ -1281,6 +1321,7 @@ const make = Effect.gen(function* () {
       repositoryPath: repository.path,
       worktreePath,
       name: repository.name,
+      ...(chosen ? { chosen } : {}),
     } satisfies TaskFolderRepository;
     // The project's own checkout (a post-checkout hook, say) already provided this repository.
     // A link counts even to an empty folder: Git would write the worktree through it.
@@ -1369,6 +1410,9 @@ const make = Effect.gen(function* () {
         projectPath: path.join(root, path.relative(taskPlan.anchor, taskPlan.projectRoot)),
         projectIsWorktree: taskPlan.projectIsRepository,
         repositories: [],
+        ...(input.linksOnlyFiles === true && !taskPlan.projectIsRepository
+          ? { linksOnlyFiles: true }
+          : {}),
       };
       const created: TaskFolderRepository[] = [];
       let repositoriesStartedFromOrigin = false;
@@ -1451,8 +1495,13 @@ const make = Effect.gen(function* () {
             const checkout = { repositoryPath, worktreePath: mapped(empty, repositoryPath) };
             if (!(yield* isRepository(checkout.worktreePath))) continue;
             const reason = yield* unadoptable(checkout, branch);
-            if (reason === null) created.push({ ...checkout, name: path.basename(repositoryPath) });
-            else refused.push(reason);
+            if (reason !== null) refused.push(reason);
+            else
+              created.push({
+                ...checkout,
+                name: path.basename(repositoryPath),
+                ...(taskPlan.repositoriesChosen === true ? { chosen: true } : {}),
+              });
           }
           if (Exit.isFailure(ran)) return yield* Effect.failCause(ran.cause);
           if (!(yield* exists(empty.projectPath))) {
@@ -1503,7 +1552,15 @@ const make = Effect.gen(function* () {
             )
             .pipe(Effect.onExit(recordBranch(taskPlan.projectRoot)));
         } else {
-          yield* linkFolder(taskPlan.projectRoot, empty.projectPath, taskPlan.trackedRepositories);
+          // Without its other folders, those that lead only to a repository left out go too.
+          yield* linkFolder(
+            taskPlan.projectRoot,
+            empty.projectPath,
+            empty.linksOnlyFiles === true
+              ? taskPlan.repositories.map((repository) => repository.path)
+              : taskPlan.trackedRepositories,
+            empty.linksOnlyFiles === true,
+          );
         }
         let finished = 0;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
@@ -1535,6 +1592,7 @@ const make = Effect.gen(function* () {
                     branch,
                     input.startFromOrigin,
                     input.baseBranch,
+                    taskPlan.repositoriesChosen === true,
                     recordBranch(repository.path),
                     (worktree) => Effect.sync(() => created.push(worktree)),
                   )
@@ -1776,6 +1834,7 @@ const make = Effect.gen(function* () {
               taskFolder.projectRoot,
               taskFolder.projectPath,
               path.relative(taskFolder.projectRoot, repositoryPath),
+              taskFolder.linksOnlyFiles === true,
             ).pipe(Effect.mapError(fail("add-repository", "Could not prepare the folder")))
           : true;
         if (!opened || (yield* occupied(worktreePath)))
@@ -1836,7 +1895,7 @@ const make = Effect.gen(function* () {
           ...taskFolder,
           repositories: [
             ...taskFolder.repositories,
-            { repositoryPath, worktreePath, name: folder.name },
+            { repositoryPath, worktreePath, name: folder.name, chosen: true },
           ],
         };
         yield* store
@@ -1994,7 +2053,283 @@ const make = Effect.gen(function* () {
     return { branch };
   });
 
+  /** Whether a snapshot under `snapshotRefs` holds files no commit of `branch` has. */
+  const holdsUncommittedSnapshot = Effect.fn("TaskFolders.holdsUncommittedSnapshot")(function* (
+    cwd: string,
+    branch: string,
+    snapshotRefs: ReadonlyArray<string>,
+  ) {
+    if (snapshotRefs.length === 0) return false;
+    const read = (args: ReadonlyArray<string>) =>
+      gitDriver
+        .execute({ operation: "TaskFolders.holdsUncommittedSnapshot", cwd, args })
+        .pipe(Effect.map(({ stdout }) => stdout.split("\n").filter((line) => line !== "")));
+    const snapshots = yield* read(["for-each-ref", "--format=%(tree)", "--", ...snapshotRefs]);
+    if (snapshots.length === 0) return false;
+    const committed = new Set(
+      yield* read([
+        "log",
+        `--max-count=${COMMITTED_TREES_MAX}`,
+        "--format=%T",
+        `refs/heads/${branch}`,
+      ]),
+    );
+    return snapshots.some((tree) => !committed.has(tree));
+  });
+
+  // On disk, so a notice outlasts a restart between the restore and the turn that delivers it.
+  const branchNoticesDir = path.join(config.stateDir, "pending-branch-notices");
+  const branchNoticesFile = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(threadId));
+    return path.join(branchNoticesDir, `${Hex.encode(hash)}.json`);
+  });
+  const branchNotices: TaskFolders["Service"]["branchNotices"] = Effect.fn(
+    "TaskFolders.branchNotices",
+  )(
+    function* (threadId) {
+      const file = yield* branchNoticesFile(threadId);
+      if (!(yield* fileSystem.exists(file))) return [];
+      return yield* decodeBranchNotices(yield* fileSystem.readFileString(file));
+    },
+    Effect.mapError(fail("read", "Could not read what became of the chat's repositories")),
+  );
+  const setBranchNotices: TaskFolders["Service"]["setBranchNotices"] = Effect.fn(
+    "TaskFolders.setBranchNotices",
+  )(
+    function* (threadId, notices) {
+      const file = yield* branchNoticesFile(threadId);
+      if (notices.length === 0) return yield* fileSystem.remove(file, { force: true });
+      yield* writeFileStringAtomically({
+        filePath: file,
+        contents: yield* encodeBranchNotices(notices),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+    },
+    Effect.mapError(fail("create", "Could not record what became of the chat's repositories")),
+  );
+
+  /** What became of `branch` in a repository that no longer has it. Null while it has it. */
+  const lostBranch = Effect.fn("TaskFolders.lostBranch")(function* (
+    cwd: string,
+    branch: string,
+    sinceSeconds: number,
+  ) {
+    const branches = yield* git.listLocalBranchNames(cwd);
+    if (branches.includes(branch)) return null;
+    // Git skips a reflog it cannot read or parse without a word, so the files are read here.
+    const { stdout } = yield* gitDriver.execute({
+      operation: "TaskFolders.lostBranch",
+      cwd,
+      args: ["rev-parse", "--git-common-dir"],
+    });
+    const logs = path.join(path.resolve(cwd, stdout.trim()), "logs");
+    const read = (owner: string | null) =>
+      fileSystem
+        .readFileString(
+          owner === null ? path.join(logs, "HEAD") : path.join(logs, "refs/heads", owner),
+        )
+        .pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.map((text) => ({ owner, text })),
+        );
+    const lost = findLostBranch(
+      branch,
+      yield* Effect.forEach([null, ...branches], read, { concurrency: REFLOG_CONCURRENCY }),
+      sinceSeconds,
+    );
+    if (lost.kind === "unreadable")
+      yield* Effect.logWarning("Could not read what became of a thread's branch", { cwd, branch });
+    return lost;
+  });
+
+  /**
+   * Whether the repository may hold work of a thread on `branch`: it was pushed, its start does
+   * not have all of its commits, or a snapshot of a turn has changes that were never committed. A
+   * start that is unknown, a branch that was renamed or whose reflog cannot be read, or a
+   * repository that cannot be read, counts as work.
+   */
+  const mayHoldWork = Effect.fn("TaskFolders.mayHoldWork")(
+    function* (
+      cwd: string,
+      branch: string,
+      snapshotRefs: ReadonlyArray<string>,
+      lost: LostBranch | null,
+    ) {
+      if ((yield* git.resolvePublishedBranchRef(cwd, branch)) !== null) return true;
+      if (lost !== null) return lost.kind !== "deleted" || snapshotRefs.length > 0;
+      if (yield* holdsUncommittedSnapshot(cwd, branch, snapshotRefs)) return true;
+      const recordedRef = yield* gitDriver.readConfigValue(
+        cwd,
+        `branch.${branch}.concordia-merge-base-ref`,
+      );
+      const recordedName = yield* gitDriver.readBranchBase(cwd, branch);
+      const starts = [
+        ...(recordedRef === null ? [] : [recordedRef]),
+        ...(recordedName === null || recordedName === branch ? [] : [`refs/heads/${recordedName}`]),
+      ];
+      for (const start of starts) {
+        const contained = yield* gitDriver.execute({
+          operation: "TaskFolders.mayHoldWork",
+          cwd,
+          args: ["merge-base", "--is-ancestor", `refs/heads/${branch}`, start],
+          allowNonZeroExit: true,
+        });
+        if (contained.exitCode === 0) return false;
+      }
+      return true;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not tell whether a repository holds work of a thread", {
+        cause,
+      }).pipe(Effect.as(true)),
+    ),
+  );
+
+  /** The repositories a resumed thread needs; see `restore`. */
+  const neededRepositories = Effect.fn("TaskFolders.neededRepositories")(function* (
+    taskFolder: TaskFolder,
+    repositories: ReadonlyArray<TaskFolderRepository>,
+    branch: string,
+    lostBranches: ReadonlyMap<string, LostBranch | null>,
+  ) {
+    // Where each repository's snapshots are, for every thread of the folder. Null: unknown.
+    const snapshotRefs = yield* worktreeThreadIds(taskFolder.root).pipe(
+      Effect.flatMap((threadIds) =>
+        Effect.forEach(threadIds, (threadId) => projections.getCheckpointContext(threadId)),
+      ),
+      Effect.map((contexts) =>
+        contexts.flatMap(({ checkpoints, checkpointScopes }) => {
+          const repositoryOf = new Map(
+            checkpointScopes.map((scope) => [scope.id, scope.repositoryPath]),
+          );
+          return checkpoints.map(({ scopeId, ref }) => ({
+            repositoryPath: repositoryOf.get(scopeId),
+            // A scope's snapshots share the folder their refs are in.
+            refs: ref.slice(0, ref.lastIndexOf("/") + 1),
+          }));
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const needed = new Set(
+      yield* Effect.filter(
+        repositories,
+        Effect.fnUntraced(function* (repository) {
+          if (repository.chosen === true) return true;
+          // Anything at its place, even without a checkout, may be the thread's.
+          if (yield* occupied(repository.worktreePath)) return true;
+          // Another thread's working folder may be inside it, as may this one's.
+          const inUse = yield* worktreeThreadIds(repository.worktreePath).pipe(
+            Effect.map((threadIds) => threadIds.length > 0),
+            Effect.orElseSucceed(() => true),
+          );
+          if (inUse || snapshotRefs === null) return true;
+          const refs = snapshotRefs
+            .filter((entry) => entry.repositoryPath === repository.repositoryPath)
+            .map((entry) => entry.refs);
+          const lost = lostBranches.get(repository.worktreePath);
+          // Its branches could not be listed.
+          if (lost === undefined) return true;
+          return yield* mayHoldWork(repository.repositoryPath, branch, [...new Set(refs)], lost);
+        }),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      ),
+    );
+    // A plain folder holds nothing of its own, so the thread keeps one repository to work in.
+    if (needed.size === 0 && !taskFolder.projectIsWorktree && repositories[0] !== undefined)
+      needed.add(repositories[0]);
+    return repositories.filter(
+      (repository) =>
+        needed.has(repository) ||
+        // One that holds a needed repository comes back with it.
+        [...needed].some((inner) =>
+          isWithinRoot(path, inner.worktreePath, repository.worktreePath),
+        ),
+    );
+  });
+
+  /** The branch of each missing checkout, by its place. One whose branches cannot be read is absent. */
+  const findLostBranches = Effect.fn("TaskFolders.findLostBranches")(function* (
+    taskFolder: TaskFolder,
+    checkouts: ReadonlyArray<TaskFolderCheckout>,
+    branch: string,
+  ) {
+    const missing = yield* Effect.filter(checkouts, ({ worktreePath }) =>
+      Effect.map(isRepository(worktreePath), (there) => !there),
+    );
+    if (missing.length === 0) return new Map<string, LostBranch | null>();
+    const createdAt = yield* store.createdAt(taskFolder.root);
+    // Reflogs count whole seconds.
+    const since = createdAt === null ? 0 : Math.floor(DateTime.toEpochMillis(createdAt) / 1_000);
+    const found = yield* Effect.forEach(
+      missing,
+      ({ worktreePath, repositoryPath }) =>
+        lostBranch(repositoryPath, branch, since).pipe(
+          Effect.map((lost) => [[worktreePath, lost] as const]),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the branches of a thread's repository", {
+              repositoryPath,
+              cause,
+            }).pipe(Effect.as([])),
+          ),
+        ),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    return new Map(found.flat());
+  });
+
+  /** Keeps what the thread's next turn has to tell about branches that are gone. */
+  const noteLostBranches = Effect.fn("TaskFolders.noteLostBranches")(function* (
+    threadId: ThreadId,
+    branch: string,
+    checkouts: ReadonlyArray<TaskFolderCheckout & { readonly name: string }>,
+    kept: ReadonlySet<string>,
+    lostBranches: ReadonlyMap<string, LostBranch | null>,
+  ) {
+    const notices = (yield* Effect.forEach(
+      checkouts,
+      Effect.fnUntraced(function* ({ name, repositoryPath, worktreePath }) {
+        const lost = lostBranches.get(worktreePath) ?? null;
+        if (lost === null) return [];
+        const renamed = lost.kind === "renamed" && lost.exists;
+        const back = kept.has(worktreePath);
+        // The pushed copy is checked out again under the same name: nothing to tell.
+        if (
+          back &&
+          !renamed &&
+          (yield* git
+            .resolvePublishedBranchRef(repositoryPath, branch)
+            .pipe(Effect.orElseSucceed(() => null))) !== null
+        )
+          return [];
+        const notice: OrchestrationV2BranchNotice = {
+          name,
+          repositoryPath,
+          branch,
+          state: !back ? "left_out" : renamed ? "renamed" : "recreated",
+          ...(lost.kind === "renamed" ? { renamedTo: lost.to } : {}),
+        };
+        return [notice];
+      }),
+    )).flat();
+    if (notices.length === 0) return;
+    const earlier = yield* branchNotices(threadId).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning(cause.detail, { threadId, cause }).pipe(Effect.as([])),
+      ),
+    );
+    yield* setBranchNotices(threadId, [
+      ...earlier.filter(
+        (entry) => !notices.some((notice) => notice.repositoryPath === entry.repositoryPath),
+      ),
+      ...notices,
+    ]);
+  });
+
   const restore: TaskFolders["Service"]["restore"] = Effect.fn("TaskFolders.restore")(function* ({
+    threadId,
     taskFolder,
     branch,
     projectCommands,
@@ -2034,6 +2369,41 @@ const make = Effect.gen(function* () {
         repositories = repositories.filter((repository) => !stale.includes(repository));
         yield* store.put({ ...taskFolder, repositories });
       }
+    }
+    const checkouts = [
+      ...(taskFolder.projectIsWorktree
+        ? [
+            {
+              name: path.basename(taskFolder.projectRoot),
+              repositoryPath: taskFolder.projectRoot,
+              worktreePath: taskFolder.projectPath,
+            },
+          ]
+        : []),
+      ...repositories,
+    ];
+    const lostBranches = yield* findLostBranches(taskFolder, checkouts, branch);
+    // A layout command makes its checkouts whatever is recorded, and removal must know them all.
+    const needed =
+      config?.worktreeLayout?.create === undefined
+        ? yield* neededRepositories(taskFolder, repositories, branch, lostBranches)
+        : repositories;
+    yield* noteLostBranches(
+      threadId,
+      branch,
+      checkouts,
+      new Set([taskFolder.projectPath, ...needed.map((repository) => repository.worktreePath)]),
+      lostBranches,
+    );
+    if (needed.length < repositories.length) {
+      yield* Effect.logInfo("Left repositories without work out of a resumed thread's folder", {
+        root: taskFolder.root,
+        repositories: repositories
+          .filter((repository) => !needed.includes(repository))
+          .map((repository) => repository.repositoryPath),
+      });
+      repositories = needed;
+      yield* store.put({ ...taskFolder, repositories });
     }
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
@@ -2088,11 +2458,16 @@ const make = Effect.gen(function* () {
         (yield* trackedFolders(project)).map((folder) => path.resolve(folder.path)),
         isRepository,
       );
+      const onlyFiles = taskFolder.linksOnlyFiles === true;
       // A recorded repository the project no longer tracks still gets its worktree, never a link.
-      yield* linkFolder(taskFolder.projectRoot, taskFolder.projectPath, [
-        ...tracked,
-        ...repositories.map((repository) => repository.repositoryPath),
-      ]).pipe(Effect.mapError(restoreFailed));
+      yield* linkFolder(
+        taskFolder.projectRoot,
+        taskFolder.projectPath,
+        onlyFiles
+          ? repositories.map((repository) => repository.repositoryPath)
+          : [...tracked, ...taskFolder.repositories.map((repository) => repository.repositoryPath)],
+        onlyFiles,
+      ).pipe(Effect.mapError(restoreFailed));
     }
     for (const repository of repositories.toSorted(
       (left, right) => depth(left.worktreePath) - depth(right.worktreePath),
@@ -2130,6 +2505,8 @@ const make = Effect.gen(function* () {
     worktreeThreadIds,
     renameBranch,
     restore,
+    branchNotices,
+    setBranchNotices,
     layoutCommands,
   });
 });

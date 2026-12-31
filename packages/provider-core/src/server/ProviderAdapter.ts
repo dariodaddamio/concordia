@@ -65,6 +65,8 @@ export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
   ),
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */
   extraRoots: Schema.Array(Schema.String),
+  /** The project folder `cwd` is a partial copy of. Not granted: the agent is only told of it. */
+  originalRoot: Schema.optional(Schema.String),
 });
 export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorkspace.Type;
 

@@ -86,6 +86,11 @@ export function buildWorkspaceInstructions(
     ...(runtimePolicy.cwd === null
       ? []
       : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
+    ...(workspace.originalRoot === undefined
+      ? []
+      : [
+          `- Original project folder: ${folderPath(workspace.originalRoot)}. Folders missing from your copy are only there.`,
+        ]),
   ];
   const tail = ["</workspace_folders>"];
   const entries = workspace.folders.map(

@@ -57,6 +57,7 @@ import {
   ProviderOptionSelectionValue,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
 import { AccountRole, ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -209,6 +210,14 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
       description:
         "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
     }),
+  ),
+  repositories: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString)
+      .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
+      .annotate({
+        description:
+          "'worktree' only: the repositories the child gets, by path or folder name. Required when the project folder holds several.",
+      }),
   ),
   mode: Schema.optional(
     Schema.Literals(["async", "wait"]).annotate({

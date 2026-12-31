@@ -707,6 +707,11 @@ export default defineConfig({
         },
       },
       {
+        files: ["apps/server/src/**"],
+        excludeFiles: ["**/*.{test,testkit}.ts"],
+        rules: { "concordia/no-recursive-rm-sync": "error" },
+      },
+      {
         // Raw ResizeObserver state commits miss the paint; observeResize flushes derived layout together.
         files: ["apps/web/src/**"],
         excludeFiles: [

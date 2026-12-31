@@ -27,6 +27,7 @@ import {
   type ServerProvider,
   ThreadId,
   TurnItemId,
+  TaskFolderError,
 } from "@concordia/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -83,7 +84,10 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 // would for a local child.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true });
+const box = descriptorOf("environment-box", "Box", {
+  runScopedThreadWait: true,
+  delegatedTaskRepositories: true,
+});
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
@@ -94,7 +98,8 @@ const modelSelection = { instanceId, model: "gpt-5.4" };
 type LaunchedWith = Pick<
   ThreadLaunch.ThreadLaunchInput,
   "modelSelection" | "runtimeMode" | "interactionMode"
->;
+> &
+  Partial<Pick<ThreadLaunch.ThreadLaunchInput, "workspaceStrategy">>;
 
 /** The thread the box launches for the task, which the test finishes. */
 interface TimelineEntry {
@@ -217,7 +222,8 @@ const boxProjects: ReadonlyArray<Project> = [
   {
     id: boxProject,
     title: "app",
-    workspaceRoot: "/srv/app",
+    // A plain folder that is there on every machine: a launch asks Git about it.
+    workspaceRoot: "/",
     repositoryIdentity: {
       canonicalKey: "github.com/acme/app",
       locator: {
@@ -690,6 +696,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
+        checkWorktreeBase: () => Effect.void,
+        childWorktreeRepositories: ({ repositories = [] }) =>
+          repositories.length === 0
+            ? Effect.fail(
+                new TaskFolderError({
+                  operation: "plan",
+                  detail: "This project holds 2 repositories: api, web.",
+                }),
+              )
+            : Effect.succeed(repositories.map((name) => ({ path: `/srv/app/${name}` }))),
         launch: (input) =>
           Ref.get(thread.runless).pipe(
             Effect.flatMap((runless) =>
@@ -702,6 +718,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
                     modelSelection: input.modelSelection,
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,
+                    ...(input.workspaceStrategy.type === "worktree"
+                      ? { workspaceStrategy: input.workspaceStrategy }
+                      : {}),
                   }),
                 ),
                 Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
@@ -1314,6 +1333,40 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         state: "acknowledged",
         observedByRunId: parentRunId,
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a worktree task there gets the repositories named, or is refused", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, b, a } = yield* setupDelegation();
+      const delegate = (repositories?: ReadonlyArray<string>) =>
+        a.call("delegate_task", {
+          task: "Fix the api.",
+          target: { environmentId: box.environmentId },
+          isolation: "worktree",
+          ...(repositories === undefined ? {} : { repositories }),
+          mode: "async",
+        });
+      const unnamed = yield* delegate();
+      expect(JSON.stringify(unnamed.content)).toContain("holds 2 repositories: api, web.");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      const named = yield* delegate(["api"]);
+      expect(named.isError, JSON.stringify(named.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
+        type: "worktree",
+        repositories: [{ path: "/srv/app/api" }],
+        linksOnlyFiles: true,
+      });
+
+      // An older box would drop the names and copy its default selection.
+      yield* Ref.set(b.descriptor, olderBox);
+      yield* Ref.set(thread.launched, null);
+      const older = yield* delegate(["api"]);
+      expect(JSON.stringify(older.content)).toContain("does not yet support `repositories`");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -15,6 +15,7 @@ export function enableCliCompileCache(): void {
       // AppImage paths change each launch. Older shims cached anyway, filling Node's engine folders.
       for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
         if (entry.isDirectory() && /^v\d/.test(entry.name)) {
+          // oxlint-disable-next-line concordia/no-recursive-rm-sync -- Node's own compile cache, which holds no links
           NodeFS.rmSync(NodePath.join(directory, entry.name), { recursive: true, force: true });
         }
       }

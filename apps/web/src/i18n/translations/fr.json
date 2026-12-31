@@ -10257,6 +10257,62 @@
   "c186a804cc67f057": "Ouvrir l’approbation",
   "f7a70ef48552c98f": "Ouvrir la question",
   "ee6e557bb8c2d251": "Sur l’ordinateur du chat",
+  "a2ccb94331cf7313": "Les dossiers de ce fil ont été restaurés, mais tout n’est pas comme avant.",
+  "278dee36e8e87105": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Ce dépôt est de retour, mais sur une nouvelle branche portant l’ancien nom ",
+          ["branch"],
+          ". Le travail précédent se trouve sur la branche renommée :"
+        ],
+        "other": [
+          "Ces dépôts sont de retour, mais sur une nouvelle branche portant l’ancien nom ",
+          ["branch"],
+          ". Le travail précédent se trouve sur la branche renommée :"
+        ]
+      }
+    ]
+  ],
+  "5eddbbc95400d143": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Ce dépôt est de retour, mais sur une nouvelle branche portant l’ancien nom ",
+          ["branch"],
+          ". La branche précédente est introuvable :"
+        ],
+        "other": [
+          "Ces dépôts sont de retour, mais sur une nouvelle branche portant l’ancien nom ",
+          ["branch"],
+          ". La branche précédente est introuvable :"
+        ]
+      }
+    ]
+  ],
+  "27d1091a0bf3ccc6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Ce dépôt n’a pas été restauré, car la branche ",
+          ["branch"],
+          " n’existe plus. Le dossier d’origine du projet :"
+        ],
+        "other": [
+          "Ces dépôts n’ont pas été restaurés, car la branche ",
+          ["branch"],
+          " n’existe plus. Les dossiers d’origine du projet :"
+        ]
+      }
+    ]
+  ],
+  "51deabcfcdec60fb": [["name"], ", dernier nom connu : ", ["renamedTo"]],
   "9ac6bebc42b426de": "Reprendre",
   "426354e32729bb5a": "Effacer",
   "0e3886b02fb92ae3": "L’agent ne répond pas à l’arrêt",

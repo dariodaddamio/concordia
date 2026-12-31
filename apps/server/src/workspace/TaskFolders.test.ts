@@ -109,6 +109,7 @@ const create = Effect.fnUntraced(function* (
   branch: string,
   repositories?: ReadonlyArray<{ readonly path: string }>,
   baseBranch?: string,
+  linksOnlyFiles?: boolean,
 ) {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const plan = yield* taskFolders.plan({ projectId, repositories });
@@ -119,9 +120,14 @@ const create = Effect.fnUntraced(function* (
     projectStart: { refName: "main", baseRefName: "main" },
     baseBranch,
     startFromOrigin: false,
+    linksOnlyFiles,
     projectCommands: "permitted",
   });
 });
+
+// A junction on Windows, as the service makes them; elsewhere the type is ignored.
+const linkFolderTo = (original: string, link: string) =>
+  Effect.promise(() => NodeFSP.symlink(original, link, "junction"));
 
 const withState = <A, E>(
   test: (
@@ -173,8 +179,14 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
               repositoryPath: api,
               worktreePath: path.join(root, "services", "api"),
               name: "api",
+              chosen: true,
             },
-            { repositoryPath: web, worktreePath: path.join(root, "web"), name: "web" },
+            {
+              repositoryPath: web,
+              worktreePath: path.join(root, "web"),
+              name: "web",
+              chosen: true,
+            },
           ],
         },
       );
@@ -266,7 +278,12 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
       assert.equal(taskFolder.projectPath, path.join(taskFolder.root, "ctx"));
       assert.isTrue(taskFolder.projectIsWorktree);
       assert.deepEqual(taskFolder.repositories, [
-        { repositoryPath: app, worktreePath: path.join(taskFolder.root, "app"), name: "app" },
+        {
+          repositoryPath: app,
+          worktreePath: path.join(taskFolder.root, "app"),
+          name: "app",
+          chosen: true,
+        },
       ]);
       // `../app` from the thread's folder is the thread's own checkout of it.
       assert.equal(
@@ -524,6 +541,7 @@ symlinkSync(checkout, folder, process.platform === "win32" ? "junction" : "dir")
       });
       assert.deepEqual(kept, []);
       yield* taskFolders.restore({
+        threadId,
         taskFolder,
         branch: "feature",
         projectCommands: "permitted",
@@ -781,6 +799,7 @@ it.live("leaves a project's layout commands out for a request that may not run t
       yield* fileSystem.remove(path.join(taskFolder.root, "api"), { recursive: true });
       yield* run(api, "worktree", "prune");
       yield* taskFolders.restore({
+        threadId,
         taskFolder,
         branch: "feature",
         projectCommands: "request-not-permitted",
@@ -901,6 +920,7 @@ it.live.each([{ linked: false }])(
         yield* fileSystem.remove(taskFolder.root, { recursive: true });
         yield* run(mono, "worktree", "prune");
         yield* taskFolders.restore({
+          threadId,
           taskFolder,
           branch: "feature",
           projectCommands: "permitted",
@@ -1402,6 +1422,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       yield* fileSystem.copy(moved, webWorktree);
       const refused = yield* taskFolders
         .restore({
+          threadId,
           taskFolder: (yield* taskFolders.find(root))!,
           branch: "feature",
           projectCommands: "permitted",
@@ -1414,6 +1435,257 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       );
     }),
   ),
+);
+
+it.live("lays a delegated task's folder out, and back, without a link to any project folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, linksTo } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/services/api");
+      const web = yield* repository("shop/apps/web");
+      yield* fileSystem.makeDirectory(path.join(shop, "notes"));
+      yield* fileSystem.makeDirectory(path.join(shop, "services", "shared"));
+      yield* fileSystem.writeFileString(path.join(shop, "notes", "kept.md"), "original\n");
+      yield* fileSystem.writeFileString(path.join(shop, "AGENTS.md"), "root rules\n");
+      yield* linkFolderTo(path.join(shop, "notes"), path.join(shop, "alias"));
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api, web);
+      const { taskFolder } = yield* create("feature", [{ path: api }], undefined, true);
+      const { root } = taskFolder;
+      const laidOut = Effect.gen(function* () {
+        assert.sameMembers(yield* fileSystem.readDirectory(root), ["AGENTS.md", "services"]);
+        assert.deepEqual(yield* fileSystem.readDirectory(path.join(root, "services")), ["api"]);
+        assert.isTrue(yield* linksTo(path.join(root, "AGENTS.md"), path.join(shop, "AGENTS.md")));
+      });
+      yield* laidOut;
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      assert.isFalse(yield* fileSystem.exists(root));
+      yield* taskFolders.restore({
+        threadId,
+        taskFolder: (yield* taskFolders.find(root))!,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: ({ repositoryPath, worktreePath }) =>
+          run(repositoryPath, "worktree", "add", worktreePath, "feature"),
+      });
+      yield* laidOut;
+    }),
+  ),
+);
+
+it.live("resumes with the repositories someone chose, or else those that hold work", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const store = yield* TaskFolderStore.TaskFolderStore;
+      const shop = path.join(tmp, "shop");
+      const names = ["committed", "merged", "pushed", "unknown", "untouched"];
+      const repositories = yield* Effect.forEach(names, (name) => repository(`shop/${name}`));
+      const [committed, merged, pushed, unknown] = repositories as [string, string, string, string];
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(...repositories);
+
+      const cleanUpAndResume = Effect.fnUntraced(function* (root: string, branch: string) {
+        yield* taskFolders.remove({
+          root,
+          force: false,
+          forget: false,
+          projectCommands: "permitted",
+        });
+        assert.isFalse(yield* fileSystem.exists(root));
+        yield* taskFolders.restore({
+          threadId,
+          taskFolder: (yield* taskFolders.find(root))!,
+          branch,
+          projectCommands: "permitted",
+          recreate: ({ repositoryPath, worktreePath }) =>
+            run(repositoryPath, "worktree", "add", worktreePath, branch),
+        });
+        return (yield* fileSystem.readDirectory(root)).toSorted();
+      });
+      const commitIn = Effect.fnUntraced(function* (folder: string) {
+        yield* fileSystem.writeFileString(path.join(folder, "work.txt"), "work\n");
+        yield* run(folder, "add", ".");
+        yield* run(folder, "commit", "-m", "work");
+      });
+
+      const chosen = (yield* create(
+        "chosen",
+        repositories.map((folder) => ({ path: folder })),
+      )).taskFolder;
+      assert.deepEqual(yield* cleanUpAndResume(chosen.root, "chosen"), names);
+
+      const { taskFolder: old } = yield* create("old");
+      // As a record from before the choice was kept.
+      yield* store.put({
+        ...old,
+        repositories: old.repositories.map(({ chosen: _, ...entry }) => entry),
+      });
+      yield* commitIn(path.join(old.root, "committed"));
+      yield* commitIn(path.join(old.root, "merged"));
+      yield* run(merged, "merge", "old");
+      const remote = path.join(tmp, "pushed.git");
+      yield* run(tmp, "init", "--bare", remote);
+      yield* run(pushed, "remote", "add", "origin", remote);
+      yield* run(pushed, "push", "origin", "old");
+      for (const key of ["concordia-merge-base", "concordia-merge-base-ref"])
+        yield* run(unknown, "config", "--unset", `branch.old.${key}`).pipe(Effect.ignore);
+      const held = ["committed", "pushed", "unknown"];
+      assert.deepEqual(yield* cleanUpAndResume(old.root, "old"), held);
+      assert.isTrue(
+        yield* fileSystem.exists(path.join(old.root, "committed", "work.txt")),
+        "the thread's work is back",
+      );
+      assert.sameMembers(
+        (yield* taskFolders.find(old.root))!.repositories.map((entry) => entry.name),
+        held,
+      );
+      // Nor does a later resume bring the others back; their branches stay.
+      assert.deepEqual(yield* cleanUpAndResume(old.root, "old"), held);
+      for (const folder of repositories)
+        assert.include((yield* run(folder, "branch", "--list", "old")).trim(), "old");
+
+      // A thread without work anywhere still gets a repository to work in.
+      const { taskFolder: idle } = yield* create("idle");
+      assert.lengthOf(yield* cleanUpAndResume(idle.root, "idle"), 1);
+      assert.equal(yield* run(committed, "symbolic-ref", "--short", "HEAD"), "main");
+    }),
+  ),
+);
+
+it.live("a resume tells a renamed branch from a deleted one, and doubts what it cannot read", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const shop = path.join(tmp, "shop");
+      const names = ["again", "deleted", "older", "renamed", "unreadable", "untouched", "worked"];
+      const folders = Object.fromEntries(
+        yield* Effect.forEach(names, (name) =>
+          repository(`shop/${name}`).pipe(Effect.map((folder) => [name, folder] as const)),
+        ),
+      ) as Record<string, string>;
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(...Object.values(folders));
+      const { taskFolder } = yield* create("feature");
+      const { root } = taskFolder;
+      yield* fileSystem.writeFileString(path.join(root, "worked", "work.txt"), "work\n");
+      yield* run(path.join(root, "worked"), "add", ".");
+      yield* run(path.join(root, "worked"), "commit", "-m", "work");
+      const removeFolder = taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      yield* removeFolder;
+      yield* run(folders.renamed!, "branch", "-m", "feature", "kept/work");
+      yield* run(folders.again!, "branch", "-m", "feature", "first");
+      yield* run(folders.again!, "branch", "-m", "first", "second");
+      yield* run(folders.again!, "branch", "-c", "second", "copy");
+      yield* run(folders.deleted!, "branch", "-D", "feature");
+      yield* run(folders.unreadable!, "branch", "-D", "feature");
+      const log = (name: string, branch: string) =>
+        path.join(folders[name]!, ".git", "logs", "refs", "heads", branch);
+      yield* fileSystem.writeFileString(log("unreadable", "main"), "not a reflog\n");
+      // Renamed long before the thread began, so it was another branch with the same name.
+      yield* run(folders.older!, "branch", "-m", "feature", "archive");
+      const archived = yield* fileSystem.readFileString(log("older", "archive"));
+      yield* fileSystem.writeFileString(
+        log("older", "archive"),
+        archived.replaceAll(/> \d+ /g, "> 1000000000 "),
+      );
+
+      const resume = Effect.gen(function* () {
+        yield* taskFolders.restore({
+          threadId,
+          taskFolder: (yield* taskFolders.find(root))!,
+          branch: "feature",
+          projectCommands: "permitted",
+          recreate: ({ repositoryPath, worktreePath }) =>
+            run(repositoryPath, "worktree", "add", "-B", "feature", worktreePath),
+        });
+      });
+      yield* resume;
+
+      const back = ["again", "renamed", "unreadable", "worked"];
+      assert.deepEqual((yield* fileSystem.readDirectory(root)).toSorted(), back);
+      assert.sameMembers(
+        (yield* taskFolders.find(root))!.repositories.map((entry) => entry.name),
+        back,
+      );
+      const notice = (name: string, state: string, renamedTo?: string) => ({
+        name,
+        repositoryPath: folders[name]!,
+        branch: "feature",
+        state,
+        ...(renamedTo === undefined ? {} : { renamedTo }),
+      });
+      const expected = [
+        notice("again", "renamed", "second"),
+        notice("deleted", "left_out"),
+        notice("older", "left_out"),
+        notice("renamed", "renamed", "kept/work"),
+        notice("unreadable", "recreated"),
+      ];
+      assert.deepEqual((yield* taskFolders.branchNotices(threadId)).toSorted(byName), expected);
+      // A restore with nothing missing neither repeats nor loses them.
+      yield* resume;
+      assert.deepEqual((yield* taskFolders.branchNotices(threadId)).toSorted(byName), expected);
+    }),
+  ),
+);
+
+it.live.each([{ force: true }, { force: false }])(
+  "removing a task folder (force: $force) leaves what its links point to",
+  ({ force }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository } = yield* fixture;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        const outside = path.join(tmp, "outside");
+        yield* fileSystem.makeDirectory(path.join(outside, "deep"), { recursive: true });
+        yield* fileSystem.writeFileString(path.join(outside, "deep", "kept.txt"), "kept\n");
+        yield* fileSystem.writeFileString(path.join(api, ".git", "info", "exclude"), "ignored/\n");
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        const { taskFolder } = yield* create("feature");
+        const { root } = taskFolder;
+        yield* linkFolderTo(outside, path.join(root, "linked"));
+        const ignored = path.join(root, "api", "ignored");
+        yield* fileSystem.makeDirectory(ignored);
+        yield* linkFolderTo(outside, path.join(ignored, "linked"));
+        if (force) {
+          const drafts = path.join(root, "drafts");
+          yield* fileSystem.makeDirectory(drafts);
+          yield* fileSystem.writeFileString(path.join(drafts, "draft.md"), "mine\n");
+          yield* linkFolderTo(outside, path.join(drafts, "linked"));
+        }
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const { kept } = yield* taskFolders.remove({
+          root,
+          force,
+          forget: true,
+          projectCommands: "permitted",
+        });
+        assert.deepEqual(kept, []);
+        assert.isFalse(yield* fileSystem.exists(root));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(outside, "deep", "kept.txt")),
+          "kept\n",
+        );
+      }),
+    ),
 );
 
 it.live("keeps a repository git will not remove and removes the rest", () =>
@@ -1557,6 +1829,7 @@ it.live("removes and restores a thread folder without layout commands nobody app
       yield* fileSystem.remove(kept!.worktree.path, { recursive: true });
       yield* run(project, "worktree", "prune");
       yield* taskFolders.restore({
+        threadId,
         taskFolder: keptFolder,
         branch: "kept",
         projectCommands: "permitted",
@@ -1582,6 +1855,7 @@ it.live("removes and restores a thread folder without layout commands nobody app
       yield* fileSystem.remove(kept!.worktree.path, { recursive: true });
       yield* run(project, "worktree", "prune");
       yield* taskFolders.restore({
+        threadId,
         taskFolder: keptFolder,
         branch: "kept",
         projectCommands: "permitted",
@@ -1752,6 +2026,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         const { taskFolder } = yield* create("feature", [{ path: nested }]);
         const taskFolders = yield* TaskFolders.TaskFolders;
         yield* taskFolders.restore({
+          threadId,
           taskFolder,
           branch: "feature",
           projectCommands: "permitted",

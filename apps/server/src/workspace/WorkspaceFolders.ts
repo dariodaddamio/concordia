@@ -45,6 +45,8 @@ export interface ThreadWorkspace {
   readonly folders: ReadonlyArray<ThreadFolder>;
   /** Paths of the folders outside the thread's cwd, which an agent needs granted to reach. */
   readonly extraRoots: ReadonlyArray<string>;
+  /** The plain project folder a task folder stands in for; what the copy lacks is only there. */
+  readonly originalRoot?: string;
 }
 
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
@@ -643,7 +645,11 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: DETECTION_CONCURRENCY },
     );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    return {
+      folders,
+      extraRoots: [...new Set(outside.flat())],
+      ...(taskFolder.projectIsWorktree ? {} : { originalRoot: taskFolder.projectRoot }),
+    };
   });
 
   const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(

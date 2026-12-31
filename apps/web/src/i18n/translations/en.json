@@ -10054,6 +10054,62 @@
   "c186a804cc67f057": "Open approval",
   "f7a70ef48552c98f": "Open question",
   "ee6e557bb8c2d251": "On the chat's computer",
+  "a2ccb94331cf7313": "The folders of this chat were restored, but not everything is as before.",
+  "278dee36e8e87105": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "This repository is back, but on a new branch with the old name ",
+          ["branch"],
+          ". The earlier work is on the renamed branch:"
+        ],
+        "other": [
+          "These repositories are back, but on a new branch with the old name ",
+          ["branch"],
+          ". The earlier work is on the renamed branch:"
+        ]
+      }
+    ]
+  ],
+  "5eddbbc95400d143": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "This repository is back, but on a new branch with the old name ",
+          ["branch"],
+          ". The earlier branch was not found:"
+        ],
+        "other": [
+          "These repositories are back, but on a new branch with the old name ",
+          ["branch"],
+          ". The earlier branch was not found:"
+        ]
+      }
+    ]
+  ],
+  "27d1091a0bf3ccc6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "This repository was not put back, because the branch ",
+          ["branch"],
+          " no longer exists. The original project folder:"
+        ],
+        "other": [
+          "These repositories were not put back, because the branch ",
+          ["branch"],
+          " no longer exists. The original project folders:"
+        ]
+      }
+    ]
+  ],
+  "51deabcfcdec60fb": [["name"], ", last known as ", ["renamedTo"]],
   "9ac6bebc42b426de": "Resume",
   "426354e32729bb5a": "Clear",
   "0e3886b02fb92ae3": "Agent not responding to Stop",

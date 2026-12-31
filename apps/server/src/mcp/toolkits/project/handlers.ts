@@ -568,7 +568,7 @@ const launchesThread = McpToolAccess.startsThreads(
           : workspaceStrategy;
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
       // worktree_handoff do. Otherwise a stale local branch silently becomes the base.
-      const strategy =
+      let strategy =
         projectSettings !== undefined &&
         requestedStrategy?.type === "worktree" &&
         requestedStrategy.startFromOrigin === undefined
@@ -577,6 +577,36 @@ const launchesThread = McpToolAccess.startsThreads(
               startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
             }
           : requestedStrategy;
+      // A linked environment's delegated task follows delegate_task's rules for repositories here.
+      if (
+        !replaying &&
+        strategy?.type === "worktree" &&
+        linkOrigin !== undefined &&
+        input.delegatedFrom !== undefined
+      ) {
+        const names = (strategy.repositories ?? []).map((repository) => repository.path);
+        const repositories = yield* ThreadLaunch.ThreadLaunchService.pipe(
+          Effect.flatMap((launches) =>
+            launches.childWorktreeRepositories({
+              projectId,
+              parentWorktreePath: null,
+              repositories: names,
+            }),
+          ),
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `${error.detail} Or use isolation "shared" to work in the project folder there. No thread was created.`,
+              }),
+          ),
+        );
+        strategy = {
+          ...strategy,
+          linksOnlyFiles: true,
+          ...(names.length === 0 ? {} : { repositories }),
+        };
+      }
       // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
       if (!replaying && strategy?.type === "worktree")
         yield* ThreadLaunch.ThreadLaunchService.pipe(

@@ -23,6 +23,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { makeAddCheckout } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
@@ -146,6 +147,7 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const addCheckout = yield* makeAddCheckout;
 
     // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
@@ -321,18 +323,15 @@ export const layer: Layer.Layer<
         yield* ensureProviderCanOpen;
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
         yield* taskFolders.restore({
+          threadId: input.threadId,
           taskFolder,
           branch,
           projectCommands: TaskFolders.projectCommandsForLink(context.thread.linkOrigin),
-          recreate: (checkout) =>
-            gitWorkflow.pruneWorktrees({ cwd: checkout.repositoryPath }).pipe(
-              Effect.andThen(
-                gitWorkflow.createWorktree(
-                  { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
-                  // The restore that follows needs index.lock.
-                  { refreshIndexBeforeReturning: true },
-                ),
-              ),
+          recreate: ({ repositoryPath, worktreePath }) =>
+            addCheckout(
+              { cwd: repositoryPath, worktreePath, branch },
+              // The restore that follows needs index.lock.
+              { refreshIndexBeforeReturning: true },
             ),
         });
       } else if (worktreePath != null && branch != null) {

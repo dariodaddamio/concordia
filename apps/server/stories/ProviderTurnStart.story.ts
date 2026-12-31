@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type ThreadId } from "@concordia/contracts";
@@ -5,6 +6,17 @@ import * as ProviderAdapter from "@concordia/provider-core/server/ProviderAdapte
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../src/config.ts";
+import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../src/workspace/TaskFolders.ts";
+import {
+  layerTaskFoldersWithGit,
+  taskFoldersTestProjectId,
+  type TaskFoldersTestState,
+} from "../src/workspace/TaskFolders.testkit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -125,6 +137,128 @@ describe("Spec: Provider turn startup", () => {
 
       Story.when(Thread.send(side, "Follow-up without copied context")),
       Story.turnStarts(side, "Follow-up without copied context"),
+    );
+  });
+
+  it.effect("tells the person and the agent once which repositories a resumed chat lost", () => {
+    const thread = Thread.ref("lost-branches");
+    const branch = "feature/lost";
+    const state: TaskFoldersTestState = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+    };
+    const layerGit = GitVcsDriver.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "lost-branches-" })),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+        git.execute({ operation: "lost-branches", cwd, args });
+      const tmp = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "lost-branches-" }),
+      );
+      const shop = path.join(tmp, "shop");
+      const names = ["deleted", "renamed", "untouched", "worked"];
+      for (const name of names) {
+        const folder = path.join(shop, name);
+        yield* fs.makeDirectory(folder, { recursive: true });
+        yield* run(folder, "init", "-b", "main");
+        yield* run(folder, "config", "user.email", "story@example.test");
+        yield* run(folder, "config", "user.name", "Story");
+        yield* run(folder, "commit", "--allow-empty", "-m", "initial");
+      }
+      state.workspaceRoot = shop;
+      state.trackedFolders = names.map((name) => ({ name, path: path.join(shop, name) }));
+      const plan = yield* taskFolders.plan({ projectId: taskFoldersTestProjectId });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch,
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const { root } = taskFolder;
+      yield* run(path.join(root, "worked"), "commit", "--allow-empty", "-m", "work");
+      yield* taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      yield* run(path.join(shop, "renamed"), "branch", "-m", branch, "feature/found");
+      yield* run(path.join(shop, "deleted"), "branch", "-D", branch);
+
+      const original = path.join(shop, "deleted");
+      const text = [
+        `This repository was not put back, because the branch ${branch} no longer exists. The original project folder:`,
+        `- deleted: ${original}`,
+        `This repository is back, but on a new branch with the old name ${branch}. The earlier work is on the renamed branch:`,
+        "- renamed: feature/found",
+      ].join("\n");
+      const rows = Story.projection(thread, ({ runs, turnItems }) => {
+        const shown = turnItems.filter((item) => item.type === "system_notice");
+        assert.deepEqual(
+          shown.map((item) => ({
+            message: item.message,
+            onTurn: runs.findIndex((candidate) => candidate.id === item.runId),
+            notices: item.branchNotices,
+          })),
+          [
+            {
+              message: text,
+              // The failed turn showed it first; the retry took the row along.
+              onTurn: 1,
+              notices: [
+                { name: "deleted", repositoryPath: original, branch, state: "left_out" },
+                {
+                  name: "renamed",
+                  repositoryPath: path.join(shop, "renamed"),
+                  branch,
+                  state: "renamed",
+                  renamedTo: "feature/found",
+                },
+              ],
+            },
+          ],
+        );
+      });
+      const literal = (value: string) => value.replaceAll(/[^\w\s]/g, "\\$&");
+      const told = (message: string) => new RegExp(`${literal(text)}[\\s\\S]*${literal(message)}$`);
+      yield* Story.make({
+        name: "lost-branches",
+        taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+      })(
+        Story.when(Thread.create(thread, { branch, worktreePath: root })),
+        Story.when(Thread.send(thread, "Go on")),
+        Story.call(Provider.startTurn, { threadId: thread, text: told("Go on") }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.when(Thread.send(thread, "Try again")),
+        Story.turnStarts(thread, told("Try again")),
+        rows,
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "And now this")),
+        Story.turnStarts(thread, "And now this"),
+        rows,
+      );
+      assert.deepEqual((yield* fs.readDirectory(root)).toSorted(), ["renamed", "worked"]);
+      assert.equal(
+        (yield* run(path.join(root, "renamed"), "branch", "--show-current")).stdout.trim(),
+        branch,
+      );
+    }).pipe(
+      Effect.provide(
+        layerTaskFoldersWithGit(state).pipe(Layer.provideMerge(layerGit), Layer.orDie),
+      ),
+      Effect.scoped,
     );
   });
 

@@ -44,6 +44,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
+  TaskFolderError,
 } from "@concordia/contracts";
 import * as ProviderContinuationRequests from "@concordia/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@concordia/provider-testing/replayWorkspace";
@@ -3230,6 +3231,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         // The parent works in its task folder on its own branch; the project folder is not a repository.
         const workspaceRoot = "/work/several-repos";
         const commands: Array<OrchestrationV2ServerCommand> = [];
+        let accepted = false;
         const task = makeSubagent({
           id: taskId,
           threadId: parentThreadId,
@@ -3247,14 +3249,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           });
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const result = yield* service
-            .delegateTask(scope, {
-              task: "Add a line to a/README.md.",
-              isolation: "worktree",
-              mode: "async",
-              clientRequestId: "worktree-several-repos-parent-branch",
-            })
-            .pipe(Effect.result);
+          const delegate = (input: {
+            readonly isolation?: "worktree" | "shared";
+            readonly repositories?: ReadonlyArray<string>;
+          }) =>
+            service
+              .delegateTask(scope, {
+                task: "Add a line to a/README.md.",
+                isolation: "worktree",
+                mode: "async",
+                clientRequestId: "worktree-several-repos-parent-branch",
+                ...input,
+              })
+              .pipe(Effect.result);
+          // Refused calls create nothing.
+          const unnamed = yield* delegate({});
+          assert.include(
+            Result.isFailure(unnamed) ? unnamed.failure.message : "",
+            'holds 2 repositories: a, b. Or use isolation "shared"',
+          );
+          const shared = yield* delegate({ isolation: "shared", repositories: ["a"] });
+          assert.include(Result.isFailure(shared) ? shared.failure.message : "", "`repositories`");
+          assert.lengthOf(commands, 0);
+          const result = yield* delegate({ repositories: ["a"] });
           assert.isTrue(
             Result.isSuccess(result),
             `worktree isolation was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
@@ -3262,7 +3279,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.deepInclude((commands[0] as { workspaceStrategy?: object }).workspaceStrategy, {
             baseRef: "feature/parent",
             repositories: [{ path: `${workspaceRoot}/a` }],
+            linksOnlyFiles: true,
           });
+          // A retry of the accepted call replays it, whatever the project holds by now.
+          accepted = true;
+          const retried = yield* delegate({});
+          assert.isTrue(Result.isSuccess(retried));
+          assert.equal(commands[1]?.commandId, commands[0]?.commandId);
         }).pipe(
           Effect.provide(
             layerOrchestratorMcp({
@@ -3277,7 +3300,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               wrapThreads: (real) =>
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
-                  hasReceipt: () => Effect.succeed(false),
+                  hasReceipt: () => Effect.sync(() => accepted),
                   getThreadRecords: (threadId) =>
                     Effect.succeed(
                       threadId === parentThreadId
@@ -3315,7 +3338,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 ThreadLaunchService.ThreadLaunchService.of({
                   ...real,
                   isNonGitProject: () => Effect.succeed(true),
-                  childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
+                  childWorktreeRepositories: ({ repositories = [] }) =>
+                    repositories.length === 0
+                      ? Effect.fail(
+                          new TaskFolderError({
+                            operation: "plan",
+                            detail: "The folder this thread works in holds 2 repositories: a, b.",
+                          }),
+                        )
+                      : Effect.succeed(
+                          repositories.map((name) => ({ path: `${workspaceRoot}/${name}` })),
+                        ),
                 }),
               wrapGit: (real) =>
                 GitVcsDriver.GitVcsDriver.of({
@@ -3431,8 +3464,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
-  // Past TASK_FOLDER_DEFAULT_REPOSITORIES_MAX the launch's default selection takes none,
-  // and delegate_task cannot name repositories, so a Git-root project must pass them itself.
+  // Past TASK_FOLDER_DEFAULT_REPOSITORIES_MAX the launch's default selection takes none, so a
+  // Git-root project's child that names none is passed them all.
   it.effect(
     "a worktree child of a Git-root project with more than 8 nested repositories gets them",
     () =>

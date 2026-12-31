@@ -10236,6 +10236,62 @@
   "c186a804cc67f057": "Abrir aprovação",
   "f7a70ef48552c98f": "Abrir pergunta",
   "ee6e557bb8c2d251": "No computador do chat",
+  "a2ccb94331cf7313": "As pastas desta thread foram restauradas, mas nem tudo está como antes.",
+  "278dee36e8e87105": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Este repositório está de volta, mas em uma nova branch com o nome antigo ",
+          ["branch"],
+          ". O trabalho anterior está na branch renomeada:"
+        ],
+        "other": [
+          "Estes repositórios estão de volta, mas em uma nova branch com o nome antigo ",
+          ["branch"],
+          ". O trabalho anterior está na branch renomeada:"
+        ]
+      }
+    ]
+  ],
+  "5eddbbc95400d143": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Este repositório está de volta, mas em uma nova branch com o nome antigo ",
+          ["branch"],
+          ". A branch anterior não foi encontrada:"
+        ],
+        "other": [
+          "Estes repositórios estão de volta, mas em uma nova branch com o nome antigo ",
+          ["branch"],
+          ". A branch anterior não foi encontrada:"
+        ]
+      }
+    ]
+  ],
+  "27d1091a0bf3ccc6": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          "Este repositório não foi restaurado, porque a branch ",
+          ["branch"],
+          " não existe mais. A pasta original do projeto:"
+        ],
+        "other": [
+          "Estes repositórios não foram restaurados, porque a branch ",
+          ["branch"],
+          " não existe mais. As pastas originais do projeto:"
+        ]
+      }
+    ]
+  ],
+  "51deabcfcdec60fb": [["name"], ", último nome conhecido: ", ["renamedTo"]],
   "9ac6bebc42b426de": "Retomar",
   "426354e32729bb5a": "Limpar",
   "0e3886b02fb92ae3": "O agente não está respondendo ao Parar",

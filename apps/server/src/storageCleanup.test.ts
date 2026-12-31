@@ -1,5 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction.
+import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
@@ -1142,6 +1144,16 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         projectCommands: "permitted",
       });
       const root = taskFolder.root;
+      // Ignored links, as a package manager leaves them, to a folder outside of everything.
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "concordia-cleanup-outside-" });
+      yield* fs.writeFileString(`${outside}/kept.txt`, "kept\n");
+      yield* fs.writeFileString(`${web.path}/.git/info/exclude`, "node_modules/\n");
+      for (const checkout of [root, `${root}/dist/web`]) {
+        yield* fs.makeDirectory(`${checkout}/node_modules`);
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(outside, `${checkout}/node_modules/linked`, "junction"),
+        );
+      }
       setTaskFolders(taskFolders);
       setThreads([
         shell({ branch: "task", worktreePath: root }),
@@ -1235,6 +1247,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         ].map((entry) => expect.objectContaining(entry)),
       );
       expect(yield* fs.exists(root)).toBe(false);
+      expect(yield* fs.readFileString(`${outside}/kept.txt`)).toBe("kept\n");
       yield* fs.chmod(stuck, 0o755);
       expect((yield* service.runNow).entries).toEqual([
         expect.objectContaining({ path: `${root}/dist/api`, outcome: "removed" }),

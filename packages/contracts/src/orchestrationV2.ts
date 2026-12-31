@@ -1093,6 +1093,8 @@ const WorktreeLaunchStrategy = Schema.Struct({
   ),
   /** `repositories` were picked for an agent that could not name them: a discovered one that fails is skipped. */
   discoveredOptional: Schema.optional(Schema.Boolean),
+  /** For a delegated task: a plain project folder is laid out without links to its folders. */
+  linksOnlyFiles: Schema.optional(Schema.Boolean),
 });
 
 const ExistingWorkspaceLaunchStrategies = [
@@ -2561,6 +2563,36 @@ const OrchestrationV2HookNotice = Schema.Struct({
 });
 export type OrchestrationV2HookNotice = typeof OrchestrationV2HookNotice.Type;
 
+/**
+ * What became of a repository of a resumed chat whose branch was gone. `renamed`: back on a new
+ * branch with the old name, while the earlier work is on `renamedTo`. `recreated`: back on such a
+ * branch, and the earlier one was not found. `left_out`: not put back.
+ */
+export const OrchestrationV2BranchNotice = Schema.Struct({
+  name: Schema.String,
+  /** The original folder, which the chat's own copy was made from. */
+  repositoryPath: Schema.String,
+  branch: Schema.String,
+  state: Schema.Literals(["renamed", "recreated", "left_out"]),
+  /** The last name the branch is known to have had. */
+  renamedTo: Schema.optionalKey(Schema.String),
+});
+export type OrchestrationV2BranchNotice = typeof OrchestrationV2BranchNotice.Type;
+
+/** What can be said in one sentence with a list: the same outcome on the same branch. */
+export function groupBranchNotices(
+  notices: ReadonlyArray<OrchestrationV2BranchNotice>,
+): ReadonlyArray<ReadonlyArray<OrchestrationV2BranchNotice>> {
+  const groups = new Map<string, Array<OrchestrationV2BranchNotice>>();
+  for (const notice of notices) {
+    const key = `${notice.state} ${notice.branch}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [notice]);
+    else group.push(notice);
+  }
+  return [...groups.values()];
+}
+
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
   from: ModelSelection,
@@ -2934,6 +2966,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
       hook: Schema.optional(OrchestrationV2HookNotice),
       contextOverflow: Schema.optional(OrchestrationV2ContextOverflowNotice),
+      branchNotices: Schema.optional(Schema.Array(OrchestrationV2BranchNotice)),
     }),
     Schema.Struct({
       ...base,

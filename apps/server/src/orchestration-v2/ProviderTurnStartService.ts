@@ -75,7 +75,8 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { branchNoticesNote, branchNoticesText } from "../workspace/lostBranch.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import { heldLaunchFailure } from "./accountSwitch.ts";
 import { UNKNOWN_RESET_HOLD_MS } from "./usageLimitRecovery.ts";
@@ -536,6 +537,7 @@ export const layer: Layer.Layer<
       worktreeRestore.markSetupPending,
     );
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
+    const taskFolders = yield* TaskFolders.TaskFolders;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2103,6 +2105,21 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      // Kept until a prompt told them. A failed read says nothing now and leaves them for later.
+      const storedBranchNotices = slashCommand
+        ? []
+        : yield* taskFolders
+            .branchNotices(threadId)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(cause.detail, { threadId, cause }).pipe(Effect.as([])),
+              ),
+            );
+      const branchNotices = storedBranchNotices.filter(
+        ({ told }) => told === undefined || !deliveredRunIds().has(told.runId),
+      );
+      const branchNoticesRowRunId =
+        branchNotices.find(({ told }) => told !== undefined)?.told?.rowRunId ?? run.id;
       const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -2116,6 +2133,7 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        branchNotices.length === 0 ? "" : branchNoticesNote(branchNotices),
         scheduledContext,
       ]
         .filter((part) => part !== "")
@@ -3335,6 +3353,42 @@ export const layer: Layer.Layer<
                 payload: recoveryTurnItem,
               },
             ]),
+        // One row, which moves along when the turn that showed it never reached the agent.
+        ...(branchNotices.length === 0
+          ? []
+          : [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                type: "turn-item.updated" as const,
+                threadId: projection.thread.id,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  id: idAllocator.derive.runSignalTurnItem({
+                    runId: branchNoticesRowRunId,
+                    signal: "branch-notices",
+                  }),
+                  threadId: projection.thread.id,
+                  runId,
+                  nodeId: rootNode.id,
+                  providerThreadId: providerThread.id,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  // EventSink allocates the real position, after the run's existing items.
+                  ordinal: 0,
+                  status: "completed" as const,
+                  title: "Repositories changed",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "system_notice" as const,
+                  message: branchNoticesText(branchNotices),
+                  branchNotices: branchNotices.map(({ told: _told, ...notice }) => notice),
+                },
+              },
+            ]),
         {
           id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
           type: "run.updated",
@@ -3412,6 +3466,18 @@ export const layer: Layer.Layer<
             });
           }
         }
+      }
+      // Before the row, so a turn cut off in between is known to have told nothing.
+      if (storedBranchNotices.length > 0) {
+        yield* taskFolders
+          .setBranchNotices(
+            threadId,
+            branchNotices.map((notice) => ({
+              ...notice,
+              told: { runId, rowRunId: branchNoticesRowRunId },
+            })),
+          )
+          .pipe(Effect.catch((cause) => Effect.logWarning(cause.detail, { threadId, cause })));
       }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,

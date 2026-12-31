@@ -40,6 +40,7 @@ import * as SourceControlProviderRegistry from "../src/sourceControl/SourceContr
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
+import type * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import {
   layerThreadWorktreeRestore,
   ThreadWorktreeRestore,
@@ -227,6 +228,8 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  /** Task folders over a test's own repositories, in place of ones no project uses. */
+  readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   /** The accounts the orchestrator sees; without it no chat returns to its first account. */
   readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
   /** Pass the layer from `layerReplaySettings` to also read or change the settings from outside. */
@@ -447,7 +450,9 @@ export function layerWithRegistry<Error>(
         }),
       ),
     ),
-    Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(
+      Layer.merge(ProviderTurnStartServiceTestkit.layer, options.taskFolders ?? Layer.empty),
+    ),
     Layer.provide(
       Layer.mergeAll(
         options.providerInstances === undefined

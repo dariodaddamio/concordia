@@ -99,6 +99,7 @@ export async function acquireServiceSelectionLock(
       await waitForRetry();
     }
   } finally {
+    // oxlint-disable-next-line concordia/no-recursive-rm-sync -- a lock folder this process just made, which holds no links
     NodeFS.rmSync(candidate, { recursive: true, force: true });
   }
 }

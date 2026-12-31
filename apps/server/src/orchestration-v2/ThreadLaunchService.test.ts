@@ -20,6 +20,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
+import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -35,9 +36,11 @@ import {
   layerTaskFoldersWithGit,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
+import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -720,16 +723,16 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
 );
 
 it.live(
-  "a worktree child of a thread at the root of a plain folder with more than 8 repositories gets a checkout",
+  "a worktree child in a plain folder with several repositories gets those named, and none unnamed",
   () =>
     withGitRepo("launch-child-many-repos-", ({ tmp, git }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const umbrella = path.join(tmp, "umbrella");
-        const repositories = Array.from({ length: 9 }, (_, index) =>
-          path.join(umbrella, `repo${index + 1}`),
-        );
+        const sameName = [path.join("lib", "api"), path.join("app", "api")];
+        const names = [...Array.from({ length: 9 }, (_, index) => `repo${index + 1}`), ...sameName];
+        const repositories = names.map((name) => path.join(umbrella, name));
         for (const repository of repositories) {
           yield* fs.makeDirectory(repository, { recursive: true });
           for (const args of [
@@ -767,16 +770,47 @@ it.live(
           });
           yield* Effect.gen(function* () {
             const launches = yield* ThreadLaunch.ThreadLaunchService;
-            // delegate_task has no way to name repositories, so a parent at the project root
-            // must still get a worktree child that holds some of them.
-            const exit = yield* Effect.exit(
-              launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
-            );
-            assert.isTrue(Exit.isSuccess(exit), String(exit));
-            assert.deepStrictEqual(
-              Exit.isSuccess(exit) ? exit.value?.map((repository) => repository.path) : null,
-              repositories,
-            );
+            const taskFolders = yield* TaskFolders.TaskFolders;
+            const child = (
+              names?: ReadonlyArray<string>,
+              parentWorktreePath: string | null = null,
+            ) =>
+              launches
+                .childWorktreeRepositories({ projectId, parentWorktreePath, repositories: names })
+                .pipe(
+                  Effect.map((chosen) => chosen?.map((repository) => repository.path)),
+                  Effect.catch((error) => Effect.succeed(error.detail)),
+                );
+            // Nobody named one: refused with all of them, not handed every repository.
+            const listed = [...names].toSorted().join(", ");
+            const unnamed = yield* child();
+            assert.include(unnamed, `This project holds 11 repositories: ${listed}.`);
+            assert.include(unnamed, "Pass the ones the task needs in `repositories`.");
+            assert.deepEqual(yield* child(["repo2", repositories[0]!, sameName[1]!, "repo2"]), [
+              repositories[1]!,
+              repositories[0]!,
+              repositories[10]!,
+            ]);
+            assert.include(yield* child(["repo2", "missing"]), `"missing" is not a repository`);
+            assert.include(yield* child(["missing"]), listed);
+            assert.include(yield* child(["api"]), `"api" names several repositories`);
+
+            // A parent in a task folder hands on only what is named, by its own checkout too.
+            const { taskFolder } = yield* taskFolders.create({
+              plan: (yield* taskFolders.plan({
+                projectId,
+                repositories: repositories.slice(0, 2).map((folder) => ({ path: folder })),
+              }))!,
+              branch: "parent",
+              projectStart: { refName: "HEAD", baseRefName: "HEAD" },
+              startFromOrigin: false,
+              projectCommands: "permitted",
+            });
+            const parent = taskFolder.projectPath;
+            assert.include(yield* child([], parent), "holds 2 repositories: repo1, repo2.");
+            assert.deepEqual(yield* child([path.join(parent, "repo2")], parent), [
+              repositories[1]!,
+            ]);
             // A layout command chooses its own checkouts from an empty selection.
             yield* fs.writeFileString(
               path.join(umbrella, "concordia.json"),
@@ -792,7 +826,7 @@ it.live(
 );
 
 it.live(
-  "a worktree child of a root thread with more than 8 discovered repositories skips a broken one",
+  "a worktree child in a Git project with more than 8 discovered repositories skips a broken one",
   () =>
     withGitRepo("launch-child-broken-", ({ tmp, git }) =>
       Effect.gen(function* () {
@@ -803,7 +837,7 @@ it.live(
         const repositories = Array.from({ length: count }, (_, index) =>
           path.join(umbrella, `repo${index + 1}`),
         );
-        for (const repository of repositories) {
+        for (const repository of [umbrella, ...repositories]) {
           yield* fs.makeDirectory(repository, { recursive: true });
           for (const args of [
             ["init", "-b", "main"],
@@ -868,6 +902,140 @@ it.live(
             const createdFolder = yield* taskFolders.find(worktreePath);
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live.each([
+  {
+    selection: "nobody chose",
+    chosen: false,
+    back: ["api", "moved"],
+    deleted: "left_out" as const,
+  },
+  {
+    selection: "someone chose",
+    chosen: true,
+    back: ["api", "docs", "gone", "moved"],
+    deleted: "recreated" as const,
+  },
+])(
+  "a message to a cleaned up thread brings back $back of the repositories $selection",
+  ({ chosen, back, deleted }) =>
+    withGitRepo("launch-resume-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+          git.execute({ operation: "launch-test", cwd, args });
+        const repositories = ["api", "docs", "gone", "moved"].map((name) =>
+          path.join(umbrella, name),
+        );
+        const [, , gone, moved] = repositories as [string, string, string, string];
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          yield* run(repository, "init", "-b", "main");
+          yield* run(repository, "config", "user.email", "launch@example.test");
+          yield* run(repository, "config", "user.name", "Launch");
+          yield* run(repository, "commit", "--allow-empty", "-m", "initial");
+        }
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(tmp, { prefix: "concordia-launch-resume-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit({
+          workspaceRoot: umbrella,
+          trackedFolders: repositories.map((folder) => ({
+            path: folder,
+            name: path.basename(folder),
+          })),
+          thread: null,
+        }).pipe(Layer.provide(layerGit), Layer.orDie);
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const launched = yield* launches.launch(
+              launchInput({
+                command: "launch:resume",
+                thread: "thread:resume",
+                message: "Start",
+                workspace: {
+                  type: "worktree",
+                  baseRef: "HEAD",
+                  ...(chosen
+                    ? { repositories: repositories.map((folder) => ({ path: folder })) }
+                    : {}),
+                },
+              }),
+            );
+            const { thread } = yield* preparationSettled(launched.threadId);
+            const root = thread.worktreePath!;
+            yield* run(path.join(root, "api"), "commit", "--allow-empty", "-m", "work");
+            yield* taskFolders.remove({
+              root,
+              force: false,
+              forget: false,
+              projectCommands: "permitted",
+            });
+            assert.isFalse(yield* fs.exists(root));
+
+            const branch = thread.branch!;
+            yield* run(moved, "branch", "-m", branch, "kept");
+            yield* run(gone, "branch", "-D", branch);
+
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            yield* threads.sendToThread({
+              projectId,
+              threadId: launched.threadId,
+              commandId: CommandId.make("send:resume"),
+              messageId: MessageId.make("send:resume"),
+              text: "Go on.",
+              attachments: [],
+              mode: "queue",
+              createdBy: "user",
+              creationSource: "web",
+            });
+            assert.sameMembers(yield* fs.readDirectory(root), back);
+            assert.sameMembers(
+              (yield* taskFolders.find(root))!.repositories.map((entry) => entry.name),
+              back,
+            );
+            // The turn that follows tells them, as the turn start story shows.
+            assert.sameDeepMembers(
+              [...(yield* taskFolders.branchNotices(launched.threadId))],
+              [
+                { name: "gone", repositoryPath: gone, branch, state: deleted },
+                {
+                  name: "moved",
+                  repositoryPath: moved,
+                  branch,
+                  state: "renamed",
+                  renamedTo: "kept",
+                },
+              ],
+            );
+          }).pipe(
+            // The launch fixture's own service restores nothing on a send.
+            Effect.provide(
+              Layer.fresh(ThreadManagement.layerWithLegacyImporter).pipe(
+                Layer.provide(
+                  Layer.fresh(WorktreeRestore.layerThreadWorktreeRestore).pipe(
+                    Layer.provide(layerRealGit),
+                  ),
+                ),
+                Layer.provide(LegacyV1ThreadImporter.layer),
+                Layer.provideMerge(fixture.layer),
+              ),
+            ),
+          );
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),

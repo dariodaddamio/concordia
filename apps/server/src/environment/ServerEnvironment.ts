@@ -272,6 +272,7 @@ export const make = Effect.gen(function* () {
       accountSwitchOtherProvider: true,
       accountRoles: true,
       concordiaNames: true,
+      delegatedTaskRepositories: true,
       threadSnooze: true,
       threadForceStop: true,
       agentEarlyStart: true,

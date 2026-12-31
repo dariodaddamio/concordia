@@ -4165,6 +4165,13 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
+      const namedRepositories = input.repositories ?? [];
+      if (namedRepositories.length > 0 && input.isolation !== "worktree") {
+        return yield* failure(
+          "invalid_request",
+          '`repositories` picks what a child\'s own checkout holds. Pass it with isolation "worktree", or leave it out.',
+        );
+      }
       const environmentId =
         input.target === undefined
           ? undefined
@@ -4235,19 +4242,20 @@ const make = Effect.gen(function* () {
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
             parentWorktreePath: parent.thread.worktreePath,
+            repositories: namedRepositories,
           })
           .pipe(
             Effect.mapError((error) =>
               failure(
                 "invalid_request",
-                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+                `${error.detail} Or use isolation "shared" to work in the parent's folder.`,
               ),
             ),
           );
         if (repositories === undefined) return {};
-        // At the project root these are every repository, picked because the agent cannot name
-        // them; a parent's task folder holds ones someone chose.
-        return parent.thread.worktreePath === null
+        // Unnamed at the project root these are every repository it holds; a parent's task folder
+        // holds ones someone chose.
+        return parent.thread.worktreePath === null && namedRepositories.length === 0
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
@@ -4263,6 +4271,7 @@ const make = Effect.gen(function* () {
           type: "worktree",
           baseRef: parent.thread.branch ?? "HEAD",
           ...repositories,
+          linksOnlyFiles: true,
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
@@ -4308,7 +4317,9 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
           // Past its cap the launch's default selection takes no nested repository. A parent in a
           // worktree keeps the launch default: its saved selection may name untracked folders.
-          ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
+          ...(parent.thread.worktreePath === null || namedRepositories.length > 0
+            ? yield* childRepositories()
+            : {}),
         };
       }
       const parentNodeId = parentRun.rootNodeId;

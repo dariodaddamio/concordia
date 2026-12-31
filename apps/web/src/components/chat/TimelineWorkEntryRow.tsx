@@ -50,6 +50,7 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { findRevealRef } from "./markdownFindContext";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { AccountSwitchRow } from "./AccountSwitchRow";
+import { BranchNoticesRow } from "./BranchNoticesRow";
 import { ContextOverflowRow } from "./ContextOverflowRow";
 import { HookNoticeRow } from "./HookNoticeRow";
 import { McpSignInAction } from "./McpSignInAction";
@@ -524,6 +525,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         notice={notice.contextOverflow}
         runId={notice.runId}
         threadRef={ctx.threadRef}
+        createdAt={workEntry.createdAt}
+        timestampFormat={timestampFormat}
+      />
+    );
+  }
+  if (notice?.type === "system_notice" && notice.branchNotices !== undefined) {
+    return (
+      <BranchNoticesRow
+        notices={notice.branchNotices}
         createdAt={workEntry.createdAt}
         timestampFormat={timestampFormat}
       />

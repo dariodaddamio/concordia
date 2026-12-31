@@ -29,6 +29,7 @@ import {
   type ScheduledTaskId,
   type GitCommandError,
   type GitManagerServiceError,
+  type TaskFolder,
   TaskFolderError,
   ThreadId,
 } from "@concordia/contracts";
@@ -95,6 +96,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly startFromOrigin?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
       readonly discoveredOptional?: boolean | undefined;
+      readonly linksOnlyFiles?: boolean | undefined;
     };
 
 export interface ThreadLaunchInitialMessage {
@@ -307,13 +309,15 @@ export class ThreadLaunchService extends Context.Service<
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
-     * The repositories a worktree child gets in a project with several: those of the task folder
-     * at `parentWorktreePath`, else every one, since an agent cannot choose them. Fails when that
-     * leaves none of them.
+     * The repositories a delegated worktree task gets: those `repositories` names, by path or by a
+     * folder name only one has. With none named, a plain project folder or a parent's task folder
+     * with several fails with their names, unless a layout command picks. Undefined leaves the
+     * choice to the launch's default.
      */
     readonly childWorktreeRepositories: (input: {
       readonly projectId: ProjectId;
       readonly parentWorktreePath: string | null;
+      readonly repositories?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
     /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
@@ -998,6 +1002,7 @@ const make = Effect.gen(function* () {
                   projectStart: { refName: startRef, baseRefName },
                   baseBranch: input.workspaceStrategy.baseRef,
                   startFromOrigin: input.workspaceStrategy.startFromOrigin === true,
+                  linksOnlyFiles: input.workspaceStrategy.linksOnlyFiles,
                   projectCommands: projectCommandsNow,
                   projectProgress: progress,
                   onClaimed: (taskFolder, claimedBranch) =>
@@ -2043,24 +2048,128 @@ const make = Effect.gen(function* () {
       return yield* new ThreadLaunchBaseRefRequiredError();
     });
 
+  /** The repositories `names` stand for, out of all that can get a worktree. */
+  const namedRepositories = Effect.fn("ThreadLaunchService.namedRepositories")(function* (input: {
+    readonly names: ReadonlyArray<string>;
+    readonly projectId: ProjectId;
+    readonly plan: TaskFolders.TaskFolderPlan | null;
+    readonly parentWorktreePath: string | null;
+    readonly parentFolder: TaskFolder | null;
+  }) {
+    const project = yield* projects.getById(input.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const projectRoot = input.plan?.projectRoot ?? path.resolve(project?.workspaceRoot ?? ".");
+    const projectIsRepository =
+      input.plan?.projectIsRepository ?? !(yield* isNonGitProject(input.projectId));
+    // A project that is a repository always gets its own worktree; naming it adds nothing.
+    const known = [
+      ...(projectIsRepository ? [{ path: projectRoot, name: path.basename(projectRoot) }] : []),
+      ...(input.plan?.repositories ?? []),
+    ];
+    const samePath = (left: string, right: string) => path.relative(left, right) === "";
+    const selected = new Set<string>();
+    for (const requested of input.names) {
+      // An agent in a task folder sees its own checkouts, not the repositories they come from.
+      const paths = [projectRoot, input.parentWorktreePath].flatMap((base) =>
+        base === null ? [] : [path.resolve(base, requested)],
+      );
+      const originals = [
+        ...paths,
+        ...(input.parentFolder?.repositories ?? [])
+          .filter((entry) => paths.some((target) => samePath(entry.worktreePath, target)))
+          .map((entry) => entry.repositoryPath),
+      ];
+      const byPath = known.filter((entry) =>
+        originals.some((original) => samePath(entry.path, original)),
+      );
+      const matches =
+        byPath.length > 0
+          ? byPath.slice(0, 1)
+          : known.filter(
+              (entry) => entry.name === requested || path.basename(entry.path) === requested,
+            );
+      if (matches.length !== 1) {
+        return yield* new TaskFolderError({
+          operation: "plan",
+          detail: `"${requested}" ${
+            matches.length === 0
+              ? "is not a repository of this project that can get a worktree"
+              : "names several repositories of this project; pass a path"
+          }. ${known.length === 0 ? "It has none." : `It has: ${repositoryLabels(projectRoot, known)}.`}`,
+        });
+      }
+      if (!samePath(matches[0]!.path, projectRoot)) selected.add(matches[0]!.path);
+    }
+    return input.plan === null
+      ? undefined
+      : [...selected].map((selectedPath) => ({ path: selectedPath }));
+  });
+
+  /** Each repository by its folder name, or by its path in the project when others share the name. */
+  const repositoryLabels = (
+    projectRoot: string,
+    repositories: ReadonlyArray<{ readonly path: string }>,
+  ) =>
+    repositories
+      .map(({ path: repositoryPath }) => {
+        const name = path.basename(repositoryPath);
+        if (repositories.filter((other) => path.basename(other.path) === name).length === 1)
+          return name;
+        return isWithinRoot(path, repositoryPath, projectRoot) && repositoryPath !== projectRoot
+          ? path.relative(projectRoot, repositoryPath)
+          : repositoryPath;
+      })
+      .toSorted()
+      .join(", ");
+
+  const requireNamedRepositories = (
+    holder: string,
+    projectRoot: string,
+    repositories: ReadonlyArray<{ readonly path: string }>,
+  ) =>
+    repositories.length <= 1
+      ? Effect.void
+      : Effect.fail(
+          new TaskFolderError({
+            operation: "plan",
+            detail: `${holder} holds ${repositories.length} repositories: ${repositoryLabels(projectRoot, repositories)}. Pass the ones the task needs in \`repositories\`.`,
+          }),
+        );
+
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
+      const { projectId, parentWorktreePath, repositories: names = [] } = input;
       const parentFolder =
-        input.parentWorktreePath === null
-          ? null
-          : yield* taskFolders.find(input.parentWorktreePath);
+        parentWorktreePath === null ? null : yield* taskFolders.find(parentWorktreePath);
+      if (names.length > 0) {
+        return yield* namedRepositories({
+          names,
+          projectId,
+          plan: yield* taskFolders.plan({ projectId, uncapped: true }),
+          parentWorktreePath,
+          parentFolder,
+        });
+      }
       if (parentFolder !== null) {
         const repositories = parentFolder.repositories.map((repository) => ({
           path: repository.repositoryPath,
         }));
-        yield* TaskFolders.requireSomeRepository(
-          yield* taskFolders.plan({ projectId: input.projectId, repositories }),
-        );
+        const plan = yield* taskFolders.plan({ projectId, repositories });
+        yield* TaskFolders.requireSomeRepository(plan);
+        if (plan !== null && !plan.projectIsRepository && !plan.laysOutFolder)
+          yield* requireNamedRepositories(
+            "The folder this thread works in",
+            plan.projectRoot,
+            repositories,
+          );
         return repositories;
       }
-      // delegate_task cannot name repositories, so the agent cannot choose them for its child.
-      const plan = yield* taskFolders.plan({ projectId: input.projectId, uncapped: true });
+      const plan = yield* taskFolders.plan({ projectId, uncapped: true });
       yield* TaskFolders.requireSomeRepository(plan);
+      if (plan !== null && !plan.projectIsRepository && !plan.laysOutFolder)
+        yield* requireNamedRepositories("This project", plan.projectRoot, plan.repositories);
       // Past the cap, the launch's own default selection would take none of them. A layout
       // command picks its own checkouts from an empty selection, so it keeps that.
       return plan !== null &&

@@ -155,6 +155,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.orElseSucceed(() => false),
   );
   if (!linked) {
+    // Git refuses this folder too, but it checks again before it deletes, and Git for Windows
+    // before 2.54 deletes through junctions. It gets only a folder that is gone.
+    const present = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    if (present)
+      return yield* refuse(`'${worktreePath}' has no .git file of a linked working tree`);
     return yield* input.run(
       [
         // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.

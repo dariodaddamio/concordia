@@ -16,7 +16,7 @@ The [diff](./diffs.md) and [Git actions](./source-control.md#show-git-actions) s
 
 With **New worktree**, choose the repositories beside the folder picker before you send. Each one gets a worktree on the branch of the chat. Up to 8 are selected by default, and none if there are more. **Other repositories…** adds one later.
 
-Files outside the repositories are shared by all chats. Going back to an earlier message does not restore them.
+Files outside the repositories are shared by all chats. A worktree that an agent makes for a subagent leaves out the project's other folders. Going back to an earlier message does not restore them.
 
 ## Custom worktree layout
 

@@ -62,6 +62,11 @@ export const TaskFolderRepository = Schema.Struct({
   repositoryPath: NonBlankString,
   worktreePath: NonBlankString,
   name: TrimmedNonEmptyString,
+  /**
+   * Someone named or picked it for this folder. Absent when it came from a default selection, and
+   * on records from before this was kept: a resumed thread then gets it back only for its work.
+   */
+  chosen: Schema.optional(Schema.Boolean),
 });
 export type TaskFolderRepository = typeof TaskFolderRepository.Type;
 
@@ -81,6 +86,8 @@ export const TaskFolder = Schema.Struct({
   /** False when the project folder is not a repository: `projectPath` then links to its files. */
   projectIsWorktree: Schema.Boolean,
   repositories: Schema.Array(TaskFolderRepository),
+  /** `projectPath` links to the project's files and leaves its folders out, as for a delegated task. */
+  linksOnlyFiles: Schema.optional(Schema.Boolean),
 });
 export type TaskFolder = typeof TaskFolder.Type;
 

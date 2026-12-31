@@ -52,6 +52,7 @@ export function removeWorktreeContents(worktreePath: string) {
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
   for (const link of movedLinks) fs.unlinkSync(link);
+  // oxlint-disable-next-line concordia/no-recursive-rm-sync -- every link was just unlinked, and this process must stay synchronous
   fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
   if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
 }

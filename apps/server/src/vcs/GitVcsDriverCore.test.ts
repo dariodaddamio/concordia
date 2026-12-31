@@ -8696,21 +8696,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(outside, "keep.txt", "external target\n");
           const worktreePath = pathService.join(cwd, "leftover");
           const nested = pathService.join(worktreePath, "node_modules");
-          yield* fileSystem.makeDirectory(nested, { recursive: true });
-          yield* fileSystem.makeDirectory(pathService.join(worktreePath, "empty"));
-          NodeFS.symlinkSync(outside, pathService.join(worktreePath, "linked"), "junction");
-          NodeFS.symlinkSync(outside, pathService.join(nested, "pkg"), "junction");
-          if (keepFile) {
-            yield* writeTextFile(worktreePath, "notes/draft.txt", "new work\n");
-          }
+          const leaveBehind = Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(nested, { recursive: true });
+            yield* fileSystem.makeDirectory(pathService.join(worktreePath, "empty"));
+            NodeFS.symlinkSync(outside, pathService.join(worktreePath, "linked"), "junction");
+            NodeFS.symlinkSync(outside, pathService.join(nested, "pkg"), "junction");
+            if (keepFile) {
+              yield* writeTextFile(worktreePath, "notes/draft.txt", "new work\n");
+            }
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, pathService),
+            Effect.orDie,
+          );
 
-          // Git removes symlinks on Unix; simulate its successful Windows removal
-          // leaving junctions behind so the cleanup is exercised on every platform.
+          // Git gets only a folder that is gone; simulate a running process that writes it again
+          // while Git drops the worktree's metadata.
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const spawner = ChildProcessSpawner.make((command) =>
             ChildProcess.isStandardCommand(command) &&
             command.args.join(" ").includes("worktree remove")
-              ? Effect.succeed(makeSuccessfulHandle(""))
+              ? leaveBehind.pipe(Effect.as(makeSuccessfulHandle("")))
               : delegate.spawn(command),
           );
           const driver = yield* makeGitVcsDriverCore().pipe(
@@ -8811,6 +8817,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isTrue(Result.isFailure(result));
         assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
         assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), ["linked"]);
+
+        // Git for Windows before 2.54 deletes through junctions, so it never gets a folder that is there.
+        NodeFS.rmSync(pathService.join(worktreePath, ".git"));
+        const refused = yield* driver
+          .removeWorktree({ cwd, path: worktreePath, force: true })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "has no .git file of a linked working tree");
+        assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
       }),
     );
 

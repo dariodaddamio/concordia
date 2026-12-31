@@ -72,6 +72,7 @@ export interface StoryOptions extends Pick<
   | "responseStreamingMode"
   | "wrapProjectionStore"
   | "textGeneration"
+  | "taskFolders"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;

@@ -654,6 +654,17 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           ),
           taskFolder,
         );
+        // Only a plain project folder leaves folders out of the copy, so its agent hears where they are.
+        const plain = { ...taskFolder, projectIsWorktree: false, linksOnlyFiles: true };
+        yield* taskFolders.put(plain);
+        assert.deepEqual(yield* taskFolders.findContaining(taskRoot), plain);
+        assert.deepEqual(
+          yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: path.join(taskRoot, "ctx"),
+          }),
+          { ...expected, originalRoot: ctx },
+        );
         // A single worktree beside it is no task folder.
         assert.deepEqual(
           yield* workspaceFolders.forThread({

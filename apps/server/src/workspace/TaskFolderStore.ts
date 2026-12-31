@@ -19,11 +19,24 @@ export class TaskFolderStore extends Context.Service<
   {
     /** The task folder that is, or contains, `target`. */
     readonly findContaining: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /** When the folder was first recorded. Null for one that is not recorded. */
+    readonly createdAt: (root: string) => Effect.Effect<DateTime.Utc | null, TaskFolderError>;
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
   }
 >()("concordia/workspace/TaskFolderStore") {}
+
+// `linksOnlyFiles` is the folder's, kept with each repository: a folder without repositories is never
+// restored, and a column would need a migration id that builds with later migrations already use.
+const StoredRepositories = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      ...TaskFolderRepository.fields,
+      linksOnlyFiles: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
 
 const TaskFolderRow = Schema.Struct({
   root: Schema.String,
@@ -32,7 +45,15 @@ const TaskFolderRow = Schema.Struct({
   anchor: Schema.String,
   projectPath: Schema.String,
   projectIsWorktree: Schema.BooleanFromBit,
-  repositories: Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
+  repositories: StoredRepositories,
+});
+
+const toTaskFolder = ({ repositories, ...row }: typeof TaskFolderRow.Type): TaskFolder => ({
+  ...row,
+  repositories: repositories.map(({ linksOnlyFiles: _, ...repository }) => repository),
+  ...(repositories.some((repository) => repository.linksOnlyFiles === true)
+    ? { linksOnlyFiles: true }
+    : {}),
 });
 
 const make = Effect.gen(function* () {
@@ -90,6 +111,12 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT ${selectColumns} FROM task_folders ORDER BY root`,
   });
 
+  const findCreatedAt = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ createdAt: Schema.DateTimeUtcFromString }),
+    execute: (root) => sql`SELECT created_at AS "createdAt" FROM task_folders WHERE root = ${root}`,
+  });
+
   // Every send looks a folder up, so lookups use a reader (or, usually, a cached empty table) instead
   // of queuing behind event commits. A lookup that finds one of our writes queued keeps the writer,
   // and a probe overlapping a write never caches. Relies on this store being the only writer of
@@ -109,9 +136,7 @@ const make = Effect.gen(function* () {
       () => Effect.sync(() => pendingWrites--),
     );
 
-  const encodeRepositories = Schema.encodeEffect(
-    Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
-  );
+  const encodeRepositories = Schema.encodeEffect(StoredRepositories);
 
   const findContaining: TaskFolderStore["Service"]["findContaining"] = Effect.fn(
     "TaskFolderStore.findContaining",
@@ -133,12 +158,17 @@ const make = Effect.gen(function* () {
     const rows = yield* (pendingWrites === 0 ? NodeSqliteClient.readOnly(query) : query).pipe(
       Effect.mapError(failed),
     );
-    return rows[0] ?? null;
+    const row = rows[0];
+    return row === undefined ? null : toTaskFolder(row);
   });
 
   const put: TaskFolderStore["Service"]["put"] = Effect.fn("TaskFolderStore.put")(
     function* (taskFolder) {
-      const repositories = yield* encodeRepositories(taskFolder.repositories);
+      const repositories = yield* encodeRepositories(
+        taskFolder.linksOnlyFiles === true
+          ? taskFolder.repositories.map((entry) => ({ ...entry, linksOnlyFiles: true }))
+          : taskFolder.repositories,
+      );
       const realRoot = yield* realLocation(taskFolder.root);
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
@@ -163,7 +193,14 @@ const make = Effect.gen(function* () {
 
   return TaskFolderStore.of({
     findContaining,
-    list: listRows(undefined).pipe(Effect.mapError(failed)),
+    createdAt: Effect.fn("TaskFolderStore.createdAt")(function* (root) {
+      const rows = yield* findCreatedAt(root).pipe(Effect.mapError(failed));
+      return rows[0]?.createdAt ?? null;
+    }),
+    list: listRows(undefined).pipe(
+      Effect.map((rows) => rows.map(toTaskFolder)),
+      Effect.mapError(failed),
+    ),
     put,
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));

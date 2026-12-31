@@ -29,6 +29,7 @@ import noRawResizeObserver from "./rules/no-raw-resize-observer.ts";
 import noRealTimeWaitInTests from "./rules/no-real-time-wait-in-tests.ts";
 import noTestInLoop from "./rules/no-test-in-loop.ts";
 import noTestTimeoutOrUnreasonedSkip from "./rules/no-test-timeout-or-unreasoned-skip.ts";
+import noRecursiveRmSync from "./rules/no-recursive-rm-sync.ts";
 import noRpcPermissionBypass from "./rules/no-rpc-permission-bypass.ts";
 import noUnboundedRetry from "./rules/no-unbounded-retry.ts";
 import noUnscopedHas from "./rules/no-unscoped-has.ts";
@@ -75,6 +76,7 @@ export default definePlugin({
     "no-real-time-wait-in-tests": noRealTimeWaitInTests,
     "no-test-in-loop": noTestInLoop,
     "no-test-timeout-or-unreasoned-skip": noTestTimeoutOrUnreasonedSkip,
+    "no-recursive-rm-sync": noRecursiveRmSync,
     "no-rpc-permission-bypass": noRpcPermissionBypass,
     "no-unbounded-retry": noUnboundedRetry,
     "no-unscoped-has": noUnscopedHas,

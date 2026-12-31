@@ -49,6 +49,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
@@ -154,11 +155,10 @@ const layerFor = (state: State) => {
       });
     }),
   ).pipe(Layer.provide(layerRuntime));
-  const layerWorkflow = GitWorkflow.layerGitOnly.pipe(
-    Layer.provide(layerVcs),
-    Layer.provide(layerGit),
-    Layer.provide(layerNode),
-  );
+  const layerWorkflow = Layer.effect(
+    GitWorkflow.GitWorkflowService,
+    GitWorkflow.GitWorkflowService,
+  ).pipe(Layer.provide(layerRealGit));
   return Layer.mergeAll(
     layerGit,
     layerTaskFolders,
@@ -629,18 +629,24 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
   ),
 );
 
-it.live("restores a task folder storage cleanup removed before rewinding it", () =>
+it.live("restores a removed task folder's uncommitted work, and no repository without any", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
       const { path, folders, write, read, taskFolder, fileSystem } = thread;
       const taskFolders = yield* TaskFolders.TaskFolders;
-      const edit = (contents: string) =>
-        Effect.all([
-          write(path.join(folders.api, "a.txt"), contents),
-          write(path.join(folders.web, "a.txt"), contents),
-        ]);
-      yield* thread.turn(1, edit("1"));
-      yield* thread.turn(2, edit("2"));
+      const web = taskFolder.repositories.find((entry) => entry.name === "web")!.repositoryPath;
+      yield* thread.turn(
+        1,
+        Effect.gen(function* () {
+          yield* write(path.join(folders.api, "a.txt"), "1");
+          yield* write(path.join(folders.web, "a.txt"), "1");
+          yield* thread.run(folders.web, "add", ".");
+          yield* thread.run(folders.web, "commit", "-m", "done");
+        }),
+      );
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.run(web, "merge", branch);
+      assert.include((yield* thread.recorded).checkpoints.web, { 0: "ready", 1: "ready" });
       const removal = yield* taskFolders.remove({
         root: taskFolder.root,
         force: true,
@@ -656,11 +662,56 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         yield* Effect.all([
           read(path.join(folders.shop, "AGENTS.md")),
           read(path.join(folders.api, "a.txt")),
-          read(path.join(folders.web, "a.txt")),
         ]),
-        ["rules\n", "1", "1"],
+        ["rules\n", "1"],
       );
-      assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      assert.equal(yield* thread.run(folders.api, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      // Its work is merged, every snapshot of it is a commit, and nobody chose it.
+      assert.isFalse(yield* fileSystem.exists(folders.web));
+      assert.deepEqual(
+        (yield* taskFolders.find(taskFolder.root))!.repositories.map((entry) => entry.name),
+        ["api"],
+      );
+    }),
+  ),
+);
+
+it.live("rewinds a removed task folder whose branches were renamed and deleted, and notes it", () =>
+  withThread({ projectIsRepository: false }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read, taskFolder, fileSystem } = thread;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const original = (name: string) =>
+        taskFolder.repositories.find((entry) => entry.name === name)!.repositoryPath;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* taskFolders.remove({
+        root: taskFolder.root,
+        force: true,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      yield* thread.run(original("api"), "branch", "-m", branch, "feature/kept");
+      yield* thread.run(original("web"), "branch", "-D", branch);
+
+      yield* thread.rewind(1);
+
+      assert.equal(yield* read(path.join(folders.api, "a.txt")), "1");
+      assert.equal(yield* thread.run(folders.api, "branch", "--show-current"), branch);
+      assert.isFalse(yield* fileSystem.exists(folders.web));
+      assert.sameDeepMembers(
+        [...(yield* taskFolders.branchNotices(threadId))],
+        [
+          {
+            name: "api",
+            repositoryPath: original("api"),
+            branch,
+            state: "renamed",
+            renamedTo: "feature/kept",
+          },
+          { name: "web", repositoryPath: original("web"), branch, state: "left_out" },
+        ],
+      );
     }),
   ),
 );
