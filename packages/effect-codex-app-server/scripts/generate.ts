@@ -252,6 +252,19 @@ function acceptGcpAccount(schema: Schema.Json): Schema.Json {
   };
 }
 
+// Codex answers `configRequirements/read` with this experimental field but leaves it out of its
+// published schema. It stays open to reviewers that a newer Codex adds.
+function addAllowedApprovalsReviewers(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !isJsonSchemaNode(schema.properties)) return schema;
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      allowedApprovalsReviewers: { type: ["array", "null"], items: { type: "string" } },
+    },
+  };
+}
+
 const getGeneratedPaths = Effect.fn("getGeneratedPaths")(function* () {
   const path = yield* Path.Path;
   const generatedDir = path.join(import.meta.dirname, "..", "src", "_generated");
@@ -766,7 +779,9 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
                 ? acceptImageFileIds(definitionSchema)
                 : definitionName === "Account"
                   ? acceptGcpAccount(definitionSchema)
-                  : definitionSchema),
+                  : definitionName === "ConfigRequirements"
+                    ? addAllowedApprovalsReviewers(definitionSchema)
+                    : definitionSchema),
           localDefinitionNames,
           file.namespace,
           exportNameByQualifiedName,

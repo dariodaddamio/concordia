@@ -76,9 +76,11 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const restrictedInstanceId = ProviderInstanceId.make("codex-restricted");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
+  [restrictedInstanceId, ["auto-accept-edits"]],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
@@ -297,6 +299,9 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+      // Without Supervised on offer: a narrower mode, never a broader one.
+      assert.equal(yield* modeFor(restrictedInstanceId, "auto"), "auto-accept-edits");
+      assert.equal(yield* modeFor(restrictedInstanceId, "approval-required"), "approval-required");
     }),
   );
 });

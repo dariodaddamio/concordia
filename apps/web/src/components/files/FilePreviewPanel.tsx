@@ -7,6 +7,7 @@ import {
 } from "~/rightPanelStore";
 import {
   DownloadIcon,
+  ClipboardCopyIcon,
   CopyIcon,
   CheckIcon,
   Code2Icon,
@@ -18,7 +19,10 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { completeFilePath } from "~/filePathClipboard";
+import { useCopyPath } from "~/hooks/useCopyPath";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { readHostPathStyle } from "~/hostPathStyle";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -1626,6 +1630,7 @@ function FilePreviewPanelContent({
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
+  const { copyPath, isCopied: pathCopied } = useCopyPath();
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const file = useProjectFileQuery(
     environmentId,
@@ -2021,6 +2026,25 @@ function FilePreviewPanelContent({
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
+          ) : null}
+          {absolutePath && attachment === undefined && file.isFile ? (
+            // A mouse has it in the menus of the tab and the path, which iOS does not open.
+            <span className="hidden pointer-coarse:contents">
+              <FileSurfaceAction
+                label={pathCopied ? gt`Copied` : gt`Copy path`}
+                onPress={() =>
+                  copyPath(
+                    completeFilePath(absolutePath, undefined, readHostPathStyle(environmentId)),
+                  )
+                }
+              >
+                {pathCopied ? (
+                  <CheckIcon className="size-3.5" />
+                ) : (
+                  <ClipboardCopyIcon className="size-3.5" />
+                )}
+              </FileSurfaceAction>
+            </span>
           ) : null}
           {showsLargeText && absolutePath && relativePath ? (
             <LargeFileActions

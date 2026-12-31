@@ -155,7 +155,7 @@ import { useCopyPathMenu } from "../hooks/useCopyPath";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
-import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
+import { SkillChip } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
@@ -625,12 +625,17 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
     : (node.attrs.skillLabel as string) || skillName;
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
-      <SkillChipPopover
+      <SkillChip
         label={skillLabel}
-        description={skill ? skillPopoverDescription(skill) : skillDescription}
-        onViewInstructions={
-          skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
+        skill={
+          skill ?? {
+            name: skillName,
+            displayName: skillLabel,
+            ...(skillDescription === null ? {} : { description: skillDescription }),
+          }
         }
+        threadRef={actions.threadRef}
+        inComposer
       />
     </NodeViewWrapper>
   );

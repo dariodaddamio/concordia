@@ -27,7 +27,7 @@ An agent runs as you, with your rights.
 | Kiro                     | No                                    | No                    | In Supervised, it also asks you to review the changes of a turn                                  |
 | Agents added through ACP | Approves everything, like Full access | Yes                   | They can have rules of their own                                                                 |
 
-A mode that an agent does not have works like **Supervised**.
+A mode that an agent does not have works like **Supervised**. If your organization also removes **Supervised**, the chat uses the broadest mode left that allows no more than the one you chose. If there is none, the turn stops and names the rule. Choose another mode then.
 
 ## Approvals that Concordia remembers
 

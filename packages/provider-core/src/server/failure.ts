@@ -96,7 +96,11 @@ const OPENCODE_GOAL_LENGTH_REJECTION =
 
 // codex_config::ConstraintError::InvalidValue for a managed requirements.toml or cloud policy.
 const CODEX_ACCESS_REQUIREMENT_REJECTION =
-  /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})(?:\([^`]{0,512}\)| \{[^`]{0,512}\})?` is not in the allowed set /u;
+  /invalid value for `(approval_policy|approvals_reviewer|sandbox_mode)`: `([A-Za-z]{1,32})(?:\([^`]{0,512}\)| \{[^`]{0,512}\})?` is not in the allowed set /u;
+
+// Rows show about the first 60 characters, so the cause comes first.
+const CODEX_AUTOMATIC_APPROVAL_FORBIDDEN =
+  "This Codex workspace forbids automatic approval. Use Auto-accept edits (`auto-accept-edits`) instead of Auto; a retry in Auto fails the same way.";
 
 // Codex 0.177+ checks access against managed `allowed_permission_profiles` instead.
 const CODEX_PERMISSION_PROFILE_REJECTION =
@@ -174,7 +178,10 @@ function curatedCauseMessages(cause: unknown): {
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);
           if (access !== null) {
             return {
-              known: `Codex's managed requirements do not allow \`${access[1]}\` \`${access[2]}\`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.`,
+              known:
+                access[1] === "approvals_reviewer"
+                  ? CODEX_AUTOMATIC_APPROVAL_FORBIDDEN
+                  : `Codex's managed requirements do not allow \`${access[1]}\` \`${access[2]}\`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.`,
               category: categoryMessage(),
             };
           }

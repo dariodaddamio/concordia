@@ -45984,6 +45984,7 @@ export type V2ConfigRequirementsReadResponse__ConfigRequirements = {
   readonly modelProviders?: { readonly [x: string]: Schema.Json } | null;
   readonly models?: V2ConfigRequirementsReadResponse__ModelsRequirements | null;
   readonly sqliteHome?: string | null;
+  readonly allowedApprovalsReviewers?: ReadonlyArray<string> | null;
 };
 export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.suspend(() =>
   Schema.Struct({
@@ -46069,6 +46070,9 @@ export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.suspe
       Schema.Union([V2ConfigRequirementsReadResponse__ModelsRequirements, Schema.Null]),
     ),
     sqliteHome: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    allowedApprovalsReviewers: Schema.optionalKey(
+      Schema.Union([Schema.Array(Schema.String), Schema.Null]),
+    ),
   }).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfigRequirements" }),
 );
 

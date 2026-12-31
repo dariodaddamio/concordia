@@ -7,9 +7,10 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@concordia/contracts";
 import {
-  planUsageWindows,
+  hasPlanWindows,
   sortUsageWindows,
-  windowLimitsModel,
+  spentPlanWindow,
+  usageWindowHasReset,
 } from "@concordia/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,8 +25,6 @@ type Driver = ServerProvider["driver"];
 /** Agents may ask often, and providers refuse accounts that are read too often. */
 const REFRESH_AFTER_MS = 60_000;
 
-const hasPlanWindows = (driver: Driver) => driver === "codex" || driver === "claudeAgent";
-
 function meterName(driver: Driver | undefined, window: ServerProviderUsageWindow): string {
   if (driver === undefined || !hasPlanWindows(driver)) return window.label;
   if (window.kind === "session") {
@@ -34,9 +33,6 @@ function meterName(driver: Driver | undefined, window: ServerProviderUsageWindow
   if (window.kind === "weekly" && window.label !== "Weekly") return `${window.label} weekly`;
   return window.label;
 }
-
-const hasReset = (window: Pick<ServerProviderUsageWindow, "resetsAt">, now: number) =>
-  window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now;
 
 const meters = (
   driver: Driver | undefined,
@@ -48,7 +44,7 @@ const meters = (
     kind: window.kind,
     usedPercent: window.usedPercent,
     ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
-    ...(hasReset(window, now) ? { resetSinceCheck: true as const } : {}),
+    ...(usageWindowHasReset(window, now) ? { resetSinceCheck: true as const } : {}),
   }));
 
 function blockOf(
@@ -56,23 +52,8 @@ function blockOf(
   limits: ServerProviderUsageLimits,
   now: number,
 ): AccountLimits["blocked"] {
-  // Other drivers' windows are pools of models, so one that is used up leaves the rest working.
-  if (!hasPlanWindows(driver) || limits.extraUsage === true) return undefined;
-  const spent = planUsageWindows(driver, limits.windows).filter(
-    (window) =>
-      (window.kind === "session" || window.kind === "weekly" || driver === "codex") &&
-      window.usedPercent >= 100 &&
-      window.modelIds === undefined &&
-      windowLimitsModel(window, null) &&
-      !hasReset(window, now),
-  );
-  if (spent.length === 0) return undefined;
-  const last = spent.reduce((latest, window) =>
-    window.resetsAt === undefined ||
-    (latest.resetsAt !== undefined && Date.parse(window.resetsAt) > Date.parse(latest.resetsAt))
-      ? window
-      : latest,
-  );
+  const last = limits.extraUsage === true ? undefined : spentPlanWindow(driver, limits, now);
+  if (last === undefined) return undefined;
   return { by: meterName(driver, last), until: last.resetsAt ?? null };
 }
 

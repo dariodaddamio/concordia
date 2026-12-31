@@ -107,6 +107,7 @@ import { resolveModelFavoriteSlug } from "@concordia/shared/serverSettings";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@concordia/shared/threadPullRequests";
 import { fileChangeOperation } from "@concordia/shared/toolActivity";
+import { spentPlanWindow } from "@concordia/shared/usageLimits";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -740,6 +741,21 @@ function providerConstraints(
     constraints.push("Provider is not authenticated.");
   }
   return constraints;
+}
+
+/**
+ * The plan limit that holds an account now, from the last reading. One that is old, because a later
+ * check failed, or that names no reset holds nothing: it could refuse work long after it ended.
+ */
+function planLimitHold({ driver, usageLimits }: ServerProvider, nowMs: number) {
+  if (usageLimits?.failedCheckAt !== undefined || usageLimits?.unavailable) return undefined;
+  const until = spentPlanWindow(driver, usageLimits, nowMs)?.resetsAt;
+  if (until === undefined) return undefined;
+  const paidOn = usageLimits?.extraUsage === true;
+  return {
+    constraint: `Plan limit used up until ${until}.${paidOn ? " Extra usage pays." : ""}`,
+    stopsWork: !paidOn,
+  };
 }
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
@@ -2277,10 +2293,13 @@ const make = Effect.gen(function* () {
       const inheritedCandidate = healthyCandidates.find(
         (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
       );
+      const nowMs = yield* Clock.currentTimeMillis;
+      const isHeld = (candidate: ServerProvider) =>
+        planLimitHold(candidate, nowMs)?.stopsWork === true;
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
-      ];
+      ].toSorted((left, right) => Number(isHeld(left)) - Number(isHeld(right)));
       for (const candidate of orderedCandidates) {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
@@ -4350,6 +4369,7 @@ const make = Effect.gen(function* () {
         parent === undefined
           ? null
           : handOnRefusal(settings, parent.thread.modelSelection.instanceId);
+      const nowMs = yield* Clock.currentTimeMillis;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -4368,13 +4388,15 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = [
+          const hold = enabledForCaller(provider) ? planLimitHold(provider, nowMs) : undefined;
+          const blockers = [
             ...(refusal === null ? [] : [refusal]),
             ...providerConstraints(
               enabledForCaller(provider) ? provider : { ...provider, enabled: false },
               orchestrationCapableInstanceIds.has(provider.instanceId),
             ),
           ];
+          const canRunChildTask = blockers.length === 0 && hold?.stopsWork !== true;
           const role = accountRole(settings, provider.instanceId);
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
@@ -4412,9 +4434,9 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            canRunChildTask,
+            canRunCrossProviderChildTask: canRunChildTask,
+            constraints: hold === undefined ? blockers : [...blockers, hold.constraint],
           };
         }),
         features: {
@@ -4486,13 +4508,27 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const handedOn = yield* handingOn(parent, input.target);
       const target = yield* resolveTargetRechecking({
-        ...(yield* handingOn(parent, input.target)),
+        ...handedOn,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // An account that a role chose waits for its reset by design.
+      const chosenByRole = handedOn.parent !== parent || handedOn.target !== input.target;
+      if (!isRetryOfAcceptedDelegation && !chosenByRole) {
+        const { instanceId } = target.modelSelection;
+        const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+        const hold = provider && planLimitHold(provider, yield* Clock.currentTimeMillis);
+        if (hold?.stopsWork) {
+          return yield* failure(
+            "provider_unavailable",
+            `Provider ${instanceId} cannot run a child task: ${hold.constraint}`,
+          );
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

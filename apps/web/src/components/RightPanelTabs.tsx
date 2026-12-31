@@ -693,8 +693,12 @@ function surfaceTitle(
     case "files":
       return resolve(msg("Files"));
     case "file":
-      return surface.relativePath.slice(
-        Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
+      return (
+        surface.title ??
+        surface.relativePath.slice(
+          Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) +
+            1,
+        )
       );
     case "terminal":
       return (

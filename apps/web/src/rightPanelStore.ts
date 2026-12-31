@@ -88,6 +88,8 @@ export type RightPanelSurface =
       tabMode?: "preview";
       /** Set once this tab shows the source instead of the drawn file. */
       view?: "source";
+      /** Names the tab after what the file is, such as a skill, whose files all have one name. */
+      title?: string;
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
@@ -305,6 +307,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
     /** Without one, an open tab keeps the view it has. */
     view?: FileView,
+    /** Without one, an open tab keeps the title it has, and a new one has the file's name. */
+    title?: string,
   ) => void;
   setFileView: (ref: ScopedThreadRef, relativePath: string, view: FileView) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
@@ -1605,7 +1609,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", view) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", view, title) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1621,13 +1625,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 surface.id === surfaceId && surface.kind === "file",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
+            const shownTitle = title ?? existing?.title;
             const surface = withFileView(
-              fileSurface(
-                relativePath,
-                normalizeRevealLine(line),
-                ++lastFileRevealRequestId,
-                preview ? "preview" : "kept",
-              ),
+              {
+                ...fileSurface(
+                  relativePath,
+                  normalizeRevealLine(line),
+                  ++lastFileRevealRequestId,
+                  preview ? "preview" : "kept",
+                ),
+                ...(shownTitle === undefined ? {} : { title: shownTitle }),
+              },
               view ?? existing?.view,
             );
             const previewIndex = preview

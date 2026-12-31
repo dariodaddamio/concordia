@@ -2,16 +2,16 @@ import { collectComposerModelMentions } from "@concordia/client-runtime/composer
 import type { ProviderMentionSkill } from "@concordia/client-runtime/providerSkills";
 import type { EnvironmentId, ScopedThreadRef } from "@concordia/contracts";
 import { formatProviderSkillDisplayName } from "@concordia/shared/inlineSkills";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
 import { matchInlineSkills } from "@concordia/shared/inlineSkills";
 
-import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
+import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipPopover } from "../contextChipParts";
-import { Button } from "../ui/button";
-import { PopoverClose } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ModelMentionChip } from "./ModelMentionChip";
+import { SkillCard, useSkillFile, useSkillMenu } from "./SkillCard";
 
 function SkillInlineText(props: {
   text: string;
@@ -25,12 +25,12 @@ function SkillInlineText(props: {
       start,
       end,
       node: (
-        <SkillChipPopover
+        <SkillChip
           key={`${start}:${skill.name}`}
           label={formatProviderSkillDisplayName(skill)}
-          description={skillPopoverDescription(skill)}
+          skill={skill}
+          threadRef={props.threadRef}
           copyMarkdown={rawText}
-          onViewInstructions={skillInstructionsOpener(props.threadRef, skill)}
         />
       ),
     });
@@ -106,49 +106,50 @@ export function renderSkillInlineMarkdownChildren(
   });
 }
 
-export function skillPopoverDescription(
-  skill: Pick<ProviderMentionSkill, "description" | "shortDescription">,
-) {
-  return skill.description?.trim() || skill.shortDescription?.trim() || null;
-}
-
-export function skillInstructionsOpener(
-  threadRef: ScopedThreadRef | null | undefined,
-  skill: Pick<ProviderMentionSkill, "path"> | undefined,
-) {
-  const path = skill?.path;
-  if (!threadRef || !path) return undefined;
-  return () => useRightPanelStore.getState().openFile(threadRef, path);
-}
-
-export function SkillChipPopover(props: {
+/** A skill in a message or in the message box, where a click opens only its card. */
+export function SkillChip(props: {
   label: string;
-  description: string | null | undefined;
+  skill: ProviderMentionSkill;
+  threadRef: ScopedThreadRef | null | undefined;
   copyMarkdown?: string | undefined;
-  onViewInstructions: (() => void) | undefined;
+  inComposer?: boolean;
 }) {
   const gt = useGT();
+  const { label, inComposer = false } = props;
+  const file = useSkillFile(props.threadRef, props.skill);
+  const menu = useSkillMenu(file);
+  if (file === undefined || inComposer) {
+    return (
+      <ContextChipPopover
+        kind="skill"
+        icon={<SkillChipIcon />}
+        label={label}
+        accessibleLabel={gt`Skill ${{ label }}`}
+        copyMarkdown={props.copyMarkdown}
+        keepsFocus={inComposer}
+        hoverCard={<SkillCard skill={props.skill} file={file} onOpen={file?.open} />}
+      >
+        <SkillCard skill={props.skill} file={file} onOpen={file?.open} inPopover />
+      </ContextChipPopover>
+    );
+  }
   return (
-    <ContextChipPopover
-      kind="skill"
-      icon={<SkillChipIcon />}
-      label={props.label}
-      accessibleLabel={gt`Skill ${{ label: props.label }}`}
-      copyMarkdown={props.copyMarkdown}
-    >
-      <div className="space-y-3 p-2 text-sm">
-        <p className="font-medium">{props.label}</p>
-        <p>{props.description || gt`No description is available for this skill.`}</p>
-        {props.onViewInstructions ? (
-          <PopoverClose
-            render={<Button variant="outline" size="sm" />}
-            onClick={props.onViewInstructions}
-          >
-            <T>View instructions</T>
-          </PopoverClose>
-        ) : null}
-      </div>
-    </ContextChipPopover>
+    <SharedTooltipTrigger
+      render={
+        <ContextChip
+          kind="skill"
+          render={<button type="button" />}
+          aria-label={gt`Open skill ${{ label }}`}
+          data-markdown-copy={props.copyMarkdown}
+          onClick={file.open}
+          {...menu}
+        >
+          <SkillChipIcon />
+          <ContextChipLabel>{label}</ContextChipLabel>
+        </ContextChip>
+      }
+      label={<SkillCard skill={props.skill} file={file} />}
+    />
   );
 }
 

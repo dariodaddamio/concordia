@@ -1,7 +1,13 @@
 import type { EnvironmentId, ProjectId, PullRequestContextMetadata } from "@concordia/contracts";
 import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon, PaperclipIcon, RefreshCwIcon } from "lucide-react";
-import { type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import {
+  type ComponentProps,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useState,
+} from "react";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
 import type { PullRequestContextDisplayState } from "~/lib/composerContextRecords";
@@ -55,32 +61,53 @@ export function ContextChipPopover(props: {
   /** Overrides the kind's accent color. */
   accent?: string | undefined;
   onPreload?: (() => void) | undefined;
+  /** Shown while the pointer or keyboard focus is on the chip and the popover is closed. */
+  hoverCard?: ReactNode;
+  /** Leaves focus in the editor the chip is in; the keyboard still moves into the popover. */
+  keepsFocus?: boolean;
   children: ReactNode;
 }) {
   const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const trigger = (
+    <PopoverTrigger
+      {...(props.keepsFocus ? { onMouseDown: (event) => event.preventDefault() } : {})}
+      render={
+        <ContextChip
+          kind={props.kind}
+          style={
+            props.accent ? ({ "--context-chip-accent": props.accent } as CSSProperties) : undefined
+          }
+          render={<button type="button" />}
+          aria-label={gt`${{ label: props.accessibleLabel }}. Show details`}
+          data-markdown-copy={props.copyMarkdown}
+          onPointerEnter={props.onPreload}
+          onFocus={props.onPreload}
+        />
+      }
+    >
+      {props.icon}
+      <ContextChipLabel>{props.label}</ContextChipLabel>
+    </PopoverTrigger>
+  );
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <ContextChip
-            kind={props.kind}
-            style={
-              props.accent
-                ? ({ "--context-chip-accent": props.accent } as CSSProperties)
-                : undefined
+    <Popover open={open} onOpenChange={setOpen}>
+      {props.hoverCard ? (
+        <SharedTooltipTrigger render={trigger} label={props.hoverCard} disabled={open} />
+      ) : (
+        trigger
+      )}
+      <PopoverPopup
+        side="top"
+        width="lg"
+        padding="compact"
+        {...(props.keepsFocus
+          ? {
+              initialFocus: (type) => type === "keyboard",
+              finalFocus: (type) => type === "keyboard",
             }
-            render={<button type="button" />}
-            aria-label={gt`${{ label: props.accessibleLabel }}. Show details`}
-            data-markdown-copy={props.copyMarkdown}
-            onPointerEnter={props.onPreload}
-            onFocus={props.onPreload}
-          />
-        }
+          : {})}
       >
-        {props.icon}
-        <ContextChipLabel>{props.label}</ContextChipLabel>
-      </PopoverTrigger>
-      <PopoverPopup side="top" width="lg" padding="compact">
         <PopoverTitle className="sr-only">{props.accessibleLabel}</PopoverTitle>
         {props.children}
       </PopoverPopup>

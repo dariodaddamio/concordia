@@ -12,6 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as CodexSchema from "effect-codex-app-server/schema";
 import * as HostProcess from "@concordia/shared/HostProcess";
 
 import {
@@ -24,6 +25,9 @@ import {
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
+const decodeConfigRequirements = Schema.decodeUnknownSync(
+  CodexSchema.V2ConfigRequirementsReadResponse,
+);
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
 
 function makeFakeCodexAppServers() {
@@ -381,18 +385,52 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
 
-it("offers only the modes whose sandbox Codex's managed requirements allow", () => {
-  assert.deepStrictEqual(
-    codexSupportedRuntimeModes({
-      requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
-    }),
-    ["approval-required", "auto-accept-edits", "auto"],
-  );
-  assert.deepStrictEqual(
-    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["workspace-write"] } }),
-    ["auto-accept-edits", "auto"],
-  );
-  assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
-  assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
-  assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
+it.each([
+  {
+    rules: "sandbox modes",
+    requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
+    modes: ["approval-required", "auto-accept-edits", "auto"],
+  },
+  {
+    rules: "reviewers",
+    requirements: { allowedApprovalsReviewers: ["user"] },
+    modes: ["approval-required", "auto-accept-edits", "full-access"],
+  },
+  {
+    rules: "policies, where `never` does not cover the granular policy of Full access",
+    requirements: { allowedApprovalPolicies: ["untrusted", "on-request", "never"] },
+    modes: ["approval-required", "auto-accept-edits", "auto"],
+  },
+  {
+    rules: "a granular policy equal to the one of Full access",
+    requirements: {
+      allowedApprovalPolicies: [
+        {
+          granular: {
+            sandbox_approval: false,
+            rules: false,
+            skill_approval: false,
+            request_permissions: false,
+            mcp_elicitations: true,
+          },
+        },
+      ],
+    },
+    modes: ["full-access"],
+  },
+  {
+    rules: "all three, as a workspace without automatic approval answers",
+    requirements: {
+      allowedApprovalPolicies: ["on-request"],
+      allowedApprovalsReviewers: ["user"],
+      allowedSandboxModes: ["read-only", "workspace-write"],
+    },
+    modes: ["auto-accept-edits"],
+  },
+  { rules: "nothing", requirements: {}, modes: undefined },
+  { rules: "nothing (null)", requirements: null, modes: undefined },
+] as const)("offers only the modes that Codex's managed requirements allow: $rules", (input) => {
+  // Decoded as the app server client does it, which drops a field the schema does not know.
+  const response = decodeConfigRequirements({ requirements: input.requirements });
+  assert.deepStrictEqual(codexSupportedRuntimeModes(response), input.modes);
 });

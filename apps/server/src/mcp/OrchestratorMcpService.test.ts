@@ -3818,6 +3818,128 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect.each([
+    { what: "its limit is used up", limits: {}, refused: true },
+    { what: "extra usage pays", limits: { extraUsage: true }, constraint: " Extra usage pays." },
+    { what: "its reset has passed", window: { resetsAt: "1969-12-31T00:00:00.000Z" } },
+    { what: "its limit names no reset", window: { resetsAt: undefined } },
+    { what: "a later check failed", limits: { failedCheckAt: "1970-01-01T00:00:00.000Z" } },
+    { what: "only one model's limit is used up", window: { id: "seven_day_opus" } },
+    { what: "its limits are unknown", limits: null },
+  ])("a named account when $what", ({ limits = {}, window, refused = false, constraint }) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const held = ProviderInstanceId.make("claude-held");
+      const free = ProviderInstanceId.make("claude-free");
+      const resetsAt = "1970-01-02T00:00:00.000Z";
+      const heldSnapshot: ServerProvider = {
+        ...providerSnapshot({ instanceId: held, driver, model: "opus" }),
+        ...(limits === null
+          ? {}
+          : {
+              usageLimits: {
+                checkedAt: "1970-01-01T00:00:00.000Z",
+                windows: [
+                  {
+                    id: "seven_day",
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 100,
+                    resetsAt,
+                    ...window,
+                  },
+                ],
+                ...limits,
+              },
+            }),
+      };
+      const providers = [
+        providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+        }),
+        heldSnapshot,
+        providerSnapshot({ instanceId: free, driver, model: "opus" }),
+      ];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        model: "opus",
+        status: "running",
+      });
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = (yield* service.capabilities(scope)).providers.find(
+          (provider) => provider.providerInstanceId === held,
+        );
+        const text = `Plan limit used up until ${resetsAt}.`;
+        assert.equal(listed?.canRunChildTask, !refused);
+        assert.deepEqual(
+          listed?.constraints,
+          refused ? [text] : constraint === undefined ? [] : [`${text}${constraint}`],
+        );
+
+        const delegate = (target: OrchestratorMcpTarget) =>
+          service.delegateTask(scope, { task: "Summarize the diff.", target, mode: "async" });
+        const named = yield* delegate({ providerInstanceId: held }).pipe(Effect.result);
+        if (refused) {
+          assert.isTrue(Result.isFailure(named));
+          if (Result.isFailure(named)) assert.include(named.failure.message, text);
+          assert.lengthOf(commands, 0);
+        } else {
+          assert.isTrue(Result.isSuccess(named), JSON.stringify(named));
+        }
+        // Naming only the provider picks an account that can work.
+        yield* delegate({ driverKind: driver });
+        assert.equal(
+          (commands.at(-1) as { modelSelection: ModelSelection }).modelSelection.instanceId,
+          refused ? free : held,
+        );
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: {
+              providerInstances: Object.fromEntries(
+                providers.map((provider) => [
+                  provider.instanceId,
+                  { driver: provider.driver, enabled: true },
+                ]),
+              ),
+            },
+            providers,
+            adapterInstanceIds: providers.map(({ instanceId }) => instanceId),
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                refreshInstance: () => Effect.die("asked a provider"),
+                refreshUsageLimits: () => Effect.die("asked a provider"),
+              }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(commands.length > 0 ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");
@@ -5402,6 +5524,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       Effect.gen(function* () {
         assert.equal(yield* resolveRuntimeMode("full-access", "inherit", muse), "full-access");
         assert.equal(yield* resolveRuntimeMode("auto", undefined, muse), "approval-required");
+        const restricted = { ...muse, supportedRuntimeModes: ["auto-accept-edits"] as const };
+        assert.equal(yield* resolveRuntimeMode("auto", "inherit", restricted), "auto-accept-edits");
+        const refused = yield* resolveRuntimeMode("approval-required", "inherit", restricted).pipe(
+          Effect.flip,
+        );
+        assert.equal(refused.code, "invalid_request");
       }),
     );
   });

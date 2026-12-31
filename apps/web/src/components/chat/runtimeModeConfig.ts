@@ -7,6 +7,7 @@ import type {
   ProviderRuntimeModeLimit,
   RuntimeMode,
 } from "@concordia/contracts";
+import { modeOnAccount } from "@concordia/shared/accountSwitch";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import {
@@ -55,7 +56,7 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+  return { modes, mode: modeOnAccount({ supportedRuntimeModes }, runtimeMode) ?? runtimeMode };
 }
 
 /**

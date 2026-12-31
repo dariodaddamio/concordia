@@ -37,7 +37,7 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@concordia/client-runtime/work-log/item-detail";
-import { SkillAskedBy, SkillCallDetails } from "./ThreadSkillUses";
+import { SkillAskedBy, SkillCallDetails, SkillRowLabel } from "./ThreadSkillUses";
 import { skillInvocation, commandNotificationLabel } from "@concordia/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import {
@@ -913,6 +913,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
+              ) : entryIconName === "skill" ? (
+                <SkillRowLabel
+                  entryId={workEntry.id}
+                  label={previewText}
+                  onKeyDown={stopRowToggle}
+                />
               ) : (
                 previewText
               )}

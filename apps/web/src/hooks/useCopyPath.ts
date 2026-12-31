@@ -31,7 +31,11 @@ export function useCopyPath() {
 }
 
 /** The context menu of what names a file: how touch and the keyboard reach what its tooltip offers. */
-export function useCopyPathMenu(resolvePath: () => string | Promise<string>) {
+export function useCopyPathMenu(
+  resolvePath: () => string | Promise<string>,
+  /** Another action of its tooltip. */
+  more?: { readonly label: string; readonly onPick: () => void },
+) {
   const gt = useGT();
   const { copyPath } = useCopyPath();
   return {
@@ -45,12 +49,16 @@ export function useCopyPathMenu(resolvePath: () => string | Promise<string>) {
           : { x: event.clientX, y: event.clientY };
       void readLocalApi()
         ?.contextMenu.show(
-          [{ id: "copy-path", label: gt`Copy path`, icon: "copy" }],
+          [
+            { id: "copy-path", label: gt`Copy path`, icon: "copy" },
+            ...(more ? [{ id: "more", label: more.label } as const] : []),
+          ],
           position,
           contextMenuSourceOf(event),
         )
         .then((picked) => {
           if (picked === "copy-path") copyPath(resolvePath());
+          else if (picked === "more") more?.onPick();
         });
     },
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => openContextMenuFromKeyboard(event),

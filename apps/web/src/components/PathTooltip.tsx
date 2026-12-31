@@ -93,7 +93,13 @@ export function PathText({
   );
 }
 
-function CopyPathButton({ resolvePath }: { resolvePath: () => string | Promise<string> }) {
+export function CopyPathButton({
+  resolvePath,
+  tabIndex,
+}: {
+  resolvePath: () => string | Promise<string>;
+  tabIndex?: number;
+}) {
   const gt = useGT();
   const { copyPath, isCopied } = useCopyPath();
   return (
@@ -101,6 +107,7 @@ function CopyPathButton({ resolvePath }: { resolvePath: () => string | Promise<s
       label={gt`Copy path`}
       isCopied={isCopied}
       onCopy={() => copyPath(resolvePath())}
+      {...(tabIndex === undefined ? {} : { tabIndex })}
     />
   );
 }

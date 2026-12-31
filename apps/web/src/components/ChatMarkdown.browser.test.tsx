@@ -11,7 +11,11 @@ import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  hostRightPanel,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@concordia/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
@@ -2097,6 +2101,68 @@ describe("ChatMarkdown file link path copy", () => {
     expect(popup()!.textContent).toBe(`${linuxPath}Open renderedOpen source`);
     await userEvent.click(copyButton);
     await vi.waitFor(() => expect(written.copied).toEqual([linuxPath]));
+  });
+
+  describe("of a skill", () => {
+    const path = "/home/alice/.claude/skills/tidy-up/SKILL.md";
+    const threadRef = {
+      environmentId: EnvironmentId.make("host-linux"),
+      threadId: ThreadId.make("skill-chip"),
+    };
+    const renderSkill = (skill: { path?: string }) =>
+      render(
+        <SharedTooltipProvider>
+          <div className="p-24">
+            <ChatMarkdown
+              text="Use $tidy-up on the page"
+              cwd={linuxRoot}
+              skills={[{ name: "tidy-up", description: "Removes what repeats.", ...skill }]}
+              environmentId={threadRef.environmentId}
+              threadRef={threadRef}
+            />
+          </div>
+        </SharedTooltipProvider>,
+      );
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+
+    it("opens one tab with the skill's name, however often it is clicked", async () => {
+      setup();
+      await using screen = await renderSkill({ path });
+      const chip = screen.getByRole("button", { name: "Open skill tidy-up" });
+      await userEvent.click(chip);
+      await act(async () => useRightPanelStore.getState().openFile(threadRef, "src/app.ts"));
+      await userEvent.click(chip);
+      expect(panel()).toMatchObject({
+        isOpen: true,
+        activeSurfaceId: `file:${path}`,
+        surfaces: [{ relativePath: path, title: "tidy-up" }, { relativePath: "src/app.ts" }],
+      });
+    });
+
+    it("shows a card that the pointer can enter to copy the path, and that Escape closes", async () => {
+      setup();
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await using screen = await renderSkill({ path });
+      await userEvent.hover(screen.getByRole("button", { name: "Open skill tidy-up" }));
+      await expect.element(copyButton).toBeVisible();
+      expect(popup()!.textContent).toContain("Removes what repeats.");
+      expect(popup()!.textContent).toContain(path);
+      await userEvent.click(copyButton);
+      await expect.element(copiedButton).toBeVisible();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(popup()).toBeNull());
+    });
+
+    it("says on a click that a skill without a file has none", async () => {
+      setup();
+      await using screen = await renderSkill({});
+      await userEvent.click(screen.getByRole("button", { name: "Skill tidy-up. Show details" }));
+      await expect
+        .element(page.getByRole("dialog").getByText("The file of this skill is not available."))
+        .toBeVisible();
+    });
   });
 
   it("is reached with Tab from the link, and left with Tab, Shift+Tab and Escape", async () => {

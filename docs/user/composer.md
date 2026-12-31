@@ -84,6 +84,8 @@ With Codex, Claude and OpenCode 2.2.5 or newer, an agent can work over several t
 
 A turn names the skills it loaded next to **Worked for**. The chat details list all of them. **(read)** means that the agent opened the file of the skill. Only Claude, Codex and Pi also list skills that you mention with `$`.
 
+Click a skill in a chat to read its instructions beside the chat. Point at it to see what it does, copy the path of its file, or go to where the agent used it with **Show in chat**. In the message box, choose **View instructions** in the card of the skill.
+
 ## Tell agents the time
 
 An agent does not notice how much time passes between two messages. Turn on **Settings → Chats → Writing messages → Tell agents the time** to add a line like this for the agent only:
