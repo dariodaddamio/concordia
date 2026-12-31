@@ -6,23 +6,31 @@ When an agent needs a decision, it shows a card with the question and what you n
 
 ## Answer
 
-1. Read the card. **Details** opens tables, pictures and the full text beside the chat. **Before this question** opens what the agent wrote before it asked.
-2. Click an option or press `Alt+1`, `Alt+2` and so on, or type your own answer.
-3. Press `Enter` or click the button at the right of the message box. Text you typed is then always your answer, even if it ends in a question mark.
+1. Read the card. If there is more to know, the **Context** row opens it beside the chat: what the agent wrote before it asked, its tables, pictures and links, and what it showed for this question. In a wide window it opens by itself. In a narrow one it covers the question until you go back.
+2. Click an option or press `Alt+1`, `Alt+2` and so on, type your own answer, or do both. A second click takes a choice back.
+3. Press `Enter` or click **Answer** in the message box. Choosing alone sends nothing, and text you typed is always part of your answer, even if it ends in a question mark.
 
-If you can choose several options, you can add text as well. You can attach up to 100 files, with the [limits of a message](./composer.md#attach-files).
+Type `@` to name an option in your text, such as "@Option 2, but keep a backup". The agent also reads the option's name. Naming an option does not choose it.
+
+To read the chat first, click the top of the card. The question waits in one line above the message box. Click it to come back.
+
+You can attach up to 100 files, with the [limits of a message](./composer.md#attach-files).
 
 A question stays open after a restart. You find old ones on the [board](./board.md).
 
 ## Ask before you decide
 
-Type your question and press `Ctrl+Enter`, or click **Ask**. The agent answers and shows the card again, with its reply on it. What you chose, typed, attached or skipped is still there. If your question already says what you want, the agent can act on it and close the card, or show only the questions that are still open.
+Type your question and press `Ctrl+Enter`, or click **Ask**. You see on the card what the agent does and then its reply. The stop button ends the reply and leaves the question open. What you chose, typed, attached or skipped is still there. If your question already says what you want, the agent can act on it and close the card, or show only the questions that are still open.
 
 If you clicked **Ask** by mistake, click **Send as answer** next to your question. On a card with several questions it is **Use as answer**, and you send the card as usual. Both work before and after the agent replies.
 
 You cannot attach files to a question back.
 
 Asking back works for Concordia's own cards and for Claude's questions, not for the question tools of other agents.
+
+## Look at an answer again
+
+The chat shows each question with what you answered. **Options and context** opens the other options and everything the card had beside the chat.
 
 ## When several questions wait
 

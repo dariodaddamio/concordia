@@ -12,11 +12,10 @@ import type {
   ThreadPullRequestLink,
 } from "@concordia/contracts";
 import { scopedThreadKey } from "@concordia/client-runtime/environment";
-import { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
-import { QuestionDetails, type QuestionDetailsProps } from "./QuestionDetails";
-import { QuestionContextMessages } from "./QuestionContextNote";
-import { MarkdownNoteSections } from "../files/MarkdownNoteSections";
+import { AnsweredQuestionPage, type AnsweredQuestionPageProps } from "./AnsweredQuestionPage";
+import { QuestionContextPage, type QuestionContextPageProps } from "./QuestionContextPage";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -106,11 +105,9 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
-  /** The question that waits in this chat, when it brings something to look at. */
-  readonly question: Omit<QuestionDetailsProps, "threadRef"> | undefined;
-  readonly explanation:
-    | Omit<ComponentProps<typeof QuestionContextMessages>, "threadRef">
-    | undefined;
+  /** The question that waits in this chat, when there is more to know about it. */
+  readonly question: QuestionContextPageProps | undefined;
+  readonly answeredQuestions: Omit<AnsweredQuestionPageProps, "threadRef" | "itemId">;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
@@ -328,21 +325,18 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "question":
-      if (surface.id === "question-context") {
-        return props.explanation ? (
-          <MarkdownNoteSections>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-4">
-              <QuestionContextMessages {...props.explanation} threadRef={threadRef} />
-            </div>
-          </MarkdownNoteSections>
-        ) : null;
+      if (surface.itemId !== undefined) {
+        return (
+          <AnsweredQuestionPage
+            key={surface.itemId}
+            {...props.answeredQuestions}
+            threadRef={threadRef}
+            itemId={surface.itemId}
+          />
+        );
       }
       return props.question ? (
-        <QuestionDetails
-          key={props.question.context.request.requestId}
-          threadRef={threadRef}
-          {...props.question}
-        />
+        <QuestionContextPage key={props.question.question} {...props.question} />
       ) : null;
     case "beside":
       return (

@@ -117,6 +117,7 @@ import { compareSemverVersions } from "@concordia/shared/semver";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  choseClaudeResumeAnswer,
   formatClaudeResumeCompactionQuestion,
 } from "@concordia/shared/claudeCompaction";
 import {
@@ -14774,7 +14775,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           toolName: Parameters<CanUseTool>[0],
           toolInput: Parameters<CanUseTool>[1],
           callbackOptions: Parameters<CanUseTool>[2],
-          options?: { readonly startToolCall?: boolean },
+          options?: { readonly startToolCall?: boolean; readonly optionsOnly?: boolean },
         ) {
           const context = yield* Ref.get(activeTurn);
           if (context === null) {
@@ -14827,7 +14828,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (toolName === "AskUserQuestion") {
-            const questions = claudeUserInputQuestions(nativeToolInput);
+            const questions = claudeUserInputQuestions(nativeToolInput).map((question) =>
+              options?.optionsOnly === true ? { ...question, allowCustomAnswer: false } : question,
+            );
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -15275,7 +15278,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 },
                 // The dialog is a control request, not a tool call, so no
                 // tool_result would ever settle a tool row started for it.
-                { startToolCall: false },
+                // It takes one of its own results, so there is nowhere for typed text to go.
+                { startToolCall: false, optionsOnly: true },
               );
               if (result.behavior !== "allow") return { behavior: "cancelled" as const };
               const answers =
@@ -15288,12 +15292,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   : undefined;
               return {
                 behavior: "completed" as const,
-                result:
-                  selection === CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER
-                    ? ("compact" as const)
-                    : selection === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER
-                      ? ("never" as const)
-                      : ("continue" as const),
+                result: choseClaudeResumeAnswer(selection, CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER)
+                  ? ("compact" as const)
+                  : choseClaudeResumeAnswer(selection, CLAUDE_RESUME_COMPACTION_NEVER_ANSWER)
+                    ? ("never" as const)
+                    : ("continue" as const),
               };
             }),
           );

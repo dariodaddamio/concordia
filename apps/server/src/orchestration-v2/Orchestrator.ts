@@ -87,6 +87,7 @@ import {
   type OrchestrationV2DelegatedCompletionDelivery,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2QuestionClarification,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -309,6 +310,7 @@ import { limitRecoveryCommand, UNKNOWN_RESET_HOLD_MS } from "./usageLimitRecover
 import { accountSwitchEnabled } from "@concordia/shared/accountSwitch";
 import { sameContextWindow } from "@concordia/shared/contextPressure";
 import {
+  answersForProvider,
   clarificationReplyFrame,
   formatQuestionReplyText,
   isTypedAnswer,
@@ -326,6 +328,20 @@ import {
 } from "./contextOverflow.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { resendingFields, sendingFields } from "./messageTime.ts";
+
+/** Keeps the last follow-up of a card with those before it when the user asks another one. */
+const withEarlierClarification = (
+  item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
+  clarification: OrchestrationV2QuestionClarification | undefined,
+) =>
+  clarification === undefined || item.clarificationWindow === undefined || isReview(item.questions)
+    ? {}
+    : {
+        earlierClarifications: [
+          ...(item.earlierClarifications ?? []),
+          { ...clarification, ...item.clarificationWindow },
+        ],
+      };
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -13267,6 +13283,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(earlier?.item?.type === "user_input_request" && earlier.item.clarificationWindow
           ? { clarificationWindow: earlier.item.clarificationWindow }
           : {}),
+        ...(earlier?.item?.type === "user_input_request" && earlier.item.earlierClarifications
+          ? { earlierClarifications: earlier.item.earlierClarifications }
+          : {}),
       },
     });
   });
@@ -14726,9 +14745,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
+            // The chat shows what the user asked back on a card that closed without an answer.
+            ...(approvalTurnItem.type === "user_input_request" &&
+            resolvedNodeStatus === "cancelled" &&
+            runtimeRequest.clarification !== undefined
+              ? { previousClarification: runtimeRequest.clarification }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && clarification !== undefined
               ? {
                   responseMode: "message" as const,
+                  ...withEarlierClarification(
+                    approvalTurnItem,
+                    runtimeRequest.clarification ?? approvalTurnItem.previousClarification,
+                  ),
                   clarificationWindow: {
                     askedAt: now,
                     ...(replyAnchor === undefined
@@ -14787,7 +14816,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(clarificationReply === undefined ? {} : { clarification: clarificationReply }),
-            ...(answers === undefined ? {} : { answers }),
+            ...(answers === undefined
+              ? {}
+              : {
+                  answers:
+                    approvalTurnItem?.type === "user_input_request"
+                      ? answersForProvider(approvalTurnItem.questions, answers)
+                      : answers,
+                }),
             ...(nativeClarification ? { hasDecisionFallback: true as const } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,

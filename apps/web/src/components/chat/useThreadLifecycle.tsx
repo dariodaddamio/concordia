@@ -61,7 +61,11 @@ import { popOutThread, useReturnToMainWindow } from "../../threadPopoutActions";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
-import { useChatCloudAgents, useCloudAgentsAfterTurn } from "../../state/cloudAgents";
+import {
+  useChatCloudAgents,
+  useCloudAgentsAfterTurn,
+  useCloudAgentsUnread,
+} from "../../state/cloudAgents";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
@@ -669,6 +673,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThreadShell?.latestUserAuthoredMessageAt,
     activeBackgroundTasks,
   );
+  const cloudAgentsUnread = useCloudAgentsUnread(
+    activeThreadShell === null ? null : activeThreadRef,
+  );
   useCloudAgentsAfterTurn(
     activeThreadShell === null ? null : activeThreadRef,
     activeThreadShell?.providerInstanceId ?? null,
@@ -682,6 +689,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           tasks: activeBackgroundTasks,
           turnItems,
           cloudAgents: chatCloudAgents,
+          cloudAgentsUnread,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
           stopping: isStoppingBackgroundWork,

@@ -13,6 +13,12 @@ export function formatClaudeResumeCompactionQuestion(input: {
   return `This session is ${ageLabel} old and uses ${input.estimatedTokens.toLocaleString("en-US")} tokens. Compact it before continuing?`;
 }
 
+/** Whether an answer to the dialog chose this option, also with text or files beside it. */
+export const choseClaudeResumeAnswer = (answer: unknown, option: string): boolean =>
+  (Array.isArray(answer) ? answer : [answer]).some(
+    (entry) => typeof entry === "string" && (entry === option || entry.startsWith(`${option}\n\n`)),
+  );
+
 const CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN =
   /^This session is (\d+h \d+m|\d+m) old and uses \d{1,3}(?:,\d{3})* tokens\. Compact it before continuing\?$/u;
 
@@ -32,8 +38,11 @@ export function claudeResumeCompactionAge(questionAnswer: {
     const age = CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN.exec(
       questionAnswer.questionTextById?.[id] ?? id,
     )?.[1];
-    const chosen = Array.isArray(answer) ? answer : [answer];
-    if (age !== undefined && chosen.includes(CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER)) return age;
+    if (
+      age !== undefined &&
+      choseClaudeResumeAnswer(answer, CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER)
+    )
+      return age;
   }
   return null;
 }

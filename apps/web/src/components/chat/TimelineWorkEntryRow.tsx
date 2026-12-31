@@ -1,3 +1,5 @@
+import { AnsweredQuestionCard, type AnsweredQuestionItem } from "./AnsweredQuestion";
+import { isReview } from "@concordia/shared/reviewCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@concordia/client-runtime/work-log/entry-icon";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -9,7 +11,6 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
-  type ScopedThreadRef,
   type ThreadId,
 } from "@concordia/contracts";
 import { scopeThreadRef } from "@concordia/client-runtime/environment";
@@ -66,7 +67,6 @@ import {
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@concordia/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
-import { useBesideChatActions } from "../beside/useBesideChatActions";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
@@ -370,6 +370,13 @@ type WorkEntryRowProps = {
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
+  if (
+    item?.type === "user_input_request" &&
+    props.workEntry.questionAnswer !== undefined &&
+    !isReview(item.questions)
+  ) {
+    return <AnsweredQuestionRow {...props} item={item} />;
+  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
@@ -389,6 +396,27 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     />
   );
 });
+
+function AnsweredQuestionRow({
+  item,
+  workEntry,
+  groupAnchorKey,
+}: WorkEntryRowProps & { item: AnsweredQuestionItem }) {
+  const ctx = use(TimelineRowCtx);
+  const syncLayout = useSyncLayout();
+  return (
+    <AnsweredQuestionCard
+      item={item}
+      threadRef={ctx.threadRef}
+      environmentId={ctx.activeThreadEnvironmentId}
+      answerHasOwnMessage={workEntry.answerHasOwnMessage === true}
+      onToggle={() => {
+        if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+        syncLayout();
+      }}
+    />
+  );
+}
 
 export function ViewedImagesTimelineRow({
   row,
@@ -967,11 +995,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           answer={workEntry.questionAnswer}
           review={review}
           questions={userInputRequestQuestions(workEntry.structuredPayload)}
-          shownBefore={
-            payload?.type === "user_input_request"
-              ? { threadId: payload.threadId, ordinal: payload.ordinal }
-              : undefined
-          }
           hidden={!expanded}
           revealRef={findRevealRef(() => {
             if (!expanded) toggleExpanded();
@@ -1035,18 +1058,16 @@ function QuestionAnswerHistory({
   answer,
   review,
   questions,
-  shownBefore,
   hidden,
   revealRef,
 }: {
   answer: import("@concordia/contracts").UserInputAttachmentAnswerPayload;
   review: Review | undefined;
   questions: ReturnType<typeof userInputRequestQuestions>;
-  shownBefore: { readonly threadId: ThreadId; readonly ordinal: number } | undefined;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;
 }) {
-  const { activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
@@ -1064,7 +1085,6 @@ function QuestionAnswerHistory({
       data-thread-find-text="true"
     >
       {entries.map((entry) => {
-        const showId = questions?.find((question) => question.id === entry.id)?.about;
         return (
           <div key={entry.id} className="space-y-1">
             {answer.questionTextById?.[entry.id] ? (
@@ -1074,13 +1094,6 @@ function QuestionAnswerHistory({
             ) : null}
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
-            ) : null}
-            {showId && shownBefore && threadRef ? (
-              <QuestionAnswerVersion
-                threadRef={threadRef}
-                showId={showId}
-                shownBefore={shownBefore}
-              />
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
@@ -1119,50 +1132,6 @@ function QuestionAnswerHistory({
         </Button>
       ) : null}
     </div>
-  );
-}
-
-function QuestionAnswerVersion({
-  threadRef,
-  showId,
-  shownBefore,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly showId: string;
-  readonly shownBefore: { readonly threadId: ThreadId; readonly ordinal: number };
-}) {
-  const { open, readVersions } = useBesideChatActions();
-  const [status, setStatus] = useState<"ready" | "loading" | "failed">("ready");
-  const show = async () => {
-    setStatus("loading");
-    const result = await readVersions({
-      environmentId: threadRef.environmentId,
-      input: { threadId: shownBefore.threadId, showId, beforeOrdinal: shownBefore.ordinal },
-    });
-    const version = result._tag === "Success" ? result.value.at(-1) : undefined;
-    if (!version) {
-      setStatus("failed");
-      return;
-    }
-    await open(threadRef, version.show, "user", undefined, version.itemId, shownBefore.threadId);
-    setStatus("ready");
-  };
-  return (
-    <Button
-      type="button"
-      variant="ghost-muted"
-      size="xs"
-      disabled={status === "loading"}
-      onClick={() => void show()}
-    >
-      {status === "loading" ? (
-        <T>Loading versions…</T>
-      ) : status === "failed" ? (
-        <T>Retry loading versions</T>
-      ) : (
-        <T>Show the version asked about</T>
-      )}
-    </Button>
   );
 }
 

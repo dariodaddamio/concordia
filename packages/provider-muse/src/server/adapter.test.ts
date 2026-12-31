@@ -797,7 +797,8 @@ describe("MuseAdapter", () => {
       assert.isFalse(fake.calls.some((call) => call.method === "userInput/answer"));
       yield* turn.respond({
         requestId: pending.id,
-        answers: { approach: ["Small", "Keep tests focused"] },
+        // How an option and text for a single choice reach every adapter.
+        answers: { approach: "Small\n\nKeep tests focused" },
       });
       const response = yield* fake.takeCall("userInput/answer");
       assert.deepStrictEqual(response.params.answers, [

@@ -178,26 +178,43 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
     [userInputDraftKey(environmentId, threadId, resolved)]: {
       first: { customAnswer: "Sent" },
       second: { customAnswer: "Sent with a picture" },
+      named: { customAnswer: "Like @Option 1, but later" },
+      joined: { selectedOptionValues: ["euro"], customAnswer: "from May on" },
     },
   });
+  const question = (id: string, label: string, value: string) => ({
+    id,
+    header: id,
+    question: `${id}?`,
+    options: [{ label, description: label, value }],
+  });
+  const card = {
+    type: "user_input_request" as const,
+    requestId: resolved,
+    questions: [question("named", "Plan (“B”) first", "b"), question("joined", "Euro", "euro")],
+  };
 
   // The thread's projection synchronizes with only `pending` left, e.g. after
   // `resolved` was answered on another device while no composer showed it.
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadId,
-  )([
-    { id: pending, status: "pending" },
-    {
-      id: resolved,
-      status: "resolved",
-      answers: {
-        first: "Sent",
-        // The server adds the path of what was attached.
-        second: 'Sent with a picture\n\nAttached image "a \\"b\\".png": "C:\\\\files\\\\a.png"',
+  makeThreadRequestsResolvedAnnouncer(environmentId, threadId)(
+    [
+      { id: pending, status: "pending" },
+      {
+        id: resolved,
+        status: "resolved",
+        answers: {
+          first: "Sent",
+          // The server adds the path of what was attached.
+          second: 'Sent with a picture\n\nAttached image "a \\"b\\".png": "C:\\\\files\\\\a.png"',
+          // The agent reads the option's name beside its number.
+          named: "Like @Option 1 (“Plan (“B”) first”), but later",
+          // An older server got the chosen option and the text as one.
+          joined: "Euro\n\nfrom May on",
+        },
       },
-    },
-  ]);
+    ],
+    [card as never],
+  );
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");
   expect(store.getComposerDraft(drop)).toBeNull();

@@ -187,10 +187,11 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   ]);
 
   // No role="status": Orca 50 maps it to a status bar in Chromium and drops its updates.
+  // `visible`, because an open question hides the timeline around these regions.
   return (
     <>
-      <div ref={detailRegionRef} aria-live="polite" className="sr-only" />
-      <div ref={regionRef} aria-live="polite" className="sr-only" />
+      <div ref={detailRegionRef} aria-live="polite" className="visible sr-only" />
+      <div ref={regionRef} aria-live="polite" className="visible sr-only" />
     </>
   );
 });

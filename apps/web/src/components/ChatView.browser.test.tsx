@@ -727,6 +727,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
 });
 
 it("an interrupted chat with an open question shows what came before it and waits for the answer", async () => {
+  await using _viewport = await narrowViewport();
   const history = threadWithHistory("interrupted-question", 1);
   const requestId = RuntimeRequestId.make("request:interrupted-question");
   const reply = history.items.find((item) => item.type === "assistant_message")!;
@@ -773,11 +774,9 @@ it("an interrupted chat with an open question shows what came before it and wait
     // AppRoot brings its own router.
     router: false,
   });
-  const heading = { name: /^The message before this question, / };
-  await userEvent.click(page.getByRole("button", heading));
-  const note = page.getByRole("region", heading);
-  await expect.element(note).toBeVisible();
-  expect(note.element().textContent).toBe("Answer 0 for interrupted-question.");
+  await userEvent.click(page.getByRole("button", { name: /^Context/ }));
+  const context = page.getByRole("region", { name: "Context" });
+  await expect.element(context.getByText("Answer 0 for interrupted-question.")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Resume chat" })).not.toBeInTheDocument();
 
   await userEvent.click(page.getByTestId("composer-editor"));
@@ -799,6 +798,7 @@ it("an interrupted chat with an open question shows what came before it and wait
 });
 
 it("opens a file the message before a question names when only its text is loaded", async () => {
+  await using _viewport = await narrowViewport();
   const history = threadWithHistory("reconnected-question", 12);
   const [prompt, reply, ...later] = history.items;
   if (reply?.type !== "assistant_message") throw new Error("Expected a reply");
@@ -866,7 +866,7 @@ it("opens a file the message before a question names when only its text is loade
     // AppRoot brings its own router.
     router: false,
   });
-  await userEvent.click(page.getByRole("button", { name: /^The message before this question, / }));
+  await userEvent.click(page.getByRole("button", { name: /^Context/ }));
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   expect(readThreadTurnItems(ref).map(({ item }) => item.id)).not.toContain(reply.id);
   await userEvent.click(page.getByRole("link", { name: "the plan" }));
@@ -1881,6 +1881,13 @@ const COMMAND_PROVIDER = {
   slashCommands: ["cost", "context", "status", "model"].map((name) => ({ name })),
 };
 
+/** Where the context of a question stays closed until it is opened. */
+async function narrowViewport() {
+  const { innerWidth: width, innerHeight: height } = window;
+  await page.viewport(414, 896);
+  return { [Symbol.asyncDispose]: () => page.viewport(width, height) };
+}
+
 async function openChat(
   thread: FakeThread,
   {
@@ -2080,7 +2087,8 @@ it.each([
   "returns from a command to the open question with its option still chosen (%s)",
   async (keys) => {
     await using chat = await openChat(
-      threadWithQuestion(threadWithHistory("popup-question", 1, CLAUDE)),
+      // Its own chat, because a choice that is kept from the last one would be taken back.
+      threadWithQuestion(threadWithHistory(`popup-question-${keys.length}`, 1, CLAUDE)),
     );
     await expect.element(page.getByText("When should we release?")).toBeVisible();
     const chosen = page.getByRole("button", { name: /Monday/, pressed: true });
@@ -2402,6 +2410,7 @@ it("opens a command typed into the Ask field of a choice-only question", async (
 });
 
 it("runs a card's command by its ids and gives the agent its output only on request", async () => {
+  await using _viewport = await narrowViewport();
   const command = "rg -n limit src";
   await using chat = await openChat(
     threadWithQuestion(threadWithHistory("card-run", 1, CLAUDE), true, {
@@ -2422,6 +2431,7 @@ it("runs a card's command by its ids and gives the agent its output only on requ
     requests.push(input);
     return Effect.succeed(result);
   });
+  await userEvent.click(page.getByRole("button", { name: /^Context/ }));
   const run = page.getByRole("button", { name: "Run", exact: true });
   await expect.element(run.first()).toBeDisabled();
   await userEvent.click(run.last());

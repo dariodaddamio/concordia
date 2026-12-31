@@ -35,6 +35,6 @@ test(
       return true;
     });
     await app.screenshot("just-started");
-    await expect(screen.getByRole("region", /^What happened since/)).toBeHidden();
+    await expect(screen.getByRole("region", /^Since /)).toBeHidden();
   },
 );

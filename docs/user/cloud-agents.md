@@ -48,4 +48,6 @@ A chat on this computer cannot move to the cloud.
 
 The chat says, for example, **Waiting for 2 cloud agents** below its last message. **Details** shows what each one does. **Stop** there ends only what runs on your computer.
 
+When an agent ends its turn, fails, needs input or has not moved for three hours, Concordia tells the chat, and the chat goes on by itself. A chat that is working hears it after its turn, and one that asked you something after your answer. To turn this off, use **Settings → Accounts & limits → Tell chats about their cloud agents**.
+
 The list is updated every two minutes, the line in a chat every five.

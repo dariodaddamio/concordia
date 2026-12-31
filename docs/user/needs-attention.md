@@ -27,9 +27,11 @@ A chat leaves the list once you have seen its result and what the agent showed y
 
 ## Where was I
 
-When you come back to a chat, a small panel lists what happened since: a line for each finished turn, failures, tasks, pull requests, up to three commits, and the number of changed files. Click a line to go there. While a turn still runs, it shows what the agent said last.
+When you come back to a chat, the chat details begin with what happened since: a line for each finished turn, failures, tasks, pull requests, up to three commits, and the number of changed files. Click a line to go there. While a turn still runs, it shows what the agent said last.
 
-<img src="./images/recap.webp" alt="The panel with four finished turns and four changed files" width="360">
+If the chat details are closed or have no room beside the chat, open them with **Toggle chat details** at the top. The list waits there until you see it or write in the chat.
+
+<img src="./images/recap.webp" alt="The chat details with four finished turns and four changed files" width="296">
 
 ## Notifications and sound
 

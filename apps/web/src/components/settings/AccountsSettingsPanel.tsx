@@ -9,6 +9,7 @@ import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import {
   AutoResumeLimitedThreadsRow,
   BackgroundCompactionRow,
+  CloudAgentMonitorSetting,
   CompactIdleThreadsRow,
   FreshSessionPercentRow,
   FreshSessionTokenLimitRow,
@@ -96,6 +97,7 @@ function LimitAndToolSections({
   const shared = { environmentId, environmentLabel };
   return (
     <>
+      <CloudAgentMonitorSetting />
       <SettingsSection id="limits" title={gt`At a limit`}>
         {access ? (
           <AccountSwitchSection

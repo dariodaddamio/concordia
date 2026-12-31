@@ -2399,7 +2399,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               const answers = [];
               for (const question of questionRequest.questions) {
                 const raw = yield* decode(responseAnswerSchema, args.answers?.[question.id]);
-                const values = typeof raw === "string" ? [raw] : [...new Set(raw)];
+                // An option with text or files beside it arrives as its label and a blank line.
+                const beside =
+                  typeof raw === "string"
+                    ? question.options
+                        .map((option) => option.label)
+                        .filter((label) => raw.startsWith(`${label}\n\n`))
+                        .toSorted((left, right) => right.length - left.length)[0]
+                    : undefined;
+                const values =
+                  typeof raw !== "string"
+                    ? [...new Set(raw)]
+                    : beside === undefined
+                      ? [raw]
+                      : [beside, raw.slice(beside.length + 2)];
                 const selected = values.filter((value) =>
                   question.options.some((option) => option.label === value),
                 );

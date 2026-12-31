@@ -43,7 +43,7 @@ test(
       makeState(CONCORDIA_HOME).cli(["thread", "send", thread.threadId, "More", "--wait"]),
     );
     await concordia.open(thread);
-    const recap = screen.getByRole("region", /^What happened since/);
+    const recap = screen.getByRole("region", /^Since /);
     await expect(recap).toBeVisible();
     await app.screenshot("recap");
     await expect(recap.getByText("second fixture turn complete", { exact: true })).toBeVisible();

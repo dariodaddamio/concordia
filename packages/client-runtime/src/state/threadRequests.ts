@@ -376,6 +376,13 @@ export interface ThreadUserInputQuestion extends Omit<
   readonly multiSelect: boolean;
 }
 
+/** The time in which an agent replied to a question back. */
+export interface ClarificationWindow {
+  readonly after: number;
+  readonly before: number;
+  readonly anchor?: { readonly messageId: string; readonly end: number };
+}
+
 export interface ThreadPendingUserInput {
   readonly requestId: RuntimeRequestId;
   readonly createdAt: string;
@@ -388,11 +395,18 @@ export interface ThreadPendingUserInput {
   readonly previousClarification?: import("@concordia/contracts").OrchestrationV2QuestionClarification;
   /** The agent has the question back and has not shown the card again yet. */
   readonly awaitsRepeat?: boolean;
-  readonly clarificationWindow?: {
-    readonly after: number;
-    readonly before: number;
-    readonly anchor?: { readonly messageId: string; readonly end: number };
-  };
+  readonly clarificationWindow?: ClarificationWindow;
+  /** Follow-ups before `previousClarification`, oldest first. */
+  readonly earlierClarifications?: ReadonlyArray<
+    import("@concordia/contracts").OrchestrationV2QuestionClarification & {
+      readonly window: ClarificationWindow;
+    }
+  >;
+  /**
+   * The request this one repeats. An agent's own question tool asks again under a new id, and to
+   * the user that is still the same card.
+   */
+  readonly firstRequestId?: RuntimeRequestId;
   readonly dismissible: boolean;
   /** What a review has sent so far; the request stays pending for the rest. */
   readonly questionAnswer?: import("@concordia/contracts").UserInputAttachmentAnswerPayload;
@@ -525,6 +539,8 @@ export interface ThreadRequestsResolved {
   readonly answeredRequests: ReadonlyArray<{
     readonly requestId: RuntimeRequestId;
     readonly sentTexts: ReadonlyArray<string>;
+    /** Absent where the card is not among the loaded rows. */
+    readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
   }>;
   /** Requests a provider asked again under a new id that is pending, so their drafts move there. */
   readonly repeatedRequests: ReadonlyArray<
@@ -542,6 +558,13 @@ function sentRequestTexts({ answers, clarification }: AnnouncedRequest): string[
     ...Object.values(answers ?? {}).flat(),
     ...(clarification === undefined ? [] : [clarification.text]),
   ].filter((answer) => typeof answer === "string");
+}
+
+function askedQuestions(turnItems: ThreadStructure["turnItems"], requestId: RuntimeRequestId) {
+  const item = turnItems.findLast(
+    (candidate) => candidate.type === "user_input_request" && candidate.requestId === requestId,
+  );
+  return item?.type === "user_input_request" ? { questions: item.questions } : {};
 }
 
 const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();
@@ -582,7 +605,10 @@ export function makeThreadRequestsResolvedAnnouncer(
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
   let lastRuntimeRequests: ReadonlyArray<AnnouncedRequest> | null = null;
-  return (runtimeRequests: ReadonlyArray<AnnouncedRequest>) => {
+  return (
+    runtimeRequests: ReadonlyArray<AnnouncedRequest>,
+    turnItems: ThreadStructure["turnItems"] = [],
+  ) => {
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
     lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
@@ -604,7 +630,13 @@ export function makeThreadRequestsResolvedAnnouncer(
       unansweredRequestIds,
       answeredRequests: runtimeRequests.flatMap((request) =>
         request.status === "resolved" && !isRepeated(request)
-          ? [{ requestId: request.id, sentTexts: sentRequestTexts(request) }]
+          ? [
+              {
+                requestId: request.id,
+                sentTexts: sentRequestTexts(request),
+                ...askedQuestions(turnItems, request.id),
+              },
+            ]
           : [],
       ),
       repeatedRequests: runtimeRequests.flatMap((request) =>
@@ -612,6 +644,54 @@ export function makeThreadRequestsResolvedAnnouncer(
       ),
     });
   };
+}
+
+const clarificationWindow = (
+  asked: NonNullable<
+    Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>["clarificationWindow"]
+  >,
+  before: number,
+): ClarificationWindow => ({
+  after: DateTime.toEpochMillis(asked.askedAt),
+  before,
+  ...(asked.anchor === undefined ? {} : { anchor: asked.anchor }),
+});
+
+/** When each question back on a card was asked and until when its reply can have come. */
+export function clarificationWindows(
+  item: Pick<
+    Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
+    "clarificationWindow" | "earlierClarifications"
+  >,
+  before: number,
+): Pick<ThreadPendingUserInput, "clarificationWindow" | "earlierClarifications"> {
+  const { clarificationWindow: last, earlierClarifications: earlier } = item;
+  if (last === undefined) return {};
+  return {
+    clarificationWindow: clarificationWindow(last, before),
+    ...(earlier === undefined
+      ? {}
+      : {
+          earlierClarifications: earlier.map(({ questionId, text, ...asked }, index) => ({
+            questionId,
+            text,
+            window: clarificationWindow(
+              asked,
+              DateTime.toEpochMillis((earlier[index + 1] ?? last).askedAt),
+            ),
+          })),
+        }),
+  };
+}
+
+function repeatedRequest(
+  requests: ReadonlyArray<Pick<OrchestrationV2RuntimeRequest, "id" | "repeatedAs">>,
+  requestId: RuntimeRequestId,
+): Pick<ThreadPendingUserInput, "firstRequestId"> {
+  const earlier = requests.find(({ repeatedAs }) => repeatedAs?.requestId === requestId);
+  return earlier === undefined
+    ? {}
+    : { firstRequestId: earlier.id, ...repeatedRequest(requests, earlier.id) };
 }
 
 export function derivePendingThreadRequests(
@@ -660,6 +740,7 @@ export function derivePendingThreadRequests(
           (sameDecision ? lastClarification?.clarification : undefined));
       userInputs.push({
         requestId: request.id,
+        ...repeatedRequest(projection.runtimeRequests, request.id),
         createdAt: DateTime.formatIso(request.createdAt),
         questions: item.questions.map((question) => ({
           ...question,
@@ -678,17 +759,12 @@ export function derivePendingThreadRequests(
         ...(item.questionAnswer === undefined ? {} : { questionAnswer: item.questionAnswer }),
         ...(previousClarification === undefined ? {} : { previousClarification }),
         ...(awaitsRepeat ? { awaitsRepeat } : {}),
-        ...(item.clarificationWindow === undefined || item.startedAt === null
+        ...(item.startedAt === null
           ? {}
-          : {
-              clarificationWindow: {
-                after: DateTime.toEpochMillis(item.clarificationWindow.askedAt),
-                before: review || awaitsRepeat ? Infinity : DateTime.toEpochMillis(item.startedAt),
-                ...(item.clarificationWindow.anchor === undefined
-                  ? {}
-                  : { anchor: item.clarificationWindow.anchor }),
-              },
-            }),
+          : clarificationWindows(
+              item,
+              review || awaitsRepeat ? Infinity : DateTime.toEpochMillis(item.startedAt),
+            )),
         ...(item.responseMode !== undefined
           ? { responseMode: item.responseMode }
           : responseCapability === "message"

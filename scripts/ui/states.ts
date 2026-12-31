@@ -515,7 +515,7 @@ export const STATES = {
   },
   "ask-back": {
     description:
-      "four chats that wait for an answer, to ask back on: one question, four on one card, two from Claude's own question tool, and one long question. The agent replies and shows the card again",
+      "five chats that wait for an answer, to ask back on: one question after a long explanation, with a table and three plans beside it, one short question, four on one card, two from Claude's own question tool, and one long question. The agent replies and shows the card again",
     chats: playedChats(ASK_BACK_CHATS),
   },
   long: {

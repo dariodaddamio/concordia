@@ -1,6 +1,7 @@
 // The accounts of the `showcase` state: Claude and Codex as the app knows them, with stand-in
 // programs behind them.
 import { writeFakeCli } from "@concordia/provider-testing/fakeCli";
+import * as HostProcess from "@concordia/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +30,7 @@ export const showcaseSettings = Effect.fn("uiShowcase.settings")(function* (
   const path = yield* Path.Path;
   const folder = yield* showcaseHome(home);
   const now = yield* DateTime.now;
+  const platform = yield* HostProcess.Platform;
   yield* fs.makeDirectory(folder, { recursive: true });
   yield* fs.writeFileString(
     path.join(folder, "chats.json"),
@@ -46,12 +48,19 @@ export const showcaseSettings = Effect.fn("uiShowcase.settings")(function* (
         encodeJson(showcaseCloud(name, now)),
       );
       const standIn = yield* path.toFileUrl(path.join(import.meta.dirname, `${program}.mjs`));
-      const binaryPath = writeFakeCli({
-        directory: path.join(homePath, "bin"),
+      const directory = path.join(homePath, "bin");
+      const launcher = writeFakeCli({
+        directory,
         name: program,
         env: { SHOWCASE_HOME: folder, SHOWCASE_ACCOUNT: name },
         source: `await import(${encodeJson(standIn.href)});`,
       });
+      // The Agent SDK starts the program without a shell, which cannot run a .cmd file. It starts a
+      // script path with Node itself.
+      const binaryPath =
+        platform === "win32" && driver === "claudeAgent"
+          ? path.join(directory, `${program}-stub.mjs`)
+          : launcher;
       const config = {
         binaryPath,
         homePath,

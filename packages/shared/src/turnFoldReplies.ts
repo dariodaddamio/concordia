@@ -58,7 +58,8 @@ const MIN_ANSWER_LENGTH = 180;
 // replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
-function isShortInterimNarration(text: string): boolean {
+/** A line such as "I'll check the config first", which says what the agent does next. */
+export function isShortInterimNarration(text: string): boolean {
   return (
     text.length < 320 &&
     !text.includes("\n\n") &&

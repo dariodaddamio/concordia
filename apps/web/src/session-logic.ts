@@ -614,7 +614,18 @@ function projectedWorkEntry(
           (item.questionAnswer
             ? resolve(msg("Answered questions"))
             : resolve(msg("Input requested"))),
-        ...(item.questionAnswer ? { questionAnswer: item.questionAnswer } : {}),
+        ...(item.questionAnswer
+          ? { questionAnswer: item.questionAnswer }
+          : item.status === "cancelled" && item.previousClarification
+            ? // Closed after a question back, which stands nowhere else in the chat.
+              {
+                questionAnswer: {
+                  requestId: item.requestId,
+                  answers: {},
+                  attachmentsByQuestionId: {},
+                },
+              }
+            : {}),
         toolData: item,
       };
     default:

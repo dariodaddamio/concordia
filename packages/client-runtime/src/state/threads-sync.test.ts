@@ -2508,7 +2508,13 @@ describe("EnvironmentThreads", () => {
         threadId: THREAD_ID,
         pendingRequestIds: [],
         unansweredRequestIds: [],
-        answeredRequests: [{ requestId: "question", sentTexts: [] }],
+        answeredRequests: [
+          {
+            requestId: "question",
+            sentTexts: [],
+            questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+          },
+        ],
         repeatedRequests: [],
       });
       expect(yield* Queue.size(announced)).toBe(0);

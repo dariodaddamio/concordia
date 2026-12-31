@@ -3,8 +3,6 @@ import {
   DecisionEvidencePictureMimeType,
   decisionEvidenceQuoteSource,
   isDecisionReplyMessage,
-  type BesideChatShow,
-  type DecisionCommandRef,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2QuestionEvidence,
   type ScopedThreadRef,
@@ -23,83 +21,75 @@ import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
 import { DecisionCommand } from "./DecisionCommand";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
-export interface QuestionDetailsTab {
-  readonly inFront: boolean;
-  /** Opens the tab once for each question. */
-  readonly present: (requestId: string, question: OrchestrationV2UserInputQuestion) => void;
-  readonly open: (question: OrchestrationV2UserInputQuestion) => void;
-  readonly retire: () => void;
-}
-
 export interface DecisionEvidenceContext {
   readonly messages: ThreadStructure["messages"];
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
-  /** Opens pictures beside the chat. Absent where the panel would cover the question. */
-  readonly onShowPictures?: ((show: BesideChatShow, itemId: string) => void) | undefined;
-  /** Puts what a question is about in front, at the item an option means. */
-  readonly onShowAbout?:
-    | ((requestId: string, question: OrchestrationV2UserInputQuestion, itemId?: string) => void)
+  /** The question that waits. A command can only be run for one that does. */
+  readonly open?:
+    | {
+        readonly requestId: PendingUserInput["requestId"];
+        readonly question: OrchestrationV2UserInputQuestion;
+        /** Appends to the typed answer. Returns false when the answer takes no text now. */
+        readonly onAddToAnswer: (text: string) => boolean;
+      }
     | undefined;
-  /** The tab with a question's long part. Absent where the panel would cover the question. */
-  readonly details?: QuestionDetailsTab | undefined;
-  readonly request: PendingUserInput;
-  /** Appends to the typed answer. Returns false when the answer takes no text now. */
-  readonly onAddToAnswer: (text: string) => boolean;
 }
 
 type EvidenceBlock = NonNullable<OrchestrationV2QuestionEvidence["blocks"]>[number];
 
+/** One block of what an agent gave with a question. Its title stands above it on the page. */
 export function DecisionEvidence({
-  evidence,
-  compact,
+  block,
+  blockIndex,
   context,
   threadRef,
 }: {
-  readonly evidence: OrchestrationV2QuestionEvidence;
-  readonly compact: boolean;
-  readonly context: DecisionEvidenceContext | undefined;
+  readonly block: EvidenceBlock;
+  readonly blockIndex: number;
+  readonly context: DecisionEvidenceContext;
   readonly threadRef: ScopedThreadRef;
 }) {
-  const question = context?.request.questions.find((entry) => entry.evidence === evidence);
-  const pictures = useEvidencePictures({ evidence, title: question?.header, context, threadRef });
-  return evidence.blocks?.map((block, index) => (
-    <EvidenceSection
-      // oxlint-disable-next-line react/no-array-index-key -- Blocks never reorder within a question.
-      key={index}
-      block={block}
-      commandRef={
-        context && question
-          ? {
-              threadId: threadRef.threadId,
-              requestId: context.request.requestId,
-              questionId: question.id,
-              blockIndex: index,
-            }
-          : null
-      }
-      answerTakesText={question?.allowCustomAnswer !== false}
-      compact={compact}
-      context={context}
-      threadRef={threadRef}
-      pictures={{
-        ...pictures,
-        shown: pictures.shown.filter((picture) => picture.blockIndex === index),
-      }}
-    />
-  ));
+  switch (block._tag) {
+    case "table":
+      return <EvidenceTable block={block} />;
+    case "quote":
+      return <EvidenceQuote block={block} context={context} threadRef={threadRef} />;
+    case "pictures":
+      return <EvidencePictures block={block} context={context} threadRef={threadRef} />;
+    case "link":
+      return <EvidenceLink block={block} />;
+    case "command": {
+      const { open } = context;
+      const commandRef = open
+        ? {
+            threadId: threadRef.threadId,
+            requestId: open.requestId,
+            questionId: open.question.id,
+            blockIndex,
+          }
+        : null;
+      return (
+        <DecisionCommand
+          // Another question's command must not show this one's output.
+          key={JSON.stringify([commandRef, block.command])}
+          environmentId={threadRef.environmentId}
+          commandRef={commandRef}
+          command={block.command}
+          recordedOutput={block.output}
+          onAddToAnswer={
+            open && open.question.allowCustomAnswer !== false ? open.onAddToAnswer : undefined
+          }
+        />
+      );
+    }
+  }
 }
 
 function EvidenceUnavailable({ children }: { readonly children: ReactNode }) {
   return <p className="text-xs text-muted-foreground">{children}</p>;
 }
 
-function EvidenceTable({
-  block,
-  compact,
-}: {
-  readonly block: Extract<EvidenceBlock, { _tag: "table" }>;
-  readonly compact: boolean;
-}) {
+function EvidenceTable({ block }: { readonly block: Extract<EvidenceBlock, { _tag: "table" }> }) {
   const columnClass = (index: number) =>
     cn(
       "min-w-0 px-2 text-start",
@@ -107,11 +97,10 @@ function EvidenceTable({
     );
   return (
     <div>
-      <h3 className={cn("mb-2 text-sm font-medium", compact && "mb-1")}>{block.title}</h3>
       <table
         aria-label={block.title}
         role="table"
-        className="block w-full text-xs @sm/decision:table @sm/decision:border-separate @sm/decision:border-spacing-0"
+        className="block w-full text-sm @sm/decision:table @sm/decision:border-separate @sm/decision:border-spacing-0"
       >
         <thead
           role="rowgroup"
@@ -127,7 +116,6 @@ function EvidenceTable({
                 className={cn(
                   columnClass(index),
                   "border-b border-border py-1.5 wrap-normal",
-                  compact && "py-1",
                   block.columnStyles?.[index] === "number" && "min-w-12 wrap-normal",
                 )}
               >
@@ -156,7 +144,6 @@ function EvidenceTable({
                       colSpan={block.columns.length}
                       className={cn(
                         "block bg-muted/40 px-2 py-1.5 text-start font-medium text-muted-foreground @sm/decision:table-cell",
-                        compact && "py-1",
                       )}
                     >
                       {group.label}
@@ -168,7 +155,6 @@ function EvidenceTable({
                 data-decision-table-row
                 className={cn(
                   "block border-b border-border/60 py-2 last:border-b-0 @sm/decision:table-row @sm/decision:py-0 last:*:border-b-0",
-                  compact && "py-1",
                 )}
               >
                 {block.columns.map((column, index) => {
@@ -181,7 +167,6 @@ function EvidenceTable({
                       className={cn(
                         columnClass(index),
                         "grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] gap-2 py-0.5 align-top wrap-anywhere @sm/decision:table-cell @sm/decision:py-1.5 @sm/decision:border-b @sm/decision:border-border/60",
-                        compact && "leading-snug @sm/decision:py-0.5 @sm/decision:leading-tight",
                       )}
                     >
                       <span aria-hidden className="text-muted-foreground @sm/decision:hidden">
@@ -209,80 +194,23 @@ function EvidenceTable({
   );
 }
 
-function EvidenceSection({
-  block,
-  commandRef,
-  answerTakesText,
-  compact,
-  context,
-  threadRef,
-  pictures,
-}: {
-  readonly block: EvidenceBlock;
-  readonly commandRef: DecisionCommandRef | null;
-  readonly answerTakesText: boolean;
-  readonly compact: boolean;
-  readonly context: DecisionEvidenceContext | undefined;
-  readonly threadRef: ScopedThreadRef;
-  readonly pictures: ReturnType<typeof useEvidencePictures>;
-}) {
-  let content: ReactNode;
-  switch (block._tag) {
-    case "table":
-      return <EvidenceTable block={block} compact={compact} />;
-    case "quote":
-      content = <EvidenceQuote block={block} context={context} threadRef={threadRef} />;
-      break;
-    case "pictures":
-      content = <EvidencePictures block={block} pictures={pictures} />;
-      break;
-    case "link": {
-      const url = URL.parse(block.url);
-      if (
-        url === null ||
-        !["http:", "https:"].includes(url.protocol) ||
-        url.username ||
-        url.password
-      ) {
-        return (
-          <EvidenceUnavailable>
-            <T>The agent provided a link that cannot be opened.</T>
-          </EvidenceUnavailable>
-        );
-      }
-      return (
-        <button
-          data-decision-evidence-block="link"
-          type="button"
-          className="min-h-11 text-start text-primary underline underline-offset-2"
-          onClick={() => void ensureLocalApi().shell.openExternal(url.href)}
-        >
-          <bdi>{block.label}</bdi>{" "}
-          <bdi dir="ltr" className="text-muted-foreground">
-            ({url.host})
-          </bdi>
-        </button>
-      );
-    }
-    case "command":
-      content = (
-        <DecisionCommand
-          // Another question's command must not show this one's output.
-          key={JSON.stringify([commandRef, block.command])}
-          environmentId={threadRef.environmentId}
-          commandRef={commandRef}
-          command={block.command}
-          recordedOutput={block.output}
-          onAddToAnswer={answerTakesText ? context?.onAddToAnswer : undefined}
-        />
-      );
-      break;
+function EvidenceLink({ block }: { readonly block: Extract<EvidenceBlock, { _tag: "link" }> }) {
+  const url = URL.parse(block.url);
+  if (url === null || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    return (
+      <EvidenceUnavailable>
+        <T>The agent provided a link that cannot be opened.</T>
+      </EvidenceUnavailable>
+    );
   }
   return (
-    <div data-decision-evidence-block={block._tag}>
-      {block.title ? <h3 className="mb-2 text-sm font-medium">{block.title}</h3> : null}
-      {content}
-    </div>
+    <button
+      type="button"
+      className="cursor-pointer text-start text-primary underline underline-offset-2 max-sm:min-h-11"
+      onClick={() => void ensureLocalApi().shell.openExternal(url.href)}
+    >
+      <bdi dir="ltr">{url.href}</bdi>
+    </button>
   );
 }
 
@@ -292,12 +220,12 @@ function EvidenceQuote({
   threadRef,
 }: {
   readonly block: Extract<EvidenceBlock, { _tag: "quote" }>;
-  readonly context: DecisionEvidenceContext | undefined;
+  readonly context: DecisionEvidenceContext;
   readonly threadRef: ScopedThreadRef;
 }) {
   const navigate = useNavigate();
   const parentThreadId = useSideChatParentId(threadRef);
-  const message = context?.messages.find((candidate) => candidate.id === block.messageId);
+  const message = context.messages.find((candidate) => candidate.id === block.messageId);
   const source = message
     ? decisionEvidenceQuoteSource(message, block.quote)
     : isDecisionReplyMessage(block.messageId) && block.source?.author === "user"
@@ -352,89 +280,36 @@ function EvidenceQuote({
 
 const isEvidencePictureMimeType = Schema.is(DecisionEvidencePictureMimeType);
 
-/** The pictures of all of a question's blocks are one set to go through. */
-function useEvidencePictures({
-  evidence,
-  title,
+function EvidencePictures({
+  block,
   context,
   threadRef,
 }: {
-  readonly evidence: OrchestrationV2QuestionEvidence;
-  readonly title: string | undefined;
-  readonly context: DecisionEvidenceContext | undefined;
+  readonly block: Extract<EvidenceBlock, { _tag: "pictures" }>;
+  readonly context: DecisionEvidenceContext;
   readonly threadRef: ScopedThreadRef;
 }) {
+  const gt = useGT();
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(() => new Set());
-  const blocks = (evidence.blocks ?? []).flatMap((block, blockIndex) =>
-    block._tag === "pictures" ? [{ block, blockIndex }] : [],
-  );
-  const pictures = blocks.flatMap(({ block, blockIndex }) =>
-    block.images.flatMap((image) => {
-      const attachmentId = ChatAttachmentId.make(image.attachmentId);
-      if (image.mimeType) return [{ blockIndex, image, attachmentId, mimeType: image.mimeType }];
-      for (const message of context?.messages ?? []) {
-        const attachment = message.attachments.find((item) => item.id === attachmentId);
-        if (attachment?.type === "image" && isEvidencePictureMimeType(attachment.mimeType)) {
-          return [{ blockIndex, image, attachmentId, mimeType: attachment.mimeType }];
-        }
+  const pictures = block.images.flatMap((image) => {
+    const attachmentId = ChatAttachmentId.make(image.attachmentId);
+    if (image.mimeType) return [{ image, attachmentId, mimeType: image.mimeType }];
+    for (const message of context.messages) {
+      const attachment = message.attachments.find((item) => item.id === attachmentId);
+      if (attachment?.type === "image" && isEvidencePictureMimeType(attachment.mimeType)) {
+        return [{ image, attachmentId, mimeType: attachment.mimeType }];
       }
-      return [];
-    }),
-  );
+    }
+    return [];
+  });
   const urls = useAssetUrls(
     threadRef.environmentId,
     pictures.map(({ attachmentId }) => ({ _tag: "attachment" as const, attachmentId })),
   );
-  const shown = pictures
-    .flatMap((picture, index) => {
-      const src = urls[index];
-      return src && !failedUrls.has(src) ? [{ ...picture, src }] : [];
-    })
-    .map((picture, position) => ({ ...picture, position }));
-  const open = (position: number) => {
-    const [first] = shown;
-    if (!context || !first) return;
-    if (!context.onShowPictures) {
-      context.onExpandImage({
-        index: position,
-        images: shown.map((entry) => ({
-          src: entry.src,
-          name: entry.image.alt,
-          mimeType: entry.mimeType,
-        })),
-      });
-      return;
-    }
-    const [only, ...others] = blocks;
-    const setTitle = others.length === 0 ? only?.block.title : title;
-    context.onShowPictures(
-      {
-        id: `pictures-${first.attachmentId.slice(-40)}`,
-        title: (setTitle ?? first.image.alt).slice(0, 120),
-        items: shown.map(({ image, attachmentId, mimeType }, index) => ({
-          id: String(index + 1),
-          kind: "image" as const,
-          attachmentId,
-          name: image.alt.slice(0, 200),
-          mimeType,
-          caption: image.caption?.slice(0, 200) ?? image.alt.slice(0, 200),
-        })),
-      },
-      String(position + 1),
-    );
-  };
-  const markFailed = (src: string) => setFailedUrls((previous) => new Set(previous).add(src));
-  return { shown, open, markFailed };
-}
-
-function EvidencePictures({
-  block,
-  pictures: { shown, open, markFailed },
-}: {
-  readonly block: Extract<EvidenceBlock, { _tag: "pictures" }>;
-  readonly pictures: ReturnType<typeof useEvidencePictures>;
-}) {
-  const gt = useGT();
+  const shown = pictures.flatMap((picture, index) => {
+    const src = urls[index];
+    return src && !failedUrls.has(src) ? [{ ...picture, src }] : [];
+  });
   return (
     <div className="grid grid-cols-2 gap-2">
       {shown.length < block.images.length ? (
@@ -444,23 +319,31 @@ function EvidencePictures({
           </EvidenceUnavailable>
         </div>
       ) : null}
-      {shown.map(({ image, attachmentId, src, position }) => (
+      {shown.map(({ image, attachmentId, src }, position) => (
         <figure
-          // The same attachment can be cited more than once.
+          // oxlint-disable-next-line react/no-array-index-key -- The same attachment can be cited more than once.
           key={attachmentId + ":" + position}
-          data-decision-evidence-block="picture"
           className="min-w-0"
         >
           <button
             type="button"
-            className="block min-h-11 w-full overflow-hidden rounded-md border border-border"
+            className="block min-h-11 w-full cursor-zoom-in overflow-hidden rounded-md border border-border"
             aria-label={gt`Enlarge ${image.alt}`}
-            onClick={() => open(position)}
+            onClick={() =>
+              context.onExpandImage({
+                index: position,
+                images: shown.map((entry) => ({
+                  src: entry.src,
+                  name: entry.image.alt,
+                  mimeType: entry.mimeType,
+                })),
+              })
+            }
           >
             <img
               src={src}
               alt={image.alt}
-              onError={() => markFailed(src)}
+              onError={() => setFailedUrls((previous) => new Set(previous).add(src))}
               className="max-h-64 w-full object-contain object-top"
             />
           </button>

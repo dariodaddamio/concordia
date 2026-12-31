@@ -2067,6 +2067,10 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
+      /** The ended turns of cloud agents that this wake tells of, so that none is told twice. */
+      cloudAgents: Schema.optional(
+        Schema.Array(Schema.Struct({ agentId: Schema.String, turn: Schema.String })),
+      ),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
@@ -2843,6 +2847,10 @@ const QuestionSentItem = Schema.Struct({
 
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
+  const QuestionClarificationWindow = Schema.Struct({
+    askedAt: timestamp,
+    anchor: Schema.optionalKey(Schema.Struct({ messageId: MessageId, end: NonNegativeInt })),
+  });
   const base = {
     ...OrchestrationV2TurnItemBaseFields,
     startedAt: Schema.NullOr(timestamp),
@@ -2918,16 +2926,15 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
       responseMode: Schema.optional(Schema.Literals(["message", "tool"])),
       previousClarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
-      clarificationWindow: Schema.optionalKey(
-        Schema.Struct({
-          askedAt: timestamp,
-          anchor: Schema.optionalKey(
-            Schema.Struct({
-              messageId: MessageId,
-              end: NonNegativeInt,
-            }),
-          ),
-        }),
+      clarificationWindow: Schema.optionalKey(QuestionClarificationWindow),
+      /** Follow-ups before `previousClarification`, oldest first. No message of the chat has their text. */
+      earlierClarifications: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            ...OrchestrationV2QuestionClarification.fields,
+            ...QuestionClarificationWindow.fields,
+          }),
+        ),
       ),
       decisionToolOwner: Schema.optionalKey(CommandId),
       /**

@@ -2921,6 +2921,14 @@ describe("PiAdapter", () => {
       yield* answerWithCustomText("ui-ask", "2");
       yield* answerWithCustomText("ui-ask-parallel", "3. Type something.");
 
+      // A plain select takes one of its options and nothing else.
+      const beforePlain = afterEvents(harness);
+      yield* fake.emit(pi.select("ui-plain", "Deploy now?", ["Yes", "No"]));
+      const plain = yield* awaitWaiting(beforePlain, "Deploy now?");
+      assert.isFalse(plain.questions[0]?.allowCustomAnswer);
+      yield* turn.respond({ requestId: plain.requestId, answers: { "ui-plain": "Yes" } });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], "Yes");
+
       // Parallel dialogs can arrive before the follow-up input, including blank-placeholder inputs.
       const multiSelectTitle = `How many replicas?\n\n${lines.join("\n")}\n\nEnter the numbers of all that apply.`;
       const unrelatedTitle = "How many replicas?\n\nEnter the release note:";

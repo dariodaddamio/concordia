@@ -41,7 +41,7 @@ import {
 import { parseScopedThreadKey } from "@concordia/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@concordia/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@concordia/client-runtime/state/subagentRuntime";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -121,6 +121,7 @@ import {
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
@@ -394,6 +395,14 @@ interface MessagesTimelineProps {
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
   turnNavigationRef?: Ref<TimelineTurnNavigation>;
+  steps?: TimelineStepsTarget | null;
+}
+
+/** Another place that also shows what the agent does since a moment, as this timeline shows it. */
+export interface TimelineStepsTarget {
+  readonly host: HTMLElement;
+  /** Milliseconds since the epoch. */
+  readonly since: number;
 }
 
 export interface TimelineTurnNavigation {
@@ -507,6 +516,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  steps = null,
 }: MessagesTimelineProps) {
   const m = useMessages();
   const windowsHost = useAtomValue(
@@ -785,7 +795,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+  const rowsInput: MessagesTimelineRowsInput = {
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
@@ -805,7 +815,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
-  });
+  };
+  const rowsIdentity = `${listIdentityKey}\0${workspaceRoot ?? ""}`;
+  const rawRows = useIncrementalTimelineRows(rowsIdentity, rowsInput);
   const rows = useStableRows(rawRows, listIdentityKey);
   // A skill's name leads to a call that can sit in a closed tool group; like the fold around it,
   // the group opens once per activation.
@@ -1890,10 +1902,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
   };
 
+  const stepsElsewhere =
+    steps === null
+      ? null
+      : createPortal(
+          <TimelineRowCtx value={sharedState}>
+            <TimelineRowActivityCtx value={activityState}>
+              <TimelineSteps identity={rowsIdentity} since={steps.since} input={rowsInput} />
+            </TimelineRowActivityCtx>
+          </TimelineRowCtx>,
+          steps.host,
+        );
+
   if (showsEmptyState) {
     return (
       <>
         {activityAnnouncer}
+        {stepsElsewhere}
         <div
           className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
@@ -1928,6 +1953,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   return (
     <TooltipProvider>
       {activityAnnouncer}
+      {stepsElsewhere}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
@@ -2177,6 +2203,28 @@ function getItemType(item: MessagesTimelineRow) {
   return lengthBucket < 2
     ? `message:${item.message.role}:${lengthBucket}`
     : `message:${item.message.id}`;
+}
+
+/** The rows of the timeline since a moment, without what the user wrote. */
+function TimelineSteps({
+  identity,
+  since,
+  input,
+}: {
+  readonly identity: string;
+  readonly since: number;
+  readonly input: MessagesTimelineRowsInput;
+}) {
+  const rows = useIncrementalTimelineRows(`${identity}\0steps:${since}`, {
+    ...input,
+    activeTurnStartedAt: new Date(since).toISOString(),
+    timelineEntries: input.timelineEntries.filter(
+      (entry) =>
+        Date.parse(entry.createdAt) >= since &&
+        !(entry.kind === "message" && entry.message.role === "user"),
+    ),
+  });
+  return rows.map((row) => <TimelineRowContent key={row.id} row={row} />);
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {

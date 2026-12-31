@@ -1,3 +1,5 @@
+import { offersOnlyEmptyAnswer } from "@concordia/shared/questionAnswers";
+
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;
@@ -62,10 +64,11 @@ export function normalizeSelectedOptionValues(
   );
 }
 
-/** Whether an answer can hold checked options and typed text together. */
+/** Whether an answer can hold chosen options and typed text together. */
 export function takesOptionsWithText(question: PendingUserInputQuestion): boolean {
   return (
-    question.multiSelect === true &&
+    question.options.length > 0 &&
+    !offersOnlyEmptyAnswer(question) &&
     question.allowCustomAnswer !== false &&
     question.initialAnswer === undefined
   );
@@ -181,7 +184,7 @@ export function isPendingUserInputOptionSelected(
   );
 }
 
-/** Toggles an offered option. An unknown option returns the same draft. */
+/** Toggles an offered option; a single choice replaces the one before. An unknown option returns the same draft. */
 export function togglePendingUserInputOptionSelection(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
@@ -192,26 +195,17 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
-  if (question.multiSelect) {
-    const selectedOptionValues = normalizeSelectedOptionValues(
-      question,
-      draft?.selectedOptionValues,
-    );
-    const nextSelectedOptionValues = selectedOptionValues.includes(resolvedOptionValue)
-      ? selectedOptionValues.filter((value) => value !== resolvedOptionValue)
-      : [...selectedOptionValues, resolvedOptionValue];
-
-    return {
-      customAnswer: takesOptionsWithText(question) ? (draft?.customAnswer ?? "") : "",
-      ...(nextSelectedOptionValues.length > 0
-        ? { selectedOptionValues: nextSelectedOptionValues }
-        : {}),
-    };
-  }
-
+  const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const nextSelectedOptionValues = selected.includes(resolvedOptionValue)
+    ? selected.filter((value) => value !== resolvedOptionValue)
+    : question.multiSelect
+      ? [...selected, resolvedOptionValue]
+      : [resolvedOptionValue];
   return {
-    customAnswer: "",
-    selectedOptionValues: [resolvedOptionValue],
+    customAnswer: takesOptionsWithText(question) ? (draft?.customAnswer ?? "") : "",
+    ...(nextSelectedOptionValues.length > 0
+      ? { selectedOptionValues: nextSelectedOptionValues }
+      : {}),
   };
 }
 

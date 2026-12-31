@@ -18,6 +18,7 @@ import {
 } from "@concordia/contracts";
 import {
   BlocksIcon,
+  CircleDotIcon,
   FolderIcon,
   ListChecksIcon,
   MessagesSquareIcon,
@@ -125,6 +126,13 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "option";
+      position: number;
       label: string;
       description: string;
     };
@@ -395,6 +403,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           aria-hidden="true"
           className="size-4 shrink-0 text-secondary-label"
         />
+      ) : null}
+      {props.item.type === "option" ? (
+        <CircleDotIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon

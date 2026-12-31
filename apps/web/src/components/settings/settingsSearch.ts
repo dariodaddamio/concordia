@@ -559,6 +559,12 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "cloud-agent-monitor",
+    title: msg("Tell chats about their cloud agents"),
+    to: "/settings/accounts",
+    searchTerms: [msg("claude cloud agent monitor wake finished failed stuck notify")],
+  },
+  {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
     to: "/settings/accounts",

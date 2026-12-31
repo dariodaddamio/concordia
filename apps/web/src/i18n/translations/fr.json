@@ -8838,6 +8838,7 @@
   "1b97c33e42a717f1": "L’environnement du brouillon n’est pas disponible pour nettoyer la transcription.",
   "1db011556ef33d67": "La transcription d’origine a été ajoutée.",
   "6efe47ed9a984825": "Échec du nettoyage de la transcription",
+  "de2becf70e11022a": "Ses agents cloud n’ont pas pu être lus",
   "7d84ca217dea3f4c": [
     [
       "count",
@@ -9035,6 +9036,16 @@
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "6e20900eaa72e45d": ["Vous avez demandé en retour : « ", ["text"], " »"],
+  "bf109d7c6cf64ffe": "Replier",
+  "dd7d7e9ef2bdd0b3": "Tout afficher",
+  "249b9c3219992d31": "Options et contexte",
+  "3e016dfd9f2f7e14": "Seulement ma réponse",
+  "91956954ecf0a555": "Toutes les options",
+  "145abbcea8c2b33c": "Fermée sans réponse.",
+  "4e36b46f56b14a7b": "(votre réponse)",
+  "2a8039339e59c49a": "Vous avez laissé cette question ouverte.",
+  "9cd2b457bbad23ae": "Aucune sélection",
   "14d9b85ca6b5394f": "Afficher à côté du chat",
   "f1a84eb2e1519fa6": [
     [
@@ -9150,7 +9161,6 @@
   "071b8c1c6ac06f60": "Envoyez un message pour refuser et réorienter l’agent",
   "a3bbbf319e38df99": "Choisissez une option ci-dessus",
   "f0974c4ebb196184": "Saisissez votre réponse",
-  "5ab6871c01dee1db": "Saisissez votre propre réponse, ou laissez vide pour utiliser l’option sélectionnée",
   "ac410aa390720c88": "Choisissez un projet ci-dessus pour démarrer un fil",
   "94722bcbd8fb621e": "Activez un fournisseur dans les Paramètres pour envoyer un message",
   "aa043d5d3cbc027c": "Utiliser le prompt suggéré",
@@ -9164,7 +9174,6 @@
       "v": "v"
     }
   ],
-  "6a9f325282c95d8d": "« Demander » envoie votre texte comme question. La carte reste ouverte.",
   "bb5a5ea74c0d66a4": "Fast et Ultrafast ne sont pas disponibles avec cette connexion ChatGPT. Utilisez une connexion Codex CLI existante pour les options de vitesse prises en charge par votre compte.",
   "5c0eb4217bb673bd": "Forfait ChatGPT utilisé",
   "c911f47362db81b0": "Fil d’Ariane du fil",
@@ -9381,9 +9390,9 @@
   "bf587ec07350b1ba": "Toujours autoriser pour cette session",
   "a33947f17a81a235": "Approuver",
   "a8175464e9a87042": "Plus d’options d’approbation",
+  "e7797d8e462ec976": "Afficher la question",
+  "c56777a7172b666f": "Mettre la question de côté et lire la discussion",
   "da66269910274810": "Rien de choisi",
-  "6c11f1262e9345cf": "Afficher la question et ses options",
-  "8d81f55316b149aa": "Masquer la question et ses options",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
   "de30683cebb9eafd": [
     "Cet agent a besoin d'une réponse à chacune de ces ",
@@ -9393,9 +9402,12 @@
   "ba167431634968cd": ["Les réponses à ces ", ["count"], " questions sont envoyées ensemble."],
   "90bcc98a3816a4b2": ["La question ", ["position"], " attend encore une réponse."],
   "0ad62d166a9e61f4": "Vos autres réponses, envoyées avec celle-ci",
+  "488e2a06172afc68": "Afficher",
+  "9d5a2c4bc2e187a5": "Masquer",
   "22fd06b218d9da8a": "Envoi...",
   "90fb00d7799dd2a1": "Envoyer",
   "5df4ae7aee07f400": "Question suivante",
+  "27743223b605e4c0": "Impossible de charger ce fichier.",
   "3e6dabf84db3ba18": "Envoyer les réponses",
   "2e34de0062311a6e": "Envoyer la réponse",
   "3f3fb47cac945d51": "Arrêt",
@@ -10138,14 +10150,16 @@
   "cca1b18e73991009": ["Sous-agent ", ["model"], " : ", ["status"]],
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
-  "0100f7f85368ec95": ["Le message avant cette question, ", ["time"]],
+  "3a18adeea219442b": ["Aller à : ", ["title"]],
+  "63af9a3ffbaf5feb": "Partie précédente",
+  "40b1cb2fa865f2b5": "Partie suivante",
   "d3281f72bb83ff41": "Chargement du message avant cette question",
-  "b0dbe8bf66bd40b7": "L’agent n’a rien écrit avant cette question.",
   "a3f9c740b0918fe1": "Ce message se trouve plus haut dans le chat",
-  "31bb0dcbd92084b4": "On ne sait pas exactement ce que l’agent a écrit juste avant cette question.",
   "e11c1df742311e35": "Impossible de charger le message avant cette question",
   "dcc777fc1bee54a4": "Charger les messages précédents",
-  "541fd49e701fbe92": "Avant cette question :",
+  "49ef10d0f51471bf": "Vos questions à l'agent",
+  "2ca63ed86f16253a": "L'agent s'est arrêté avant de répondre. Vous pouvez redemander ou répondre.",
+  "8e7f0b1d39b10a44": "Avant :",
   "2975dee3fd366ae2": "Questions en attente",
   "be79f8ca674eaa35": ["Déplacé en position ", ["position"], " sur ", ["total"], "."],
   "6b80e82ac19d547c": ["Non déplacé. Toujours en position ", ["position"], " sur ", ["total"], "."],
@@ -10752,7 +10766,6 @@
   "70821a606b7a7b4f": "Arrêter tout le workflow",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
-  "148f53437981c2da": ["Ce qui s’est passé depuis ", ["time"]],
   "e968b80a38a09e77": ["Depuis ", ["time"]],
   "88b368dd7428691d": [
     [
@@ -10762,16 +10775,6 @@
         "one": [["count"], " résultat antérieur"],
         "many": [["count"], " résultats antérieurs"],
         "other": [["count"], " résultats antérieurs"]
-      }
-    ]
-  ],
-  "b84642440549d274": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouveauté depuis ", ["time"]],
-        "other": [["count"], " nouveautés depuis ", ["time"]]
       }
     ]
   ],
@@ -12382,6 +12385,8 @@
   ],
   "c8bc8bb58c64cb20": "Impossible de lire les messages. Seul le titre est ajouté.",
   "1a1203287957a5a8": "Images",
+  "04599cc27b691353": "Commande",
+  "066eabbb424b515c": "Ce que l'agent a écrit",
   "b5949d9079210d14": ["Image ", ["number"]],
   "42f9ba999d200dc6": ["Masquer des parties de l’image ", ["number"]],
   "43daca06ffb00c56": ["Retirer l’image ", ["number"]],
@@ -19438,6 +19443,7 @@
   "7f8f1d8bd00978d2": "Afficher la version et rechercher une mise à jour",
   "d5937d24246de125": "Dites ce qui s’est passé dans Concordia, ou ce que vous aimeriez",
   "870e15d06501c868": "Lister les commandes qui ouvrent une fenêtre",
+  "08d3a1bd16f4c921": "Citation",
   "b0c86b3130480d20": ["Éteindre ", ["label"]],
   "84cc62623bcaa084": ["Allumer ", ["label"]],
   "9e36adf4dc5897ed": "Éteindre",
@@ -19906,6 +19912,8 @@
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "3c55fee49e5d5ac8": "Ce que fait votre prochain message dans un chat Claude de plus de 200 000 jetons une fois son cache de prompt expiré, en général après une heure : démarrer une nouvelle session avec une carte, ou relire tout le chat. Les tâches planifiées font de même. Chaque fournisseur Claude peut remplacer ce paramètre.",
   "f969738f6417c716": "Reporter jusqu’à la réinitialisation des limites",
+  "107b7bdd133c37ef": "Quand un agent cloud termine son tour, échoue, attend une réponse ou n’avance plus, le chat qui l’a lancé en est informé et reprend.",
+  "f9111fcf8b9125ce": "Informer les chats de leurs agents cloud",
   "d5110e041bd41b25": "Options de report",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "50ae4184e50fc9f0": "Contexte de la zone de saisie",
@@ -21051,9 +21059,10 @@
   "b1fb0e60a53e5522": "Scannez un code pour lire vos fils et répondre aux questions depuis votre téléphone.",
   "39227b14750df56e": "Essayer une question",
   "8b3ecc3767f64433": "Un exemple de question",
-  "915c4274728570df": "C’est la zone au-dessus du champ de message. Rien n’est envoyé.",
+  "6356687f467550bf": "Voici comment un agent vous interroge dans une discussion. Rien n'est envoyé.",
   "be873c03e24bec4b": "C’est fait. Dans un fil, l’agent continue maintenant avec votre réponse.",
   "968118757f16bcfa": "Afficher à nouveau",
+  "74a70575448e22cd": "Répondre",
   "686436cb50603a3b": "Ouvrir la cloche",
   "3fa8bd8449444dab": "Choisir qui prend le relais",
   "4317aae249eaf49d": "Voir une carte",
@@ -21376,6 +21385,17 @@
   "e0b808b15d869b20": "Résultats de recherche",
   "4afab85ec995a8cb": "Résultat actuel",
   "5933fca88a9e6e44": "Contexte",
+  "4f8d79a2dba19161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre onglet"],
+        "many": [["count"], " autres onglets"],
+        "other": [["count"], " autres onglets"]
+      }
+    ]
+  ],
   "a304b478ac9d5bd6": "Arrière-plan de la barre latérale",
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
@@ -22147,6 +22167,7 @@
   "39194bef4bf64ce3": "masquer afficher barre latérale onglets pull requests tickets utilisation",
   "097214df6550b5b2": "trier projets barre latérale manuel créés récents",
   "f1057208d1899124": "reporter préréglages heures plus tard ce soir demain semaine prochaine rappel",
+  "57a14a90e17466b8": "claude agent cloud surveillance réveil terminé échec bloqué notifier",
   "79cc709a153be9b7": "utilisation quota limite de débit réinitialisation réveil récupérer continuer",
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "951ec4dfcc70728c": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
@@ -24867,7 +24888,6 @@
   "a21e489b810e0fbb": "Laisser cette question ouverte. L'agent est informé que vous l'avez ignorée.",
   "9cd7a627d22dac08": "Ignorer",
   "33a3b5ee69129da8": "L'agent répond et affiche à nouveau cette question. Rien n'est encore décidé.",
-  "e4a8231595b1df3b": "Éléments",
   "745f8195bc39d8ea": ["Agrandir : ", ["_gt_1"]],
   "300a52a884a523e9": "Aller au message",
   "0090a5164cfacb9f": "Limitez la demande à 2 000 caractères.",
@@ -24881,70 +24901,18 @@
   "ede5697f1e36ced1": "Votre question",
   "7c61a9a89f241696": "Envoyer comme réponse",
   "abf53e85a8cb255b": "Utiliser comme réponse",
-  "6c8183e349f03eb3": "L'agent a reçu votre question. Sa réponse s'affichera ici.",
   "414d42d99481b463": "Demander",
   "36805bee4f1e667a": "Ce lien ne peut pas être ouvert.",
   "449a042f7b441929": "La citation est introuvable dans ce chat.",
   "4b0550fe2347fe9f": "Certaines images n’ont pas pu être chargées.",
-  "2b7ebfc4e4112798": "Plus bas",
-  "bbaa68617c667cba": "Cet agent ne peut pas recevoir de question ici.",
   "75483275b0bf0d04": "Vous avez laissé cette question ouverte. L'agent est informé que vous l'avez ignorée.",
+  "a075e0ce4be0b0ce": "Retour à la question",
   "623416c4536e2f21": "Assistant",
   "5ae7fd1fc9c3f5a9": "Système",
   "f66773e8f8474143": "Utilisateur",
   "5a6840ccd77d7b66": "Posée à l’instant",
   "1a955604250a8ec1": ["Posée ", ["time"]],
   "09833972bd2606b3": "Choisissez d?abord une option ou saisissez une r?ponse.",
-  "ad136a66b4910b40": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ligne de plus"],
-        "other": [["count"], " lignes de plus"]
-      }
-    ]
-  ],
-  "8ced4b5746234df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " citation"],
-        "other": [["count"], " citations"]
-      }
-    ]
-  ],
-  "021fef50c7e57fbe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " image"],
-        "other": [["count"], " images"]
-      }
-    ]
-  ],
-  "ac852b605060acb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " lien"],
-        "other": [["count"], " liens"]
-      }
-    ]
-  ],
-  "c6881d6ed0dd6fb8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " option de plus"],
-        "other": [["count"], " options de plus"]
-      }
-    ]
-  ],
   "c344e5ed61c99ac6": [
     [
       "count",
@@ -25068,7 +25036,6 @@
   "492bc99abbe449f1": "Rien n’a changé : un dossier n’a pas passé la vérification ou l’état de Defender a changé.",
   "b76d67181a576b1c": "Rien n’a changé : il y a trop de dossiers. Choisissez-en moins.",
   "9343e3d3dd11fa91": "Windows n’a pas confirmé la modification. Ouvrez à nouveau cette page pour voir ce qui est exclu.",
-  "089eaa95d32869ae": "Avant cette question",
   "5dab0c42dd3a2389": "Version précédente",
   "2002952404189044": "Version suivante",
   "210ec94ae884000a": "Afficher les versions",
@@ -25076,6 +25043,5 @@
   "bc8949221f5939d0": "Réessayer de charger les versions",
   "a45c1cbbdfc3c133": "Aucune version enregistrée",
   "6780df75f1caf63b": "La plus récente",
-  "2af2dba2d7a88dd4": "Afficher la version concernée par la question",
   "16816b98825d6c7e": "Sections de la note"
 }

@@ -2,12 +2,14 @@ import {
   EnvironmentId,
   NodeId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  ProviderSessionId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@concordia/contracts";
 import { makeThreadRequestsResolvedAnnouncer } from "@concordia/client-runtime/state/thread-requests";
+import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -15,6 +17,16 @@ import { userEvent } from "vite-plus/test/browser";
 vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
   ...(await importOriginal()),
   default: (({ text }: { text: string }) => <p>{text}</p>) as never,
+}));
+
+const respond = vi.hoisted(() => vi.fn());
+vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrchestrationCommand: () => respond as never,
+}));
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentScope: () => true,
 }));
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -86,10 +98,17 @@ interface ProbeProps {
   environmentId: EnvironmentId;
   projection: OrchestrationV2ThreadProjection;
   loading?: boolean;
+  supportsOptionWithText?: boolean;
   draftTarget?: DraftId;
 }
 
-function useProbeRequests({ environmentId, projection, loading = false, draftTarget }: ProbeProps) {
+function useProbeRequests({
+  environmentId,
+  projection,
+  loading = false,
+  supportsOptionWithText = true,
+  draftTarget,
+}: ProbeProps) {
   const promptRef = useRef("");
   const composerRef = useRef(null);
   const requests = usePendingThreadRequests({
@@ -97,6 +116,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     activeThreadId: projection.thread.id,
     serverProjection: loading ? null : projection,
     supportsQuestionAttachments: false,
+    supportsOptionWithText,
     composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
     setComposerDraftPrompt: (target, prompt) =>
       useComposerDraftStore.getState().setPrompt(target, prompt),
@@ -168,7 +188,7 @@ it("adds a checked option to typed text without setting the text aside", async (
     ...base,
     turnItems: base.turnItems.map((item) => ({
       ...item,
-      questions: [{ ...prompt.questions[0]!, multiSelect: true }],
+      questions: [{ ...prompt.questions[0]!, multiSelect: false }],
     })),
   };
   await using _screen = await render(
@@ -184,6 +204,65 @@ it("adds a checked option to typed text without setting the text aside", async (
   ]);
   const target = { environmentId, threadId: threadRef.threadId };
   expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "").toBe("");
+});
+
+/** One card with one question, and what answering it sends. */
+async function answerCard(
+  environment: string,
+  request: Partial<OrchestrationV2ThreadProjection["runtimeRequests"][number]>,
+  props: Partial<ProbeProps>,
+  answer: () => void,
+) {
+  respond.mockReset().mockResolvedValue(AsyncResult.success({}));
+  const base = questionProjection(threadRef.threadId, ["one"]);
+  const projection = {
+    ...base,
+    runtimeRequests: base.runtimeRequests.map((entry) => ({ ...entry, ...request })),
+    turnItems: base.turnItems.map((item) => ({ ...item, questions: [prompt.questions[0]!] })),
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe
+      {...props}
+      environmentId={EnvironmentId.make(environment)}
+      projection={projection}
+    />,
+  );
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(answer);
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+  return respond.mock.calls[0]![0].input.answers;
+}
+
+it("takes a question back as the answer without the option that was still chosen", async () => {
+  const sent = await answerCard(
+    "take-back-environment",
+    {
+      responseCapability: { type: "message" },
+      clarification: { questionId: "question-0", text: "Use neither, wait for May" },
+    },
+    {},
+    () => requests.onAnswerWithAskedText(),
+  );
+  expect(sent).toEqual({ "question-0": "Use neither, wait for May" });
+});
+
+const LIVE = { type: "live" as const, providerSessionId: ProviderSessionId.make("session") };
+
+it.each([
+  { to: "an agent's own tool", tool: true, newer: true, sent: ["Incremental", "but not on main"] },
+  { to: "an older server", tool: true, newer: false, sent: "Incremental\n\nbut not on main" },
+  { to: "an older chat", tool: false, newer: false, sent: ["Incremental", "but not on main"] },
+])("sends an option and text to $to as it takes them", async ({ to, tool, newer, sent }) => {
+  const answers = await answerCard(
+    to,
+    tool ? { responseCapability: LIVE } : {},
+    { supportsOptionWithText: newer },
+    () => {
+      requests.onChangeActivePendingUserInputCustomAnswer("question-0", "but not on main");
+      requests.onAdvanceActivePendingUserInput();
+    },
+  );
+  expect(answers).toEqual({ "question-0": sent });
 });
 
 function QuestionPositionProbe(props: ProbeProps) {
@@ -260,7 +339,7 @@ function PanelProbe(props: ProbeProps) {
   );
 }
 
-it("keeps keyboard focus on the options when an answer moves to the next question", async () => {
+it("chooses with one key and goes on only with Enter, with the focus on the options", async () => {
   await using screen = await render(
     <PanelProbe
       environmentId={EnvironmentId.make("focus-environment")}
@@ -271,7 +350,8 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   const option = screen.getByRole("button", { name: /Incremental/ });
   option.element().focus();
   await userEvent.keyboard("{Enter}");
-  await act(() => vi.advanceTimersByTime(200));
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
   await expect.element(option).toHaveFocus();
   await expect
@@ -281,8 +361,8 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
   elsewhere.element().focus();
   await userEvent.keyboard("1");
-  await act(() => vi.advanceTimersByTime(200));
-  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
   await expect.element(elsewhere).toHaveFocus();
 });
 
@@ -393,7 +473,7 @@ it.each([
     text: "Maybe this shade",
     held: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   },
-])("$name when an option replaces it", async ({ text, held }) => {
+])("$name when the question is skipped", async ({ text, held }) => {
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make(
     `displaced-attachments-environment-${held}-${text.length}`,
@@ -427,28 +507,19 @@ it.each([
   );
   useComposerDraftStore.getState().addImages(questionDraft, [image("shade")]);
 
-  let taken = false;
-  await act(() => {
-    taken = requests.onSelectActivePendingUserInputOption("question-0", "Incremental");
-  });
+  await act(() => requests.onSkipActivePendingUserInput());
 
   const store = useComposerDraftStore.getState();
   const ids = (draft: typeof threadDraft | typeof questionDraft) =>
     (store.getComposerDraft(draft)?.images ?? []).map(({ id }) => id);
   const moved = held === 0;
-  expect(taken).toBe(moved);
   expect(store.getComposerDraft(threadDraft)?.prompt ?? "").toBe(moved ? text : "");
   expect(ids(moved ? threadDraft : questionDraft)).toContain("shade");
   expect(ids(moved ? questionDraft : threadDraft)).not.toContain("shade");
-  // What is submitted: the option alone, or still the custom answer with its image.
+  // What is submitted: nothing, or still the custom answer with its image.
   expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject(
-    moved
-      ? { customAnswer: "", selectedOptionValues: ["Incremental"], attachmentCount: 0 }
-      : { customAnswer: text, attachmentCount: 1 },
+    moved ? { skipped: true, attachmentCount: 0 } : { customAnswer: text, attachmentCount: 1 },
   );
-  if (!moved) {
-    expect(requests.activePendingDraftAnswers["question-0"]?.selectedOptionValues).toBeUndefined();
-  }
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {
@@ -485,8 +556,9 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
     },
   ]);
 
-  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(() => requests.onSkipActivePendingUserInput());
   expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(1);
+  await act(() => requests.onMoveBetweenPendingQuestions(-1));
   await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
 
   expect(store.getComposerDraft(threadDraft)?.images ?? []).toEqual([]);

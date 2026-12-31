@@ -38,7 +38,7 @@ it.effect("names the chat that started a cloud agent, also through a helper", ()
     yield* call("captain", "create", "trig_byCaptain1");
     yield* call("helper", "create", "trig_byHelper11");
     yield* call("reader", "get", "trig_byNobody11");
-    const startersOf = yield* makeCloudAgentStarters;
+    const { startersOf } = yield* makeCloudAgentStarters;
     const ids = ["trig_byCaptain1", "trig_byHelper11", "trig_byNobody11"];
     assert.deepEqual(
       [...(yield* startersOf(ids))].map(([id, chat]) => [id, chat.title]),

@@ -412,7 +412,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const owns = resumeCache === undefined || resumeCache.owner === owner;
     if (owns && current.status === "deleted") announceRequests([]);
     else if (owns && current.status === "live" && Option.isSome(current.data))
-      announceRequests(current.data.value.runtimeRequests);
+      announceRequests(current.data.value.runtimeRequests, current.data.value.turnItems);
     const projection = Option.getOrNull(current.data);
     committed = {
       state: current,

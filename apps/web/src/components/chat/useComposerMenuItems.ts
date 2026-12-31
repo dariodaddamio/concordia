@@ -1,5 +1,9 @@
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  formatOptionMention,
+  matchOptionMentions,
+} from "@concordia/client-runtime/composer-option-mentions";
+import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@concordia/client-runtime/thread-pull-requests";
@@ -112,6 +116,7 @@ export function useComposerMenuItems({
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
   questionAttachmentTarget,
+  questionOptions,
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
@@ -138,6 +143,8 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  /** The options of the question being answered. */
+  readonly questionOptions: ReadonlyArray<{ readonly label: string }>;
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -273,6 +280,15 @@ export function useComposerMenuItems({
         messages,
       );
       return [
+        ...matchOptionMentions(questionOptions, composerTrigger.query).map(
+          ({ option, position }) => ({
+            id: `option:${position}`,
+            type: "option" as const,
+            position,
+            label: formatOptionMention(position).slice(1),
+            description: option.label,
+          }),
+        ),
         ...matchShownItems(
           {
             surfaces: panel?.surfaces ?? [],

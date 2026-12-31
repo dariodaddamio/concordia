@@ -8769,6 +8769,7 @@
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "1db011556ef33d67": "Den ursprungliga transkriptionen lades till.",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
+  "de2becf70e11022a": "Dess molnagenter kunde inte läsas",
   "7d84ca217dea3f4c": [
     [
       "count",
@@ -8973,6 +8974,16 @@
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "6e20900eaa72e45d": ["Du frågade tillbaka: ”", ["text"], "”"],
+  "bf109d7c6cf64ffe": "Fäll ihop",
+  "dd7d7e9ef2bdd0b3": "Visa allt",
+  "249b9c3219992d31": "Alternativ och kontext",
+  "3e016dfd9f2f7e14": "Bara mitt svar",
+  "91956954ecf0a555": "Alla alternativ",
+  "145abbcea8c2b33c": "Stängd utan svar.",
+  "4e36b46f56b14a7b": "(ditt svar)",
+  "2a8039339e59c49a": "Du lämnade frågan öppen.",
+  "9cd2b457bbad23ae": "Inget valt",
   "14d9b85ca6b5394f": "Visa bredvid chatten",
   "f1a84eb2e1519fa6": [
     [
@@ -9088,7 +9099,6 @@
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
   "a3bbbf319e38df99": "Välj ett alternativ ovan",
   "f0974c4ebb196184": "Skriv ditt svar",
-  "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "ac410aa390720c88": "Välj ett projekt ovan för att starta en tråd",
   "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
@@ -9102,7 +9112,6 @@
       "v": "v"
     }
   ],
-  "6a9f325282c95d8d": "”Fråga” skickar din text som en fråga. Kortet förblir öppet.",
   "bb5a5ea74c0d66a4": "Snabb och Ultrasnabb är inte tillgängliga med den här ChatGPT-anslutningen. Använd en befintlig Codex CLI-inloggning för de hastighetsalternativ ditt konto stöder.",
   "5c0eb4217bb673bd": "Använder ChatGPT-abonnemang",
   "c911f47362db81b0": "Trådens sökväg",
@@ -9315,9 +9324,9 @@
   "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
   "a33947f17a81a235": "Godkänn",
   "a8175464e9a87042": "Fler godkännandealternativ",
+  "e7797d8e462ec976": "Visa frågan",
+  "c56777a7172b666f": "Lägg undan frågan och läs chatten",
   "da66269910274810": "Inget valt",
-  "6c11f1262e9345cf": "Visa frågan och dess alternativ",
-  "8d81f55316b149aa": "Dölj frågan och dess alternativ",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
   "de30683cebb9eafd": [
     "Den här agenten behöver svar på var och en av de här ",
@@ -9327,9 +9336,12 @@
   "ba167431634968cd": ["Svaren på dessa ", ["count"], " frågor skickas tillsammans."],
   "90bcc98a3816a4b2": ["Fråga ", ["position"], " behöver fortfarande ett svar."],
   "0ad62d166a9e61f4": "Dina andra svar, som skickas med det här",
+  "488e2a06172afc68": "Visa",
+  "9d5a2c4bc2e187a5": "Dölj",
   "22fd06b218d9da8a": "Skickar...",
   "90fb00d7799dd2a1": "Skicka",
   "5df4ae7aee07f400": "Nästa fråga",
+  "27743223b605e4c0": "Det gick inte att läsa in filen.",
   "3e6dabf84db3ba18": "Skicka svar",
   "2e34de0062311a6e": "Skicka svar",
   "3f3fb47cac945d51": "Stoppar",
@@ -10058,14 +10070,16 @@
   "cca1b18e73991009": [["model"], "-subagent: ", ["status"]],
   "ae51240f58f43cb1": "Körs på egen hand",
   "6e213186f9f6f071": "Öppna överordnad",
-  "0100f7f85368ec95": ["Meddelandet före frågan, ", ["time"]],
+  "3a18adeea219442b": ["Gå till: ", ["title"]],
+  "63af9a3ffbaf5feb": "Föregående del",
+  "40b1cb2fa865f2b5": "Nästa del",
   "d3281f72bb83ff41": "Läser in meddelandet före frågan",
-  "b0dbe8bf66bd40b7": "Agenten skrev inget före frågan.",
   "a3f9c740b0918fe1": "Meddelandet finns längre upp i chatten",
-  "31bb0dcbd92084b4": "Det är oklart vad agenten skrev precis före frågan.",
   "e11c1df742311e35": "Det gick inte att läsa in meddelandet före frågan",
   "dcc777fc1bee54a4": "Läs in tidigare meddelanden",
-  "541fd49e701fbe92": "Före den här frågan:",
+  "49ef10d0f51471bf": "Dina frågor till agenten",
+  "2ca63ed86f16253a": "Agenten stannade innan den svarade. Du kan fråga igen eller svara.",
+  "8e7f0b1d39b10a44": "Tidigare:",
   "2975dee3fd366ae2": "Väntande frågor",
   "be79f8ca674eaa35": ["Flyttades till plats ", ["position"], " av ", ["total"], "."],
   "6b80e82ac19d547c": ["Inte flyttat. Fortfarande på plats ", ["position"], " av ", ["total"], "."],
@@ -10666,7 +10680,6 @@
   "70821a606b7a7b4f": "Stoppa hela arbetsflödet",
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
-  "148f53437981c2da": ["Vad som hänt sedan ", ["time"]],
   "e968b80a38a09e77": ["Sedan ", ["time"]],
   "88b368dd7428691d": [
     [
@@ -10675,16 +10688,6 @@
       {
         "one": [["count"], " tidigare resultat"],
         "other": [["count"], " tidigare resultat"]
-      }
-    ]
-  ],
-  "b84642440549d274": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nyhet sedan ", ["time"]],
-        "other": [["count"], " nyheter sedan ", ["time"]]
       }
     ]
   ],
@@ -12269,6 +12272,8 @@
   ],
   "c8bc8bb58c64cb20": "Det gick inte att läsa meddelandena. Bara titeln läggs till.",
   "1a1203287957a5a8": "Bilder",
+  "04599cc27b691353": "Kommando",
+  "066eabbb424b515c": "Vad agenten skrev",
   "b5949d9079210d14": ["Bild ", ["number"]],
   "42f9ba999d200dc6": ["Täck delar av bild ", ["number"]],
   "43daca06ffb00c56": ["Ta bort bild ", ["number"]],
@@ -19255,6 +19260,7 @@
   "7f8f1d8bd00978d2": "Visa versionen och sök efter en uppdatering",
   "d5937d24246de125": "Berätta vad som hände i Concordia, eller vad du önskar",
   "870e15d06501c868": "Lista de kommandon som öppnar ett fönster",
+  "08d3a1bd16f4c921": "Citat",
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
   "9e36adf4dc5897ed": "Stäng av",
@@ -19720,6 +19726,8 @@
   "0b9bf3c26e587da8": "Återuppta efter användningsgränser",
   "3c55fee49e5d5ac8": "Vad ditt nästa meddelande gör i en Claude-chatt på över 200 000 token när dess promptcache har gått ut, oftast efter en timme: startar en ny session med en karta eller läser hela chatten igen. Schemalagda uppgifter gör likadant. Varje Claude-leverantör kan åsidosätta detta.",
   "f969738f6417c716": "Snooza tills gränserna återställs",
+  "107b7bdd133c37ef": "När en molnagent avslutar sin tur, misslyckas, behöver ett svar eller slutar röra sig får chatten som startade den veta det och fortsätter.",
+  "f9111fcf8b9125ce": "Meddela chattar om deras molnagenter",
   "d5110e041bd41b25": "Snooze-alternativ",
   "ce4c1599719b5fd0": "Radbrytning",
   "50ae4184e50fc9f0": "Kontext i inmatningsfältet",
@@ -20865,9 +20873,10 @@
   "b1fb0e60a53e5522": "Skanna en kod för att läsa dina trådar och svara på frågor från telefonen.",
   "39227b14750df56e": "Prova en fråga",
   "8b3ecc3767f64433": "En exempelfråga",
-  "915c4274728570df": "Det här är rutan ovanför meddelandefältet. Inget skickas.",
+  "6356687f467550bf": "Så här frågar en agent i en chatt. Inget skickas.",
   "be873c03e24bec4b": "Klart. I en tråd fortsätter agenten nu med ditt svar.",
   "968118757f16bcfa": "Visa igen",
+  "74a70575448e22cd": "Svara",
   "686436cb50603a3b": "Öppna klockan",
   "3fa8bd8449444dab": "Välj vem som tar över",
   "4317aae249eaf49d": "Se en karta",
@@ -21187,6 +21196,16 @@
   "e0b808b15d869b20": "Sökträffar",
   "4afab85ec995a8cb": "Aktuell träff",
   "5933fca88a9e6e44": "Kontext",
+  "4f8d79a2dba19161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " annan flik"],
+        "other": [["count"], " andra flikar"]
+      }
+    ]
+  ],
   "a304b478ac9d5bd6": "Sidofältets bakgrund",
   "93bcc448d9f131d0": "Sidofältets kontroller",
   "5351d8c32e601f49": "Sidofältets markering",
@@ -21941,6 +21960,7 @@
   "39194bef4bf64ce3": "dölj visa sidofält flikar pull requests ärenden användning",
   "097214df6550b5b2": "sortera projekt sidofält manuellt skapade senaste",
   "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
+  "57a14a90e17466b8": "claude molnagent övervakning väcka klar misslyckades fastnat meddela",
   "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "951ec4dfcc70728c": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
@@ -24612,7 +24632,6 @@
   "a21e489b810e0fbb": "Lämna frågan öppen. Agenten får veta att du hoppade över den.",
   "9cd7a627d22dac08": "Hoppa över",
   "33a3b5ee69129da8": "Agenten svarar och visar frågan igen. Inget är bestämt än.",
-  "e4a8231595b1df3b": "Underlag",
   "745f8195bc39d8ea": ["Förstora: ", ["_gt_1"]],
   "300a52a884a523e9": "Gå till meddelandet",
   "0090a5164cfacb9f": "Frågan får vara högst 2 000 tecken.",
@@ -24626,70 +24645,18 @@
   "ede5697f1e36ced1": "Din fråga",
   "7c61a9a89f241696": "Skicka som svar",
   "abf53e85a8cb255b": "Använd som svar",
-  "6c8183e349f03eb3": "Agenten har din fråga. Svaret visas här.",
   "414d42d99481b463": "Fråga",
   "36805bee4f1e667a": "Länken går inte att öppna.",
   "449a042f7b441929": "Citatet hittades inte i den här chatten.",
   "4b0550fe2347fe9f": "Vissa bilder gick inte att läsa in.",
-  "2b7ebfc4e4112798": "Mer nedan",
-  "bbaa68617c667cba": "Det går inte att ställa en fråga till den här agenten här.",
   "75483275b0bf0d04": "Du lämnade frågan öppen. Agenten får veta att du hoppade över den.",
+  "a075e0ce4be0b0ce": "Tillbaka till frågan",
   "623416c4536e2f21": "Assistent",
   "5ae7fd1fc9c3f5a9": "System",
   "f66773e8f8474143": "Användare",
   "5a6840ccd77d7b66": "Frågade nyss",
   "1a955604250a8ec1": ["Frågade ", ["time"]],
   "09833972bd2606b3": "V?lj ett alternativ eller skriv ett svar f?rst.",
-  "ad136a66b4910b40": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " rad till"],
-        "other": [["count"], " rader till"]
-      }
-    ]
-  ],
-  "8ced4b5746234df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " citat"],
-        "other": [["count"], " citat"]
-      }
-    ]
-  ],
-  "021fef50c7e57fbe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " bild"],
-        "other": [["count"], " bilder"]
-      }
-    ]
-  ],
-  "ac852b605060acb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " l?nk"],
-        "other": [["count"], " l?nkar"]
-      }
-    ]
-  ],
-  "c6881d6ed0dd6fb8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " alternativ till"],
-        "other": [["count"], " alternativ till"]
-      }
-    ]
-  ],
   "c344e5ed61c99ac6": [
     [
       "count",
@@ -24811,7 +24778,6 @@
   "492bc99abbe449f1": "Inget ändrades: en mapp klarade inte kontrollen eller så har Defenders status ändrats.",
   "b76d67181a576b1c": "Inget ändrades: det är för många mappar. Välj färre.",
   "9343e3d3dd11fa91": "Windows bekräftade inte ändringen. Öppna sidan igen för att se vad som är undantaget.",
-  "089eaa95d32869ae": "Före den här frågan",
   "5dab0c42dd3a2389": "Föregående version",
   "2002952404189044": "Nästa version",
   "210ec94ae884000a": "Visa versioner",
@@ -24819,6 +24785,5 @@
   "bc8949221f5939d0": "Försök läsa in versionerna igen",
   "a45c1cbbdfc3c133": "Inga sparade versioner",
   "6780df75f1caf63b": "Senaste",
-  "2af2dba2d7a88dd4": "Visa versionen som frågan gällde",
   "16816b98825d6c7e": "Anteckningens avsnitt"
 }

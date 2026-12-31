@@ -1,14 +1,24 @@
 import type { ThreadHistoryMeta } from "@concordia/client-runtime/state/threads";
-import type { ThreadPendingUserInput } from "@concordia/client-runtime/state/thread-requests";
+import type {
+  ClarificationWindow,
+  ThreadPendingUserInput,
+} from "@concordia/client-runtime/state/thread-requests";
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
 import {
   QUESTION_CONTEXT_MIN_LENGTH,
   MessageId,
+  type BesideChatShow,
+  type OrchestrationV2QuestionEvidence,
+  type OrchestrationV2UserInputQuestion,
   type RuntimeRequestId,
 } from "@concordia/contracts";
 import { textDigest } from "@concordia/shared/textDigest";
+import { isShortInterimNarration } from "@concordia/shared/turnFoldReplies";
 import { sentMessageFromToolItem } from "@concordia/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import { msg } from "gt-react";
+
+import type { MessageResolver } from "~/i18n/messages";
 
 export interface QuestionContextMessage {
   readonly id: MessageId;
@@ -59,7 +69,7 @@ const NO_REPLIES: ReadonlyArray<string> = [];
  */
 export function clarificationReplies(
   projection: Pick<ThreadStructure, "messages" | "turnItems"> | null,
-  window: ThreadPendingUserInput["clarificationWindow"],
+  window: ClarificationWindow | undefined,
 ): ReadonlyArray<string> {
   if (projection === null || window === undefined) return NO_REPLIES;
   const written = projection.messages.flatMap((message) =>
@@ -91,6 +101,125 @@ export function clarificationReplies(
     .map(({ text }) => text.trim())
     .filter((text, index, texts) => text.length > 0 && texts.lastIndexOf(text) === index);
 }
+
+/** One question back on a card and what the agent said to it. */
+export interface ClarificationExchange {
+  readonly text: string;
+  readonly questionId: string;
+  /** Milliseconds since the epoch; absent where the server did not note it. */
+  readonly askedAt?: number;
+  readonly replies: ReadonlyArray<string>;
+}
+
+/** The questions back on a card, oldest first. */
+export function clarificationExchanges(
+  projection: Parameters<typeof clarificationReplies>[0],
+  request: Pick<
+    ThreadPendingUserInput,
+    "previousClarification" | "clarificationWindow" | "earlierClarifications"
+  >,
+): ReadonlyArray<ClarificationExchange> {
+  const last = request.previousClarification;
+  if (last === undefined) return [];
+  return [
+    ...(request.earlierClarifications ?? []),
+    { ...last, window: request.clarificationWindow },
+  ].map(({ questionId, text, window }) => ({
+    questionId,
+    text,
+    ...(window === undefined ? {} : { askedAt: window.after }),
+    replies: withoutNarration(clarificationReplies(projection, window)),
+  }));
+}
+
+/** Leaves out what the agent said about its own next steps, as long as something else remains. */
+function withoutNarration(replies: ReadonlyArray<string>): ReadonlyArray<string> {
+  const answers = replies.filter((text) => !isShortInterimNarration(text));
+  return answers.length === 0 ? replies : answers;
+}
+
+type EvidenceBlock = NonNullable<OrchestrationV2QuestionEvidence["blocks"]>[number];
+
+/** One part of the page with everything there is to know about a question. */
+export type QuestionContextPart = { readonly id: string; readonly title: string } & (
+  | { readonly kind: "written"; readonly written: QuestionContext }
+  | {
+      readonly kind: "evidence";
+      readonly block: EvidenceBlock;
+      /** Its place among the question's blocks, which a command is run by. */
+      readonly blockIndex: number;
+    }
+  | { readonly kind: "shown"; readonly show: BesideChatShow }
+);
+
+const BLOCK_TITLES = {
+  quote: msg("Quote"),
+  pictures: msg("Pictures"),
+  command: msg({ context: "a command line an agent ran" })`Command`,
+} as const;
+
+function blockTitle(block: EvidenceBlock, resolve: MessageResolver): string {
+  if (block._tag === "link") return block.label;
+  return block._tag === "table" ? block.title : (block.title ?? resolve(BLOCK_TITLES[block._tag]));
+}
+
+/** The parts of a question's context, in the order in which they are read. */
+export function questionContextParts(
+  input: {
+    readonly question: Pick<OrchestrationV2UserInputQuestion, "evidence">;
+    readonly written: QuestionContext | undefined;
+    readonly show: BesideChatShow | undefined;
+  },
+  resolve: MessageResolver,
+): ReadonlyArray<QuestionContextPart> {
+  const { question, written, show } = input;
+  const messages = written?._tag === "messages" ? written.messages : [];
+  return [
+    ...(written === undefined || written._tag === "none" || written._tag === "unresolved"
+      ? []
+      : [
+          {
+            id: "written",
+            title: resolve(msg("What the agent wrote")),
+            kind: "written" as const,
+            written,
+          },
+        ]),
+    ...(question.evidence?.blocks ?? []).flatMap((block, blockIndex) =>
+      // The message it quotes stands above in full.
+      block._tag === "quote" &&
+      messages.some(({ id, text }) => id === block.messageId && text.includes(block.quote))
+        ? []
+        : [
+            {
+              id: `evidence-${blockIndex}`,
+              title: blockTitle(block, resolve),
+              kind: "evidence" as const,
+              block,
+              blockIndex,
+            },
+          ],
+    ),
+    ...(show === undefined
+      ? []
+      : [{ id: "shown", title: show.title, kind: "shown" as const, show }]),
+  ];
+}
+
+type Option = OrchestrationV2UserInputQuestion["options"][number];
+type OptionEvidence = NonNullable<OrchestrationV2QuestionEvidence["options"]>[number];
+
+/** What an option says about itself, nothing twice. */
+export const optionTexts = (
+  option: Option,
+  evidence: OptionEvidence | undefined,
+): ReadonlyArray<string> => [
+  ...new Set(
+    [option.description, evidence?.meaning, evidence?.changes]
+      .map((text) => text?.trim())
+      .filter((text): text is string => Boolean(text && text !== option.label)),
+  ),
+];
 
 /**
  * What the agent wrote right before it asked, from the question's own chat only. Stops at the

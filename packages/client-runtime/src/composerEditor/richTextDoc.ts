@@ -59,12 +59,17 @@ export type SkillMeta = { label: string; description: string | null };
 
 export type IsKnownModel = (instanceId: string, model: string) => boolean;
 
+/** Whether the question being answered has an option at this position, counted from 1. */
+export type IsKnownOption = (position: number) => boolean;
+
 interface ChipResolver {
   skill: (name: string) => SkillMeta | null;
   model: IsKnownModel;
+  option: IsKnownOption;
 }
 
 const NO_MODELS: IsKnownModel = () => false;
+const NO_OPTIONS: IsKnownOption = () => false;
 
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
@@ -832,7 +837,7 @@ interface DocLine {
   inline: InlineJson[];
 }
 
-/** Null for a `$name` or `model:` reference the resolver does not know: it stays editable text. */
+/** Null for a `$name`, `model:` or `@Option` reference the resolver does not know: it stays editable text. */
 function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
@@ -863,6 +868,13 @@ function atomJsonForSegment(
     return {
       type: "composer-model",
       attrs: { instanceId: segment.instanceId, model: segment.model, source: segment.source },
+    };
+  }
+  if (segment.type === "option") {
+    if (!chips.option(segment.position)) return null;
+    return {
+      type: "composer-option",
+      attrs: { position: segment.position, source: segment.source },
     };
   }
   if (segment.type === "citation") {
@@ -949,9 +961,14 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    isKnownOption?: IsKnownOption;
   },
 ): Record<string, unknown>[] {
-  const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
+  const chips = {
+    skill: skillLabelFor,
+    model: options?.isKnownModel ?? NO_MODELS,
+    option: options?.isKnownOption ?? NO_OPTIONS,
+  };
   if (options?.literalText) {
     return value.split("\n").map((line) => ({
       type: "paragraph",
@@ -1223,7 +1240,12 @@ export function buildTiptapContent(
 export function buildDocJson(
   value: string,
   skillLabelFor: (name: string) => SkillMeta | null,
-  options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
+  options?: {
+    styling?: boolean;
+    literalText?: boolean;
+    isKnownModel?: IsKnownModel;
+    isKnownOption?: IsKnownOption;
+  },
 ) {
   const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
@@ -1258,6 +1280,7 @@ function readAtomSource(node: ProseMirrorNode): string {
     case "composer-secret":
     case "composer-mention":
     case "composer-model":
+    case "composer-option":
     case "composer-citation":
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";
@@ -1950,11 +1973,12 @@ export interface SkillChipReplacement {
 }
 
 function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
-  const { skillName, instanceId, model } = node.attrs as Record<string, unknown>;
+  const { skillName, instanceId, model, position } = node.attrs as Record<string, unknown>;
   if (node.type.name === "composer-skill") {
     return typeof skillName === "string" && skillName !== "" && !chips.skill(skillName);
   }
   if (node.type.name === "composer-model") return !chips.model(String(instanceId), String(model));
+  if (node.type.name === "composer-option") return !chips.option(Number(position));
   return false;
 }
 
@@ -1966,8 +1990,9 @@ export function skillChipReplacements(
   doc: ProseMirrorNode,
   skillLabelFor: (name: string) => SkillMeta | null,
   isKnownModel: IsKnownModel = NO_MODELS,
+  isKnownOption: IsKnownOption = NO_OPTIONS,
 ): SkillChipReplacement[] {
-  const chips = { skill: skillLabelFor, model: isKnownModel };
+  const chips = { skill: skillLabelFor, model: isKnownModel, option: isKnownOption };
   const schema = doc.type.schema;
   const replacements: SkillChipReplacement[] = [];
   doc.descendants((node, pos) => {
@@ -1983,7 +2008,7 @@ export function skillChipReplacements(
   for (const segment of splitPromptIntoComposerSegments(map.value)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model") continue;
+    if (segment.type !== "skill" && segment.type !== "model" && segment.type !== "option") continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;

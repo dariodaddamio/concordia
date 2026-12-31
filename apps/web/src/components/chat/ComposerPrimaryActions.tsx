@@ -353,6 +353,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    // Skip takes the room the shortcuts would have in a message box of the usual width.
+    const shortcutClassName = pendingAction.onSkip
+      ? "hidden @2xl/composer-surface:inline-flex"
+      : "hidden @xl/composer-surface:inline-flex";
     const pendingInputMissing =
       (pendingAction.explicitAnswer || !voiceInputActive) &&
       !(pendingAction.isLastQuestion ? pendingAction.isComplete : pendingAction.canAdvance);
@@ -394,11 +398,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                 m,
               )}
         {pendingAction.explicitAnswer && !pendingAction.isResponding ? (
-          <Kbd
-            aria-hidden
-            variant="on-action"
-            className="ms-1.5 hidden @lg/composer-surface:inline-flex"
-          >
+          <Kbd aria-hidden variant="on-action" className={cn("ms-1.5", shortcutClassName)}>
             Enter
           </Kbd>
         ) : null}
@@ -438,7 +438,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             {pendingAction.skipped
               ? gt({ context: "a question left open" })`Skipped`
               : gt({ context: "verb, leaves a question open" })`Skip`}
-            <Kbd aria-hidden className="hidden @lg/composer-surface:inline-flex">
+            <Kbd aria-hidden className={shortcutClassName}>
               {isMacPlatform(navigator.platform) ? "⌥0" : "Alt+0"}
             </Kbd>
           </SharedTooltipTrigger>
@@ -468,7 +468,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           >
             <MessageCircleQuestionMarkIcon aria-hidden />
             {gt`Ask`}
-            <Kbd aria-hidden className="hidden @lg/composer-surface:inline-flex">
+            <Kbd aria-hidden className={shortcutClassName}>
               {isMacPlatform(navigator.platform) ? "⌘ Enter" : "Ctrl Enter"}
             </Kbd>
           </SharedTooltipTrigger>
