@@ -12,6 +12,8 @@ export interface ShowcaseStep {
   readonly show?: Readonly<Record<string, unknown>>;
   /** Input of `ask_question`. */
   readonly ask?: Readonly<Record<string, unknown>>;
+  /** Inputs of `flag_attention`. */
+  readonly flags?: ReadonlyArray<Readonly<Record<string, unknown>>>;
   /** What the agent does when the person asks back instead of answering `ask`. */
   readonly clarified?: ReadonlyArray<ShowcaseStep>;
   /** It then shows the same questions again. */
@@ -146,6 +148,103 @@ Yes, you can go back, and it is **cheapest from the storage**: the files keep th
 The photo service keeps its crops under its own addresses. **Those stop working** on the day the contract ends.`;
 
 /** Questions that a person can ask back on: the agent answers and shows the card again. */
+const later = { when: "later" };
+/** Steps, checks and decisions that wait, and more of them for when there is time. */
+export const BOX_CHATS: ReadonlyArray<ShowcaseChat> = [
+  {
+    title: "Fix the login form",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Fix the login form and get it ready to ship.",
+        steps: [
+          {
+            say: "The form keeps the address now when the password is wrong. The tests pass, and the change is in a pull request.",
+          },
+          {
+            flags: [
+              {
+                kind: "do",
+                when: "now",
+                text: "Merge the login fix",
+                why: "The release starts from the main branch, so it waits for this. The checks passed.",
+                url: "https://github.com/acme/web/pull/212",
+              },
+              {
+                kind: "do",
+                ...later,
+                text: "Sign in to the package registry again",
+                why: "Your sign-in ends on Friday. Without it the next release cannot be published.",
+                command: "npm login --scope=@acme --registry=https://registry.example.com",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Write to the first customers",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "finished",
+    turns: [
+      {
+        user: "Draft the letter to our first customers.",
+        steps: [
+          {
+            show: {
+              id: "letter",
+              title: "The letter",
+              items: [
+                {
+                  id: "draft",
+                  caption: "Draft",
+                  markdown:
+                    "### Thank you for being early\n\nYou ordered in our first week. As a small thank you, your next parcel travels for free.\n\nThe offer runs until the end of March. You do not need a code.\n\nSam from Acme",
+                },
+              ],
+            },
+          },
+          { say: "The letter is short and names one offer. I found 214 addresses." },
+          {
+            flags: [
+              {
+                kind: "check",
+                ...later,
+                text: "Read the letter to our first customers",
+                why: "It goes to 214 people. Nothing is sent before you accept it.",
+                about: "letter",
+              },
+            ],
+          },
+          {
+            ask: {
+              later: true,
+              questions: [
+                {
+                  id: "sender",
+                  header: "Sender",
+                  question: "Whose name should the letter carry?",
+                  options: [
+                    { label: "Sam", description: "Customers know the name from the parcels." },
+                    { label: "The Acme team", description: "It stays right when people change." },
+                  ],
+                },
+              ],
+            },
+          },
+          { say: "The letter is ready." },
+        ],
+      },
+    ],
+  },
+];
+
 export const ASK_BACK_CHATS: ReadonlyArray<ShowcaseChat> = [
   {
     title: "Move the product photos",

@@ -6,6 +6,8 @@ import {
   type RunId,
   RuntimeRequestId,
   type OrchestratorMcpAskQuestionInput,
+  type OrchestratorMcpFlagAttentionInput,
+  type OrchestratorMcpFlagAttentionResult,
   type OrchestratorMcpAskQuestionResult,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2QuestionClarification,
@@ -25,6 +27,8 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DispatchCommandResult,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
@@ -96,12 +100,13 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@conco
 import { backgroundWorkHoldsCompletion } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@concordia/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@concordia/shared/projectSettings";
-import { clarificationInstruction } from "@concordia/shared/questionAnswers";
+import { clarificationInstruction, listedInstruction } from "@concordia/shared/questionAnswers";
 import { entryById, reviewPinPercent, reviewPinTarget } from "@concordia/shared/reviewCard";
 import { resolveModelFavoriteSlug } from "@concordia/shared/serverSettings";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@concordia/shared/threadPullRequests";
 import { fileChangeOperation } from "@concordia/shared/toolActivity";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -360,6 +365,15 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  readonly flagAttention: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpFlagAttentionInput,
+  ) => Effect.Effect<OrchestratorMcpFlagAttentionResult, OrchestratorMcpFailure>;
+  /** Takes back an item the calling chat put in front of the user. */
+  readonly withdrawItem: (
+    scope: McpInvocationScope,
+    requestId: RuntimeRequestId,
+  ) => Effect.Effect<OrchestrationV2DispatchCommandResult, OrchestratorMcpFailure>;
   readonly askQuestion: (
     scope: McpInvocationScope,
     input: OrchestratorMcpAskQuestionInput,
@@ -446,6 +460,32 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
 function agentStopReason(reason: string | undefined): string {
   return reason === undefined ? "Stopped by an agent" : `Stopped by an agent: ${reason}`;
 }
+
+/** A step as the one question of a card, so that it is answered, kept and delivered like any other. */
+function stepQuestion(input: OrchestratorMcpFlagAttentionInput): OrchestrationV2UserInputQuestion {
+  // Older clients know no steps, so what to run or open also stands with the answer.
+  const what = [input.command, input.url].filter((part) => part !== undefined).join("\n");
+  return {
+    id: "step",
+    header: input.kind === "do" ? "To do" : "To check",
+    question: input.text,
+    options: [
+      input.kind === "do"
+        ? { label: "Done", description: what === "" ? "You did this." : what }
+        : { label: "Accept", description: what === "" ? "It stays as it is." : what },
+    ],
+    ...(input.why === undefined ? {} : { evidence: { reason: input.why } }),
+    ...(input.about === undefined ? {} : { about: input.about }),
+    step: {
+      kind: input.kind,
+      ...(input.command === undefined ? {} : { command: input.command }),
+      ...(input.url === undefined ? {} : { url: input.url }),
+    },
+  };
+}
+
+const listedForUser = (requestId: RuntimeRequestId, when: "now" | "later") =>
+  ({ status: "listed", requestId, instruction: listedInstruction(when) }) as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -3179,6 +3219,59 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const withdrawItem = Effect.fn("OrchestratorMcpService.withdrawItem")(function* (
+    scope: McpInvocationScope,
+    requestId: RuntimeRequestId,
+  ) {
+    const { scope: threadScope } = yield* loadThreadCaller(scope, "pending_request");
+    const uuid = yield* requestKey(undefined);
+    const { sequence } = yield* threadManagement
+      .dispatch({
+        type: "later_item.withdraw",
+        commandId: CommandId.make(`mcp:withdraw:${uuid}`),
+        threadId: threadScope.thread.threadId,
+        requestId,
+      })
+      .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+    return { sequence };
+  });
+
+  /** One chat holds what the user has to do, so a delegate hands its steps to who gave the task. */
+  const requireOwnUser = (thread: OrchestrationV2AppThread) =>
+    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom !== undefined
+      ? Effect.fail(
+          failure(
+            "invalid_request",
+            "You work on a task for another agent. Put this in your result, and that agent passes it on to the user.",
+          ),
+        )
+      : Effect.void;
+
+  /** Puts an item under "When you have time"; the calling turn goes on. */
+  const listForLater = Effect.fn("OrchestratorMcpService.listForLater")(function* (input: {
+    readonly scope: McpInvocationScope;
+    readonly threadId: ThreadId;
+    readonly run: Pick<OrchestrationV2Run, "id"> & { readonly rootNodeId: NodeId };
+    readonly commandId: CommandId;
+    readonly replaces: RuntimeRequestId | undefined;
+    readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+  }) {
+    const requestId = input.replaces ?? RuntimeRequestId.make(input.commandId);
+    yield* threadManagement
+      .dispatch({
+        type: "later_item.put",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        runId: input.run.id,
+        rootNodeId: input.run.rootNodeId,
+        requestId,
+        replaces: input.replaces !== undefined,
+        questions: input.questions,
+      })
+      .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+    return listedForUser(requestId, "later");
+  });
+
   /** What the user sent since the last delivery, with pasted pictures as files the agent can read. */
   const reviewReply = Effect.fn("OrchestratorMcpService.reviewReply")(function* (
     threadId: ThreadId,
@@ -3270,7 +3363,7 @@ const make = Effect.gen(function* () {
   /** A question can only point at what the user can see, or its options would select nothing. */
   const assertShown = Effect.fn("OrchestratorMcpService.assertShown")(function* (
     threadId: ThreadId,
-    question: OrchestratorMcpAskQuestionInput["questions"][number],
+    question: Pick<OrchestrationV2UserInputQuestion, "about" | "options">,
   ) {
     const wanted = question.options.flatMap((option) => option.shows ?? []);
     if (question.about === undefined) {
@@ -3294,6 +3387,32 @@ const make = Effect.gen(function* () {
         `"${question.about}" has no item "${missing}". Its items: ${show.items.map((item) => item.id).join(", ")}.`,
       );
     }
+  });
+
+  /** The questions with evidence that quotes this chat only. */
+  const verifiedQuestions = Effect.fn("OrchestratorMcpService.verifiedQuestions")(function* (
+    threadId: ThreadId,
+    input: ReadonlyArray<{
+      readonly question: OrchestratorMcpAskQuestionInput["questions"][number];
+      readonly evidence: OrchestrationV2UserInputQuestion["evidence"];
+    }>,
+  ) {
+    const needsMessages = input.some(({ evidence }) =>
+      evidence?.blocks?.some((block) => block._tag === "quote" || block._tag === "pictures"),
+    );
+    const messages = needsMessages
+      ? (yield* threadManagement
+          .getThreadRecords(threadId, ["messages"])
+          .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error)))))
+          .messages
+      : [];
+    return yield* Effect.forEach(input, ({ question, evidence }) =>
+      evidence === undefined
+        ? Effect.succeed(question)
+        : validateDecisionEvidence(evidence, messages).pipe(
+            Effect.map((verified) => ({ ...question, evidence: verified })),
+          ),
+    );
   });
 
   return OrchestratorMcpService.of({
@@ -3507,6 +3626,86 @@ const make = Effect.gen(function* () {
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),
+    withdrawItem,
+    flagAttention: Effect.fn("OrchestratorMcpService.flagAttention")(function* (scope, input) {
+      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "flag_attention");
+      const threadId = threadScope.thread.threadId;
+      const latest = ThreadManagementService.latestActiveRun(parent);
+      if (
+        latest === undefined ||
+        latest.rootNodeId === null ||
+        latest.providerInstanceId !== threadScope.thread.providerInstanceId
+      ) {
+        return yield* failure("parent_not_active", "This needs an active chat.");
+      }
+      yield* requireOwnUser(parent.thread);
+      const run = { ...latest, rootNodeId: latest.rootNodeId };
+      const question = stepQuestion(input);
+      yield* assertShown(threadId, question);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: run.id + ":" + (yield* requestKey(input.clientRequestId)),
+        operation: "flag-attention",
+      });
+      // Only the pull requests of a chat are followed until they merge.
+      const link =
+        input.kind === "do" && input.url !== undefined
+          ? sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link
+          : undefined;
+      if (link !== undefined && input.url !== undefined) {
+        yield* threadManagement
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`${commandId}:link`),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            url: input.url,
+            source: "agent",
+          })
+          .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      }
+      const replacesLater =
+        input.replaces !== undefined &&
+        parent.thread.laterItems?.some((item) => item.requestId === input.replaces) === true;
+      if (input.when === "later" && (input.replaces === undefined || replacesLater)) {
+        return yield* listForLater({
+          scope,
+          threadId,
+          run,
+          commandId,
+          replaces: input.replaces,
+          questions: [question],
+        });
+      }
+      // One that changes between now and later is a new item in the other group.
+      if (input.replaces !== undefined) yield* withdrawItem(scope, input.replaces);
+      if (input.when === "later") {
+        return yield* listForLater({
+          scope,
+          threadId,
+          run,
+          commandId,
+          replaces: undefined,
+          questions: [question],
+        });
+      }
+      const requestId = RuntimeRequestId.make(commandId);
+      yield* threadManagement
+        .dispatch({
+          type: "decision_question.record",
+          commandId,
+          threadId,
+          runId: run.id,
+          rootNodeId: run.rootNodeId,
+          requestId,
+          answerInChat: true,
+          questions: [question],
+        })
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      return listedForUser(requestId, "now");
+    }),
     askQuestion: Effect.fn("OrchestratorMcpService.askQuestion")(function* (scope, input) {
       const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "ask_question");
       const threadId = threadScope.thread.threadId;
@@ -3536,6 +3735,69 @@ const make = Effect.gen(function* () {
           );
         }
       }
+      if (input.later === true) yield* requireOwnUser(parent.thread);
+      const laterItems = (parent.thread.laterItems ?? []).filter(
+        (item) => item.dismissedAt === undefined,
+      );
+      const laterCards =
+        laterItems.length === 0
+          ? []
+          : (yield* threadManagement
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemRequestIds: laterItems.map((item) => item.requestId),
+              })
+              .pipe(
+                Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+              )).turnItems;
+      const named = input.replaces ?? input.afterClarification;
+      // The same question again is the same item, also when the agent leaves out its id.
+      const laterCard =
+        laterCards.find((item) => "requestId" in item && item.requestId === named) ??
+        (named !== undefined || input.questions.length === 0
+          ? undefined
+          : laterCards.find(
+              (item) =>
+                item.type === "user_input_request" &&
+                item.questions.length === input.questions.length &&
+                matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined,
+            ));
+      const laterId = laterCard?.type === "user_input_request" ? laterCard.requestId : undefined;
+      if (input.replaces !== undefined && laterId === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "This item for later was answered, dismissed or withdrawn. Do not ask it again.",
+        );
+      }
+      if (laterId !== undefined && input.questions.length === 0) {
+        yield* withdrawItem(scope, laterId);
+        return { status: "closed" } as const;
+      }
+      if (
+        input.questions.length > 0 &&
+        (input.later === true ||
+          (laterId !== undefined && input.later !== false && named !== undefined))
+      ) {
+        yield* Effect.forEach(input.questions, (question) => assertShown(threadId, question), {
+          discard: true,
+        });
+        return yield* listForLater({
+          scope,
+          threadId,
+          run: { ...run, rootNodeId: run.rootNodeId },
+          commandId: stableCommandId({
+            scope,
+            requestKey: run.id + ":" + (yield* requestKey(input.clientRequestId)),
+            operation: "later-question",
+          }),
+          replaces: laterId,
+          questions: yield* verifiedQuestions(
+            threadId,
+            input.questions.map((question) => ({ question, evidence: question.evidence })),
+          ),
+        });
+      }
+      // Work waits for it now, so it leaves the other group.
+      if (laterId !== undefined) yield* withdrawItem(scope, laterId);
       const prior = yield* threadManagement
         .getThreadRecords(threadId, ["runtimeRequests", "turnItems"], {
           turnItemTypes: ["user_input_request"],
@@ -3659,25 +3921,7 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(inputWithEvidence, ({ question }) => assertShown(threadId, question), {
         discard: true,
       });
-      const needsMessages = inputWithEvidence.some(({ evidence }) =>
-        evidence?.blocks?.some((block) => block._tag === "quote" || block._tag === "pictures"),
-      );
-      const messages = needsMessages
-        ? (yield* threadManagement
-            .getThreadRecords(threadId, ["messages"])
-            .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error)))))
-            .messages
-        : [];
-      const questions = yield* Effect.forEach(inputWithEvidence, ({ question, evidence }) =>
-        evidence === undefined
-          ? Effect.succeed(question)
-          : validateDecisionEvidence(evidence, messages).pipe(
-              Effect.map((verified) => ({
-                ...question,
-                evidence: verified,
-              })),
-            ),
-      );
+      const questions = yield* verifiedQuestions(threadId, inputWithEvidence);
       const key = run.id + ":" + (yield* requestKey(input.clientRequestId));
       const commandId = stableCommandId({ scope, requestKey: key, operation: "decision-question" });
       const requestId = afterClarification ?? RuntimeRequestId.make(commandId);

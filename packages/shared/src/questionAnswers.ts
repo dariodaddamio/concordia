@@ -174,6 +174,12 @@ export function answersForProvider(
 
 type UserInputRequest = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
 
+/** What an agent does after it put something in the user's box. */
+export const listedInstruction = (when: "now" | "later") =>
+  `It is in the user's box, so do not repeat it in your reply. ${
+    when === "now" ? "Finish what does not depend on it, then stop." : "Go on."
+  } The answer arrives as a chat message. Once it is outdated, call pending_request with action withdraw and this requestId, or pass it as \`replaces\` to change it.`;
+
 /** What an agent does with a question back. It stands in the tool result and in the chat message. */
 export const clarificationInstruction = (requestId: string) =>
   `This is a question back, not an answer. If its text already decides the matter, act on it, do not ask that question again, and close the card: call ask_question with afterClarification ${requestId} and only the questions it leaves open, or an empty list. Otherwise answer it in chat first, then call ask_question with afterClarification ${requestId} and the questions that are still open. Keep the question text and option labels, and use a new clientRequestId.`;

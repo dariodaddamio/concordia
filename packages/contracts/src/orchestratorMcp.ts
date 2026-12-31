@@ -48,6 +48,7 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2QuestionEvidence,
+  OrchestrationV2UserStep,
   OrchestrationV2QuestionClarification,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -1324,6 +1325,13 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
     }),
   ).check(Schema.isMaxLength(4)),
   clientRequestId: Schema.optionalKey(decisionQuestionId),
+  later: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "true: no work waits for it. It goes under 'When you have time' and you go on at once.",
+  }),
+  replaces: Schema.optionalKey(RuntimeRequestId).annotate({
+    description: "The requestId of an open item for later that this one updates.",
+  }),
   afterClarification: Schema.optionalKey(RuntimeRequestId).annotate({
     description:
       "The requestId of a card the user asked back on. With an empty `questions` it closes the card.",
@@ -1331,7 +1339,46 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
 });
 export type OrchestratorMcpAskQuestionInput = typeof OrchestratorMcpAskQuestionInput.Type;
 
+/** An item stands in the user's list and the agent goes on. */
+const ListedForUser = Schema.Struct({
+  status: Schema.Literal("listed"),
+  requestId: RuntimeRequestId,
+  instruction: Schema.String,
+});
+
+export const OrchestratorMcpFlagAttentionInput = Schema.Struct({
+  kind: Schema.Literals(["do", "check"]).annotate({
+    description: "do: a step only they can take. check: something to look at and accept.",
+  }),
+  when: Schema.Literals(["now", "later"]).annotate({
+    description: "now: work waits for it. later: when they have time.",
+  }),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  why: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(640))).annotate({
+    description:
+      "What it is for and what happens without it, for someone who has not read the chat.",
+  }),
+  command: Schema.optionalKey(OrchestrationV2UserStep.fields.command.schema).annotate({
+    description: "To copy and run themselves. The app never runs it.",
+  }),
+  url: Schema.optionalKey(OrchestrationV2UserStep.fields.url.schema).annotate({
+    description: "To open. The step of a pull request closes by itself once that is merged.",
+  }),
+  about: Schema.optionalKey(BesideChatId).annotate({
+    description: "Id from show_beside_chat of what to look at.",
+  }),
+  replaces: Schema.optionalKey(RuntimeRequestId).annotate({
+    description: "The requestId of an open item that this one updates.",
+  }),
+  clientRequestId: Schema.optionalKey(decisionQuestionId),
+});
+export type OrchestratorMcpFlagAttentionInput = typeof OrchestratorMcpFlagAttentionInput.Type;
+
+export const OrchestratorMcpFlagAttentionResult = ListedForUser;
+export type OrchestratorMcpFlagAttentionResult = typeof OrchestratorMcpFlagAttentionResult.Type;
+
 export const OrchestratorMcpAskQuestionResult = Schema.Union([
+  ListedForUser,
   Schema.Struct({
     status: Schema.Literal("answered"),
     answers: Schema.Record(

@@ -445,13 +445,18 @@ export function usePendingThreadRequests(input: {
       ? undefined
       : state[scopedThreadKey(scopeThreadRef(environmentId, activeThreadId))],
   );
+  const waitingInputs = openInputs.pendingUserInputs.some((input) => input.later)
+    ? openInputs.pendingUserInputs.filter(
+        (input) => !input.later || input.requestId === chosenRequestId,
+      )
+    : openInputs.pendingUserInputs;
   const chosenRequestIndex = Math.max(
     0,
-    openInputs.pendingUserInputs.findIndex((input) => input.requestId === chosenRequestId),
+    waitingInputs.findIndex((input) => input.requestId === chosenRequestId),
   );
-  const pendingUserInputs = withRequestFirst(openInputs.pendingUserInputs, chosenRequestIndex);
+  const pendingUserInputs = withRequestFirst(waitingInputs, chosenRequestIndex);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const waitingQuestions = countWaitingQuestions(openInputs.pendingUserInputs, chosenRequestIndex);
+  const waitingQuestions = countWaitingQuestions(waitingInputs, chosenRequestIndex);
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,
@@ -1082,7 +1087,7 @@ export function usePendingThreadRequests(input: {
       showPendingUserInputQuestion(threadRef, activePendingUserInput.requestId, nextIndex);
       return;
     }
-    const request = openInputs.pendingUserInputs[chosenRequestIndex + step];
+    const request = waitingInputs[chosenRequestIndex + step];
     if (!request) return;
     showPendingUserInputQuestion(
       threadRef,

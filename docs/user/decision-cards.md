@@ -18,6 +18,15 @@ You can attach up to 100 files, with the [limits of a message](./composer.md#att
 
 A question stays open after a restart. You find old ones on the [board](./board.md).
 
+## Steps and checks
+
+A card can also hold something to do or to look at.
+
+- **To do** shows a link to open or a command with **Copy**. Do it, choose **Done** and click **Answer**. Concordia never runs the command.
+- **To check** shows a draft, a video or a before and after beside the chat. Choose **Accept**, or type what to change.
+
+If no work waits for it, the card opens only when you go to it, from [When you have time](./needs-attention.md#when-you-have-time) or from its line in the chat. Click its top to put it back.
+
 ## Ask before you decide
 
 Type your question and press `Ctrl+Enter`, or click **Ask**. You see on the card what the agent does and then its reply. The stop button ends the reply and leaves the question open. What you chose, typed, attached or skipped is still there. If your question already says what you want, the agent can act on it and close the card, or show only the questions that are still open.
@@ -52,4 +61,4 @@ A run ends after 10 seconds or 200 KB of output. Files such as `.env` are left o
 
 ## Let agents ask in their reply
 
-Agents ask for decisions one at a time in a card. To let them ask in their reply too, turn off **Settings → Questions & alerts → Ask for decisions in the question box**.
+Agents put decisions, steps and drafts for you in cards. To let them ask in their reply too, turn off **Settings → Questions & alerts → Ask for decisions in the question box**.

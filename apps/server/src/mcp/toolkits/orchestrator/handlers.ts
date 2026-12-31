@@ -180,6 +180,13 @@ const handlers = {
       return yield* service.askQuestion(scope, input);
     }),
   ),
+  flag_attention: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.flagAttention(scope, input);
+    }),
+  ),
   request_review: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

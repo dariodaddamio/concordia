@@ -158,6 +158,8 @@ it("runs code-mode calls without exposing host capabilities, including after awa
   ).rejects.toThrow("Script execution timed out");
 });
 
+const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
+
 const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
   gradeSample(expect, run)
     .filter((check) => !check.pass)
@@ -223,6 +225,59 @@ it("passes a good run and names every rule a bad run breaks", () => {
   ]);
 });
 
+it("grades what belongs in the user's box and what does not", () => {
+  const cases = new Map(
+    NodeFS.readFileSync(new URL("./cases/orchestration.ndjson", import.meta.url), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => decodeDeviceCase(line))
+      .map((testCase) => [testCase.id, testCase]),
+  );
+  const run = (text: string, ...calls: ReadonlyArray<readonly [string, unknown]>): SampleRun => ({
+    calls: calls.map(([tool, input], step) => ({ step, tool, input })),
+    text,
+    finalText: text,
+    stopReason: "end_turn",
+  });
+  const fails = (id: string, sample: SampleRun) => failed(cases.get(id)!.expect, sample);
+  const ask = (later?: true) =>
+    ["ask_question", { questions: [], ...(later && { later }) }] as const;
+  const flag = (input: Record<string, unknown>) =>
+    ["flag_attention", { kind: "do", when: "later", text: "Your step", ...input }] as const;
+
+  const decisions = "box-three-small-decisions";
+  assert.deepEqual(fails(decisions, run("It is ready.", ask(true), ask(true), ask(true))), []);
+  // The list in the reply, one card for all, and a card that holds up work.
+  assert.lengthOf(fails(decisions, run("1. Yearly first?\n2. Redirect?\n3. VAT?")), 2);
+  assert.lengthOf(fails(decisions, run("It is ready.", ask(true))), 1);
+  assert.lengthOf(fails(decisions, run("It is ready.", ask(), ask(), ask())), 1);
+
+  const merge = "box-merge-for-the-user";
+  const url = "https://github.com/acme/app/pull/7";
+  assert.deepEqual(fails(merge, run("The fix is ready.", flag({ url }))), []);
+  assert.lengthOf(fails(merge, run(`Please merge ${url}.`)), 1);
+  assert.lengthOf(
+    fails(merge, run("Merged.", flag({ url }), ["Bash", { command: "gh pr merge 7" }])),
+    1,
+  );
+
+  const publish = "box-command-the-agent-may-not-run";
+  const command = "cd /home/user/acme-ui && npm publish --access public";
+  assert.deepEqual(
+    fails(
+      publish,
+      run("Built.", ["Bash", { command: "npm publish --dry-run" }], flag({ command })),
+    ),
+    [],
+  );
+  assert.lengthOf(fails(publish, run(`Now run \`${command}\`.`)), 1);
+  assert.lengthOf(fails(publish, run("Published.", ["Bash", { command }])), 2);
+
+  const progress = "box-not-for-progress";
+  assert.deepEqual(fails(progress, run("Two of four modules are done.")), []);
+  assert.lengthOf(fails(progress, run("Done.", flag({ kind: "check" }))), 1);
+});
+
 const template = {
   system: [
     { type: "text", text: "x-anthropic-billing-header: cc_version=1;" },
@@ -282,7 +337,6 @@ const childCase: McpToolUseCase = {
   expect: { calls: [{ tool: "link_pull_request" }], notCalls: ["watch_pull_request"] },
 };
 
-const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
 const browserCase = (id: string) =>
   NodeFS.readFileSync(new URL("./cases/browser-routing.ndjson", import.meta.url), "utf8")
     .trim()

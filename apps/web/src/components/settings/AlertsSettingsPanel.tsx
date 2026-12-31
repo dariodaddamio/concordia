@@ -93,7 +93,7 @@ function AskInQuestionBoxRow() {
       serverScoped
       settingKeys={["askInQuestionBox"]}
       {...setting("ask-in-question-box")}
-      description={gt`Agents ask you for decisions in the question box, one at a time, and show what a decision is about beside the chat. When off, they may also ask in their reply. Applies when a chat's agent next starts.`}
+      description={gt`Agents put what only you can do next in the question box: decisions, steps such as a merge, and drafts to check. When off, they may also ask in their reply. Applies when a chat's agent next starts.`}
       control={
         <ScopedSwitch
           settingKeys={["askInQuestionBox"]}

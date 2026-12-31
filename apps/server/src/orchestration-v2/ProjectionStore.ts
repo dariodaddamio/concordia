@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@concordia/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@concordia/provider-core/server/handoffBudget";
 import { openAttentionFlags, pendingRequestDetail } from "./attention.ts";
+import { decisionTurnItemId } from "./laterItems.ts";
 import {
   changedDocuments,
   decodeFinishedWorkRows,
@@ -332,7 +333,14 @@ type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunM
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
+  | "id"
+  | "projectId"
+  | "lineage"
+  | "settledOverride"
+  | "settledAt"
+  | "pullRequests"
+  | "handoff"
+  | "laterItems"
 >;
 
 export type ProjectionSettlementCandidate = Pick<
@@ -2685,6 +2693,7 @@ export function threadShellFromProjection(
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
     ...attentionFlagsForShell(projection.thread.attentionFlags, latestUserAuthoredMessageAt),
+    ...(projection.thread.laterItems?.length ? { laterItems: projection.thread.laterItems } : {}),
     ...restartLossForShell(projection.thread.restartLoss, latestRun?.id, [
       latestRun?.requestedAt,
       latestRun?.startedAt,
@@ -2984,6 +2993,7 @@ function shellFromState(input: {
       input.state.thread.attentionFlags,
       input.state.latestUserAuthoredMessageAt,
     ),
+    ...(input.state.thread.laterItems?.length ? { laterItems: input.state.thread.laterItems } : {}),
     ...restartLossForShell(input.state.thread.restartLoss, input.state.latestRunId, [
       input.state.latestRunRequestedAt,
       input.state.latestRunStartedAt,
@@ -6443,6 +6453,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json FROM orchestration_v2_projection_runtime_requests
             WHERE thread_id = ${threadId}
               AND (status IN ('pending','waiting')
+                OR runtime_request_id IN (
+                  SELECT json_extract(later.value, '$.requestId')
+                  FROM orchestration_v2_projection_threads AS owner,
+                    json_each(owner.payload_json, '$.laterItems') AS later
+                  WHERE owner.thread_id = ${threadId}
+                )
                 OR node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
                 OR provider_turn_id IN (SELECT value FROM json_each(${cohortProviderTurnIds})))
             ORDER BY created_at ASC, runtime_request_id ASC
@@ -6671,7 +6687,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           // Collect referenced IDs from already-decoded window records so SQLite uses key/partial
           // index seeks instead of scanning and json_extract-parsing every assistant message.
           const wantedMessageIds = new Set<string>();
-          const pendingRequestIds = pendingRequestIdsOf({ runtimeRequests });
+          const pendingRequestIds = pendingRequestIdsOf({ thread, runtimeRequests });
           for (const item of storedTurnItems) {
             if ("messageId" in item) wantedMessageIds.add(item.messageId);
             for (const messageId of openQuestionMessageIds(item, pendingRequestIds)) {
@@ -6814,7 +6830,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           window === undefined
             ? []
             : (() => {
-                const pending = pendingRequestIdsOf({ runtimeRequests });
+                const pending = pendingRequestIdsOf({ thread, runtimeRequests });
                 const present = new Set<string>(storedTurnItems.map(({ id }) => id));
                 return [
                   ...new Set(
@@ -12402,7 +12418,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
-            // Pending requests outlive their turn's window; clients read their prompt from the card.
+            // Pending requests and items for later outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
               decodeTurnItemPayload,
@@ -12418,7 +12434,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
               `,
-            )).filter((item) => !retainedIds.has(item.id));
+            ))
+              .concat(
+                projection.thread.laterItems?.length
+                  ? yield* decodeRows(
+                      decodeTurnItemPayload,
+                      threadId,
+                    )(
+                      yield* sql<PayloadRow>`
+                        SELECT item.payload_json
+                        FROM orchestration_v2_projection_turn_items AS item
+                        WHERE ${sql.in(
+                          "item.turn_item_id",
+                          projection.thread.laterItems.map(({ requestId }) =>
+                            decisionTurnItemId(requestId),
+                          ),
+                        )} AND item.thread_id = ${threadId}
+                      `,
+                    )
+                  : [],
+              )
+              .filter((item) => !retainedIds.has(item.id));
             const windowProjection =
               pendingCards.length === 0
                 ? projection
@@ -13426,6 +13462,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   settledOverride: thread.settledOverride,
                   settledAt: thread.settledAt,
                   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+                  ...(thread.laterItems?.length ? { laterItems: thread.laterItems } : {}),
                   pullRequests: thread.pullRequests ?? [],
                 })),
                 Effect.tap((thread) =>

@@ -1231,6 +1231,17 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
   },
 );
 
+export const restoreLaterItem = Effect.fn("EnvironmentCommands.restoreLaterItem")(function* (
+  input: DismissThreadUserInputInput,
+) {
+  return yield* dispatch({
+    type: "thread.later-item.restore",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    requestId: input.requestId,
+  });
+});
+
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {

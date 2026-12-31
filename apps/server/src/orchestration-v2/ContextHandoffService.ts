@@ -474,7 +474,7 @@ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
  * How the map of a fresh session was made. Give it a new name whenever what a map holds changes, so
  * that `scripts/handoff-comparison.ts` keeps the ways apart.
  */
-const HANDOFF_WAY = { map: "map-1.0.1" } as const;
+const HANDOFF_WAY = { map: "map-1.1.0" } as const;
 const made = (way: string) => ({ concordiaVersion: packageJson.version, way });
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(

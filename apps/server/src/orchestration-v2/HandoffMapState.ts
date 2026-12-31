@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { historyRedaction } from "./historyRedaction.ts";
+import { openLaterItems } from "./laterItems.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 /** All parts start at once and share the database, so this covers waiting for the others too. */
@@ -75,6 +76,7 @@ const requestText = (item: OrchestrationV2TurnItem | undefined): string => {
 };
 
 const questionLines = (item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>) => {
+  if (item.later !== undefined) return [];
   if (item.questionAnswer === undefined)
     // One that still waits stands under the open items.
     return item.status === "pending" || item.status === "running" || item.status === "waiting"
@@ -238,7 +240,17 @@ export const make = Effect.gen(function* () {
         : yield* projections.getThreadRecords(thread.id, ["messages"], {
             messageIds: queued.map((run) => run.userMessageId),
           });
+    const later = openLaterItems(thread);
     return [
+      ...later.map((item) => {
+        const what = [item.command, item.url]
+          .flatMap((part) => part ?? [])
+          .map((part) => commandLine(part));
+        return `for the owner to ${item.kind} when there is time: ${[oneLine(item.prompt), ...what].join(", ")}`;
+      }),
+      ...(later.length === 0
+        ? []
+        : ["withdraw or change what is outdated of these with pending_request, action list first"]),
       ...runtimeRequests.flatMap((request) => {
         const item = turnItems.find(
           (candidate) => "requestId" in candidate && candidate.requestId === request.id,

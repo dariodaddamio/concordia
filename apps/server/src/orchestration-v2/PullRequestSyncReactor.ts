@@ -40,6 +40,7 @@ import { PullRequestProviderError } from "@concordia/source-control-core/server/
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { awaitsMerge } from "./laterItems.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -486,6 +487,7 @@ function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): bool
 
 // A side chat's unwatched copy of its parent's link (same linkedAt) syncs only while the parent does.
 function isActiveEntry(entry: LinkEntry, group: ReadonlyArray<LinkEntry>): boolean {
+  if (awaitsMerge(entry.thread, entry.link)) return true;
   if (!isUnsettled(entry.thread)) return false;
   const { lineage } = entry.thread;
   if (lineage.sideChat !== true || entry.link.watch !== undefined) return true;

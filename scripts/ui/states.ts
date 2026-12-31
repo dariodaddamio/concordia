@@ -30,6 +30,7 @@ import { ISSUE_LABEL } from "./issues.ts";
 import { showcaseHome } from "./showcase/accounts.ts";
 import {
   ASK_BACK_CHATS,
+  BOX_CHATS,
   SHOWCASE_CHATS,
   SHOWCASE_PICTURES,
   type ShowcaseChat,
@@ -517,6 +518,11 @@ export const STATES = {
     description:
       "five chats that wait for an answer, to ask back on: one question after a long explanation, with a table and three plans beside it, one short question, four on one card, two from Claude's own question tool, and one long question. The agent replies and shows the card again",
     chats: playedChats(ASK_BACK_CHATS),
+  },
+  box: {
+    description:
+      "two chats with things for the person: a pull request to merge that holds up work, and for when there is time a command to run, a letter to check and a decision",
+    chats: playedChats(BOX_CHATS),
   },
   long: {
     description: "a finished chat with 2,000 rows, folded under 'Worked for'",

@@ -408,6 +408,8 @@ export interface ThreadPendingUserInput {
    */
   readonly firstRequestId?: RuntimeRequestId;
   readonly dismissible: boolean;
+  /** For when the user has time: the chat goes on, and shows it only when somebody opens it. */
+  readonly later?: boolean;
   /** What a review has sent so far; the request stays pending for the rest. */
   readonly questionAnswer?: import("@concordia/contracts").UserInputAttachmentAnswerPayload;
 }
@@ -550,8 +552,12 @@ export interface ThreadRequestsResolved {
 
 type AnnouncedRequest = Pick<
   OrchestrationV2ThreadProjection["runtimeRequests"][number],
-  "id" | "status" | "answers" | "clarification" | "repeatedAs"
+  "id" | "status" | "answers" | "clarification" | "repeatedAs" | "later"
 >;
+
+/** An item for later keeps its draft until it is answered, although nothing waits for it. */
+const canStillBeAnswered = (request: AnnouncedRequest) =>
+  request.status === "pending" || (request.later === true && request.status !== "resolved");
 
 function sentRequestTexts({ answers, clarification }: AnnouncedRequest): string[] {
   return [
@@ -612,7 +618,7 @@ export function makeThreadRequestsResolvedAnnouncer(
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
     lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
-      request.status === "pending" ? [request.id] : [],
+      canStillBeAnswered(request) ? [request.id] : [],
     );
     const pending = new Set(pendingRequestIds);
     const isRepeated = ({ repeatedAs }: AnnouncedRequest) =>
@@ -621,7 +627,10 @@ export function makeThreadRequestsResolvedAnnouncer(
     announced = pending;
     if (!resolvedSome) return;
     const unansweredRequestIds = runtimeRequests.flatMap((request) =>
-      request.status === "cancelled" || request.status === "expired" ? [request.id] : [],
+      !canStillBeAnswered(request) &&
+      (request.status === "cancelled" || request.status === "expired")
+        ? [request.id]
+        : [],
     );
     notifyThreadRequestsResolved({
       environmentId,
@@ -695,13 +704,21 @@ function repeatedRequest(
 }
 
 export function derivePendingThreadRequests(
-  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> & {
+    readonly thread?: Pick<ThreadStructure["thread"], "laterItems">;
+  },
 ): PendingThreadRequests {
+  const forLater = new Set(
+    projection.thread?.laterItems?.flatMap((item) =>
+      item.dismissedAt === undefined ? [item.requestId] : [],
+    ),
+  );
   const approvals: ThreadPendingApproval[] = [];
   const userInputs: ThreadPendingUserInput[] = [];
 
   for (const request of projection.runtimeRequests) {
-    if (request.status !== "pending") continue;
+    const later = forLater.has(request.id);
+    if (request.status !== "pending" && !later) continue;
     const responseCapability = request.responseCapability.type;
     if (request.kind === "user_input") {
       const item = projection.turnItems.findLast(
@@ -756,6 +773,7 @@ export function derivePendingThreadRequests(
           (request.responseCapability.type === "live" &&
             request.responseCapability.supportsSkippedAnswers === true),
         dismissible: item.responseMode === "message" || responseCapability === "message",
+        ...(later ? { later } : {}),
         ...(item.questionAnswer === undefined ? {} : { questionAnswer: item.questionAnswer }),
         ...(previousClarification === undefined ? {} : { previousClarification }),
         ...(awaitsRepeat ? { awaitsRepeat } : {}),

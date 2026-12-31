@@ -290,6 +290,8 @@ export function chatQuestions(input: {
     if (message.requestId !== undefined) cardMessages.set(message.requestId, message);
 
   const askCard = (item: Card) => {
+    // An open one for later stands under the open items, and nobody needs one that was put away.
+    if (item.later !== undefined) return;
     const message = cardMessages.get(item.requestId);
     const ask = (question: string, answer: Partial<HandoffQuestion>) =>
       questions.push({

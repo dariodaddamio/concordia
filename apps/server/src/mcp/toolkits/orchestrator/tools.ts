@@ -18,6 +18,8 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpAskQuestionInput,
   OrchestratorMcpAskQuestionResult,
+  OrchestratorMcpFlagAttentionInput,
+  OrchestratorMcpFlagAttentionResult,
   OrchestratorMcpRequestReviewResult,
   OrchestratorMcpRequestSecretInput,
   OrchestratorMcpRequestSecretResult,
@@ -232,6 +234,21 @@ const AskQuestionTool = Tool.make("ask_question", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const FlagAttentionTool = Tool.make("flag_attention", {
+  description:
+    "Put a step in the user's box: something only they can do (merge, sign in, run a command you may not run) or look at and accept (a draft, a video, a before and after). They finish it with Done, Accept, or what to change, and that comes as a chat message. Not for progress, results, what you can do yourself, or ideas you do not recommend. A choice: ask_question. A secret: request_secret.",
+  parameters: OrchestratorMcpFlagAttentionInput,
+  success: OrchestratorMcpFlagAttentionResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Give the user a step")
+  // It writes only the caller's own thread, so a read-only or plan-mode agent can still ask.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const RequestReviewTool = Tool.make("request_review", {
   description:
     "Show the user two or more things to look at and get a verdict and comments on each, instead of a list in chat. Write each item for someone who has not read the chat: `title`, what to `decide` in one sentence, and what to `show`. A `show` entry holds one of `picture`, `before` with `after`, `url`, `text` (Markdown), `file`, or `diff`. Pictures and files are paths. `verdicts` default to Good, Change it, Not now. For a choice between options, use ask_question.",
@@ -439,6 +456,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   AskQuestionTool,
+  FlagAttentionTool,
   RequestReviewTool,
   RequestSecretTool,
   CreateThreadsTool,

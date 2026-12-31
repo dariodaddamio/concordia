@@ -20,6 +20,7 @@ import { topOfPinnedRunOrderKey } from "@concordia/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { openLaterItems } from "../../../orchestration-v2/laterItems.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
@@ -378,7 +379,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   pending_request: McpToolAccess.either(
-    (input) => input.action !== "respond",
+    (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
@@ -387,6 +388,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
               .map((request) => request.id),
+            ...(openLaterItems(projection.thread).length === 0
+              ? {}
+              : {
+                  later: openLaterItems(projection.thread).map((item) => ({
+                    requestId: item.requestId,
+                    text: item.prompt,
+                  })),
+                }),
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
@@ -397,6 +406,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
+        if (input.action === "withdraw") {
+          const { scope } = yield* readCaller();
+          if (input.threadId !== undefined && input.threadId !== scope.thread?.threadId) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Withdraw only what this thread asked for.",
+            });
+          }
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.withdrawItem(scope, requestId);
+        }
         const answers = yield* required(input.answers, "answers");
         const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
@@ -417,32 +437,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { sequence: result.sequence };
       }),
     ),
-  ),
-  flag_attention: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const { threads, projection } = yield* readThread(undefined, ["messages"], {
-        messageRoles: ["assistant"],
-        ...(input.messageId === undefined
-          ? { recentMessageLimit: 1 }
-          : { messageIds: [input.messageId] }),
-      });
-      const messageId = projection.messages.at(-1)?.id;
-      if (input.messageId !== undefined && messageId === undefined)
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "`messageId` is not an assistant message in this thread.",
-        });
-      const result = yield* threads
-        .dispatch({
-          type: "thread.attention.flag",
-          threadId: projection.thread.id,
-          commandId: yield* newCommandId(),
-          text: input.text,
-          ...(messageId === undefined ? {} : { messageId }),
-        })
-        .pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
   ),
   question_board: McpToolAccess.actsAsCaller((input, runId) =>
     Effect.gen(function* () {

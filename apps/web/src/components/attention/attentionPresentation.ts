@@ -1,9 +1,10 @@
-import type { AttentionItem } from "@concordia/client-runtime/state/attention";
+import type { AttentionItem, LaterEntry } from "@concordia/client-runtime/state/attention";
 import { REFUSED_COMMAND_QUESTION } from "@concordia/client-runtime/state/thread-requests";
 import type { TimestampFormat } from "@concordia/contracts/settings";
 import { msg, part, plural } from "gt-react";
 import {
   CircleAlertIcon,
+  EyeIcon,
   FlagIcon,
   type LucideIcon,
   MessageCircleQuestionIcon,
@@ -32,6 +33,13 @@ export const ATTENTION_KINDS: Record<
   limit: { Icon: PauseIcon, tone: "text-warning", label: msg("Usage limit") },
   restart: { Icon: RotateCcwIcon, tone: "text-warning", label: msg("Cut off by a restart") },
   failed: { Icon: CircleAlertIcon, tone: "text-error", label: msg("Failed") },
+};
+
+/** What the user is to do with an item: choose, act or look. */
+export const STEP_ICONS: Record<LaterEntry["item"]["kind"], LucideIcon> = {
+  decide: MessageCircleQuestionIcon,
+  do: PointerIcon,
+  check: EyeIcon,
 };
 
 /** What is needed, in one line. */

@@ -2,6 +2,7 @@ import { AnsweredQuestionCard, type AnsweredQuestionItem } from "./AnsweredQuest
 import { isReview } from "@concordia/shared/reviewCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@concordia/client-runtime/work-log/entry-icon";
+import { LaterItemRow } from "./LaterItemRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerHistory,
@@ -39,7 +40,15 @@ import {
 import { SkillAskedBy, SkillCallDetails } from "./ThreadSkillUses";
 import { skillInvocation, commandNotificationLabel } from "@concordia/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -377,6 +386,9 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   ) {
     return <AnsweredQuestionRow {...props} item={item} />;
   }
+  if (item?.type === "user_input_request" && item.later !== undefined) {
+    return <LaterItemWorkRow item={item} state={item.later} />;
+  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
@@ -396,6 +408,10 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     />
   );
 });
+
+function LaterItemWorkRow(props: Omit<ComponentProps<typeof LaterItemRow>, "threadRef">) {
+  return <LaterItemRow {...props} threadRef={use(TimelineRowCtx).threadRef} />;
+}
 
 function AnsweredQuestionRow({
   item,

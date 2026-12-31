@@ -5593,7 +5593,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? gt`Choose an option above`
-                            : gt`Type your answer`
+                            : activePendingProgress.activeQuestion?.step?.kind === "check"
+                              ? gt`Or say what to change`
+                              : gt`Type your answer`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a chat`
                             : showProviderUnavailable

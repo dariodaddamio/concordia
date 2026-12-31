@@ -2166,6 +2166,107 @@ it("keeps a provider's linked question and its draft in the question card", asyn
   await expect.element(chosen).toBeVisible();
 });
 
+const COMMAND_TO_COPY = "npm login --scope=@acme";
+/** A chat with a step, a check and a dismissed decision, none of which it waits for. */
+function threadForLater(name: string): FakeThread {
+  const asked = askingInstead(threadWithQuestion(threadWithHistory(name, 1, CLAUDE)), [
+    {
+      id: "step",
+      header: "To do",
+      question: "Sign in to the registry",
+      options: [{ label: "Done", description: COMMAND_TO_COPY }],
+      step: { kind: "do", command: COMMAND_TO_COPY },
+    },
+  ]);
+  const [request] = asked.runtimeRequests!;
+  const runId = asked.runs[0]!.id;
+  const choice = (label: string) => ({ questionId: "step", options: [{ label }] });
+  return {
+    ...asked,
+    runtimeRequests: [{ ...request!, status: "expired", later: true }],
+    items: asked.items.map((item) =>
+      item.type === "user_input_request"
+        ? { ...item, status: "completed", completedAt: item.startedAt, later: "open" }
+        : item,
+    ),
+    laterItems: [
+      {
+        requestId: request!.id,
+        runId,
+        kind: "do",
+        prompt: "Sign in to the registry",
+        command: COMMAND_TO_COPY,
+        choice: choice("Done"),
+        createdAt: "2026-03-17T19:00:00.000Z",
+      },
+      {
+        requestId: RuntimeRequestId.make("letter"),
+        runId,
+        kind: "check",
+        prompt: "Read the letter",
+        choice: choice("Accept"),
+        createdAt: "2026-03-17T19:01:00.000Z",
+      },
+      {
+        requestId: RuntimeRequestId.make("name"),
+        runId,
+        kind: "decide",
+        prompt: "Which name?",
+        createdAt: "2026-03-17T19:02:00.000Z",
+        dismissedAt: "2026-03-17T19:10:00.000Z",
+      },
+    ],
+  };
+}
+const laterCommands = () =>
+  dispatchedCommands().filter(
+    ({ type }) => type === "runtime-request.respond" || type === "thread.later-item.restore",
+  );
+
+it("lists what is for later without counting it, copies its command and takes Done", async () => {
+  using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const thread = threadForLater("later-list");
+  await using _chat = await openChat(thread);
+  // The bell's name holds its number, and the message box takes ordinary messages.
+  await userEvent.click(page.getByRole("button", { name: "Needs attention, nothing waits" }));
+  const group = page.getByRole("region", { name: "When you have time" });
+  await expect.element(group.getByText("Read the letter")).toBeVisible();
+
+  await userEvent.click(group.getByRole("button", { name: "Copy command" }));
+  await expect.element(group.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(writeText).toHaveBeenCalledWith(COMMAND_TO_COPY);
+  expect(laterCommands()).toEqual([]);
+
+  await userEvent.click(group.getByRole("button", { name: "Done", exact: true }));
+  await userEvent.click(group.getByRole("button", { name: "Accept" }));
+  await userEvent.click(group.getByRole("button", { name: "Dismissed" }));
+  await userEvent.click(group.getByRole("button", { name: "Bring back" }));
+  await vi.waitFor(() =>
+    expect(laterCommands()).toMatchObject([
+      { requestId: thread.runtimeRequests![0]!.id, answers: { step: "Done" } },
+      { requestId: "letter", answers: { step: "Accept" } },
+      { type: "thread.later-item.restore", requestId: "name" },
+    ]),
+  );
+});
+
+it("opens the card of a step for later only when asked, and a click on Done sends nothing yet", async () => {
+  await using _chat = await openChat(threadForLater("later-card"));
+  const card = page.getByRole("region", { name: "To do" });
+  await expect.element(card).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Open", exact: true }));
+  await expect.element(card.getByText(COMMAND_TO_COPY)).toBeVisible();
+  await userEvent.click(card.getByRole("button", { name: "Done" }));
+  await expect.element(card.getByRole("button", { name: "Done", pressed: true })).toBeVisible();
+  expect(laterCommands()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(laterCommands()).toMatchObject([
+      { type: "runtime-request.respond", answers: { step: "Done" } },
+    ]),
+  );
+});
+
 const REVIEW_MARKDOWN = `data:text/markdown,${encodeURIComponent(
   "Notes from the agent\n\n![Tracking logo](http://127.0.0.1:9/logo.png)",
 )}`;

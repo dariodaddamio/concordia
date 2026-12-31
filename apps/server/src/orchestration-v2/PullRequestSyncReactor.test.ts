@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   PullRequestOperationError,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2Command as OrchestrationCommand,
@@ -133,6 +134,7 @@ function toStoredThread(thread: PullRequestTestThread): OrchestrationV2AppThread
     branch: thread.branch,
     worktreePath: thread.worktreePath,
     pullRequests: thread.pullRequests,
+    ...(thread.laterItems === undefined ? {} : { laterItems: thread.laterItems }),
     activeProviderThreadId: null,
     lineage: thread.lineage ?? {
       parentThreadId: null,
@@ -789,6 +791,39 @@ describe("PullRequestSyncReactor", () => {
         assert.deepStrictEqual(
           (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number).toSorted(),
           [5, 6, 7],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("keeps reading a settled thread's pull request that the user still has to merge", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const merge = makeLink(5, { state: "open", updatedAt: NOW });
+      const fixture = yield* makeHarness({
+        threads: [
+          makeThread("settled", {
+            settledOverride: "settled",
+            settledAt: "2026-08-21T00:00:00.000Z",
+            pullRequests: [merge, makeLink(6, { state: "open" })],
+            laterItems: [
+              {
+                requestId: RuntimeRequestId.make("merge"),
+                runId: RunId.make("run"),
+                kind: "do",
+                prompt: "Merge it",
+                url: `${merge.url}/files`,
+                createdAt: NOW,
+              },
+            ],
+          }),
+        ],
+      });
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+          [5],
         );
       }).pipe(Effect.provide(fixture.layer));
     }),

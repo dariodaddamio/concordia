@@ -56,7 +56,7 @@ To turn this off, use **Settings → Accounts & limits → Fresh session when th
 - **Context counts as full at** changes the 80%, from 30% to 90%. A lower number makes each message cheaper, but the agent relies on the map more often. Codex starts a fresh session at 81% at the latest.
 - **Context limit in tokens** changes the 350,000 or switches it off. Every step of an agent reads the whole context again, so a very large one uses up your limits faster. After a move, a session first grows by at least 50,000 tokens before this limit moves it again.
 
-If you had chosen a percentage before version 1.0.1, it stays exactly as it was, and the limit in tokens is off until you turn it on.
+If you had chosen a percentage before version 1.1.0, it stays exactly as it was, and the limit in tokens is off until you turn it on.
 
 ### What still compacts a chat
 

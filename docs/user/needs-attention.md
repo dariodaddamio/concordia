@@ -8,16 +8,31 @@ The bell at the top lists what waits for you in all chats, and what finished. Cl
 
 The number on the bell counts these. The longest wait comes first, failures last.
 
-| Item                  | What you can do in the list                                               |
-| --------------------- | ------------------------------------------------------------------------- |
-| Question or approval  | Answer it if it is short, otherwise open its chat                         |
-| Usage limit           | **Continue now**, **Do not continue then** or **Another account**         |
-| Blocked command       | [Allow it once](./blocked-commands.md) with **Accept**, or **Decline**    |
-| Stopped by a restart  | See what was lost and choose **Start again**                              |
-| Request from an agent | Do what only you can do, such as renewing a card, and close it with the X |
-| Failed turn           | Open the chat. The item goes when the chat runs again or you settle it.   |
+| Item                 | What you can do in the list                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| Question or approval | Answer it if it is short, otherwise open its chat                       |
+| Step for you         | Open the link or copy the command, then click **Done**                  |
+| Something to check   | Look at it, then **Accept** or **Say what to change**                   |
+| Usage limit          | **Continue now**, **Do not continue then** or **Another account**       |
+| Blocked command      | [Allow it once](./blocked-commands.md) with **Accept**, or **Decline**  |
+| Stopped by a restart | See what was lost and choose **Start again**                            |
+| Failed turn          | Open the chat. The item goes when the chat runs again or you settle it. |
 
 Snoozed chats and finished plans are not in the list.
+
+## When you have time
+
+Agents also leave you things that no work waits for: a small decision, a pull request to merge, a command to run, a draft to read. They stand in their own group, below what waits for you.
+
+- They are not in the number on the bell and send no notification, and their chat does not count as waiting.
+- They stay until you answer them, also when the chat goes on, is settled, or Concordia restarts.
+- Your answer goes to the chat as a message, so its agent goes on with it, however long ago it asked.
+- Concordia never runs a command from the list. Copy it and run it yourself.
+- The step for a pull request goes by itself once Concordia sees that it is merged.
+
+Close one with the X if you do not want it. **Dismissed** lists the last ones, and **Bring back** opens one again. In the chat, **Open** next to an item shows its [card](./decision-cards.md). An agent can change or take back what it asked for.
+
+On another computer with an older Concordia, this group is missing. The items are still there after an update.
 
 ## What finished
 

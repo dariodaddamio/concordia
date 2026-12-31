@@ -603,7 +603,7 @@ const layerBase: Layer.Layer<
         item.type !== "user_input_request" ||
         item.precedingMessages !== undefined ||
         item.precedingContext !== undefined ||
-        item.completedAt !== null
+        (item.completedAt !== null && item.later === undefined)
       )
         return item;
       const stored = yield* sql`

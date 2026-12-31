@@ -139,6 +139,22 @@ export function showPendingUserInputQuestion(
   useChosenUserInputRequest.setState({ [scopedThreadKey(threadRef)]: requestId });
 }
 
+/** Brings a waiting card to the front, at the question it was left at. */
+export function choosePendingUserInput(
+  threadRef: ScopedThreadRef,
+  requestId: RuntimeRequestId,
+): void {
+  useChosenUserInputRequest.setState({ [scopedThreadKey(threadRef)]: requestId });
+}
+
+/** Puts an item for later back into the list; its draft stays. */
+export function closeLaterItem(threadRef: ScopedThreadRef): void {
+  useChosenUserInputRequest.setState(
+    ({ [scopedThreadKey(threadRef)]: _closed, ...rest }) => rest,
+    true,
+  );
+}
+
 // Tracks pending question requests observed open so off-screen voice commits ignore requests
 // that resolved after the user switched threads.
 const trackedPendingUserInputRequests = new Set<string>();

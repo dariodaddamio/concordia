@@ -53,6 +53,7 @@ import { MCP_APP_OUTPUT_KEY } from "@concordia/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { decisionTurnItemId } from "./laterItems.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -4023,11 +4024,12 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
 );
 
 // regression: #25806 pending request cards outlive the history window that drops their turn
-it.effect("SQL snapshot windows keep cards for requests still pending", () =>
+it.effect("SQL snapshot windows keep cards for pending requests and items for later", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread:pending-request-window");
+    const laterId = RuntimeRequestId.make("request:pending-request-window:later");
     yield* store.apply({
       id: EventId.make("event:pending-request-window:thread"),
       type: "thread.created",
@@ -4055,6 +4057,15 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
         settledAt: null,
         lastVisitedAt: null,
         deletedAt: null,
+        laterItems: [
+          {
+            requestId: laterId,
+            runId: RunId.make("run:pending-request-window:1"),
+            kind: "do",
+            prompt: "Sign in",
+            createdAt: DateTime.formatIso(now),
+          },
+        ],
       },
     });
     let ordinal = 0;
@@ -4157,11 +4168,20 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
             requestId: request("question:resolved", nodeId, "user_input").id,
             questions: [question],
           },
+          {
+            ...itemBase(runId, nodeId, "later"),
+            id: decisionTurnItemId(laterId),
+            type: "user_input_request",
+            requestId: laterId,
+            questions: [question],
+            later: "open",
+          },
         );
         for (const [id, kind, status] of [
           ["question:pending", "user_input", "pending"],
           ["approval:pending", "command", "pending"],
           ["question:resolved", "user_input", "resolved"],
+          ["later", "user_input", "expired"],
         ] as const) {
           yield* store.apply({
             id: EventId.make(`event:pending-request-window:request:${id}`),
@@ -4195,6 +4215,7 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const pendingCardIds = [
       TurnItemId.make("item:pending-request-window:question:pending"),
       TurnItemId.make("item:pending-request-window:approval:pending"),
+      decisionTurnItemId(laterId),
     ];
     const { statements, tracer } = traceSqlStatements();
     const snapshot = yield* store
@@ -4238,6 +4259,10 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
         pendingCardIds,
       );
       for (const id of pendingCardIds) assert.notInclude(visibleIds, id);
+      assert.include(
+        projection.runtimeRequests.map((candidate) => candidate.id),
+        laterId,
+      );
     }
   }).pipe(Effect.provide(layerTest)),
 );

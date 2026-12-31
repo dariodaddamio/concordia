@@ -1985,6 +1985,87 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("puts steps and questions for later in the user's box and goes on", () =>
+    Effect.gen(function* () {
+      const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const child = yield* Ref.make(false);
+      const sent = Ref.getAndSet(commands, []);
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const merge = {
+          kind: "do",
+          text: "Merge the fix",
+          url: "https://github.com/acme/app/pull/7",
+        } as const;
+        assert.include(yield* service.flagAttention(scope, { ...merge, when: "later" }), {
+          status: "listed",
+        });
+        const [link, put] = yield* sent;
+        // Concordia follows a linked pull request until it is merged.
+        assert.deepInclude(link, { type: "thread.pull-request.link", number: 7 });
+        assert(put?.type === "later_item.put");
+        assert.deepEqual(put.questions[0]?.step, { kind: "do", url: merge.url });
+
+        yield* service.flagAttention(scope, {
+          kind: "check",
+          when: "now",
+          text: "Read the letter",
+          command: "cat letter.md",
+        });
+        const [record] = yield* sent;
+        assert.deepInclude(record, { type: "decision_question.record", answerInChat: true });
+
+        // It returns at once, so three small questions stand side by side.
+        for (const id of ["one", "two", "three"]) {
+          const result = yield* service.askQuestion(scope, {
+            later: true,
+            questions: [
+              { id, header: id, question: `${id}?`, options: [{ label: "Yes", description: "y" }] },
+            ],
+          });
+          assert.equal(result.status, "listed");
+        }
+        const puts = (yield* sent).flatMap((command) =>
+          command.type === "later_item.put" ? [command.requestId] : [],
+        );
+        assert.equal(new Set(puts).size, 3);
+
+        yield* Ref.set(child, true);
+        const refused = yield* Effect.flip(
+          service.flagAttention(scope, { ...merge, when: "later" }),
+        );
+        assert.include(refused.message, "Put this in your result");
+        assert.deepEqual(yield* sent, []);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () =>
+                  Effect.gen(function* () {
+                    const projection = parentProjection([]);
+                    if (!(yield* Ref.get(child))) return projection;
+                    const { thread } = projection;
+                    return {
+                      ...projection,
+                      thread: {
+                        ...thread,
+                        lineage: { ...thread.lineage, relationshipToParent: "subagent" as const },
+                      },
+                    };
+                  }),
+                dispatch: (command) =>
+                  Ref.update(commands, (all) => [...all, command]).pipe(
+                    Effect.as(emptyDispatchResult),
+                  ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect.each([
     "answers",
     "times out",

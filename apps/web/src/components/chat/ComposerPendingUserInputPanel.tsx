@@ -36,7 +36,9 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
+import { closeLaterItem } from "../../questionAttachments";
 import { ComposerBanner } from "./ComposerBanner";
+import { StepDetails, useStepAnswer } from "./StepDetails";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   useHasSoftwareKeyboard,
@@ -198,6 +200,12 @@ function QuestionCard({
 
   if (!activeQuestion) return null;
 
+  const header =
+    activeQuestion.step === undefined
+      ? activeQuestion.header
+      : activeQuestion.step.kind === "do"
+        ? gt({ context: "heading of a step for the user" })`To do`
+        : gt({ context: "heading of something for the user to look at" })`To check`;
   const promptDirection = markdownProseDirection(
     prompt.questions
       .flatMap((question) => [
@@ -242,7 +250,11 @@ function QuestionCard({
           aria-expanded={!isPutAway}
           title={isPutAway ? gt`Show the question` : gt`Put the question away and read the chat`}
           data-pending-user-input-toggle={isPutAway ? "collapsed" : "expanded"}
-          onClick={() => setPutAwayQuestionKey(isPutAway ? null : (activeQuestionKey ?? null))}
+          onClick={() => {
+            // One for later waits in its list, not above the message box.
+            if (prompt.later) closeLaterItem(threadRef);
+            else setPutAwayQuestionKey(isPutAway ? null : (activeQuestionKey ?? null));
+          }}
           className={cn(
             "min-h-11 min-w-0 flex-1 ps-1 pe-3 py-1.5 sm:min-h-0 sm:ps-4",
             navigation && "pe-0 sm:pe-1",
@@ -251,9 +263,9 @@ function QuestionCard({
           <ComposerBanner.Content>
             <span
               className={cn("truncate text-muted-foreground", isPutAway && "max-w-1/2")}
-              dir={textDirection(activeQuestion.header)}
+              dir={textDirection(header)}
             >
-              {activeQuestion.header}
+              {header}
             </span>
             <ComposerBanner.Separator />
             {isPutAway ? (
@@ -294,7 +306,7 @@ function QuestionCard({
             // Another question starts at its top.
             key={activeQuestionKey}
             role="region"
-            aria-label={activeQuestion.header}
+            aria-label={header}
             tabIndex={0}
             // The message box takes no text then.
             data-workspace-focus-default={
@@ -332,6 +344,9 @@ function QuestionCard({
               <p className="mt-2 text-sm whitespace-pre-wrap text-foreground">
                 {activeQuestion.evidence.reason}
               </p>
+            ) : null}
+            {activeQuestion.step ? (
+              <StepDetails step={activeQuestion.step} className="mt-3" />
             ) : null}
             {context ? <ContextRow context={context} /> : null}
             {exchanges.length > 0 ? (
@@ -590,6 +605,7 @@ function QuestionOptions({
   readonly onChoose: (value: string) => void;
   readonly onAdvance: () => void;
 }) {
+  const stepAnswer = useStepAnswer();
   if (question.options.length === 0) return null;
   const shortcutPrefix = isMacPlatform(navigator.platform) ? "⌥" : "Alt+";
   return (
@@ -654,7 +670,7 @@ function QuestionOptions({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="font-medium text-foreground" dir={textDirection(option.label)}>
-                  {option.label}
+                  {question.step ? stepAnswer(question.step) : option.label}
                 </span>
                 {option.recommended || evidence?.recommended ? (
                   <>
@@ -664,7 +680,8 @@ function QuestionOptions({
                     </span>
                   </>
                 ) : null}
-                {optionTexts(option, evidence).map((text) => (
+                {/* A step's own text is for clients that do not show what to run or open. */}
+                {(question.step ? [] : optionTexts(option, evidence)).map((text) => (
                   <span
                     key={text}
                     className="mt-0.5 block whitespace-pre-wrap text-muted-foreground"

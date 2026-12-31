@@ -25,7 +25,6 @@ import {
   ProjectId,
   clampedPositiveInt,
   MessageId,
-  OrchestrationV2AttentionFlag,
   BoardEntry,
   BoardEntryWrite,
 } from "@concordia/contracts";
@@ -160,19 +159,25 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids, and under `later` this thread's items for when the user has time; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request. withdraw: take back your own item that is outdated.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "read", "respond"]),
+    action: Schema.Literals(["list", "read", "respond", "withdraw"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
     answers: Schema.optional(ProviderUserInputAnswers),
   }),
   success: Schema.Union([
-    Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
+    Schema.Struct({
+      requestIds: Schema.Array(RuntimeRequestId),
+      later: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ requestId: RuntimeRequestId, text: Schema.String })),
+      ),
+    }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
     OrchestrationV2DispatchCommandResult,
   ]),
+  dependencies: [...commandTool.dependencies, OrchestratorMcpService.OrchestratorMcpService],
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
@@ -299,21 +304,6 @@ const SubmitOutputTool = Tool.make("submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const FlagAttentionTool = Tool.make("flag_attention", {
-  ...commandTool,
-  description:
-    "Put one short line in the user's Needs attention list, for something only they can do or decide while you keep working or after you stop. Do not use it for progress, results, or a question: ask those in the chat. It closes when the user dismisses it or writes here. A thread holds at most 3. `messageId`: the assistant message to open; default your latest.",
-  parameters: Schema.Struct({
-    text: OrchestrationV2AttentionFlag.fields.text,
-    messageId: Schema.optional(MessageId),
-  }),
-})
-  .annotate(Tool.Title, "Flag for the user")
-  // It writes only the caller's own thread, so a read-only or plan-mode agent can still ask.
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-
 const boardEntry = Schema.Struct({
   id: BoardEntry.fields.id,
   kind: BoardEntry.fields.kind,
@@ -358,7 +348,6 @@ const QuestionBoardTool = Tool.make(BOARD_TOOL_NAME, {
 
 export const ThreadToolkit = Toolkit.make(
   QuestionBoardTool,
-  FlagAttentionTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,

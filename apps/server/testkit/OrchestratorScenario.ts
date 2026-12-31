@@ -192,6 +192,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "queued-run.edit":
     case "runtime-request.respond":
     case "thread.user-input.dismiss":
+    case "thread.later-item.restore":
     case "checkpoint.rollback":
     case "provider.switch":
       return [command.threadId];

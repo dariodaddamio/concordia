@@ -32,6 +32,10 @@ function plainChoice(
   questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
 ): OrchestrationV2PendingRuntimeRequestSummary["choice"] {
   const question = questions[0];
+  // The list shows the whole step, so its one answer always fits.
+  if (question?.step !== undefined && questions.length === 1) {
+    return { questionId: question.id, options: question.options.map(({ label }) => ({ label })) };
+  }
   if (
     question === undefined ||
     questions.length > 1 ||
@@ -61,11 +65,29 @@ function plainChoice(
   };
 }
 
+/** What the questions of one card ask, for lists that never load the thread. */
+export function questionsDetail(
+  questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
+): Pick<OrchestrationV2PendingRuntimeRequestSummary, "prompt" | "choice" | "step"> {
+  const step = questions.length === 1 ? questions[0]?.step : undefined;
+  const text = questions[0]?.question ?? "";
+  const prompt = step === undefined ? shortLine(text) : oneLine(text) || undefined;
+  const choice = plainChoice(questions);
+  return {
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(choice === undefined ? {} : { choice }),
+    ...(step === undefined ? {} : { step }),
+  };
+}
+
 /** What a pending request asks, for lists that never load the thread. */
 export function pendingRequestDetail(
   item: OrchestrationV2TurnItem | null | undefined,
   requestId: RuntimeRequestId,
-): Pick<OrchestrationV2PendingRuntimeRequestSummary, "prompt" | "choice" | "refusedCommand"> {
+): Pick<
+  OrchestrationV2PendingRuntimeRequestSummary,
+  "prompt" | "choice" | "refusedCommand" | "step"
+> {
   if (item?.type === "approval_request" && item.requestId === requestId) {
     if (item.refusedCommand !== undefined) {
       const { command, folder, reason } = item.refusedCommand;
@@ -81,12 +103,7 @@ export function pendingRequestDetail(
     return prompt === undefined ? {} : { prompt };
   }
   if (item?.type === "user_input_request" && item.requestId === requestId) {
-    const prompt = shortLine(item.questions[0]?.question ?? "");
-    const choice = plainChoice(item.questions);
-    return {
-      ...(prompt === undefined ? {} : { prompt }),
-      ...(choice === undefined ? {} : { choice }),
-    };
+    return questionsDetail(item.questions);
   }
   if (item?.type === "secret_request") {
     const prompt = shortLine(item.label);
