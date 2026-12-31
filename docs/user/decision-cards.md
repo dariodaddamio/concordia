@@ -12,7 +12,7 @@ When an agent needs a decision, it shows a card with the question and what you n
 
 Type `@` to name an option in your text, such as "@Option 2, but keep a backup". The agent also reads the option's name. Naming an option does not choose it.
 
-To read the chat first, click the top of the card. The question waits in one line above the message box. Click it to come back.
+The end of the chat stays in view above a short card. To read more of the chat first, click the top of the card. The question waits in one line above the message box. Click it to come back.
 
 You can attach up to 100 files, with the [limits of a message](./composer.md#attach-files).
 

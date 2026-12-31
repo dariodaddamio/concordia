@@ -305,6 +305,35 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   },
 );
 
+it("is as tall as its content, and as the chat column at most", async () => {
+  const cardIn = (description: string) => (
+    <div data-chat-column className="relative h-[600px] w-[500px]">
+      <div data-chat-conversation className="h-full" />
+      <div data-chat-composer-overlay className="absolute inset-x-0 bottom-0">
+        {panel(vi.fn(), {
+          ...prompt,
+          questions: [
+            { ...prompt.questions[0]!, options: [{ label: "Incremental", description }] },
+          ],
+        })}
+        <div className="h-24" />
+      </div>
+    </div>
+  );
+  await using screen = await render(cardIn("One module at a time"));
+  const region = screen.getByRole("region", { name: "Rollout" });
+  await expect.element(region).toBeVisible();
+  const card = region.element().closest("[data-question-card]")!;
+  const column = card.closest("[data-chat-column]")!.getBoundingClientRect();
+  expect(card.clientHeight).toBeLessThan(column.height / 2);
+  expect(region.element().scrollHeight).toBe(region.element().clientHeight);
+
+  await screen.rerender(cardIn("One module at a time.\n".repeat(100)));
+  await vi.waitFor(() => expect(card.getBoundingClientRect().top).toBe(column.top));
+  expect(card.getBoundingClientRect().height).toBe(column.height - 96);
+  expect(region.element().scrollHeight).toBeGreaterThan(region.element().clientHeight);
+});
+
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(900, 700);

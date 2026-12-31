@@ -405,7 +405,7 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import { clarificationExchanges, selectQuestionContext } from "./chat/questionContext.logic";
-import { QuestionCardRoom } from "./chat/QuestionCardRoom";
+import { QUESTION_LANE_CLASS, QuestionCardRoom } from "./chat/QuestionCardRoom";
 import { QuestionContextPage } from "./chat/QuestionContextPage";
 import { useQuestionContext } from "./chat/useQuestionContext";
 import type {
@@ -554,6 +554,8 @@ const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
+/** The button with its margins. */
+const SCROLL_TO_END_ROOM_PX = 44;
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_MESSAGES: ThreadStructure["messages"] = [];
 const EMPTY_EXCHANGES: ReturnType<typeof clarificationExchanges> = [];
@@ -1015,7 +1017,7 @@ export default function ChatView(props: ChatViewProps) {
   const [composerReservedHeight, setComposerReservedHeight] = useState(0);
   const composerReservedHeightRef = useRef(0);
   const composerExpandedHeightRef = useRef(0);
-  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
+  const [scrollToEndClearance, setScrollToEndClearance] = useState<number | null>(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
@@ -2682,7 +2684,6 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const dockDecisionCard = activePendingUserInput !== null;
-  const timelineComposerInset = dockDecisionCard ? 0 : composerTimelineInset;
   useBesideChat({
     threadRef: isServerThread ? activeThreadRef : null,
     rows: serverVisibleTurnItems,
@@ -2817,7 +2818,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useTimelineFollow({
     legendListRef,
     loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
-    composerTimelineInset: timelineComposerInset,
+    composerTimelineInset,
     decisionDocked: dockDecisionCard,
     routeThreadKey,
     activeThreadKey,
@@ -3033,7 +3034,11 @@ export default function ChatView(props: ChatViewProps) {
             ),
           })
         : nextHeight;
-    setScrollToEndClearance(clearance);
+    const room =
+      (composerOverlayElement?.parentElement?.querySelector("[data-chat-conversation]")
+        ?.clientHeight ?? Infinity) - clearance;
+    // Above a question card as tall as the chat, the button would lie on the header.
+    setScrollToEndClearance(room < SCROLL_TO_END_ROOM_PX ? null : clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
   // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
@@ -4752,9 +4757,11 @@ export default function ChatView(props: ChatViewProps) {
                 data-chat-conversation
                 className={cn(
                   "relative flex min-h-0 flex-1 flex-col bg-background",
-                  // The card stands in its place, and the chat keeps its scroll position behind it.
-                  "[[data-chat-column]:has([data-question-card=expanded])_&]:invisible",
+                  QUESTION_LANE_CLASS,
+                  // The card is narrower than the chat, which would show on both sides of it.
+                  "[[data-chat-column]:has([data-question-card=expanded])_&]:[clip-path:inset(0_0_var(--chat-composer-inset)_0)]",
                 )}
+                style={{ "--chat-composer-inset": `${composerTimelineInset}px` } as CSSProperties}
               >
                 <WorkspaceMutationIdContext value={workspaceMutationId}>
                   <ThreadTimeline
@@ -4868,7 +4875,7 @@ export default function ChatView(props: ChatViewProps) {
                     anchorMessageId={timelineAnchorMessageId}
                     onAnchorReady={onTimelineAnchorReadyStable}
                     onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                    contentInsetEndAdjustment={timelineComposerInset}
+                    contentInsetEndAdjustment={composerTimelineInset}
                     liveFollowEnabled={timelineLiveFollowEnabled}
                     onIsAtEndChange={onIsAtEndChangeStable}
                     onViewportAttach={attachTimelineViewport}
@@ -4882,7 +4889,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 </WorkspaceMutationIdContext>
 
-                {showScrollToBottom && !isThreadFindActive && (
+                {showScrollToBottom && !isThreadFindActive && scrollToEndClearance !== null && (
                   <ScrollToEndButton
                     bottom={scrollToEndClearance + 4}
                     summary={scrollToEndSummary}
@@ -4904,16 +4911,17 @@ export default function ChatView(props: ChatViewProps) {
                 )}
                 ref={(overlay: HTMLDivElement | null) => {
                   setComposerOverlayElement(overlay);
-                  attachFollowComposerOverlay(dockDecisionCard ? null : overlay);
+                  attachFollowComposerOverlay(overlay);
                 }}
                 inert={isRevertingCheckpoint}
                 data-chat-composer-overlay="true"
                 className={
                   isDraftHeroState
                     ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                    : dockDecisionCard
-                      ? "pointer-events-none relative z-20 shrink-0 pt-1.5 sm:pt-2 has-data-[question-card=expanded]:absolute has-data-[question-card=expanded]:bottom-0 has-data-[question-card=expanded]:start-0 has-data-[question-card=expanded]:w-(--question-lane-width,100%) has-data-[question-card=expanded]:max-w-full data-question-room:has-data-[question-card=expanded]:[--chat-lane-inset-end:0px] data-question-room:has-data-[question-card=expanded]:[--chat-lane-inset-start:0px]"
-                      : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+                    : cn(
+                        "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+                        QUESTION_LANE_CLASS,
+                      )
                 }
               >
                 <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">

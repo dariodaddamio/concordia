@@ -196,7 +196,7 @@ function QuestionCard({
     onEnter: takesShortcuts && progress.canAdvance ? onAdvance : undefined,
     onSkip: takesShortcuts ? onSkip : undefined,
   });
-  useColumnHeight(cardRef, !isPutAway && activeQuestionKey !== undefined);
+  useColumnLimit(cardRef, !isPutAway && activeQuestionKey !== undefined);
 
   if (!activeQuestion) return null;
 
@@ -316,7 +316,8 @@ function QuestionCard({
             // The card moves its own content only when the user does; see `QuestionExchanges`.
             className={cn(
               "min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-4 outline-none [overflow-anchor:none] wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset sm:px-5.5",
-              contextOver !== undefined && "invisible",
+              // Out of the flow, so that the card is as tall as the context that lies over it.
+              contextOver !== undefined && "invisible absolute inset-0",
             )}
           >
             <CardNotes
@@ -392,7 +393,7 @@ function QuestionCard({
             ) : null}
           </div>
           {contextOver === undefined ? null : (
-            <div className="absolute inset-0 flex flex-col">
+            <div className="flex min-h-0 flex-1 flex-col">
               <div className="shrink-0 border-b border-border/60 px-2 pb-1.5">
                 <Button
                   type="button"
@@ -751,30 +752,28 @@ function SteadyBelow({
   );
 }
 
-/** Fills the chat column with the card, from under the header down to the message box. */
-function useColumnHeight(cardRef: RefObject<HTMLDivElement | null>, fills: boolean) {
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- keeps the card as high as the measured room above its message box
+/** Lets the card grow with its content up to the header of the chat column, and no further. */
+function useColumnLimit(cardRef: RefObject<HTMLDivElement | null>, open: boolean) {
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- keeps the card within the measured room above its message box
   useLayoutEffect(() => {
     const card = cardRef.current;
     const area = card
       ?.closest("[data-chat-column]")
       ?.querySelector<HTMLElement>("[data-chat-conversation]");
     const overlay = card?.closest<HTMLElement>("[data-chat-composer-overlay]");
-    if (!fills || !card || !area || !overlay) return;
-    // In the flow, the card would make room for itself and grow without end.
-    if (getComputedStyle(overlay).position !== "absolute") return;
+    if (!open || !card || !area || !overlay) return;
     const measure = () => {
       const others = overlay.getBoundingClientRect().height - card.getBoundingClientRect().height;
       const room = area.getBoundingClientRect().height - others;
-      card.style.height = `${Math.max(MIN_CARD_HEIGHT, Math.floor(room))}px`;
+      card.style.maxHeight = `${Math.max(MIN_CARD_HEIGHT, Math.floor(room))}px`;
     };
     measure();
     const stopObserving = observeResize([area, overlay], measure);
     return () => {
       stopObserving();
-      card.style.removeProperty("height");
+      card.style.removeProperty("max-height");
     };
-  }, [cardRef, fills]);
+  }, [cardRef, open]);
 }
 
 const MIN_CARD_HEIGHT = 160;
