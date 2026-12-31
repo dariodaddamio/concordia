@@ -317,7 +317,7 @@ function asksPerson(lines: ReadonlyArray<string>) {
   const text = lines.join("").replace(/\s/g, "").toLowerCase();
   return (
     !text.includes("createdcloudsession") &&
-    /trustthisfolder|choosethetextstyle|selectloginmethod/.test(text)
+    /trustthis(?:folder|repository)|choosethetextstyle|selectloginmethod/.test(text)
   );
 }
 

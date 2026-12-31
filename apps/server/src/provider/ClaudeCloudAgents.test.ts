@@ -372,6 +372,11 @@ it.layer(layerTest)("ClaudeCloudAgents", (it) => {
       { reason: "needsAnswer", detail: undefined },
     ],
     [
+      "the same question about a repository",
+      { prints: "\u001b[2CTrust this repository?\r\n❯ No, exit", waits: true },
+      { reason: "needsAnswer", detail: undefined },
+    ],
+    [
       "that an agent may run when it printed something else",
       { prints: "Started.\r\n" },
       { reason: "startUnconfirmed", detail: undefined },
