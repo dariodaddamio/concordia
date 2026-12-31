@@ -34,13 +34,31 @@ const nativeChoiceQuestion = {
 } as const;
 
 describe("resolvePendingUserInputAnswer", () => {
-  it("prefers a custom answer over selected options", () => {
+  it("sends the chosen option and the text beside it", () => {
+    const draft = {
+      selectedOptionValues: ["Orchestration-first"],
+      customAnswer: "Keep the existing envelope for one release",
+    };
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, draft)).toEqual([
+      "Orchestration-first",
+      "Keep the existing envelope for one release",
+    ]);
+    // A second click takes the choice back, and the text is then the whole answer.
     expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        selectedOptionValues: ["Orchestration-first"],
-        customAnswer: "Keep the existing envelope for one release",
-      }),
+      resolvePendingUserInputAnswer(
+        singleSelectQuestion,
+        togglePendingUserInputOptionSelection(singleSelectQuestion, draft, "Orchestration-first"),
+      ),
     ).toBe("Keep the existing envelope for one release");
+  });
+
+  it("sends either the empty value or the text, where that is the only option", () => {
+    const question = { id: "name", options: [{ label: "Submit empty value", value: "" }] };
+    const chosen = togglePendingUserInputOptionSelection(question, undefined, "");
+    expect(resolvePendingUserInputAnswer(question, chosen)).toBe("");
+    const typed = setPendingUserInputCustomAnswer(question, chosen, "atlas");
+    expect(isPendingUserInputOptionSelected(question, typed, "")).toBe(false);
+    expect(resolvePendingUserInputAnswer(question, typed)).toBe("atlas");
   });
 
   it("lets an optional text question stay blank", () => {
@@ -94,14 +112,16 @@ describe("togglePendingUserInputOptionSelection", () => {
 });
 
 describe("setPendingUserInputCustomAnswer", () => {
-  it("brings back the choice that a question back was typed over", () => {
+  it("keeps the choice when the text beside it goes to the agent as a question", () => {
     const question = { id: "go", options: [{ label: "Lint" }, { label: "CI" }] };
     const chosen = togglePendingUserInputOptionSelection(question, undefined, "Lint");
     const typed = ["What", "What is it?"].reduce(
       (draft, text) => setPendingUserInputCustomAnswer(question, draft, text),
       chosen,
     );
-    expect(buildPendingUserInputAnswers([question], { go: typed })).toEqual({ go: "What is it?" });
+    expect(buildPendingUserInputAnswers([question], { go: typed })).toEqual({
+      go: ["Lint", "What is it?"],
+    });
     expect(
       buildPendingUserInputAnswers([question], { go: withoutAskedText(typed, "What is it?") }),
     ).toEqual({ go: "Lint" });

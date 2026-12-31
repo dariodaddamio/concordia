@@ -87,6 +87,7 @@ function renderSegments(
         return segment.text;
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
+      case "option":
         return segment.source;
       case "secret":
         return <SavedSecretChip key={key} name={segment.name} />;

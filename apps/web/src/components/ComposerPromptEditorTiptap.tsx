@@ -1,4 +1,6 @@
 import "../composer-markdown-math";
+import { formatOptionMention } from "@concordia/client-runtime/composer-option-mentions";
+import { ContextChipShell } from "./contextChipParts";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@concordia/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -117,6 +119,7 @@ import {
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
   type IsKnownModel,
+  type IsKnownOption,
   type RichDocMap,
   type RichRun,
   type SkillMeta,
@@ -152,7 +155,7 @@ import { useCopyPathMenu } from "../hooks/useCopyPath";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
-import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
+import { SkillChip } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
@@ -553,6 +556,45 @@ const ComposerModelExtension = Node.create({
   },
 });
 
+function ComposerOptionNodeView({ node }: NodeViewProps) {
+  const { questionOptions } = use(ComposerContextActionsContext);
+  const position = Number(node.attrs.position);
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <ContextChipShell
+        kind="neutral"
+        icon={null}
+        label={formatOptionMention(position)}
+        tooltip={questionOptions?.[position - 1]?.label}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+/** `@Option 1` in an answer; `source` is the exact prompt text. */
+const ComposerOptionExtension = Node.create({
+  name: "composer-option",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      position: { default: 0 },
+      source: { default: "" },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-option]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-option": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerOptionNodeView);
+  },
+});
+
 /** Chip presentation for `$name`, or null when the provider does not offer it to users. */
 function composerSkillMeta(
   skills: ReadonlyArray<ServerProviderSkill>,
@@ -583,12 +625,17 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
     : (node.attrs.skillLabel as string) || skillName;
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
-      <SkillChipPopover
+      <SkillChip
         label={skillLabel}
-        description={skill ? skillPopoverDescription(skill) : skillDescription}
-        onViewInstructions={
-          skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
+        skill={
+          skill ?? {
+            name: skillName,
+            displayName: skillLabel,
+            ...(skillDescription === null ? {} : { description: skillDescription }),
+          }
         }
+        threadRef={actions.threadRef}
+        inComposer
       />
     </NodeViewWrapper>
   );
@@ -1288,6 +1335,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerSecretExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerOptionExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
@@ -1433,12 +1481,15 @@ function ComposerPromptEditorTiptapInner(
     importContextFragment,
   }));
 
-  const { environmentId } = use(ComposerContextActionsContext);
+  const { environmentId, questionOptions } = use(ComposerContextActionsContext);
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   // Stable so a skills or models refresh does not rerun the controlled-value effect.
   const skillLabelFor = useStableCallback((name: string) => composerSkillMeta(skills, name));
   const isKnownModel = useStableCallback((instanceId: string, model: string) =>
     modelKeys.has(modelMentionKey(instanceId, model)),
+  );
+  const isKnownOption = useStableCallback(
+    (position: number) => questionOptions?.[position - 1] !== undefined,
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
@@ -1631,7 +1682,8 @@ function ComposerPromptEditorTiptapInner(
       token?.type === "secret" ||
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
-      (token?.type === "model" && isKnownModel(token.instanceId, token.model));
+      (token?.type === "model" && isKnownModel(token.instanceId, token.model)) ||
+      (token?.type === "option" && isKnownOption(token.position));
     const lastToken = tokens.at(-1);
     if (isChip(lastToken) && lastToken?.end === text.length) {
       text += " ";
@@ -1654,7 +1706,13 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
-      const options = { styling: richText, literalText, literalLength, isKnownModel };
+      const options = {
+        styling: richText,
+        literalText,
+        literalLength,
+        isKnownModel,
+        isKnownOption,
+      };
       const pastedList =
         !onNewLine &&
         $paste.parentOffset === 0 &&
@@ -1669,7 +1727,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          isKnownOption,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -2142,6 +2207,7 @@ function ComposerPromptEditorTiptapInner(
             updated.state.doc,
             skillLabelFor,
             isKnownModel,
+            isKnownOption,
           ).filter(({ node }) => node.isText);
           if (stale.length > 0) {
             replaceSkillChips(updated, stale);
@@ -2337,7 +2403,12 @@ function ComposerPromptEditorTiptapInner(
       editor.view.updateState(restoredState);
       // Edits from another draft or answer were grouped last, so the next edit starts its own step.
       editor.view.dispatch(closeHistory(editor.state.tr));
-      const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+      const replacements = skillChipReplacements(
+        editor.state.doc,
+        skillLabelFor,
+        isKnownModel,
+        isKnownOption,
+      );
       if (replacements.length > 0) replaceSkillChips(editor, replacements);
     };
 
@@ -2374,6 +2445,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
+                isKnownOption,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2393,6 +2465,7 @@ function ComposerPromptEditorTiptapInner(
                 styling: richText,
                 literalText,
                 isKnownModel,
+                isKnownOption,
               }),
             ),
             plugins: editor.state.plugins,
@@ -2402,7 +2475,12 @@ function ComposerPromptEditorTiptapInner(
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
-        buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+        buildDocJson(value, skillLabelFor, {
+          styling: richText,
+          literalText,
+          isKnownModel,
+          isKnownOption,
+        }),
         {
           emitUpdate: false,
         },
@@ -2453,6 +2531,7 @@ function ComposerPromptEditorTiptapInner(
     richText,
     skillLabelFor,
     isKnownModel,
+    isKnownOption,
     value,
   ]);
 
@@ -2769,6 +2848,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    isKnownOption?: IsKnownOption;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

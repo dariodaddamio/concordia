@@ -4,6 +4,7 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  type ProviderUserInputAnswers,
   type UserInputAttachmentAnswerPayload,
 } from "@concordia/contracts";
 import { composerContextProviderTextForDisplay } from "./composerContextReferences.ts";
@@ -92,6 +93,30 @@ export const isTypedAnswer = (question: AnsweredOptions, entry: string) =>
   entry !== SKIPPED_QUESTION_ANSWER &&
   !question.options.some((option) => option.label === entry || option.value === entry);
 
+/** An answer taken apart: the options that were chosen and the user's own words. */
+export function readQuestionAnswer(
+  question: Pick<OrchestrationV2UserInputQuestion, "options">,
+  value: unknown,
+): {
+  readonly chosen: ReadonlyArray<OrchestrationV2UserInputQuestion["options"][number]>;
+  readonly typed: string;
+  readonly skipped: boolean;
+} {
+  const entries = (Array.isArray(value) ? value : [value]).filter(
+    (entry): entry is string => typeof entry === "string",
+  );
+  const chosen = question.options.filter(({ label, value: own }) => entries.includes(own ?? label));
+  return {
+    chosen,
+    typed: entries
+      .filter((entry) => isTypedAnswer(question, entry))
+      .map((entry) => composerContextProviderTextForDisplay(withoutAttachmentLines(entry)))
+      .join("\n\n")
+      .trim(),
+    skipped: entries.includes(SKIPPED_QUESTION_ANSWER),
+  };
+}
+
 /** What the agent reads for a question whose options were all left out. */
 export const NONE_SELECTED_ANSWER = "None selected";
 
@@ -116,7 +141,44 @@ export function formatQuestionReplyText(
     .trim();
 }
 
+/** Whether the options only offer to send nothing, which typed text contradicts. */
+export const offersOnlyEmptyAnswer = (question: AnsweredOptions): boolean =>
+  question.options.length > 0 && question.options.every(({ value }) => value === "");
+
+/**
+ * The answers as an agent's own question tool takes them. Such a tool has one value for a question
+ * with one choice, so an option with text beside it goes there as text, the option first.
+ */
+export function answersForProvider(
+  questions: ReadonlyArray<
+    Pick<OrchestrationV2UserInputQuestion, "id" | "options" | "multiSelect">
+  >,
+  answers: ProviderUserInputAnswers,
+): ProviderUserInputAnswers {
+  return Object.fromEntries(
+    Object.entries(answers).map(([id, answer]) => {
+      const question = questions.find((candidate) => candidate.id === id);
+      if (!question || question.multiSelect === true) return [id, answer];
+      if (!Array.isArray(answer) || answer.length < 2) return [id, answer];
+      return [
+        id,
+        answer
+          .filter((entry): entry is string => typeof entry === "string")
+          .filter((entry) => entry !== "" || !offersOnlyEmptyAnswer(question))
+          .map((entry) => question.options.find(({ value }) => value === entry)?.label ?? entry)
+          .join("\n\n"),
+      ];
+    }),
+  );
+}
+
 type UserInputRequest = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+
+/** What an agent does after it put something in the user's box. */
+export const listedInstruction = (when: "now" | "later") =>
+  `It is in the user's box, so do not repeat it in your reply. ${
+    when === "now" ? "Finish what does not depend on it, then stop." : "Go on."
+  } The answer arrives as a chat message. Once it is outdated, call pending_request with action withdraw and this requestId, or pass it as \`replaces\` to change it.`;
 
 /** What an agent does with a question back. It stands in the tool result and in the chat message. */
 export const clarificationInstruction = (requestId: string) =>

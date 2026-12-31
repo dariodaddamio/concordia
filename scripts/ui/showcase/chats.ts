@@ -12,6 +12,8 @@ export interface ShowcaseStep {
   readonly show?: Readonly<Record<string, unknown>>;
   /** Input of `ask_question`. */
   readonly ask?: Readonly<Record<string, unknown>>;
+  /** Inputs of `flag_attention`. */
+  readonly flags?: ReadonlyArray<Readonly<Record<string, unknown>>>;
   /** What the agent does when the person asks back instead of answering `ask`. */
   readonly clarified?: ReadonlyArray<ShowcaseStep>;
   /** It then shows the same questions again. */
@@ -108,8 +110,259 @@ const SHOP_OPTIONS = {
   returns: ["14 days", "30 days", "100 days"],
 };
 
+const PHOTO_REPORT = `I looked at how the shop keeps its photos today, and at three places where they could live instead.
+
+## Where they are now
+
+All 8,400 photos are in the folder \`public/photos\`, together with the code. Each release copies them again. That is why a release takes **eleven minutes**, and nine of them are the photos.
+
+## What visitors notice
+
+The page asks for the large photo, also on a phone. On a slow connection the first photo appears after about four seconds. Every third visitor has left by then.
+
+## What I tried
+
+I moved 200 photos to each of the three places and opened the front page from five cities:
+
+| Place | First photo | Cost a month | Work to move |
+| --- | ---: | ---: | --- |
+| Our own server | 2.1 s | 0 euros | one day |
+| Storage with a cache | 0.6 s | 14 euros | two days |
+| Photo service | 0.4 s | 79 euros | three days |
+
+## What I could not find out
+
+- How many photos come next year. I counted with 3,000 more.
+- Whether the old addresses are printed anywhere. If they are, they have to keep working.`;
+
+const PHOTO_REPLY = `## Moving back later
+
+Yes, you can go back, and it is **cheapest from the storage**: the files keep their names there.
+
+| From | Time to go back | What is lost |
+| --- | ---: | --- |
+| Our own server | none | nothing |
+| Storage with a cache | half a day | nothing |
+| Photo service | two days | the crops made there |
+
+The photo service keeps its crops under its own addresses. **Those stop working** on the day the contract ends.`;
+
 /** Questions that a person can ask back on: the agent answers and shows the card again. */
+const later = { when: "later" };
+/** Steps, checks and decisions that wait, and more of them for when there is time. */
+export const BOX_CHATS: ReadonlyArray<ShowcaseChat> = [
+  {
+    title: "Fix the login form",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Fix the login form and get it ready to ship.",
+        steps: [
+          {
+            say: "The form keeps the address now when the password is wrong. The tests pass, and the change is in a pull request.",
+          },
+          {
+            flags: [
+              {
+                kind: "do",
+                when: "now",
+                text: "Merge the login fix",
+                why: "The release starts from the main branch, so it waits for this. The checks passed.",
+                url: "https://github.com/acme/web/pull/212",
+                merge: true,
+              },
+              {
+                kind: "do",
+                ...later,
+                text: "Sign in to the package registry again",
+                why: "Your sign-in ends on Friday. Without it the next release cannot be published.",
+                command: "npm login --scope=@acme --registry=https://registry.example.com",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Write to the first customers",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "finished",
+    turns: [
+      {
+        user: "Draft the letter to our first customers.",
+        steps: [
+          {
+            show: {
+              id: "letter",
+              title: "The letter",
+              items: [
+                {
+                  id: "draft",
+                  caption: "Draft",
+                  markdown:
+                    "### Thank you for being early\n\nYou ordered in our first week. As a small thank you, your next parcel travels for free.\n\nThe offer runs until the end of March. You do not need a code.\n\nSam from Acme",
+                },
+              ],
+            },
+          },
+          { say: "The letter is short and names one offer. I found 214 addresses." },
+          {
+            flags: [
+              {
+                kind: "check",
+                ...later,
+                text: "Read the letter to our first customers",
+                why: "It goes to 214 people. Nothing is sent before you accept it.",
+                about: "letter",
+              },
+            ],
+          },
+          {
+            ask: {
+              later: true,
+              questions: [
+                {
+                  id: "sender",
+                  header: "Sender",
+                  question: "Whose name should the letter carry?",
+                  options: [
+                    { label: "Sam", description: "Customers know the name from the parcels." },
+                    { label: "The Acme team", description: "It stays right when people change." },
+                  ],
+                },
+              ],
+            },
+          },
+          { say: "The letter is ready." },
+        ],
+      },
+    ],
+  },
+];
+
 export const ASK_BACK_CHATS: ReadonlyArray<ShowcaseChat> = [
+  {
+    title: "Move the product photos",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Releases are slow because of the photos. Where should they live?",
+        steps: [
+          {
+            show: {
+              id: "photo-plans",
+              title: "The three plans",
+              items: [
+                {
+                  id: "server",
+                  caption: "Our own server",
+                  markdown:
+                    "### Our own server\n\n1. Copy the photos to a second folder.\n2. Point the shop at it.\n3. Leave them out of each release.",
+                },
+                {
+                  id: "storage",
+                  caption: "Storage with a cache",
+                  markdown:
+                    "### Storage with a cache\n\n1. Open the storage and copy the photos.\n2. Send the old addresses to the new ones.\n3. Take the photos out of the code.",
+                },
+                {
+                  id: "service",
+                  caption: "Photo service",
+                  markdown:
+                    "### Photo service\n\n1. Sign the contract for a year.\n2. Let the service fetch every photo.\n3. Change each page to ask for the size it needs.",
+                },
+              ],
+            },
+          },
+          { say: PHOTO_REPORT },
+          askBack(
+            [
+              { say: "I'll look at what it takes to go back." },
+              {
+                run: {
+                  title: "Count the pages that name a photo",
+                  command: "rg --count photos src",
+                  output: "src/pages/product.tsx:4\nsrc/pages/front.tsx:2\n",
+                },
+              },
+              {
+                run: {
+                  title: "Look for printed addresses",
+                  command: "rg photos docs/print",
+                  output: "docs/print/flyer.md: https://shop.example.com/photos/tent.jpg\n",
+                },
+              },
+              {
+                run: {
+                  title: "Read the contract of the photo service",
+                  command: "cat docs/contracts/photo-service.md",
+                  output: "The contract runs for a year.\n",
+                },
+              },
+              { pause: 5 },
+              { say: PHOTO_REPLY },
+            ],
+            [
+              {
+                id: "photos",
+                header: "Product photos",
+                question: "Where should the shop keep its product photos?",
+                about: "photo-plans",
+                evidence: {
+                  reason:
+                    "This decides how long a release takes and what a visitor on a phone waits for. If nobody answers, the photos stay in the code and releases stay at eleven minutes.",
+                  blocks: [
+                    {
+                      _tag: "table",
+                      title: "Cost over three years",
+                      columns: ["Place", "First year", "Three years"],
+                      columnStyles: ["text", "number", "number"],
+                      rows: [
+                        ["Our own server", "0 euros", "0 euros"],
+                        ["Storage with a cache", "168 euros", "504 euros"],
+                        ["Photo service", "948 euros", "2,844 euros"],
+                      ],
+                    },
+                  ],
+                },
+                options: [
+                  {
+                    label: "Our own server",
+                    shows: "server",
+                    description:
+                      "Costs nothing and is done in a day. Releases take two minutes. Visitors far away still wait about two seconds for the first photo, and a busy day slows the photos and the shop together. We also have to make our own copies, which nobody does today.",
+                  },
+                  {
+                    label: "Storage with a cache",
+                    shows: "storage",
+                    recommended: true,
+                    description:
+                      "Costs 14 euros a month and takes two days. The first photo is there in about half a second everywhere, and releases take two minutes. The old addresses need a rule that sends them on. If that rule is ever lost, links in old newsletters show no photo.",
+                  },
+                  {
+                    label: "Photo service",
+                    shows: "service",
+                    description:
+                      "Costs 79 euros a month with a contract for a year and takes three days. It cuts every photo to the size a phone needs, so it is the fastest. Leaving it later is the hardest of the three, because the cut photos stay with the service.",
+                  },
+                ],
+              },
+            ],
+          ),
+          { say: "The photos have moved." },
+        ],
+      },
+    ],
+  },
   {
     title: "Clean up the old branches",
     project: "web",

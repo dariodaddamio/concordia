@@ -52,6 +52,39 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+/** Drivers whose windows limit the whole account. Others report pools of models. */
+export const hasPlanWindows = (driver: string | undefined) =>
+  driver === "codex" || driver === "claudeAgent";
+
+export const usageWindowHasReset = (
+  window: Pick<ServerProviderUsageWindow, "resetsAt">,
+  now: number,
+) => window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now;
+
+/** The used-up window that holds the whole plan longest. Extra usage can still pay for work. */
+export function spentPlanWindow(
+  driver: string | undefined,
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): ServerProviderUsageWindow | undefined {
+  if (!hasPlanWindows(driver) || limits === undefined) return undefined;
+  const spent = planUsageWindows(driver, limits.windows).filter(
+    (window) =>
+      (window.kind === "session" || window.kind === "weekly" || driver === "codex") &&
+      window.usedPercent >= 100 &&
+      window.modelIds === undefined &&
+      windowLimitsModel(window, null) &&
+      !usageWindowHasReset(window, now),
+  );
+  if (spent.length === 0) return undefined;
+  return spent.reduce((latest, window) =>
+    window.resetsAt === undefined ||
+    (latest.resetsAt !== undefined && Date.parse(window.resetsAt) > Date.parse(latest.resetsAt))
+      ? window
+      : latest,
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,

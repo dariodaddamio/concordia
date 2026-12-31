@@ -36,6 +36,7 @@ export interface PullRequestTestThread {
   readonly archivedAt: string | null;
   readonly settledOverride: OrchestrationV2ThreadShell["settledOverride"];
   readonly settledAt: string | null;
+  readonly laterItems?: OrchestrationV2ThreadShell["laterItems"];
 }
 
 export function v2PullRequestThread(thread: PullRequestTestThread): OrchestrationV2ThreadShell {

@@ -120,6 +120,7 @@ async function play(step) {
   for (const [name, input] of [
     ["show_beside_chat", step.show && showInput(cwd, step.show)],
     ["send_to_user", step.send],
+    ...(step.flags ?? []).map((input) => ["flag_attention", input]),
     ["ask_question", step.native ? undefined : step.ask],
   ]) {
     if (input === undefined) continue;

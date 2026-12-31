@@ -10,6 +10,7 @@ import {
 } from "@concordia/contracts";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  choseClaudeResumeAnswer,
   isClaudeResumeCompactionQuestion,
   resumeCompactionAvailableAtMs,
 } from "@concordia/shared/claudeCompaction";
@@ -288,7 +289,7 @@ export function hasDismissedResumeCompaction(
     return Object.entries(answers).some(
       ([question, answer]) =>
         isClaudeResumeCompactionQuestion(question) &&
-        answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+        choseClaudeResumeAnswer(answer, CLAUDE_RESUME_COMPACTION_NEVER_ANSWER),
     );
   });
 }

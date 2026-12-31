@@ -1,8 +1,11 @@
-import { type RuntimeRequestId, type ScopedThreadRef } from "@concordia/contracts";
+import {
+  type OrchestrationV2UserInputQuestion,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+} from "@concordia/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { T, useGT, useLocale } from "gt-react";
 import {
-  Fragment,
   memo,
   use,
   useEffect,
@@ -11,42 +14,39 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ClipboardEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
+import { ArrowLeftIcon, ArrowRightIcon, BookOpenTextIcon } from "lucide-react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
 import {
   resolvePendingUserInputAnswer,
-  takesOptionsWithText,
   type PendingUserInputDraftAnswer,
 } from "@concordia/client-runtime/state/pending-user-input";
+import type { ProviderMentionSkill } from "@concordia/client-runtime/providerSkills";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
 import { Input } from "../ui/input";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Kbd } from "../ui/kbd";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
+import { closeLaterItem } from "../../questionAttachments";
 import { ComposerBanner } from "./ComposerBanner";
-import { DecisionEvidence, type DecisionEvidenceContext } from "./DecisionEvidence";
+import { StepDetails, useStepAnswer } from "./StepDetails";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
 } from "../../hooks/useSoftwareKeyboardOpen";
-import { ChevronsUpDownIcon, PanelRightIcon } from "lucide-react";
-import { DecisionMoreButton, DecisionScroll } from "./DecisionScroll";
-import { optionTexts, questionHasDetails, shownOptionTexts } from "./questionDetails.logic";
-import type { ProviderMentionSkill } from "@concordia/client-runtime/providerSkills";
-import { QuestionContextNote } from "./QuestionContextNote";
+import { QuestionExchanges, TakeBackButton, type ReplyState } from "./QuestionExchanges";
 import { QuestionNavigation, type QuestionPosition } from "./QuestionNavigation";
-import type { QuestionContext } from "./questionContext.logic";
+import { type ClarificationExchange, optionTexts } from "./questionContext.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { observeResize } from "~/lib/observeResize";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -58,15 +58,32 @@ type ClarificationPasteHandler = (
   insertText: (value: string) => void,
 ) => void;
 
+/** What there is to know about the question in view, beside the chat or over the card. */
+export interface QuestionContextAccess {
+  readonly titles: ReadonlyArray<string>;
+  readonly pageId: string;
+  readonly shown: boolean;
+  readonly onToggle: () => void;
+  /** Set where there is no room beside the chat: the page then lies over the question. */
+  readonly page?: ReactNode;
+  readonly onChooseOption: (option: OrchestrationV2UserInputQuestion["options"][number]) => void;
+}
+
+/** What the user asked back on the card and what became of it. */
+export interface QuestionClarification {
+  readonly exchanges: ReadonlyArray<ClarificationExchange>;
+  readonly state: ReplyState;
+  /** While the last one is on its way to the server. */
+  readonly sending?: boolean | undefined;
+  readonly stepsRef?: ((host: HTMLElement | null) => void) | undefined;
+  readonly onAnswerWithAskedText?: (() => void) | undefined;
+}
+
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];
-  clarificationReplies?: ReadonlyArray<string> | undefined;
-  onAnswerWithAskedText?: (() => void) | undefined;
-  questionContext?: QuestionContext | undefined;
+  clarification?: QuestionClarification | undefined;
+  context?: QuestionContextAccess | undefined;
   chatSkills?: ReadonlyArray<ProviderMentionSkill> | undefined;
-  onLoadQuestionContext?: ((gapSeamItemId: string | undefined) => void) | undefined;
-  onOpenQuestionContext?: (() => void) | undefined;
-  decisionEvidenceContext?: DecisionEvidenceContext | undefined;
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled?: boolean;
@@ -75,26 +92,31 @@ interface PendingUserInputPanelProps {
   questionIndex: number;
   /** Set while more than one question waits in the chat. */
   navigation?: QuestionPosition | undefined;
-  explicitAnswer?: boolean;
+  /** Puts the card away when it changes to something else, for a place in the chat to show. */
+  chatWantedBy?: string | null | undefined;
   onAskQuestion?: ((questionId: string, text: string) => Promise<boolean>) | undefined;
   /** Set while the question can be left open on purpose. */
   onSkip?: (() => void) | undefined;
   onPasteClarification?: ClarificationPasteHandler | undefined;
-  /** False when the option could not be taken; the panel then neither selects nor advances. */
-  onToggleOption: (questionId: string, optionValue: string) => boolean;
+  onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
   pendingUserInputs,
-  clarificationReplies,
-  onAnswerWithAskedText,
-  questionContext,
+  ...props
+}: PendingUserInputPanelProps) {
+  const prompt = pendingUserInputs[0];
+  if (!prompt) return null;
+  return <QuestionCard prompt={prompt} {...props} />;
+});
+
+function QuestionCard({
+  prompt,
+  clarification,
+  context,
   chatSkills,
-  onLoadQuestionContext,
-  onOpenQuestionContext,
-  decisionEvidenceContext,
   cwd,
   threadRef,
   disabled = false,
@@ -102,318 +124,88 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   answers,
   questionIndex,
   navigation,
-  explicitAnswer = false,
+  chatWantedBy = null,
   onAskQuestion,
   onSkip,
   onPasteClarification,
   onToggleOption,
   onAdvance,
   onDismiss,
-}: PendingUserInputPanelProps) {
-  if (pendingUserInputs.length === 0) return null;
-  const activePrompt = pendingUserInputs[0];
-  if (!activePrompt) return null;
-
-  return (
-    <ComposerPendingUserInputCard
-      key={activePrompt.requestId}
-      prompt={activePrompt}
-      clarificationReplies={clarificationReplies}
-      onAnswerWithAskedText={onAnswerWithAskedText}
-      questionContext={questionContext}
-      chatSkills={chatSkills}
-      onLoadQuestionContext={onLoadQuestionContext}
-      onOpenQuestionContext={onOpenQuestionContext}
-      decisionEvidenceContext={decisionEvidenceContext}
-      cwd={cwd}
-      threadRef={threadRef}
-      disabled={disabled}
-      isResponding={respondingRequestIds.includes(activePrompt.requestId)}
-      answers={answers}
-      questionIndex={questionIndex}
-      navigation={navigation}
-      explicitAnswer={explicitAnswer}
-      onAskQuestion={onAskQuestion}
-      onSkip={onSkip}
-      onPasteClarification={onPasteClarification}
-      onToggleOption={onToggleOption}
-      onAdvance={onAdvance}
-      onDismiss={onDismiss}
-    />
-  );
-});
-
-const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
-  prompt,
-  clarificationReplies,
-  onAnswerWithAskedText,
-  questionContext,
-  chatSkills,
-  onLoadQuestionContext,
-  onOpenQuestionContext,
-  decisionEvidenceContext,
-  cwd,
-  threadRef,
-  disabled,
-  isResponding,
-  answers,
-  questionIndex,
-  navigation,
-  explicitAnswer = false,
-  onAskQuestion,
-  onSkip,
-  onPasteClarification,
-  onToggleOption,
-  onAdvance,
-  onDismiss,
-}: {
-  prompt: PendingUserInput;
-  clarificationReplies?: ReadonlyArray<string> | undefined;
-  onAnswerWithAskedText?: (() => void) | undefined;
-  questionContext?: QuestionContext | undefined;
-  chatSkills?: ReadonlyArray<ProviderMentionSkill> | undefined;
-  onLoadQuestionContext?: ((gapSeamItemId: string | undefined) => void) | undefined;
-  onOpenQuestionContext?: (() => void) | undefined;
-  decisionEvidenceContext?: DecisionEvidenceContext | undefined;
-  cwd: string | undefined;
-  threadRef: ScopedThreadRef;
-  disabled: boolean;
-  isResponding: boolean;
-  answers: Record<string, PendingUserInputDraftAnswer>;
-  questionIndex: number;
-  /** Set while more than one question waits in the chat. */
-  navigation?: QuestionPosition | undefined;
-  explicitAnswer?: boolean;
-  onAskQuestion?: ((questionId: string, text: string) => Promise<boolean>) | undefined;
-  /** Set while the question can be left open on purpose. */
-  onSkip?: (() => void) | undefined;
-  onPasteClarification?: ClarificationPasteHandler | undefined;
-  onToggleOption: (questionId: string, optionValue: string) => boolean;
-  onAdvance: () => void;
-  onDismiss: (requestId: RuntimeRequestId) => void;
+}: Omit<PendingUserInputPanelProps, "pendingUserInputs"> & {
+  readonly prompt: PendingUserInput;
 }) {
   const gt = useGT();
-  const locale = useLocale();
+  const isResponding = respondingRequestIds.includes(prompt.requestId);
   // Message-mode requests remain answerable after their provider turn ends.
-  const canRespond = prompt.responseCapability !== "not_resumable";
-  const responseDisabled = disabled || isResponding || !canRespond;
-  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const responseDisabled =
+    disabled || isResponding || prompt.responseCapability === "not_resumable";
   const cardRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
-  const optionsRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const [bodyCut, setBodyCut] = useState(false);
-  const measureBody = useStableCallback(() => {
-    const body = bodyRef.current;
-    if (body) setBodyCut(body.scrollHeight - body.clientHeight - body.scrollTop > 2);
-  });
   const questionTextId = useId();
   const questionCount = prompt.questions.length;
-  const advance = useStableCallback(onAdvance);
-  const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
-    questionId: string;
-    optionValue: string;
-  } | null>(null);
-  const [taller, setTaller] = useState(false);
-  const [evidenceCut, setEvidenceCut] = useState(false);
-  const [focusedChoice, setFocusedChoice] = useState<string | null>(null);
-  const [expandedMobileQuestionId, setExpandedMobileQuestionId] = useState<string | null>(null);
-  const [collapsedQuestionId, setCollapsedQuestionId] = useState<string | null>(null);
-  // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
-  const activeQuestion = progress.activeQuestion;
-  const textReplacesOptions =
-    progress.customAnswer.trim().length > 0 &&
-    !(activeQuestion && takesOptionsWithText(activeQuestion));
-  // Read before later hooks to preserve the question's compiler cache.
-  const draftSelectedOptions = activeQuestion?.options.map(
-    (option) =>
-      !textReplacesOptions && progress.selectedOptionValues.includes(option.value ?? option.label),
-  );
-  const isCollapsed = collapsedQuestionId !== null && collapsedQuestionId === activeQuestion?.id;
+  const { activeQuestion } = progress;
+  // An agent that asks again under a new id goes on with the same card.
+  const activeQuestionKey = activeQuestion
+    ? `${prompt.firstRequestId ?? prompt.requestId}:${activeQuestion.id}`
+    : undefined;
 
-  if (
-    optimisticSingleSelect &&
-    activeQuestion &&
-    !activeQuestion.multiSelect &&
-    (optimisticSingleSelect.questionId !== activeQuestion.id ||
-      (!textReplacesOptions &&
-        progress.selectedOptionValues.includes(optimisticSingleSelect.optionValue)))
-  ) {
-    setOptimisticSingleSelect(null);
+  const [putAwayQuestionKey, setPutAwayQuestionKey] = useState<string | null>(null);
+  const [seenChatWish, setSeenChatWish] = useState(chatWantedBy);
+  if (seenChatWish !== chatWantedBy) {
+    setSeenChatWish(chatWantedBy);
+    if (chatWantedBy !== null && activeQuestionKey !== undefined) {
+      setPutAwayQuestionKey(activeQuestionKey);
+    }
   }
+  const isPutAway = putAwayQuestionKey !== null && putAwayQuestionKey === activeQuestionKey;
+  const contextOver = !isPutAway && context?.shown === true ? context.page : undefined;
 
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- clears the auto-advance timer when the question changes, input is disabled, or the panel unmounts
-  useEffect(() => {
-    const clearAutoAdvance = () => {
-      if (autoAdvanceTimerRef.current !== null) {
-        window.clearTimeout(autoAdvanceTimerRef.current);
-        autoAdvanceTimerRef.current = null;
-      }
-    };
-    if (disabled || activeQuestion?.id === undefined) clearAutoAdvance();
-    return clearAutoAdvance;
-  }, [activeQuestion?.id, disabled]);
-
-  const activeQuestionId = activeQuestion?.id;
-  const showAbout = useStableCallback((optionValue?: string) => {
-    if (activeQuestion?.about === undefined) return;
-    const shows = activeQuestion.options.find(
-      (option) => (option.value ?? option.label) === optionValue,
-    )?.shows;
-    if (optionValue !== undefined && shows === undefined) return;
-    decisionEvidenceContext?.onShowAbout?.(prompt.requestId, activeQuestion, shows);
-  });
-  const details =
-    activeQuestion && questionHasDetails(activeQuestion)
-      ? decisionEvidenceContext?.details
-      : undefined;
-  const detailsBeside = details !== undefined;
-  const presentQuestion = useStableCallback((withDetails: boolean) => {
-    if (!activeQuestion) return;
-    // What an option means is worth more than its long text, so it goes in front.
-    const optionsShow = activeQuestion.options.some((option) => option.shows !== undefined);
-    if (!optionsShow) showAbout();
-    if (withDetails) details?.present(prompt.requestId, activeQuestion);
-    else decisionEvidenceContext?.details?.retire();
-    if (optionsShow) showAbout();
-  });
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- puts a new question's details, and what it is about, beside the chat
-  useEffect(() => {
-    if (activeQuestionId !== undefined) presentQuestion(detailsBeside);
-  }, [activeQuestionId, detailsBeside, presentQuestion]);
-
-  // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
-
-  const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (disabled || isResponding) return;
-    showAbout(optionValue);
-    if (activeQuestion?.multiSelect || explicitAnswer) {
-      onToggleOption(questionId, optionValue);
-      return;
-    }
-    if (!onToggleOption(questionId, optionValue)) return;
-    setOptimisticSingleSelect({ questionId, optionValue });
-    if (autoAdvanceTimerRef.current !== null) {
-      window.clearTimeout(autoAdvanceTimerRef.current);
-    }
-    autoAdvanceTimerRef.current = window.setTimeout(() => {
-      autoAdvanceTimerRef.current = null;
-      const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
-      flushSync(advance);
-      // The next question's options replace the focused one, so focus would fall to <body>.
-      const options = optionsRef.current;
-      if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
-      (
-        options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        options.querySelector<HTMLElement>("button")
-      )?.focus();
-    }, 200);
-  };
-
-  const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
-  const skipFromShortcut = useEffectEvent(() => onSkip?.());
-  const backgroundThread = use(BackgroundThreadContext);
-  const shortcutOptionCount =
-    activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
-      ? Math.min(activeQuestion.options.length, 9)
-      : 0;
-  const skipShortcut =
-    onSkip !== undefined && !responseDisabled && !isCollapsed && !backgroundThread;
-  const answerBoxFocused = useSyncExternalStore(
-    (onChange) => subscribeToDocumentFocus(ownerDocument, onChange),
-    () => isComposerEditorElement(ownerDocument.activeElement),
-  );
-  const shortcutBadgePrefix =
-    shortcutOptionCount > 0 && answerBoxFocused
-      ? isMacPlatform(navigator.platform)
-        ? "⌥"
-        : "Alt+"
-      : "";
-
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
-  useEffect(() => {
-    if (!activeQuestion || (shortcutOptionCount === 0 && !skipShortcut)) return;
-    const handler = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      const target = event.target;
-      if (isInSideChatPane(target)) return;
-      // Focus starts in the answer box, where a bare digit types, so a modifier selects there.
-      let digit: number;
-      if (isComposerEditorElement(target)) {
-        digit = answerBoxShortcutDigit(event);
-      } else {
-        if (event.metaKey || event.ctrlKey || event.altKey) return;
-        if (isEditableFocused(target)) return;
-        if (
-          target instanceof HTMLElement &&
-          target.closest(
-            '[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-          )
-        ) {
-          return;
-        }
-        digit = Number.parseInt(event.key, 10);
-      }
-      if (digit === 0 && skipShortcut) {
-        event.preventDefault();
-        if (!event.repeat) skipFromShortcut();
-        return;
-      }
-      if (Number.isNaN(digit) || digit < 1 || digit > shortcutOptionCount) return;
-      const optionIndex = digit - 1;
-      if (optionIndex >= activeQuestion.options.length) return;
-      const option = activeQuestion.options[optionIndex];
-      if (!option) return;
-      event.preventDefault();
-      if (event.repeat) return;
-      selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
-    };
-    ownerDocument.addEventListener("keydown", handler);
-    return () => ownerDocument.removeEventListener("keydown", handler);
-  }, [activeQuestion, shortcutOptionCount, skipShortcut, ownerDocument]);
-
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- keeps the attached card within the measured space above its composer
+  const answeredFromOption = useRef<string>(undefined);
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- keeps the DOM focus on the options when Enter on one brought the next question
   useLayoutEffect(() => {
-    const card = cardRef.current;
-    const cardHeader = headerRef.current;
-    const column = card?.closest("[data-chat-column]");
-    // Another question brings other parts to observe.
-    if (isCollapsed || activeQuestionId === undefined || !card || !cardHeader || !column) return;
-    const chatHeader = column.querySelector("[data-chat-header]");
-    const form = column.querySelector("[data-chat-composer-form]");
-    const window = card.ownerDocument.defaultView;
-    const measure = () => {
-      const top = chatHeader?.getBoundingClientRect().bottom ?? column.getBoundingClientRect().top;
-      const room = card.getBoundingClientRect().bottom - top - cardHeader.offsetHeight - 3;
-      card.style.setProperty("--decision-tall-room", `${Math.max(0, Math.floor(room))}px`);
-      // The chat keeps room for its last lines. A window too low for both gives it to the card.
-      card.style.setProperty(
-        "--decision-room",
-        `${Math.floor(Math.max(Math.min(room, 160), room - CHAT_ROOM_PX))}px`,
-      );
-      measureBody();
-    };
-    measure();
-    const body = bodyRef.current;
-    const stopObserving = observeResize(
-      [column, cardHeader, ...(form ? [form] : []), ...(body ? [body, ...body.children] : [])],
-      measure,
+    if (
+      answeredFromOption.current === undefined ||
+      answeredFromOption.current === activeQuestionKey
+    )
+      return;
+    answeredFromOption.current = undefined;
+    cardRef.current?.querySelector<HTMLElement>("[data-decision-option]")?.focus();
+  }, [activeQuestionKey]);
+  const chooseOption = (questionId: string, optionValue: string) => {
+    if (responseDisabled) return;
+    const option = activeQuestion?.options.find(
+      (candidate) => (candidate.value ?? candidate.label) === optionValue,
     );
-    window?.addEventListener("resize", measure);
-    return () => {
-      stopObserving();
-      window?.removeEventListener("resize", measure);
-      card.style.removeProperty("--decision-tall-room");
-      card.style.removeProperty("--decision-room");
-    };
-  }, [isCollapsed, measureBody, activeQuestionId]);
+    const taken = progress.selectedOptionValues.includes(optionValue);
+    onToggleOption(questionId, optionValue);
+    if (option && !taken) context?.onChooseOption(option);
+  };
+  const backgroundThread = use(BackgroundThreadContext);
+  // Under its context the question is out of sight, and an answer cannot be changed.
+  const takesShortcuts =
+    !responseDisabled && !isPutAway && contextOver === undefined && !backgroundThread;
+  const shortcutOptionCount =
+    activeQuestion && takesShortcuts ? Math.min(activeQuestion.options.length, 9) : 0;
+  useQuestionShortcuts({
+    cardRef,
+    optionCount: shortcutOptionCount,
+    onChoose: (index) => {
+      const option = activeQuestion?.options[index];
+      if (activeQuestion && option) chooseOption(activeQuestion.id, option.value ?? option.label);
+    },
+    onEnter: takesShortcuts && progress.canAdvance ? onAdvance : undefined,
+    onSkip: takesShortcuts ? onSkip : undefined,
+  });
+  useColumnLimit(cardRef, !isPutAway && activeQuestionKey !== undefined);
 
-  if (!activeQuestion) {
-    return null;
-  }
+  if (!activeQuestion) return null;
 
+  const header =
+    activeQuestion.step === undefined
+      ? activeQuestion.header
+      : activeQuestion.step.kind === "do"
+        ? gt({ context: "heading of a step for the user" })`To do`
+        : gt({ context: "heading of something for the user to look at" })`To check`;
   const promptDirection = markdownProseDirection(
     prompt.questions
       .flatMap((question) => [
@@ -423,18 +215,225 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ])
       .join(" "),
   );
-  const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  // The repeated card may leave out the question it was about; the exchange then stands on the first.
+  const exchanges = (clarification?.exchanges ?? []).filter(
+    ({ questionId }) =>
+      questionId === activeQuestion.id ||
+      (progress.questionIndex === 0 && !prompt.questions.some(({ id }) => id === questionId)),
+  );
+  const askedLast = exchanges.at(-1);
+  const takeBack =
+    clarification?.onAnswerWithAskedText &&
+    askedLast?.questionId === activeQuestion.id &&
+    askedLast === clarification.exchanges.at(-1) &&
+    activeQuestion.allowCustomAnswer !== false ? (
+      <TakeBackButton
+        sendsAnswer={questionCount === 1}
+        disabled={responseDisabled}
+        // Text typed since then would be lost. The button keeps its place, so typing moves nothing.
+        hidden={progress.customAnswer.trim() !== ""}
+        onClick={clarification.onAnswerWithAskedText}
+      />
+    ) : null;
 
-  const asked = prompt.previousClarification;
-  const askedHere = asked?.questionId === activeQuestion.id;
-  // The repeated card may leave out the question it was about; the reply then stands on the first.
-  const clarification =
-    askedHere ||
-    (progress.questionIndex === 0 &&
-      !prompt.questions.some((question) => question.id === asked?.questionId))
-      ? asked
-      : undefined;
-  const compactClarification = Boolean(clarification && !taller);
+  return (
+    <div
+      ref={cardRef}
+      dir={promptDirection}
+      data-question-card={isPutAway ? "away" : "expanded"}
+      data-pending-user-input-options={shortcutOptionCount > 0 ? shortcutOptionCount : undefined}
+      className="flex min-h-0 flex-col"
+    >
+      <div className="flex shrink-0 items-center pe-2">
+        <ComposerBanner.Row
+          render={<button type="button" />}
+          aria-expanded={!isPutAway}
+          title={isPutAway ? gt`Show the question` : gt`Put the question away and read the chat`}
+          data-pending-user-input-toggle={isPutAway ? "collapsed" : "expanded"}
+          onClick={() => {
+            // One for later waits in its list, not above the message box.
+            if (prompt.later) closeLaterItem(threadRef);
+            else setPutAwayQuestionKey(isPutAway ? null : (activeQuestionKey ?? null));
+          }}
+          className={cn(
+            "min-h-11 min-w-0 flex-1 ps-1 pe-3 py-1.5 sm:min-h-0 sm:ps-4",
+            navigation && "pe-0 sm:pe-1",
+          )}
+        >
+          <ComposerBanner.Content>
+            <span
+              className={cn("truncate text-muted-foreground", isPutAway && "max-w-1/2")}
+              dir={textDirection(header)}
+            >
+              {header}
+            </span>
+            <ComposerBanner.Separator />
+            {isPutAway ? (
+              <span
+                className="min-w-0 flex-1 truncate text-start text-foreground"
+                dir={markdownProseDirection(activeQuestion.question)}
+              >
+                {activeQuestion.question}
+              </span>
+            ) : (
+              <AskedTime createdAt={prompt.createdAt} />
+            )}
+          </ComposerBanner.Content>
+          <ComposerBanner.Actions className="gap-0">
+            <ComposerBanner.ToggleIcon expanded={!isPutAway} />
+          </ComposerBanner.Actions>
+        </ComposerBanner.Row>
+        {navigation ? <QuestionNavigation {...navigation} disabled={isResponding} /> : null}
+        {prompt.dismissible ? (
+          <SharedTooltipTrigger
+            label={gt`Dismiss question without answering`}
+            render={
+              <ComposerBanner.Dismiss
+                type="button"
+                aria-label={gt`Dismiss question without answering`}
+                disabled={isResponding}
+                data-pending-user-input-dismiss
+                className="min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0"
+                onClick={() => onDismiss(prompt.requestId)}
+              />
+            }
+          />
+        ) : null}
+      </div>
+      {isPutAway ? null : (
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            // Another question starts at its top.
+            key={activeQuestionKey}
+            role="region"
+            aria-label={header}
+            tabIndex={0}
+            // The message box takes no text then.
+            data-workspace-focus-default={
+              activeQuestion.allowCustomAnswer === false ? true : undefined
+            }
+            inert={contextOver !== undefined}
+            // The card moves its own content only when the user does; see `QuestionExchanges`.
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-4 outline-none [overflow-anchor:none] wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset sm:px-5.5",
+              // Out of the flow, so that the card is as tall as the context that lies over it.
+              contextOver !== undefined && "invisible absolute inset-0",
+            )}
+          >
+            <CardNotes
+              prompt={prompt}
+              answers={answers}
+              progress={progress}
+              navigation={navigation}
+              questionIndex={questionIndex}
+              skipPossible={onSkip !== undefined}
+            />
+            <QuestionText
+              id={questionTextId}
+              prompt={prompt}
+              question={activeQuestion.question}
+              cwd={cwd}
+              threadRef={threadRef}
+              align={promptDirection === "rtl" ? "text-right" : "text-left"}
+            />
+            {answers[activeQuestion.id]?.skipped ? (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">
+                <T>You left this question open. The agent is told that you skipped it.</T>
+              </p>
+            ) : null}
+            {activeQuestion.evidence?.reason ? (
+              <p className="mt-2 text-sm whitespace-pre-wrap text-foreground">
+                {activeQuestion.evidence.reason}
+              </p>
+            ) : null}
+            {activeQuestion.step ? (
+              <StepDetails step={activeQuestion.step} className="mt-3" />
+            ) : null}
+            {context ? <ContextRow context={context} /> : null}
+            {exchanges.length > 0 ? (
+              <SteadyBelow className="mt-4">
+                <QuestionExchanges
+                  exchanges={exchanges}
+                  state={
+                    askedLast === clarification?.exchanges.at(-1)
+                      ? (clarification?.state ?? "done")
+                      : "done"
+                  }
+                  sending={clarification?.sending === true}
+                  stepsRef={clarification?.stepsRef}
+                  takeBack={takeBack}
+                  cwd={cwd}
+                  threadRef={threadRef}
+                  skills={chatSkills}
+                />
+              </SteadyBelow>
+            ) : null}
+            <QuestionOptions
+              question={activeQuestion}
+              labelledBy={questionTextId}
+              selectedValues={progress.selectedOptionValues}
+              shortcutCount={shortcutOptionCount}
+              disabled={responseDisabled}
+              cwd={cwd}
+              threadRef={threadRef}
+              onChoose={(value) => chooseOption(activeQuestion.id, value)}
+              onAdvance={() => {
+                answeredFromOption.current = activeQuestionKey;
+                onAdvance();
+              }}
+            />
+            {onAskQuestion && activeQuestion.allowCustomAnswer === false ? (
+              <ChoiceOnlyClarification
+                key={activeQuestionKey}
+                disabled={responseDisabled || clarification?.state === "replying"}
+                onAsk={(text) => onAskQuestion(activeQuestion.id, text)}
+                onPaste={onPasteClarification}
+                onAnswer={onAdvance}
+              />
+            ) : null}
+          </div>
+          {contextOver === undefined ? null : (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="shrink-0 border-b border-border/60 px-2 pb-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="max-sm:min-h-11"
+                  onClick={context?.onToggle}
+                >
+                  <ArrowLeftIcon aria-hidden className="rtl:rotate-180" />
+                  <T>Back to the question</T>
+                </Button>
+              </div>
+              {contextOver}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What concerns the card as a whole, when it has several questions. */
+function CardNotes({
+  prompt,
+  answers,
+  progress,
+  navigation,
+  questionIndex,
+  skipPossible,
+}: {
+  readonly prompt: PendingUserInput;
+  readonly answers: Record<string, PendingUserInputDraftAnswer>;
+  readonly progress: ReturnType<typeof derivePendingUserInputProgress>;
+  readonly navigation: QuestionPosition | undefined;
+  readonly questionIndex: number;
+  readonly skipPossible: boolean;
+}) {
+  const gt = useGT();
+  const questionCount = prompt.questions.length;
+  if (questionCount < 2) return null;
   // The last question sends every answer, so it says which one is still missing.
   const missingIndex =
     progress.isLastQuestion && progress.canAdvance && !progress.isComplete
@@ -450,628 +449,406 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ? null
       : (navigation?.position ?? questionIndex + 1) - questionIndex + missingIndex;
   // One button sends the whole card, also text that was only typed and left behind with the arrows.
-  const alsoSent =
-    progress.isLastQuestion && progress.isComplete
-      ? prompt.questions.slice(0, -1).flatMap((question) => {
-          const draft = answers[question.id];
-          if (draft?.skipped)
-            return [
-              {
-                id: question.id,
-                header: question.header,
-                answer: gt({ context: "a question left open" })`Skipped`,
-              },
-            ];
-          if (resolvePendingUserInputAnswer(question, draft) === null) return [];
-          const typed = draft?.customAnswer?.trim();
-          const chosen = question.options
+  // There before this one has an answer, so that choosing one moves nothing.
+  const alsoSent = progress.isLastQuestion
+    ? prompt.questions.slice(0, -1).flatMap((question) => {
+        const draft = answers[question.id];
+        const entry = { id: question.id, header: question.header };
+        if (draft?.skipped)
+          return [{ ...entry, answer: gt({ context: "a question left open" })`Skipped` }];
+        if (resolvePendingUserInputAnswer(question, draft) === null) return [];
+        const typed = draft?.customAnswer?.trim();
+        // Typed text is quoted, so that a half-finished note stands out.
+        const parts = [
+          ...question.options
             .filter((option) => draft?.selectedOptionValues?.includes(option.value ?? option.label))
-            .map((option) => option.label);
-          // Typed text is quoted, so that a half-finished note stands out.
-          const parts = [
-            ...(typed && !takesOptionsWithText(question) ? [] : chosen),
-            ...(typed ? [`“${typed}”`] : []),
-          ];
-          const answer = parts.join(", ") || gt`Nothing chosen`;
-          return [{ id: question.id, header: question.header, answer }];
-        })
-      : [];
-  const cannotAskBack = prompt.responseCapability === "live" && !prompt.supportsClarification;
-  const mobileQuestionExpanded = expandedMobileQuestionId === activeQuestion.id;
-  const choices = activeQuestion.options.map((option, index) => {
-    const value = option.value ?? option.label;
-    const evidence = activeQuestion.evidence?.options?.find(
-      (candidate) => candidate.value === value,
-    );
-    const texts = optionTexts(option, evidence);
-    const selected =
-      (optimisticSingleSelect?.questionId === activeQuestion.id &&
-        optimisticSingleSelect.optionValue === value) ||
-      draftSelectedOptions?.[index] === true;
-    return {
-      option,
-      value,
-      allTexts: texts.join(" "),
-      // Picking an answer can send it at once; then nothing may wait to be unfolded.
-      shownTexts: shownOptionTexts(texts, selected || !explicitAnswer, locale),
-      selected,
-      recommended: option.recommended || evidence?.recommended,
-    };
-  });
-  const inspectedChoice =
-    choices.find(({ value }) => value === focusedChoice) ??
-    choices.findLast(({ selected }) => selected);
-  const evidenceInBox = detailsBeside ? undefined : activeQuestion.evidence;
-  const hasScrollableEvidence = Boolean(clarification || evidenceInBox?.blocks?.length);
-  // It gives evidence the room of the options, so it only helps while evidence is cut off.
-  const tallerButton =
-    hasScrollableEvidence && (taller || evidenceCut) ? (
-      <Button
-        type="button"
-        variant="ghost-muted"
-        size="xs"
-        aria-pressed={taller}
-        className="min-h-9 shrink-0 sm:min-h-0"
-        onClick={() => setTaller((value) => !value)}
-      >
-        <ChevronsUpDownIcon className="size-3.5" aria-hidden />
-        <span className={cn(navigation && taller && "max-sm:sr-only")}>
-          {taller ? gt`Show less` : gt`Show more`}
-        </span>
-      </Button>
-    ) : null;
-  const detailsButton =
-    details && !details.inFront ? (
-      <Button
-        type="button"
-        variant="ghost-muted"
-        size="xs"
-        className="shrink-0"
-        onClick={() => details.open(activeQuestion)}
-      >
-        <PanelRightIcon className="size-3.5" aria-hidden />
-        <T>Details</T>
-      </Button>
-    ) : null;
-
+            .map((option) => option.label),
+          ...(typed ? [`“${typed}”`] : []),
+        ];
+        return [{ ...entry, answer: parts.join(", ") || gt`Nothing chosen` }];
+      })
+    : [];
   return (
-    <Collapsible
-      ref={cardRef}
-      dir={promptDirection}
-      open={!isCollapsed}
-      data-pending-user-input-options={shortcutOptionCount > 0 ? shortcutOptionCount : undefined}
-      onOpenChange={(open) => {
-        setCollapsedQuestionId(open ? null : activeQuestion.id);
+    <div className="mb-2 space-y-2 text-xs">
+      <p className="text-muted-foreground">
+        {missingPosition !== null
+          ? gt`Question ${{ position: missingPosition }} still needs an answer.`
+          : skipPossible
+            ? gt`The answers to these ${{ count: questionCount }} questions are sent together.`
+            : gt`This agent needs an answer to each of these ${{ count: questionCount }} questions. They are sent together.`}
+      </p>
+      {alsoSent.length > 0 ? (
+        <dl
+          aria-label={gt`Your other answers, sent with this one`}
+          className="space-y-0.5 rounded-md bg-secondary/60 px-2 py-1.5"
+        >
+          {alsoSent.map(({ id, header, answer }) => (
+            <div key={id} className="flex min-w-0 gap-1.5">
+              <dt className="max-w-2/5 shrink-0 text-muted-foreground">{header}</dt>
+              <dd className="min-w-0" dir={textDirection(answer)}>
+                {answer}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
+  );
+}
+
+const QUESTION_TEXT_CLASS = "text-lg leading-tight font-bold text-foreground sm:text-xl";
+
+function QuestionText({
+  id,
+  prompt,
+  question,
+  cwd,
+  threadRef,
+  align,
+}: {
+  readonly id: string;
+  readonly prompt: PendingUserInput;
+  readonly question: string;
+  readonly cwd: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+  readonly align: string;
+}) {
+  return (
+    <div id={id} className={QUESTION_TEXT_CLASS}>
+      {prompt.responseMode === "tool" ? (
+        <p className="whitespace-pre-wrap">{question}</p>
+      ) : (
+        <ChatMarkdown
+          text={question}
+          parseRawHtml={false}
+          loadInlineMedia={false}
+          externalLinksOnly
+          cwd={cwd}
+          threadRef={threadRef}
+          lineBreaks
+          className={cn(QUESTION_TEXT_CLASS, align)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ContextRow({ context }: { readonly context: QuestionContextAccess }) {
+  const gt = useGT();
+  const { shown, titles } = context;
+  const titleLine = titles.join(" · ");
+  const state = (visible: boolean, content: ReactNode) => (
+    // Both words keep their room, so the row stays still when one takes the other's place.
+    <span
+      aria-hidden={!visible}
+      className={cn("col-start-1 row-start-1 flex items-center gap-1", !visible && "invisible")}
+    >
+      {content}
+    </span>
+  );
+  return (
+    <SharedTooltipTrigger
+      label={titleLine}
+      render={
+        <button
+          type="button"
+          aria-expanded={shown}
+          aria-controls={shown ? context.pageId : undefined}
+          onClick={context.onToggle}
+          className="mt-3 flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 text-start text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-10"
+        />
+      }
+    >
+      <BookOpenTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <span className="shrink-0 font-medium text-foreground">{gt`Context`}</span>
+      <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="auto">
+        {titleLine}
+      </span>
+      <span className="grid shrink-0 justify-items-end font-medium text-foreground">
+        {/* The panel is on the right in every language, so its arrows do not turn around. */}
+        {state(
+          !shown,
+          <>
+            {gt({ context: "verb, opens the context of a question" })`Show`}
+            <ArrowRightIcon aria-hidden className="size-4" />
+          </>,
+        )}
+        {state(
+          shown,
+          <>
+            <ArrowLeftIcon aria-hidden className="size-4" />
+            {gt({ context: "verb, closes the context of a question" })`Hide`}
+          </>,
+        )}
+      </span>
+    </SharedTooltipTrigger>
+  );
+}
+
+function QuestionOptions({
+  question,
+  labelledBy,
+  selectedValues,
+  shortcutCount,
+  disabled,
+  cwd,
+  threadRef,
+  onChoose,
+  onAdvance,
+}: {
+  readonly question: PendingUserInput["questions"][number];
+  readonly labelledBy: string;
+  readonly selectedValues: ReadonlyArray<string>;
+  readonly shortcutCount: number;
+  readonly disabled: boolean;
+  readonly cwd: string | undefined;
+  readonly threadRef: ScopedThreadRef;
+  readonly onChoose: (value: string) => void;
+  readonly onAdvance: () => void;
+}) {
+  const stepAnswer = useStepAnswer();
+  if (question.options.length === 0) return null;
+  const shortcutPrefix = isMacPlatform(navigator.platform) ? "⌥" : "Alt+";
+  return (
+    <div
+      role="group"
+      aria-labelledby={labelledBy}
+      className="-mx-2 mt-4 space-y-0.5"
+      onKeyDown={(event) => {
+        if (disabled || !(event.target instanceof HTMLElement)) return;
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-decision-option]"),
+        );
+        const index = buttons.findIndex((button) => button === event.target);
+        if (index === -1) return;
+        if (
+          event.key === "Enter" &&
+          !event.repeat &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          event.target.ariaPressed === "true"
+        ) {
+          event.preventDefault();
+          onAdvance();
+          return;
+        }
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+        if (step === 0) return;
+        event.preventDefault();
+        buttons[(index + step + buttons.length) % buttons.length]?.focus();
       }}
     >
-      <div ref={headerRef} className="flex items-center pe-2">
-        <CollapsibleTrigger
-          render={<ComposerBanner.Row render={<button type="button" />} />}
-          title={
-            isCollapsed
-              ? gt`Show the question and its options`
-              : gt`Hide the question and its options`
-          }
-          data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-          className={cn(
-            "min-h-11 min-w-0 flex-1 ps-1 pe-3 py-1.5 sm:min-h-0 sm:ps-4",
-            navigation && "pe-0 sm:pe-1",
-            taller && "min-h-8 max-[359px]:pe-1.5",
-          )}
-        >
-          <ComposerBanner.Content
-            className={cn(
-              taller &&
-                "overflow-hidden max-[359px]:[&>[data-slot=composer-banner-separator]]:hidden",
-            )}
-          >
-            <span
+      {question.options.map((option, index) => {
+        const value = option.value ?? option.label;
+        const evidence = question.evidence?.options?.find((entry) => entry.value === value);
+        const selected = selectedValues.includes(value);
+        return (
+          <div key={`${question.id}:${value}`}>
+            <button
+              type="button"
+              data-decision-option
+              aria-pressed={selected}
+              aria-keyshortcuts={index < shortcutCount ? `Alt+${index + 1}` : undefined}
+              disabled={disabled}
+              onClick={() => onChoose(value)}
               className={cn(
-                "min-w-0 text-muted-foreground",
-                isCollapsed
-                  ? "max-w-1/2 truncate"
-                  : taller
-                    ? "truncate max-[359px]:sr-only"
-                    : cn(
-                        "wrap-anywhere",
-                        navigation && "line-clamp-2",
-                        compactClarification && "max-sm:truncate",
-                      ),
-              )}
-              dir={textDirection(activeQuestion.header)}
-            >
-              {activeQuestion.header}
-            </span>
-            {!isCollapsed ? (
-              <>
-                {/* Beside the arrows a narrow card has no room for it; the line below shows it. */}
-                <span
-                  className={cn(
-                    "flex min-w-0 shrink-0 items-center gap-1 *:data-[slot=composer-banner-separator]:mx-0",
-                    navigation && "@max-[520px]:hidden",
-                  )}
-                >
-                  <ComposerBanner.Separator />
-                  <AskedTime createdAt={prompt.createdAt} compact={taller} />
-                </span>
-                {cannotAskBack && !taller ? (
-                  <span className="hidden min-w-0 truncate text-muted-foreground @[560px]:inline">
-                    <ComposerBanner.Separator />
-                    <T>This agent cannot take a question here.</T>
-                  </span>
-                ) : null}
-              </>
-            ) : null}
-            {isCollapsed ? (
-              <>
-                <ComposerBanner.Separator />
-                <span
-                  className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
-                  dir={markdownProseDirection(activeQuestion.question)}
-                >
-                  {activeQuestion.question}
-                </span>
-              </>
-            ) : null}
-          </ComposerBanner.Content>
-          <ComposerBanner.Actions className="gap-0">
-            <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
-          </ComposerBanner.Actions>
-        </CollapsibleTrigger>
-        {taller && !isCollapsed ? tallerButton : null}
-        {navigation ? <QuestionNavigation {...navigation} disabled={isResponding} /> : null}
-        {prompt.dismissible ? (
-          <SharedTooltipTrigger
-            label={gt`Dismiss question without answering`}
-            render={
-              <ComposerBanner.Dismiss
-                type="button"
-                aria-label={gt`Dismiss question without answering`}
-                disabled={isResponding}
-                data-pending-user-input-dismiss
-                className={cn(
-                  "min-h-11 min-w-11 shrink-0 sm:min-h-0 sm:min-w-0",
-                  taller && "min-h-8 min-w-8",
-                )}
-                onClick={() => onDismiss(prompt.requestId)}
-              />
-            }
-          />
-        ) : null}
-      </div>
-      <CollapsiblePanel animate={!taller}>
-        <ComposerBanner.Body
-          ref={bodyRef}
-          onScroll={measureBody}
-          className={cn(
-            "@container/decision flex min-h-0 flex-col overflow-y-auto ps-3 pe-3 pb-1 wrap-anywhere sm:ps-5.5 sm:pe-4",
-            taller
-              ? "max-h-[var(--decision-tall-room,calc(100dvh-8rem))]"
-              : "max-h-[min(73dvh,calc(100dvh-10rem),var(--decision-room,100dvh))]",
-          )}
-        >
-          {navigation && !taller ? (
-            <div
-              className={cn(
-                "mb-1 flex shrink-0 items-center justify-between gap-2",
-                questionCount === 1 && "@[480px]/decision:hidden",
+                "flex min-h-11 w-full items-start gap-2.5 rounded-lg px-2 py-2 text-start text-sm leading-snug outline-none transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:min-h-0",
+                selected ? "bg-primary/8" : "hover:bg-muted/40",
+                disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
               )}
             >
-              <div className="text-xs text-muted-foreground">
-                <span className="@[480px]/decision:hidden">
-                  <AskedTime createdAt={prompt.createdAt} compact={false} />
-                  {questionCount > 1 ? <ComposerBanner.Separator /> : null}
-                </span>
-                {questionCount > 1 ? (
-                  <span>
-                    {missingPosition === null
-                      ? onSkip === undefined
-                        ? gt`This agent needs an answer to each of these ${{ count: questionCount }} questions. They are sent together.`
-                        : gt`The answers to these ${{ count: questionCount }} questions are sent together.`
-                      : gt`Question ${{ position: missingPosition }} still needs an answer.`}
-                  </span>
-                ) : null}
-              </div>
-              {questionCount > 1 ? tallerButton : null}
-            </div>
-          ) : null}
-          {alsoSent.length > 0 && !taller ? (
-            <dl
-              aria-label={gt`Your other answers, sent with this one`}
-              className="mb-2 flex max-h-[18dvh] shrink-0 flex-col gap-0.5 overflow-y-auto rounded-md bg-secondary/60 px-2 py-1.5 text-xs"
-            >
-              {alsoSent.map(({ id, header, answer }) => (
-                <div key={id} className="flex min-w-0 gap-1.5">
-                  <dt className="max-w-2/5 shrink-0 truncate text-muted-foreground">{header}</dt>
-                  <dd className="min-w-0 truncate" dir={textDirection(answer)}>
-                    {answer}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-          <div className="flex shrink-0 items-start gap-2">
-            <div
-              id={questionTextId}
-              className={cn(
-                "min-w-0 flex-1 leading-tight font-bold text-foreground",
-                taller ? "text-base max-[359px]:text-sm sm:text-lg" : "text-lg sm:text-xl",
-              )}
-            >
-              <DecisionScroll
-                key={"question:" + activeQuestion.id}
-                kind="text"
-                className="max-h-[max(18dvh,7rem)]"
-              >
-                {prompt.responseMode === "tool" ? (
-                  <>
-                    {compactClarification ? (
-                      <button
-                        type="button"
-                        aria-expanded={mobileQuestionExpanded}
-                        onClick={() =>
-                          setExpandedMobileQuestionId(
-                            mobileQuestionExpanded ? null : activeQuestion.id,
-                          )
-                        }
-                        className={cn(
-                          "block w-full text-start text-base/5 sm:hidden",
-                          !mobileQuestionExpanded && "truncate",
-                        )}
-                      >
-                        {activeQuestion.question}
-                      </button>
-                    ) : null}
-                    <p
-                      className={cn(
-                        "whitespace-pre-wrap wrap-anywhere",
-                        compactClarification && "hidden sm:block",
-                      )}
-                    >
-                      {activeQuestion.question}
-                    </p>
-                  </>
+              {/* As high as the name's line, so the marks stay on it. */}
+              <span className="flex h-5 shrink-0 items-center gap-2">
+                {question.multiSelect ? (
+                  <CheckboxMark checked={selected} variant="contrast" />
                 ) : (
-                  <ChatMarkdown
-                    text={activeQuestion.question}
-                    parseRawHtml={false}
-                    loadInlineMedia={false}
-                    externalLinksOnly
-                    cwd={cwd}
-                    threadRef={threadRef}
-                    lineBreaks
-                    className={cn(
-                      "leading-tight font-bold text-foreground",
-                      taller ? "text-base max-[359px]:text-sm sm:text-lg" : "text-lg sm:text-xl",
-                      questionTextAlign,
-                    )}
-                  />
+                  <OptionRadio checked={selected} />
                 )}
-              </DecisionScroll>
-            </div>
-            {questionCount === 1 && !taller ? tallerButton : null}
-            {detailsButton}
-          </div>
-          {cannotAskBack ? (
-            <p
-              className={cn(
-                "mt-1 shrink-0 text-xs text-muted-foreground",
-                !taller && "@[522px]/decision:hidden",
-              )}
-            >
-              <T>This agent cannot take a question here.</T>
-            </p>
-          ) : null}
-          {answers[activeQuestion.id]?.skipped ? (
-            <p role="status" className="mt-1 shrink-0 text-sm text-muted-foreground">
-              <T>You left this question open. The agent is told that you skipped it.</T>
-            </p>
-          ) : null}
-          {activeQuestion.evidence?.reason ? (
-            <DecisionScroll
-              key={"reason:" + activeQuestion.id}
-              kind="text"
-              className={cn(
-                "mt-2 max-h-[max(14dvh,6rem)] shrink-0 text-sm text-foreground",
-                taller && "max-sm:mt-1 max-[359px]:text-2xs/3 min-[359px]:max-xl:text-xs",
-              )}
-            >
-              <p className="whitespace-pre-wrap">{activeQuestion.evidence.reason}</p>
-            </DecisionScroll>
-          ) : null}
-          {hasScrollableEvidence ? (
-            <DecisionScroll
-              key={"evidence:" + activeQuestion.id}
-              kind="evidence"
-              label={gt`Evidence`}
-              onCutChange={setEvidenceCut}
-              className={cn(
-                "mt-2 min-h-16 border-y border-border/60",
-                taller
-                  ? "min-h-[calc(40dvh+1.75rem)] sm:min-h-[calc(50dvh+1.875rem)] max-[359px]:mt-1"
-                  : cn(
-                      "shrink-[999]",
-                      compactClarification &&
-                        "max-sm:mt-1 max-sm:min-h-[calc-size(auto,min(size,13rem))] xl:min-h-[calc-size(auto,min(size,20rem))]",
-                    ),
-              )}
-            >
-              <div
-                className={cn(
-                  "space-y-4 py-2 text-sm",
-                  taller && "space-y-2",
-                  compactClarification && "max-sm:space-y-1.5 max-sm:py-1",
-                )}
-              >
-                {clarification ? (
-                  <ClarificationNote
-                    key={clarification.text}
-                    question={clarification.text}
-                    replies={clarificationReplies}
-                    awaitsRepeat={prompt.awaitsRepeat === true}
-                    compactPhone={compactClarification}
-                    sendsAnswer={questionCount === 1}
-                    disabled={responseDisabled}
-                    // Text typed since then would be lost.
-                    onAnswer={
-                      askedHere &&
-                      activeQuestion.allowCustomAnswer !== false &&
-                      progress.customAnswer.trim() === ""
-                        ? onAnswerWithAskedText
-                        : undefined
-                    }
-                  />
-                ) : null}
-                {evidenceInBox ? (
-                  <DecisionEvidence
-                    evidence={evidenceInBox}
-                    compact={taller}
-                    context={decisionEvidenceContext}
-                    threadRef={threadRef}
-                  />
-                ) : null}
-              </div>
-            </DecisionScroll>
-          ) : null}
-          {questionContext &&
-          onLoadQuestionContext &&
-          ((onOpenQuestionContext && questionContext._tag === "messages" && !clarification) ||
-            (!hasScrollableEvidence && !detailsBeside)) ? (
-            <QuestionContextNote
-              key={"context:" + activeQuestion.id}
-              context={questionContext}
-              skills={chatSkills}
-              taller={taller}
-              cwd={cwd}
-              threadRef={threadRef}
-              onLoad={onLoadQuestionContext}
-              onOpenBeside={onOpenQuestionContext}
-            />
-          ) : null}
-          <DecisionScroll
-            key={"options:" + activeQuestion.id}
-            kind="options"
-            label={activeQuestion.header}
-            unbounded={taller}
-            className={cn(
-              "-ms-2 sm:-ms-1.5",
-              taller ? "shrink-0" : "max-h-[min(19rem,36dvh)] min-h-16 sm:max-h-[min(21rem,34dvh)]",
-            )}
-          >
-            {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
-            <div
-              ref={optionsRef}
-              role="group"
-              aria-labelledby={questionTextId}
-              onKeyDown={(event) => {
-                if (!explicitAnswer || responseDisabled) return;
-                if (
-                  event.key === "Enter" &&
-                  !event.repeat &&
-                  event.target instanceof HTMLElement &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  event.target.matches('[data-decision-option][aria-pressed="true"]')
-                ) {
-                  event.preventDefault();
-                  onAdvance();
-                  return;
-                }
-                const direction =
-                  event.key === "ArrowDown" || event.key === "ArrowRight"
-                    ? 1
-                    : event.key === "ArrowUp" || event.key === "ArrowLeft"
-                      ? -1
-                      : 0;
-                if (direction === 0) return;
-                const buttons = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-decision-option]"),
-                );
-                const index = buttons.findIndex((button) => button === event.target);
-                if (index === -1) return;
-                const next = buttons[(index + direction + buttons.length) % buttons.length];
-                event.preventDefault();
-                next?.focus();
-                if (!activeQuestion.multiSelect) next?.click();
-              }}
-              className={cn(
-                taller
-                  ? "mt-0.5 sm:grid sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-x-2 xl:grid-cols-2"
-                  : "mt-1.5",
-              )}
-            >
-              {choices.map(
-                (
-                  { option, value: optionValue, shownTexts, selected: isSelected, recommended },
-                  index,
-                ) => {
-                  const className = cn(
-                    questionTextAlign,
-                    "group flex min-h-11 w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 pe-2 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                    taller ? "min-h-7 items-center gap-1.5 py-0.5" : "sm:min-h-0 sm:py-2",
-                    isSelected ? "bg-primary/8" : "hover:bg-muted/30",
-                    (disabled || isResponding) && "opacity-50 cursor-not-allowed",
-                    !disabled && !isResponding && "cursor-pointer",
-                  );
-                  // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
-                  const content = (
-                    <>
-                      <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                        {activeQuestion.multiSelect ? (
-                          <CheckboxMark checked={isSelected} variant="contrast" />
-                        ) : (
-                          <OptionRadio checked={isSelected} />
-                        )}
-                      </span>
-                      <div
-                        className={cn(
-                          "min-w-0 flex-1 text-sm leading-snug",
-                          taller && "truncate text-xs",
-                        )}
-                      >
-                        <span
-                          className="font-medium text-foreground"
-                          dir={textDirection(option.label)}
-                        >
-                          {option.label}
-                        </span>
-                        {!taller && recommended ? (
-                          <>
-                            {" "}
-                            <span className="inline-block whitespace-nowrap text-xs text-muted-foreground">
-                              <T>(recommended)</T>
-                            </span>
-                          </>
-                        ) : null}
-                        {taller
-                          ? null
-                          : shownTexts.map((text) => (
-                              <span
-                                key={text}
-                                className="mt-0.5 block text-muted-foreground"
-                                dir={textDirection(text)}
-                              >
-                                {text}
-                              </span>
-                            ))}
-                      </div>
-                      {index < shortcutOptionCount ? (
-                        <span
-                          className={cn(
-                            "hidden h-5 w-12 shrink-0 items-center justify-end sm:flex",
-                            taller && "max-xl:w-10",
-                          )}
-                        >
-                          <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
-                        </span>
-                      ) : null}
-                    </>
-                  );
-                  // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
-                  return (
-                    <div key={`${activeQuestion.id}:${optionValue}`}>
-                      <button
-                        type="button"
-                        data-decision-option
-                        aria-pressed={isSelected}
-                        aria-label={taller ? option.label : undefined}
-                        onFocus={() => {
-                          if (taller) setFocusedChoice(optionValue);
-                          showAbout(optionValue);
-                        }}
-                        onBlur={taller ? () => setFocusedChoice(null) : undefined}
-                        disabled={disabled || isResponding}
-                        onClick={() => {
-                          handleOptionSelection(activeQuestion.id, optionValue);
-                        }}
-                        className={className}
-                      >
-                        {content}
-                      </button>
-                      {!taller && option.preview ? (
-                        <ChatMarkdown
-                          text={option.preview}
-                          parseRawHtml={false}
-                          loadInlineMedia={false}
-                          externalLinksOnly
-                          cwd={cwd}
-                          threadRef={threadRef}
-                          lineBreaks
-                          className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
-                        />
-                      ) : null}
-                    </div>
-                  );
-                },
-              )}
-            </div>
-            {taller && inspectedChoice ? (
-              <div
-                className="mt-1 max-h-12 overflow-y-auto overscroll-contain border-t border-border/60 px-2 py-1 text-xs text-foreground"
-                tabIndex={0}
-              >
-                <p className="font-medium">
-                  {inspectedChoice.option.label}
-                  {inspectedChoice.recommended ? (
-                    <>
-                      {" "}
+                {/* The shortcut already says it to a screen reader. */}
+                <span aria-hidden className="min-w-3 text-end text-muted-foreground tabular-nums">
+                  {index + 1}
+                </span>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="font-medium text-foreground" dir={textDirection(option.label)}>
+                  {question.step ? stepAnswer(question.step) : option.label}
+                </span>
+                {option.recommended || evidence?.recommended ? (
+                  <>
+                    {" "}
+                    <span className="inline-block text-xs whitespace-nowrap text-muted-foreground">
                       <T>(recommended)</T>
-                    </>
-                  ) : null}
-                </p>
-                {inspectedChoice.allTexts ? <p>{inspectedChoice.allTexts}</p> : null}
-                {inspectedChoice.option.preview ? (
-                  <ChatMarkdown
-                    text={inspectedChoice.option.preview}
-                    parseRawHtml={false}
-                    loadInlineMedia={false}
-                    externalLinksOnly
-                    cwd={cwd}
-                    threadRef={threadRef}
-                    lineBreaks
-                  />
+                    </span>
+                  </>
                 ) : null}
-              </div>
+                {/* A step's own text is for clients that do not show what to run or open. */}
+                {(question.step ? [] : optionTexts(option, evidence)).map((text) => (
+                  <span
+                    key={text}
+                    className="mt-0.5 block whitespace-pre-wrap text-muted-foreground"
+                    dir={textDirection(text)}
+                  >
+                    {text}
+                  </span>
+                ))}
+              </span>
+              {index < shortcutCount ? (
+                <span aria-hidden className="hidden h-5 shrink-0 items-center sm:flex">
+                  <Kbd>{`${shortcutPrefix}${index + 1}`}</Kbd>
+                </span>
+              ) : null}
+            </button>
+            {/* Outside the button, because it can hold links. */}
+            {option.preview ? (
+              <ChatMarkdown
+                text={option.preview}
+                parseRawHtml={false}
+                loadInlineMedia={false}
+                externalLinksOnly
+                cwd={cwd}
+                threadRef={threadRef}
+                lineBreaks
+                className="ps-13 pe-2 pb-1.5 text-xs text-foreground/70"
+              />
             ) : null}
-          </DecisionScroll>
-          {onAskQuestion && activeQuestion.allowCustomAnswer === false ? (
-            <ChoiceOnlyClarification
-              key={activeQuestion.id}
-              disabled={responseDisabled}
-              onAsk={(text) => onAskQuestion(activeQuestion.id, text)}
-              onPaste={onPasteClarification}
-              onAnswer={onAdvance}
-            />
-          ) : null}
-          {bodyCut ? (
-            <DecisionMoreButton
-              label={gt`More below`}
-              className="sticky -bottom-1 z-10 bg-(--chat-composer-attached-surface,var(--card))"
-              onClick={() => {
-                const body = bodyRef.current;
-                body?.scrollBy({ top: Math.max(40, body.clientHeight - 44) });
-              }}
-            />
-          ) : null}
-        </ComposerBanner.Body>
-      </CollapsiblePanel>
-    </Collapsible>
+          </div>
+        );
+      })}
+    </div>
   );
-});
+}
 
-/** The last row of the chat and a line or two before it. */
-const CHAT_ROOM_PX = 120;
+/**
+ * Keeps what stands below it where the user sees it, when it grows or shrinks above the view. With
+ * its own start in view, the start stays and the rest moves on, as in a chat.
+ */
+function SteadyBelow({
+  className,
+  children,
+}: {
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- answers a change of size with the scroll position, before it is painted
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const scroller = element?.closest<HTMLElement>("[role=region]");
+    if (!element || !scroller) return;
+    let height = element.offsetHeight;
+    return observeResize(element, () => {
+      const change = element.offsetHeight - height;
+      height += change;
+      const box = element.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      const endWasInView = box.bottom - change <= view.bottom;
+      if (change !== 0 && box.top < view.top && endWasInView) scroller.scrollTop += change;
+    });
+  }, []);
+  return (
+    <div ref={ref} className={className}>
+      {children}
+    </div>
+  );
+}
+
+/** Lets the card grow with its content up to the header of the chat column, and no further. */
+function useColumnLimit(cardRef: RefObject<HTMLDivElement | null>, open: boolean) {
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- keeps the card within the measured room above its message box
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const area = card
+      ?.closest("[data-chat-column]")
+      ?.querySelector<HTMLElement>("[data-chat-conversation]");
+    const overlay = card?.closest<HTMLElement>("[data-chat-composer-overlay]");
+    if (!open || !card || !area || !overlay) return;
+    const measure = () => {
+      const others = overlay.getBoundingClientRect().height - card.getBoundingClientRect().height;
+      const room = area.getBoundingClientRect().height - others;
+      card.style.maxHeight = `${Math.max(MIN_CARD_HEIGHT, Math.floor(room))}px`;
+    };
+    measure();
+    const stopObserving = observeResize([area, overlay], measure);
+    return () => {
+      stopObserving();
+      card.style.removeProperty("max-height");
+    };
+  }, [cardRef, open]);
+}
+
+const MIN_CARD_HEIGHT = 160;
+
+function useQuestionShortcuts({
+  cardRef,
+  optionCount,
+  onChoose,
+  onEnter,
+  onSkip,
+}: {
+  readonly cardRef: RefObject<HTMLElement | null>;
+  readonly optionCount: number;
+  readonly onChoose: (index: number) => void;
+  /** Answers, where neither the message box nor a control has the key. */
+  readonly onEnter: (() => void) | undefined;
+  readonly onSkip: (() => void) | undefined;
+}) {
+  // The panel's own window: a thread pop-out has its own keys and focus.
+  const ownerDocument = useOwnerWindow().document;
+  const choose = useEffectEvent(onChoose);
+  const skip = useEffectEvent(() => onSkip?.());
+  const enter = useEffectEvent(() => onEnter?.());
+  const canSkip = onSkip !== undefined;
+  const takesEnter = onEnter !== undefined;
+  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
+  useEffect(() => {
+    if (optionCount === 0 && !canSkip) return;
+    const handler = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const { target } = event;
+      if (isInSideChatPane(target)) return;
+      const popup =
+        target instanceof HTMLElement
+          ? target.closest(
+              '[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+            )
+          : null;
+      if (popup && !popup.contains(cardRef.current)) return;
+      if (
+        takesEnter &&
+        event.key === "Enter" &&
+        !(event.repeat || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) &&
+        (target === ownerDocument.body ||
+          (target instanceof HTMLElement && target.matches("[data-question-card] [role=region]")))
+      ) {
+        event.preventDefault();
+        enter();
+        return;
+      }
+      // Where text can be typed a bare digit types, so there only the modifier selects.
+      const digit =
+        !event.metaKey && !event.ctrlKey && !event.altKey && !isEditableFocused(target)
+          ? Number.parseInt(event.key, 10)
+          : isEditableFocused(target) && !isComposerEditorElement(target)
+            ? Number.NaN
+            : shortcutDigit(event);
+      if (digit === 0 && canSkip) {
+        event.preventDefault();
+        if (!event.repeat) skip();
+        return;
+      }
+      if (Number.isNaN(digit) || digit < 1 || digit > optionCount) return;
+      event.preventDefault();
+      if (!event.repeat) choose(digit - 1);
+    };
+    ownerDocument.addEventListener("keydown", handler);
+    return () => ownerDocument.removeEventListener("keydown", handler);
+  }, [cardRef, optionCount, canSkip, takesEnter, ownerDocument]);
+}
 
 const wholeMinutesBetween = (start: Date, endMs: number) =>
   Math.max(0, Math.floor((endMs - start.getTime()) / 60_000));
 
-function AskedTime({
-  createdAt,
-  compact,
-}: {
-  readonly createdAt: string;
-  readonly compact: boolean;
-}) {
+function AskedTime({ createdAt }: { readonly createdAt: string }) {
   const gt = useGT();
   const locale = useLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -1093,131 +870,13 @@ function AskedTime({
       render={
         <time
           dateTime={createdAt}
-          className={cn(
-            "min-w-0 shrink-0 truncate text-xs text-muted-foreground",
-            compact && "max-[359px]:shrink max-[359px]:text-2xs",
-          )}
+          className="min-w-0 shrink-0 truncate text-xs text-muted-foreground"
         >
           <span aria-hidden>{label}</span>
           <span className="sr-only">{gt`Asked ${{ time: exact }}`}</span>
         </time>
       }
     />
-  );
-}
-
-function ClarificationNote({
-  question,
-  replies,
-  awaitsRepeat,
-  compactPhone,
-  sendsAnswer,
-  disabled,
-  onAnswer,
-}: {
-  readonly question: string;
-  readonly replies: ReadonlyArray<string> | undefined;
-  readonly awaitsRepeat: boolean;
-  readonly compactPhone: boolean;
-  /** The click sends the card; otherwise it fills in this question. */
-  readonly sendsAnswer: boolean;
-  readonly disabled: boolean;
-  readonly onAnswer: (() => void) | undefined;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const replyRef = useRef<HTMLDivElement>(null);
-  const replyId = useId();
-  const earlier = replies?.slice(0, -1) ?? [];
-  const last = replies?.at(-1);
-  const allText = replies?.join("\n");
-  // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- a resize can change whether the reply wraps past two lines
-  useLayoutEffect(() => {
-    const replyElement = replyRef.current;
-    if (!allText || !replyElement || expanded) return;
-    return observeResize(replyElement, () => {
-      setClipped(
-        Array.from(replyElement.children).some((part) => part.scrollHeight > part.clientHeight + 1),
-      );
-    });
-  }, [allText, expanded]);
-  return (
-    <div aria-live="polite" className="space-y-1 rounded-md bg-muted/35 px-2 py-1.5 text-xs">
-      <div className="flex items-start gap-2">
-        <p className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-foreground">
-          <span className="font-medium">
-            <T>You asked</T>
-          </span>{" "}
-          {question}
-        </p>
-        {onAnswer ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="min-h-9 shrink-0 sm:min-h-0"
-            disabled={disabled}
-            onClick={onAnswer}
-          >
-            {sendsAnswer ? <T>Send as answer</T> : <T>Use as answer</T>}
-          </Button>
-        ) : null}
-      </div>
-      {awaitsRepeat && last === undefined ? (
-        <p className="text-muted-foreground">
-          <T>The agent has your question. Its reply will be here.</T>
-        </p>
-      ) : null}
-      {last !== undefined ? (
-        <div className="relative">
-          {/* Folded, the last text keeps its lines and the earlier ones get the line it leaves. */}
-          <div
-            id={replyId}
-            ref={replyRef}
-            className={cn(
-              "flex flex-col",
-              expanded ? "gap-1.5" : "max-h-[2lh]",
-              compactPhone && !expanded && "max-sm:max-h-[1lh]",
-            )}
-          >
-            {earlier.length > 0 ? (
-              <div className={expanded ? "space-y-1.5" : "line-clamp-1"}>
-                {earlier.map((text) => (
-                  <Fragment key={text}>
-                    <p className={cn("whitespace-pre-wrap wrap-anywhere", !expanded && "inline")}>
-                      {text}
-                    </p>{" "}
-                  </Fragment>
-                ))}
-              </div>
-            ) : null}
-            <p
-              className={cn(
-                "shrink-0 whitespace-pre-wrap wrap-anywhere",
-                !expanded && "line-clamp-2 pe-16",
-                compactPhone && !expanded && "max-sm:line-clamp-1",
-              )}
-            >
-              {last}
-            </p>
-          </div>
-          {clipped || expanded ? (
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-controls={replyId}
-              className={cn(
-                "text-xs font-medium text-primary underline underline-offset-2",
-                !expanded && "absolute end-0 bottom-0",
-              )}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              {expanded ? <T>Show less</T> : <T>Show all</T>}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
   );
 }
 
@@ -1257,7 +916,7 @@ function ChoiceOnlyClarification({
     }
   };
   return (
-    <div className="mt-1 flex shrink-0 items-center gap-2">
+    <div className="mt-3 flex items-center gap-2">
       <Input
         ref={inputRef}
         data-decision-clarification-editor
@@ -1311,8 +970,8 @@ function ChoiceOnlyClarification({
   );
 }
 
-// Drawn with ui/radio-group's look instead of using its Radio: Radio only checks inside a
-// RadioGroup, whose arrow keys select options and would trip the single-select auto-advance.
+// Drawn with ui/radio-group's look instead of using its Radio: a radio cannot take a choice back,
+// and its arrow keys choose.
 function OptionRadio({ checked }: { checked: boolean }) {
   return (
     <span
@@ -1337,19 +996,10 @@ function isComposerEditorElement(target: EventTarget | null): boolean {
   );
 }
 
-function subscribeToDocumentFocus(doc: Document, onChange: () => void) {
-  doc.addEventListener("focusin", onChange);
-  doc.addEventListener("focusout", onChange);
-  return () => {
-    doc.removeEventListener("focusin", onChange);
-    doc.removeEventListener("focusout", onChange);
-  };
-}
-
 // Option+digit, plus Control+digit on macOS; the digit comes from event.code. Numpad is excluded
 // (Alt+numpad enters character codes on Windows). On macOS, Option+digit that types printable
 // ASCII (UK `#`, German `[`) keeps typing; AZERTY Alt+Digit1 reports `&` off macOS and still picks.
-function answerBoxShortcutDigit(event: globalThis.KeyboardEvent): number {
+function shortcutDigit(event: globalThis.KeyboardEvent): number {
   if (event.metaKey || event.shiftKey) return Number.NaN;
   const isMac = isMacPlatform(navigator.platform);
   const optionDigit = event.altKey && !event.ctrlKey;

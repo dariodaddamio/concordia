@@ -416,7 +416,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     setAriaDescribedBy(activeAnchor, popupId, true);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || event.shiftKey || event.defaultPrevented) return;
-      if (!(event.target instanceof HTMLElement) || !api.enterPopup(event.target)) return;
+      const anchorWindow = activeAnchor.ownerDocument.defaultView ?? window;
+      if (!(event.target instanceof anchorWindow.HTMLElement)) return;
+      if (!api.enterPopup(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -457,6 +459,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
                 return;
               api.hide(state.anchor);
             }}
+            onClickCapture={(event) => {
+              if (!(event.target as Element).closest("[data-tooltip-close]")) return;
+              api.leavePopup();
+              api.dismiss(state.anchor);
+            }}
             onFocus={() => api.holdOpen()}
             onBlur={(event) => {
               // Focus stays on the element while another window is in front.
@@ -473,6 +480,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
                 api.leavePopup();
                 api.dismiss(state.anchor);
               } else if (event.key === "Tab") {
+                const actions = [
+                  ...event.currentTarget.querySelectorAll<HTMLElement>("[data-tooltip-action]"),
+                ];
+                const at = actions.indexOf(event.target as HTMLElement);
+                const next = at < 0 ? undefined : actions[at + (event.shiftKey ? -1 : 1)];
+                if (next) {
+                  event.preventDefault();
+                  next.focus({ preventScroll: true });
+                  return;
+                }
                 // A plain Tab then carries on from the trigger to whatever follows it.
                 if (api.leavePopup() && event.shiftKey) event.preventDefault();
               }

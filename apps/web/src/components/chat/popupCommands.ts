@@ -148,11 +148,7 @@ export function isPopupCommand(name: string): name is PopupCommand {
   return Object.hasOwn(POPUP_COMMANDS, name);
 }
 
-const COMMAND_START = /^\s*(?:\/|$)/;
 const BARE_COMMAND = /^\s*\/([a-z]+)\s*$/i;
-
-/** Whether text can still turn into a bare command, which is also true before anything is typed. */
-export const startsLikeCommand = (text: string) => COMMAND_START.test(text);
 
 /** The command a whole message consists of. Text after it makes it a message for the agent. */
 export function parsePopupCommand(text: string): PopupCommand | null {

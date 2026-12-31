@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./index.ts";
+import { OrchestratorMcpFlagAttentionInput } from "./orchestratorMcp.ts";
 import {
   latestProviderTurnForAttempt,
   matchRepeatedDecisionQuestions,
@@ -27,6 +28,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  stepAddress,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
@@ -738,5 +740,37 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("a step for the user", () => {
+  const accepts = Schema.is(OrchestratorMcpFlagAttentionInput);
+  const step = { kind: "do", when: "now", text: "Sign in" } as const;
+
+  it.each([
+    [
+      "a plain command and address",
+      { command: "npm login", url: "https://example.com/a?b#c" },
+      true,
+    ],
+    ["a host in another script", { url: "https://\u0430pple.example" }, true],
+    ["a second line", { command: "npm login\nnpm publish" }, false],
+    ["a carriage return", { command: "npm login\rnpm publish" }, false],
+    ["text in the other direction", { command: "npm login \u202Ehsilbup" }, false],
+    ["a character nobody sees", { command: "npm\u200B login" }, false],
+    ["user info that reads as a host", { url: "https://github.com@example.com/login" }, false],
+    ["a password", { url: "https://user:word@example.com" }, false],
+    ["an address in the other direction", { url: "https://example.com/\u202Egnp.exe" }, false],
+    ["an address with a hidden character", { url: "https://exam\u200Bple.com" }, false],
+  ] as const)("with %s", (_, input, accepted) => {
+    expect(accepts({ ...step, ...input })).toBe(accepted);
+  });
+
+  it("names the host that the browser looks up", () => {
+    // The first letter is Cyrillic.
+    expect(stepAddress("https://\u0430pple.example/login")).toBe(
+      "https://xn--pple-43d.example/login",
+    );
+    expect(stepAddress("https:\\github.com@example.com")).toBeUndefined();
   });
 });

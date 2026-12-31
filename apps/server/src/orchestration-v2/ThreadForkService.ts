@@ -112,6 +112,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
         attentionFlags: _attentionFlags,
+        // An item is answered once, where it was asked.
+        laterItems: _laterItems,
         // The entries stay on the source's board, so the fork starts one of its own.
         board: _board,
         restartLoss: _restartLoss,

@@ -16,7 +16,7 @@ Everything here is public and stays public. Take out keys, sign-ins, pairing lin
 
 ## Set up
 
-Use Node.js 26.14.0 and pnpm 12.26.0. [Install Concordia](docs/user/install.md#build-it-yourself) says how to get both and the build tools.
+Use Node.js 26.15.1 and pnpm 12.26.0. [Install Concordia](docs/user/install.md#build-it-yourself) says how to get both and the build tools.
 
 ```sh
 pnpm install --frozen-lockfile

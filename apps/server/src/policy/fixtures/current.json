@@ -24,6 +24,7 @@
     "freshSessionWhenFull": { "value": true, "locked": true },
     "freshSessionPercent": { "value": 80, "locked": true },
     "freshSessionTokenLimit": { "value": 350000, "locked": true },
+    "cloudAgentMonitor": { "value": true, "locked": true },
     "handoffBrief": { "value": true, "locked": true },
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },

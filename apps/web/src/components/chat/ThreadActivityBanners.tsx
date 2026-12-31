@@ -42,7 +42,11 @@ import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
-import { waitsForCloudAgents, type ChatCloudAgent } from "../../state/cloudAgents";
+import {
+  CLOUD_AGENTS_UNREAD,
+  waitsForCloudAgents,
+  type ChatCloudAgent,
+} from "../../state/cloudAgents";
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -249,7 +253,7 @@ export function backgroundWorkNowItems(
       resolve,
     ),
     background:
-      inCloud.length > 0
+      inCloud.length > 0 || input.cloudAgentsUnread === true
         ? cloudWorkNowItem({ ...input, tasks: background }, inCloud.length, resolve)
         : backgroundWorkNowItem({ ...input, tasks: background, showStop: true }, false, resolve),
   };
@@ -262,6 +266,8 @@ interface BackgroundWorkNowInput {
   readonly turnItems: ThreadStructure["turnItems"];
   /** Cloud agents this thread waits for, or that ended since the user last wrote. */
   readonly cloudAgents?: ReadonlyArray<ChatCloudAgent> | undefined;
+  /** An account with cloud agents that this thread waits for cannot be read now. */
+  readonly cloudAgentsUnread?: boolean;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -295,7 +301,7 @@ function cloudWorkNowItem(
   return {
     id: `background-work:${threadId}`,
     icon: <CloudIcon />,
-    title: resolve(waitsForCloudAgents(awaited)),
+    title: resolve(input.cloudAgentsUnread ? CLOUD_AGENTS_UNREAD : waitsForCloudAgents(awaited)),
     description: tasks.length > 0 ? countBackgroundWork(tasks, resolve) : undefined,
     actions: <BackgroundWorkDetailsTrigger {...work} />,
     details: (

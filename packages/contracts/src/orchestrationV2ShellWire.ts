@@ -123,6 +123,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   group: "keep",
   toolOverrides: "keep",
   attentionFlags: "keep",
+  laterItems: "keep",
   restartLoss: "keep",
   lastVisitedAt: "null",
   finishedWork: "keep",

@@ -19,14 +19,16 @@ export interface ConcordiaOrchestrationOptions {
 
 /**
  * Agents that had `ask_question` loaded still ended their turns with lists of questions in the
- * reply. The `askInQuestionBox` setting turns this off.
+ * reply, where steps that are not urgent scroll away. The `askInQuestionBox` setting turns this off.
  */
 export const CONCORDIA_ASK_IN_QUESTION_BOX_INSTRUCTIONS = `### Asking the user
 
-- When you need a decision from the user, end the turn with \`ask_question\`: one decision at a time, the most important first. Never ask it in your reply, and don't repeat it there. Finish what doesn't depend on the answer first.
+- Whatever only the user can do next goes in their box, never only in your reply: a decision with \`ask_question\`, a step (merge, sign in, run a command you may not run) or something to accept (a draft, a video) with \`flag_attention\`. Don't repeat it in your reply.
+- Work waits for a decision: finish what doesn't depend on it, then end the turn with \`ask_question\`, one decision at a time, the most important first.
+- Nothing waits for it: \`later: true\` in \`ask_question\`, \`when: "later"\` in \`flag_attention\`. Put each in as its own item before your last reply. Update or withdraw yours once it is outdated.
 - If there is something to look at for that decision, show it first with \`show_beside_chat\` and link it with \`about\`. Show only what the open question is about, as one item unless the user has to compare several. The question and its options stay in the box; never draw them beside the chat.
 - Whenever you show something beside the chat, name the tab and what to look at in it.
-- If you can decide it yourself, decide and say so. Offers and small talk need no box.`;
+- Not in the box: progress, results, what you can decide or do yourself (do it and say so), and ideas you don't recommend.`;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const concordiaOrchestrationSections = (
@@ -45,7 +47,7 @@ Ordinary coding tasks need no Concordia tools.
     nativeSubagents
       ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-  } Workflow only when asked.
+  } Pushed code and long tests can go to \`isolation:"cloud"\`; unpushed files, local apps and sign-ins need this computer. Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Start a new \`delegate_task\` by default for reviews and re-checks. Include the original brief, prior findings and objections.
 - If the user wants to keep working with a reviewer, continue the delegate's thread with \`thread_send\` even after the review ends. For native reviewers, use the provider's follow-up tool if available.

@@ -33,6 +33,10 @@ describe("draftSupportedRuntimeModes", () => {
   it("falls back only when no selected provider can run the mode", () => {
     const modes = draftSupportedRuntimeModes(undefined, [supervisedOnly, noAuto], providers);
     expect(resolveCompatibleRuntimeMode("auto", modes).mode).toBe("approval-required");
+    // The server does not broaden Supervised either.
+    expect(resolveCompatibleRuntimeMode("approval-required", ["auto-accept-edits"]).mode).toBe(
+      "approval-required",
+    );
   });
 });
 

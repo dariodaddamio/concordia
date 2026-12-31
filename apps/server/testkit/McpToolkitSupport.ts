@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CloudAgentError,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -59,6 +60,7 @@ import * as ConcordiaProjectFileLoader from "../src/project/ConcordiaProjectFile
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
+import * as CloudAgents from "../src/provider/CloudAgents.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
@@ -159,14 +161,31 @@ const layerProjectOrchestration = Layer.mergeAll(
 
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 
+const unavailable = () => Effect.fail(new CloudAgentError({ reason: "unavailable" }));
+
+/** A server whose accounts have no cloud agents. Tests that start one replace what they need. */
+export const noCloudAgents = CloudAgents.CloudAgents.of({
+  list: () => Effect.succeed({ accounts: [] }),
+  readNow: () => Effect.succeed({ accounts: [] }),
+  clientReads: Stream.never,
+  starts: Effect.succeed(new Map()),
+  conversation: unavailable,
+  pictures: unavailable,
+  start: unavailable,
+  bringHere: unavailable,
+  send: unavailable,
+  setArchived: unavailable,
+});
+
 /**
  * Real supporting service graph for MCP orchestrator / project / thread toolkits over an
  * environment's own SQLite database, settings, secrets, orchestration, and peer-link layers.
  * Tests that customize a service can provide their override before providing this layer.
  */
-export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
-  Layer.provideMerge(layerLaunch),
-);
+export const layerMcpToolkitSupport = Layer.merge(
+  ScheduledTaskService.layer,
+  Layer.succeed(CloudAgents.CloudAgents, noCloudAgents),
+).pipe(Layer.provideMerge(layerLaunch));
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   environmentId: EnvironmentId.make("env-local"),

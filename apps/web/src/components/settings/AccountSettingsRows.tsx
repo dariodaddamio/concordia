@@ -21,6 +21,7 @@ import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { scopedIdleCompaction } from "./scopedSettings";
+import { SettingsGroup } from "./SettingsGroup";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -263,6 +264,39 @@ export function SnoozeLimitedThreadsRow() {
         />
       }
     />
+  );
+}
+
+export function CloudAgentMonitorSetting() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.cloudAgentMonitor !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        serverScoped
+        {...setting("cloud-agent-monitor")}
+        description={gt`When a cloud agent ends its turn, fails, needs input or stops moving, the chat that started it is told and goes on.`}
+        settingKeys={["cloudAgentMonitor"]}
+        control={
+          <ScopedSwitch
+            settingKeys={["cloudAgentMonitor"]}
+            checked={settings.cloudAgentMonitor}
+            onCheckedChange={(checked) => updateSettings({ cloudAgentMonitor: Boolean(checked) })}
+            aria-label={gt`Tell chats about their cloud agents`}
+          />
+        }
+      />
+    </SettingsGroup>
   );
 }
 

@@ -8,12 +8,11 @@ import type { ProviderMentionSkill } from "@concordia/client-runtime/providerSki
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
 import { isCompleteTurnItemRow } from "@concordia/client-runtime/state/threads";
 import type { RunId, ScopedThreadRef, ServerProvider } from "@concordia/contracts";
-import { isAbsolutePath } from "@concordia/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { createContext, use, useState, type ReactNode } from "react";
+import { createContext, use, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getClientSettings } from "~/hooks/useSettings";
@@ -27,16 +26,20 @@ import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SkillChipIcon, skillInstructionsOpener } from "./SkillInlineText";
+import { SkillCard, useSkillFile, useSkillMenu } from "./SkillCard";
+import { SkillChipIcon } from "./SkillInlineText";
 
 interface ThreadSkillUses {
   readonly uses: ReadonlyArray<TurnSkillUse>;
   /** Goes to where a skill was loaded, or to the subagent that loaded it. */
-  readonly open: (use: TurnSkillUse) => void;
+  readonly showInChat: (use: TurnSkillUse) => void;
+  readonly threadRef: ScopedThreadRef | null;
+  readonly skills: ReadonlyArray<ProviderMentionSkill>;
 }
 
-const NO_USES: ThreadSkillUses = { uses: [], open: () => {} };
+const NO_USES: ThreadSkillUses = { uses: [], showInChat: () => {}, threadRef: null, skills: [] };
 const ThreadSkillUsesContext = createContext<ThreadSkillUses>(NO_USES);
 const NO_RUNS: ReadonlyArray<never> = [];
 const NO_RUNS_ATOM = Atom.make(NO_RUNS);
@@ -103,7 +106,7 @@ export function ThreadSkillUsesProvider({
           mentionsOf,
         });
 
-  const open = useStableCallback(async (used: TurnSkillUse) => {
+  const showInChat = useStableCallback(async (used: TurnSkillUse) => {
     if (threadRef === null) return;
     if (used.subagent !== undefined) {
       useRightPanelStore.getState().openThread(threadRef, used.threadId);
@@ -134,20 +137,55 @@ export function ThreadSkillUsesProvider({
   if (value.key !== key) setValue({ key, uses });
   const context: ThreadSkillUses = {
     uses: value.uses,
-    open: (used) => void open(used),
+    showInChat: (used) => void showInChat(used),
+    threadRef,
+    skills,
   };
   return <ThreadSkillUsesContext value={context}>{children}</ThreadSkillUsesContext>;
+}
+
+/** What the name of a used skill does and shows, wherever a chat lists it. */
+export function useUsedSkill(
+  used: TurnSkillUse,
+  note?: ReactNode,
+  /** False in the row that the jump goes to. */
+  jumps = true,
+) {
+  const { threadRef, skills, showInChat } = useThreadSkillUses();
+  const skill = skills.find(({ name }) => name === used.name) ?? { name: used.name };
+  const file = useSkillFile(threadRef, skill, used.path);
+  const show = jumps ? () => showInChat(used) : undefined;
+  const menu = useSkillMenu(file, show);
+  return {
+    file,
+    menu,
+    control: { ...menu, onClick: file?.open ?? show },
+    card: <SkillCard skill={skill} file={file} note={note} onShowInChat={show} />,
+  };
 }
 
 const SHOWN_SKILLS = 3;
 const nameClassName =
   "max-w-full cursor-pointer truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
+function TurnSkill({ used }: { readonly used: TurnSkillUse }) {
+  const gt = useGT();
+  const { control, card } = useUsedSkill(used);
+  return (
+    <SharedTooltipTrigger
+      render={<button type="button" className={nameClassName} {...control} />}
+      label={card}
+    >
+      {used.how === "read" ? gt`${{ name: used.name }} (read)` : used.name}
+    </SharedTooltipTrigger>
+  );
+}
+
 /** Names the skills of a turn beside how long it worked. Shows nothing when there were none. */
 export function TurnSkills({ runIds }: { readonly runIds: ReadonlyArray<RunId | null> }) {
   const gt = useGT();
   const m = useMessages();
-  const { uses, open } = useThreadSkillUses();
+  const { uses } = useThreadSkillUses();
   const [showsAll, setShowsAll] = useState(false);
   const own = uses.filter((used) => used.subagent === undefined && runIds.includes(used.runId));
   if (own.length === 0) return null;
@@ -174,9 +212,7 @@ export function TurnSkills({ runIds }: { readonly runIds: ReadonlyArray<RunId | 
       </Tooltip>
       {shown.map((used, index) => (
         <span key={`${used.runId}:${used.name}`} className="flex min-w-0 max-w-full">
-          <button type="button" className={nameClassName} onClick={() => open(used)}>
-            {used.how === "read" ? gt`${{ name: used.name }} (read)` : used.name}
-          </button>
+          <TurnSkill used={used} />
           {index < own.length - 1 ? "," : null}
         </span>
       ))}
@@ -191,6 +227,74 @@ export function TurnSkills({ runIds }: { readonly runIds: ReadonlyArray<RunId | 
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** The label of a row that loaded a skill, whose name opens the skill. The rest opens the row. */
+export function SkillRowLabel({
+  entryId,
+  label,
+  onKeyDown,
+}: {
+  readonly entryId: string;
+  readonly label: string;
+  /** Keeps the keys of the name from the row. */
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  const { uses } = useThreadSkillUses();
+  const used = uses.find((entry) => entry.entryId === entryId);
+  const at = used === undefined ? -1 : label.lastIndexOf(used.name);
+  if (used === undefined || at < 0) return label;
+  // A row that read the skill's file has its path there, which stays in one piece.
+  const start = label.lastIndexOf(" ", at) + 1;
+  const space = label.indexOf(" ", at + used.name.length);
+  const end = space < 0 ? label.length : space;
+  return (
+    <>
+      {label.slice(0, start)}
+      <SkillRowName used={used} text={label.slice(start, end)} onKeyDown={onKeyDown} />
+      {label.slice(end)}
+    </>
+  );
+}
+
+function SkillRowName({
+  used,
+  text,
+  onKeyDown,
+}: {
+  readonly used: TurnSkillUse;
+  readonly text: string;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  const { file, menu, card } = useUsedSkill(used, undefined, false);
+  if (file === undefined)
+    return (
+      <SharedTooltipTrigger render={<span />} label={card}>
+        {text}
+      </SharedTooltipTrigger>
+    );
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          className={cn(nameClassName, "inline")}
+          {...menu}
+          onClick={(event) => {
+            event.stopPropagation();
+            file.open();
+          }}
+          onKeyDown={(event) => {
+            menu.onKeyDown?.(event);
+            onKeyDown(event);
+          }}
+        />
+      }
+      label={card}
+    >
+      {text}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -221,24 +325,23 @@ export function SkillCallDetails({
   readonly skills: ReadonlyArray<ProviderMentionSkill>;
 }) {
   const { uses } = useThreadSkillUses();
-  // Some agents list a skill under an address of their own, which names no file.
-  const path = [
+  const file = useSkillFile(
+    threadRef,
+    skills.find((skill) => skill.name === name) ?? { name },
     uses.find((entry) => entry.entryId === entryId)?.path,
-    skills.find((skill) => skill.name === name)?.path,
-  ].find((candidate) => candidate !== undefined && isAbsolutePath(candidate));
-  const view = skillInstructionsOpener(threadRef, path === undefined ? undefined : { path });
+  );
   return (
     <div className="space-y-2 p-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        {path === undefined ? (
+        {file === undefined ? (
           <span className="text-muted-foreground">
-            <T>The file of this skill is not known.</T>
+            <T>The file of this skill is not available.</T>
           </span>
         ) : (
-          <code className="min-w-0 flex-1 text-xs wrap-anywhere">{path}</code>
+          <code className="min-w-0 flex-1 text-xs wrap-anywhere">{file.path}</code>
         )}
-        {view ? (
-          <Button variant="outline" size="xs" onClick={view}>
+        {file ? (
+          <Button variant="outline" size="xs" onClick={file.open}>
             <T>View instructions</T>
           </Button>
         ) : null}

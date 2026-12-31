@@ -1,3 +1,4 @@
+import { nameMentionedOptions } from "@concordia/client-runtime/composer-option-mentions";
 import { scopedThreadKey, scopeThreadRef } from "@concordia/client-runtime/environment";
 import {
   setPendingUserInputCustomAnswer,
@@ -13,13 +14,14 @@ import {
 } from "@concordia/client-runtime/state/thread-requests";
 import {
   type EnvironmentId,
+  type OrchestrationV2UserInputQuestion,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RuntimeRequestId,
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
 } from "@concordia/contracts";
-import { withoutAttachmentLines } from "@concordia/shared/questionAnswers";
+import { answersForProvider, withoutAttachmentLines } from "@concordia/shared/questionAnswers";
 import { getMessages, msg } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -135,6 +137,22 @@ export function showPendingUserInputQuestion(
     [userInputDraftKey(environmentId, threadId, requestId)]: questionIndex,
   });
   useChosenUserInputRequest.setState({ [scopedThreadKey(threadRef)]: requestId });
+}
+
+/** Brings a waiting card to the front, at the question it was left at. */
+export function choosePendingUserInput(
+  threadRef: ScopedThreadRef,
+  requestId: RuntimeRequestId,
+): void {
+  useChosenUserInputRequest.setState({ [scopedThreadKey(threadRef)]: requestId });
+}
+
+/** Puts an item for later back into the list; its draft stays. */
+export function closeLaterItem(threadRef: ScopedThreadRef): void {
+  useChosenUserInputRequest.setState(
+    ({ [scopedThreadKey(threadRef)]: _closed, ...rest }) => rest,
+    true,
+  );
 }
 
 // Tracks pending question requests observed open so off-screen voice commits ignore requests
@@ -497,19 +515,29 @@ export function markAnswerSent(
   return () => void answersSentHere.delete(key);
 }
 
-/** Whether `answer` is the text that closed the question, not one another device replaced. */
+/** Whether a draft's text is the one that closed the question, not one another device replaced. */
 function wasAnswerSent(
-  answer: string | undefined,
+  { customAnswer, selectedOptionValues = [] }: PendingUserInputDraftAnswer,
   questionDraft: ComposerThreadDraftState | null,
   threadDraft: ComposerThreadDraftState | null,
   sentTexts: ReadonlyArray<string>,
+  question: OrchestrationV2UserInputQuestion | undefined,
 ): boolean {
-  if (!answer?.trim()) return true;
-  const sent = String(
-    projectPendingUserInputAnswer(answer, answerContextRecords(questionDraft, threadDraft)),
+  if (!customAnswer?.trim()) return true;
+  const typed = String(
+    projectPendingUserInputAnswer(customAnswer, answerContextRecords(questionDraft, threadDraft)),
   ).trim();
+  const named = nameMentionedOptions(typed, question?.options ?? []);
+  const own = new Set([typed, named]);
+  if (question !== undefined) {
+    // An older server got the chosen option in the same text.
+    const { [question.id]: joined } = answersForProvider([question], {
+      [question.id]: [...selectedOptionValues, named],
+    });
+    if (typeof joined === "string") own.add(joined);
+  }
   return sentTexts.some(
-    (text) => text.trim() === sent || withoutAttachmentLines(text).trim() === sent,
+    (text) => own.has(text.trim()) || own.has(withoutAttachmentLines(text).trim()),
   );
 }
 
@@ -529,20 +557,21 @@ function requestsAnsweredElsewhere({
     ),
     ...Object.keys(useQuestionAttachmentPreparation.getState().counts),
   ].filter((key) => key.startsWith(threadPrefix));
-  return answeredRequests.filter(({ requestId, sentTexts }) => {
+  return answeredRequests.filter(({ requestId, sentTexts, questions }) => {
     const requestKey = userInputDraftKey(environmentId, threadId, requestId);
     const sentHere = answersSentHere.delete(requestKey);
     // Without a recorded answer, this window's own cannot be told from another one.
     if (sentHere && sentTexts.length === 0) return false;
     const textUnsent = Object.entries(answers[requestKey] ?? {}).some(
-      ([questionId, { customAnswer }]) =>
+      ([questionId, draft]) =>
         !wasAnswerSent(
-          customAnswer,
+          draft,
           store.getComposerDraft(
             questionAttachmentDraftId(environmentId, threadId, requestId, questionId),
           ),
           threadDraft,
           sentTexts,
+          questions?.find(({ id }) => id === questionId),
         ),
     );
     if (textUnsent || sentHere) return textUnsent;
@@ -555,13 +584,13 @@ function requestsAnsweredElsewhere({
  * Stop cancels an open question, a provider timeout expires it and another device can
  * answer it first; none of them sent the answers typed here, so they move to the thread's
  * own draft (not a queued-message edit the composer may be showing) with the thread chips
- * they reference and every file or image attached to them. `sentTexts` stay behind.
+ * they reference and every file or image attached to them. What `answered` holds stays behind.
  */
 function returnUnsentAnswersToThreadDraft(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
-  sentTexts: ReadonlyArray<string>,
+  answered: ThreadRequestsResolved["answeredRequests"],
 ): void {
   const answers = usePendingUserInputAnswers.getState();
   const store = useComposerDraftStore.getState();
@@ -570,13 +599,18 @@ function returnUnsentAnswersToThreadDraft(
   const currentPrompt = threadDraft?.prompt ?? "";
   let prompt = currentPrompt;
   const threadContexts: ThreadContextRecord[] = [];
-  for (const requestId of unansweredRequestIds) {
+  const requestIds = [...unansweredRequestIds, ...answered.map(({ requestId }) => requestId)];
+  for (const requestId of requestIds) {
+    const { sentTexts = [], questions } =
+      answered.find((request) => request.requestId === requestId) ?? {};
     const drafts = answers[userInputDraftKey(environmentId, threadId, requestId)] ?? {};
-    for (const [questionId, { customAnswer }] of Object.entries(drafts)) {
+    for (const [questionId, draft] of Object.entries(drafts)) {
+      const { customAnswer } = draft;
       const questionDraft = store.getComposerDraft(
         questionAttachmentDraftId(environmentId, threadId, requestId, questionId),
       );
-      if (wasAnswerSent(customAnswer, questionDraft, threadDraft, sentTexts)) continue;
+      const question = questions?.find(({ id }) => id === questionId);
+      if (wasAnswerSent(draft, questionDraft, threadDraft, sentTexts, question)) continue;
       prompt = carryDisplacedCustomAnswerIntoPrompt(prompt, customAnswer);
       threadContexts.push(
         ...threadContextsReferencedByAnswer(
@@ -598,7 +632,7 @@ function returnUnsentAnswersToThreadDraft(
     resolvedQuestionDraftKeys(
       [...preparingKeys, ...keyOwners, ...Object.keys(store.draftsByThreadKey)],
       threadPrefix,
-      unansweredRequestIds,
+      requestIds,
     ),
   );
   const wasUnanswered = (key: string) => key.startsWith(threadPrefix) && !otherRequestKeys.has(key);
@@ -687,8 +721,8 @@ onThreadRequestsResolved((event) => {
   returnUnsentAnswersToThreadDraft(
     environmentId,
     threadId,
-    [...unansweredRequestIds, ...answeredElsewhere.map(({ requestId }) => requestId)],
-    answeredElsewhere.flatMap(({ sentTexts }) => sentTexts),
+    unansweredRequestIds,
+    answeredElsewhere,
   );
   if (answeredElsewhere.length > 0) tellAnsweredElsewhere(scopeThreadRef(environmentId, threadId));
   usePendingUserInputAnswers.setState(

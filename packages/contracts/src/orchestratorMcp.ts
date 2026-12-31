@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { BesideChatId } from "./besideChat.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { CloudAgentStarted } from "./cloudAgent.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -48,6 +49,9 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2QuestionEvidence,
+  OrchestrationV2UserStep,
+  isPlainStepCommand,
+  stepAddress,
   OrchestrationV2QuestionClarification,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -206,9 +210,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
   isolation: Schema.optional(
-    Schema.Literals(["shared", "worktree"]).annotate({
+    Schema.Literals(["shared", "worktree", "cloud"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out. 'cloud': Claude cloud agent on the pushed branch.",
     }),
   ),
   repositories: Schema.optional(
@@ -341,6 +345,19 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
+
+/** `delegate_task` with isolation "cloud". The server finds the chat of an agent by this answer. */
+export const OrchestratorMcpCloudAgentResult = Schema.Struct({
+  agentId: CloudAgentStarted.fields.agentId,
+  url: Schema.String,
+  providerInstanceId: ProviderInstanceId,
+  account: Schema.String,
+  /** Absent when the cloud picks its own. */
+  model: Schema.optional(Schema.String),
+  notice: Schema.optional(Schema.String),
+  next: Schema.String,
+});
+export type OrchestratorMcpCloudAgentResult = typeof OrchestratorMcpCloudAgentResult.Type;
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
@@ -1324,6 +1341,13 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
     }),
   ).check(Schema.isMaxLength(4)),
   clientRequestId: Schema.optionalKey(decisionQuestionId),
+  later: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "true: no work waits for it. It goes under 'When you have time' and you go on at once.",
+  }),
+  replaces: Schema.optionalKey(RuntimeRequestId).annotate({
+    description: "The requestId of an open item for later that this one updates.",
+  }),
   afterClarification: Schema.optionalKey(RuntimeRequestId).annotate({
     description:
       "The requestId of a card the user asked back on. With an empty `questions` it closes the card.",
@@ -1331,7 +1355,64 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
 });
 export type OrchestratorMcpAskQuestionInput = typeof OrchestratorMcpAskQuestionInput.Type;
 
+/** An item stands in the user's list and the agent goes on. */
+const ListedForUser = Schema.Struct({
+  status: Schema.Literal("listed"),
+  requestId: RuntimeRequestId,
+  instruction: Schema.String,
+});
+
+export const OrchestratorMcpFlagAttentionInput = Schema.Struct({
+  kind: Schema.Literals(["do", "check"]).annotate({
+    description: "do: a step only they can take. check: something to look at and accept.",
+  }),
+  when: Schema.Literals(["now", "later"]).annotate({
+    description: "now: work waits for it. later: when they have time.",
+  }),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  why: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(640))).annotate({
+    description:
+      "What it is for and what happens without it, for someone who has not read the chat.",
+  }),
+  command: Schema.optionalKey(
+    OrchestrationV2UserStep.fields.command.schema.check(
+      Schema.makeFilter(
+        (command) =>
+          isPlainStepCommand(command) ||
+          "Give the command as one line without control or invisible characters.",
+      ),
+    ),
+  ).annotate({
+    description: "One line, to copy and run themselves. The app never runs it.",
+  }),
+  url: Schema.optionalKey(
+    OrchestrationV2UserStep.fields.url.schema.check(
+      Schema.makeFilter(
+        (url) =>
+          stepAddress(url) !== undefined ||
+          "Give an http or https address without user info, control or invisible characters.",
+      ),
+    ),
+  ).annotate({ description: "To open." }),
+  merge: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "true: the step is only to merge the pull request at `url`. It closes by itself once that is merged.",
+  }),
+  about: Schema.optionalKey(BesideChatId).annotate({
+    description: "Id from show_beside_chat of what to look at.",
+  }),
+  replaces: Schema.optionalKey(RuntimeRequestId).annotate({
+    description: "The requestId of an open item that this one updates.",
+  }),
+  clientRequestId: Schema.optionalKey(decisionQuestionId),
+});
+export type OrchestratorMcpFlagAttentionInput = typeof OrchestratorMcpFlagAttentionInput.Type;
+
+export const OrchestratorMcpFlagAttentionResult = ListedForUser;
+export type OrchestratorMcpFlagAttentionResult = typeof OrchestratorMcpFlagAttentionResult.Type;
+
 export const OrchestratorMcpAskQuestionResult = Schema.Union([
+  ListedForUser,
   Schema.Struct({
     status: Schema.Literal("answered"),
     answers: Schema.Record(

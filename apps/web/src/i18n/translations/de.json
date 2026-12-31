@@ -8846,6 +8846,7 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
+  "de2becf70e11022a": "Seine Cloud-Agenten konnten nicht gelesen werden",
   "7d84ca217dea3f4c": [
     [
       "count",
@@ -9047,6 +9048,16 @@
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
   "d982aa7a55f924d6": [["minutes"], " Min."],
   "288031dec53431e0": [["hours"], " Std."],
+  "6e20900eaa72e45d": ["Du hast zurückgefragt: „", ["text"], "“"],
+  "bf109d7c6cf64ffe": "Einklappen",
+  "dd7d7e9ef2bdd0b3": "Alles anzeigen",
+  "249b9c3219992d31": "Optionen und Kontext",
+  "3e016dfd9f2f7e14": "Nur meine Antwort",
+  "91956954ecf0a555": "Alle Optionen",
+  "145abbcea8c2b33c": "Ohne Antwort geschlossen.",
+  "4e36b46f56b14a7b": "(deine Antwort)",
+  "2a8039339e59c49a": "Du hast diese Frage offengelassen.",
+  "9cd2b457bbad23ae": "Nichts ausgewählt",
   "14d9b85ca6b5394f": "Neben dem Chat anzeigen",
   "f1a84eb2e1519fa6": [
     [
@@ -9161,8 +9172,8 @@
   "84f4cf2931251360": "Sende Feedback, um diese Anfrage abzulehnen",
   "071b8c1c6ac06f60": "Sende eine Nachricht, um abzulehnen und den Agenten umzulenken",
   "a3bbbf319e38df99": "Wähle oben eine Option",
+  "5418dd145fc5fee1": "Oder sag, was sich ändern soll",
   "f0974c4ebb196184": "Gib deine Antwort ein",
-  "5ab6871c01dee1db": "Gib deine eigene Antwort ein oder lass das Feld leer, um die ausgewählte Option zu verwenden",
   "ac410aa390720c88": "Wähle oben ein Projekt, um einen Thread zu starten",
   "94722bcbd8fb621e": "Aktiviere einen Anbieter in den Einstellungen, um eine Nachricht zu senden",
   "aa043d5d3cbc027c": "Vorgeschlagenen Prompt verwenden",
@@ -9176,7 +9187,6 @@
       "v": "v"
     }
   ],
-  "6a9f325282c95d8d": "„Fragen“ sendet deinen Text als Rückfrage. Die Karte bleibt offen.",
   "bb5a5ea74c0d66a4": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
   "c911f47362db81b0": "Thread-Pfad",
@@ -9393,9 +9403,11 @@
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
+  "4a1a03e77de8443f": "Zu tun",
+  "83e991fd9c132245": "Zu prüfen",
+  "e7797d8e462ec976": "Frage anzeigen",
+  "c56777a7172b666f": "Frage weglegen und den Chat lesen",
   "da66269910274810": "Nichts ausgewählt",
-  "6c11f1262e9345cf": "Frage und Optionen anzeigen",
-  "8d81f55316b149aa": "Frage und Optionen ausblenden",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
   "de30683cebb9eafd": [
     "Dieser Agent braucht eine Antwort auf jede dieser ",
@@ -9405,9 +9417,12 @@
   "ba167431634968cd": ["Die Antworten auf diese ", ["count"], " Fragen werden zusammen gesendet."],
   "90bcc98a3816a4b2": ["Frage ", ["position"], " braucht noch eine Antwort."],
   "0ad62d166a9e61f4": "Deine anderen Antworten, die mit dieser gesendet werden",
+  "488e2a06172afc68": "Anzeigen",
+  "9d5a2c4bc2e187a5": "Ausblenden",
   "22fd06b218d9da8a": "Wird gesendet...",
   "90fb00d7799dd2a1": "Senden",
   "5df4ae7aee07f400": "Nächste Frage",
+  "27743223b605e4c0": "Diese Datei konnte nicht geladen werden.",
   "3e6dabf84db3ba18": "Antworten senden",
   "2e34de0062311a6e": "Antwort senden",
   "3f3fb47cac945d51": "Wird gestoppt",
@@ -9752,6 +9767,11 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
+  "ee09e48ce8cef603": ["Wenn du Zeit hast: ", ["what"]],
+  "1431cc4ce1b0d58c": ["Von dir verworfen: ", ["what"]],
+  "ab3a37a9fc6f7e44": ["Nicht mehr nötig: ", ["what"]],
+  "5a69372f76477c3c": ["Von selbst erledigt: ", ["what"]],
+  "c679e76bf8742e39": "Öffnen",
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
   "3b9e74970ae903b3": [["target"], " mit dieser Umgebung verknüpfen"],
   "6f9afd26b0a99540": "Rechner wählen…",
@@ -10142,14 +10162,16 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Läuft eigenständig",
   "6e213186f9f6f071": "Übergeordnetes Element öffnen",
-  "0100f7f85368ec95": ["Die Nachricht vor dieser Frage, ", ["time"]],
+  "3a18adeea219442b": ["Gehe zu: ", ["title"]],
+  "63af9a3ffbaf5feb": "Vorheriger Teil",
+  "40b1cb2fa865f2b5": "Nächster Teil",
   "d3281f72bb83ff41": "Die Nachricht vor dieser Frage wird geladen",
-  "b0dbe8bf66bd40b7": "Der Agent hat vor dieser Frage nichts geschrieben.",
   "a3f9c740b0918fe1": "Diese Nachricht steht weiter oben im Chat",
-  "31bb0dcbd92084b4": "Es ist unklar, was der Agent direkt vor dieser Frage geschrieben hat.",
   "e11c1df742311e35": "Die Nachricht vor dieser Frage konnte nicht geladen werden",
   "dcc777fc1bee54a4": "Frühere Nachrichten laden",
-  "541fd49e701fbe92": "Vor dieser Frage:",
+  "49ef10d0f51471bf": "Deine Fragen an den Agenten",
+  "2ca63ed86f16253a": "Der Agent hat angehalten, bevor er geantwortet hat. Du kannst noch einmal fragen oder antworten.",
+  "8e7f0b1d39b10a44": "Vorher:",
   "2975dee3fd366ae2": "Wartende Fragen",
   "be79f8ca674eaa35": ["Auf Position ", ["position"], " von ", ["total"], " verschoben."],
   "6b80e82ac19d547c": [
@@ -10239,9 +10261,13 @@
   "a5e57fdfde50aade": "Zum Chat hinzufügen",
   "492a438bf9dbd45d": "Dieser Nebenchat wurde gelöscht.",
   "9702ff27e58aaa7e": "Dieser Thread ist nicht mehr verfügbar.",
+  "83c020b3b2daec26": "Im Chat zeigen",
   "40e1974e273b1144": ["Skill ", ["label"]],
+  "10425bd0df06757e": ["Skill ", ["label"], " öffnen"],
   "0b63f56d3b1ca80b": "Für diesen Skill ist keine Beschreibung verfügbar.",
+  "c0e82c47cef0f2f4": "Die Datei dieses Skills ist nicht verfügbar.",
   "274e087f814611a7": "Anweisungen anzeigen",
+  "1d3ee41e71d808d3": "Im Chat zeigen",
   "9f8cb9c969a72070": "Snapshot kopieren",
   "7fd226b539c077b0": "Barrierefreiheitsdaten",
   "3f81eb238e67cde3": "Keine Barrierefreiheitsdaten",
@@ -10251,6 +10277,9 @@
   "23fefe40b683dceb": "Barrierefreiheitsdaten",
   "6bf2a0fd092728b2": "Strukturierte Barrierefreiheitselemente wurden einbezogen, haben aber keine lesbaren Namen oder Werte.",
   "2b3277dfb1df94a4": "Die App oder das Aufnahme-Backend hat keine verifizierten Barrierefreiheitsdaten geliefert.",
+  "eaf2ed0d44d2ce15": "Erledigt",
+  "f31175f1884bc36e": "Annehmen",
+  "396d234b289cfd50": "Befehl zum Kopieren",
   "89052811c1c99cf6": "inaktiv",
   "912e2ec7f0916961": "ausstehend",
   "ee09132fd00f7052": "läuft",
@@ -10793,7 +10822,6 @@
   "70821a606b7a7b4f": "Gesamten Workflow stoppen",
   "14172f88d51d8511": "Fehlgeschlagen",
   "2a61b633ec5035a5": "Noch keine Agenten",
-  "148f53437981c2da": ["Was seit ", ["time"], " passiert ist"],
   "e968b80a38a09e77": ["Seit ", ["time"]],
   "88b368dd7428691d": [
     [
@@ -10802,16 +10830,6 @@
       {
         "one": [["count"], " früheres Ergebnis"],
         "other": [["count"], " frühere Ergebnisse"]
-      }
-    ]
-  ],
-  "b84642440549d274": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Neuigkeit seit ", ["time"]],
-        "other": [["count"], " Neuigkeiten seit ", ["time"]]
       }
     ]
   ],
@@ -10979,7 +10997,6 @@
   "9c434c9aebbfb143": "Skills:",
   "ec9783554041565c": "Von dir verlangt",
   "ad75c27786cabf53": "Vom Agenten gewählt",
-  "50f4e33bb6669243": "Die Datei dieses Skills ist nicht bekannt.",
   "cae46a46dd63a4bd": "Dem Skill mitgegeben",
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
@@ -11836,6 +11853,7 @@
   "5fe5dba1cc9d4f85": "Die Antwort hat sich während der Vorbereitung der Anhänge geändert. Prüfe sie und sende erneut.",
   "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads.",
   "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
+  "181ef500511435cc": "Sagen, was sich ändern soll",
   "022f41a4d57cfd40": "Nichts wartet auf dich",
   "18f24ea56f085bd6": "Was passiert, wenn ein Konto sein Limit erreicht?",
   "1f2a9d7c7c82288a": "Du hast noch nichts gewählt. Chats gehen mit deinem nächsten Konto weiter.",
@@ -11901,6 +11919,8 @@
   ],
   "fdc9eafdf083ea23": "Kommentieren und Label entfernen",
   "bad12a2d8c3e3553": "Über diese Verbindung kannst du gerade nicht auf GitHub schreiben.",
+  "9d6b03b34e7962c9": "Wenn du Zeit hast",
+  "6e96ce482c3d701e": "Verworfen",
   "a400c4040bb2a105": "Genehmigung",
   "cd510d9826cff631": "Frage",
   "183ea39c411ac89b": "Vom Agenten markiert",
@@ -12410,6 +12430,8 @@
   ],
   "c8bc8bb58c64cb20": "Die Nachrichten konnten nicht gelesen werden. Nur der Titel kommt mit.",
   "1a1203287957a5a8": "Bilder",
+  "04599cc27b691353": "Befehl",
+  "066eabbb424b515c": "Was der Agent geschrieben hat",
   "b5949d9079210d14": ["Bild ", ["number"]],
   "42f9ba999d200dc6": ["Teile von Bild ", ["number"], " abdecken"],
   "43daca06ffb00c56": ["Bild ", ["number"], " entfernen"],
@@ -12766,6 +12788,11 @@
   "aaf2510c07249f3b": "Der Pfad verweist auf einen Ort außerhalb des Arbeitsbereichs.",
   "18f26fa9b4f77e2a": "Auf den Arbeitsbereichsordner konnte nicht zugegriffen werden.",
   "623482ca8f86ccef": "Auf die Datei konnte nicht zugegriffen werden, oder sie konnte nicht gelesen werden. Sie fehlt möglicherweise oder ist nicht zugänglich.",
+  "f05f9e7ce750bfdf": [
+    "„",
+    ["path"],
+    "“ wurde auf der Festplatte geändert, während du die Datei bearbeitet hast. Öffne sie erneut, um zu wählen, welche Version bleibt."
+  ],
   "ae5369a4ed8ad286": "Datei wird geladen",
   "e94ce5cca0d498b3": "Trotzdem laden",
   "f1437ead1647b865": "Die Datei konnte nicht geladen werden. Schließe sie und versuche es erneut.",
@@ -19394,6 +19421,7 @@
   "7f8f1d8bd00978d2": "Zeigt die Version und prüft auf ein Update",
   "d5937d24246de125": "Sag, was in Concordia passiert ist oder was du dir wünschst",
   "870e15d06501c868": "Listet die Befehle auf, die ein Fenster öffnen",
+  "08d3a1bd16f4c921": "Zitat",
   "b0c86b3130480d20": [["label"], " ausschalten"],
   "84cc62623bcaa084": [["label"], " einschalten"],
   "9e36adf4dc5897ed": "Ausschalten",
@@ -19406,6 +19434,7 @@
   "579a261154e2db62": "MCP-URL kopieren",
   "4a1e6124e121d54f": "Trace-ID kopieren",
   "ffd3cdd328e21c9d": "Kopieren",
+  "91006c30801bb295": "Der Befehl konnte nicht kopiert werden. Markiere und kopiere ihn selbst.",
   "903d91cbbe864b52": "Keine gespeicherten Remote-Umgebungen",
   "942ef46648d0a37b": "Klicke auf „Umgebung hinzufügen“, um eine weitere Umgebung zu koppeln.",
   "b7ea7dfbb8ca647c": "So",
@@ -19858,6 +19887,8 @@
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "3c55fee49e5d5ac8": "Was deine nächste Nachricht in einem Claude-Chat mit über 200.000 Tokens tut, sobald sein Prompt-Cache abgelaufen ist, meist nach einer Stunde: eine neue Sitzung mit einer Karte starten oder den ganzen Chat noch einmal lesen. Geplante Aufgaben tun dasselbe. Jeder Claude-Anbieter kann das überschreiben.",
   "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
+  "107b7bdd133c37ef": "Wenn ein Cloud-Agent seinen Zug beendet, scheitert, eine Eingabe braucht oder sich nicht mehr bewegt, erfährt es der Chat, der ihn gestartet hat, und macht weiter.",
+  "f9111fcf8b9125ce": "Chats über ihre Cloud-Agenten informieren",
   "d5110e041bd41b25": "Optionen zum Zurückstellen",
   "ce4c1599719b5fd0": "Zeilenumbruch",
   "50ae4184e50fc9f0": "Kontext im Eingabefeld",
@@ -21007,9 +21038,10 @@
   "b1fb0e60a53e5522": "Scanne einen Code, um deine Threads auf dem Handy zu lesen und Fragen zu beantworten.",
   "39227b14750df56e": "Eine Frage ausprobieren",
   "8b3ecc3767f64433": "Eine Beispielfrage",
-  "915c4274728570df": "Das ist das Feld über dem Nachrichtenfeld. Es wird nichts gesendet.",
+  "6356687f467550bf": "So fragt dich ein Agent in einem Chat. Es wird nichts gesendet.",
   "be873c03e24bec4b": "Fertig. In einem Thread macht der Agent jetzt mit deiner Antwort weiter.",
   "968118757f16bcfa": "Noch einmal zeigen",
+  "74a70575448e22cd": "Antworten",
   "686436cb50603a3b": "Glocke öffnen",
   "3fa8bd8449444dab": "Festlegen, wer übernimmt",
   "4317aae249eaf49d": "Eine Karte ansehen",
@@ -21331,6 +21363,16 @@
   "e0b808b15d869b20": "Suchtreffer",
   "4afab85ec995a8cb": "Aktueller Treffer",
   "5933fca88a9e6e44": "Kontext",
+  "4f8d79a2dba19161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiterer Tab"],
+        "other": [["count"], " weitere Tabs"]
+      }
+    ]
+  ],
   "a304b478ac9d5bd6": "Hintergrund der Seitenleiste",
   "93bcc448d9f131d0": "Bedienelemente der Seitenleiste",
   "5351d8c32e601f49": "Auswahl in der Seitenleiste",
@@ -22091,6 +22133,7 @@
   "39194bef4bf64ce3": "ausblenden anzeigen Seitenleiste Tabs Pull Requests Issues Nutzung",
   "097214df6550b5b2": "projekte sortieren seitenleiste manuell erstellt zuletzt",
   "f1057208d1899124": "zurückstellen vorlagen zeiten später heute abend morgen nächste woche erinnern",
+  "57a14a90e17466b8": "claude cloud agent monitor überwachen wecken fertig fehlgeschlagen hängt benachrichtigen",
   "79cc709a153be9b7": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "951ec4dfcc70728c": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
@@ -23378,6 +23421,7 @@
   "40e7d7bfbb84326d": "Fragt nie.",
   "d0f5ed9081f143af": ["Fragt vor ", ["actions"], "."],
   "dc9511f912c413aa": "Was er vorliest, und der Fenstertitel",
+  "cdb7ed84255d5088": "Agenten legen in das Fragefeld, was nur du als Nächstes tun kannst: Entscheidungen, Schritte wie ein Merge und Entwürfe zum Prüfen. Ist es aus, dürfen sie auch in ihrer Antwort fragen. Gilt, wenn der Agent eines Chats das nächste Mal startet.",
   "ddb4eff81475fcdd": "Anderswo geschlossen",
   "53df0600313b6fc3": [
     [
@@ -24811,7 +24855,6 @@
   "a21e489b810e0fbb": "Diese Frage offen lassen. Der Agent erfährt, dass du sie übersprungen hast.",
   "9cd7a627d22dac08": "Überspringen",
   "33a3b5ee69129da8": "Der Agent antwortet und zeigt diese Frage noch einmal. Entschieden ist damit nichts.",
-  "e4a8231595b1df3b": "Belege",
   "745f8195bc39d8ea": ["Vergrößern: ", ["_gt_1"]],
   "300a52a884a523e9": "Zur Nachricht",
   "0090a5164cfacb9f": "Die Rückfrage darf höchstens 2.000 Zeichen haben.",
@@ -24825,70 +24868,18 @@
   "ede5697f1e36ced1": "Deine Rückfrage",
   "7c61a9a89f241696": "Als Antwort senden",
   "abf53e85a8cb255b": "Als Antwort nehmen",
-  "6c8183e349f03eb3": "Der Agent hat deine Rückfrage. Seine Antwort steht dann hier.",
   "414d42d99481b463": "Fragen",
   "36805bee4f1e667a": "Der Link lässt sich nicht öffnen.",
   "449a042f7b441929": "Das Zitat wurde in diesem Chat nicht gefunden.",
   "4b0550fe2347fe9f": "Einige Bilder konnten nicht geladen werden.",
-  "2b7ebfc4e4112798": "Mehr unten",
-  "bbaa68617c667cba": "Dieser Agent kann hier keine Rückfragen annehmen.",
   "75483275b0bf0d04": "Du hast diese Frage offen gelassen. Der Agent erfährt, dass du sie übersprungen hast.",
+  "a075e0ce4be0b0ce": "Zurück zur Frage",
   "623416c4536e2f21": "Assistent",
   "5ae7fd1fc9c3f5a9": "System",
   "f66773e8f8474143": "Nutzer",
   "5a6840ccd77d7b66": "Gerade gefragt",
   "1a955604250a8ec1": ["Gefragt: ", ["time"]],
   "09833972bd2606b3": "W?hle zuerst eine Option oder gib eine Antwort ein.",
-  "ad136a66b4910b40": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " weitere Zeile"],
-        "other": [["count"], " weitere Zeilen"]
-      }
-    ]
-  ],
-  "8ced4b5746234df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Zitat"],
-        "other": [["count"], " Zitate"]
-      }
-    ]
-  ],
-  "021fef50c7e57fbe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Bild"],
-        "other": [["count"], " Bilder"]
-      }
-    ]
-  ],
-  "ac852b605060acb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Link"],
-        "other": [["count"], " Links"]
-      }
-    ]
-  ],
-  "c6881d6ed0dd6fb8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " weitere Option"],
-        "other": [["count"], " weitere Optionen"]
-      }
-    ]
-  ],
   "c344e5ed61c99ac6": [
     [
       "count",
@@ -24971,7 +24962,6 @@
   "fae4b450da821426": "Entscheidungen",
   "321d0e151efabd70": "Offen",
   "6f45071d34993d8f": "Tafel",
-  "a1110e6de6b330fa": "Agenten bitten dich im Fragefeld um Entscheidungen, eine nach der anderen, und zeigen neben dem Chat, worum es geht. Wenn ausgeschaltet, fragen sie auch in ihrer Antwort. Gilt, sobald der Agent eines Chats das nächste Mal startet.",
   "b8faf6e5ed0eeee5": "Entscheidungen im Fragefeld erfragen",
   "5679c3078d0d9d2f": "agent fragen entscheidung karte antwort neben dem chat",
   "8b6403b1f982747e": "Windows-Virenschutz und Computerauslastung",
@@ -25010,7 +25000,6 @@
   "492bc99abbe449f1": "Nichts wurde geändert: Ein Ordner hat die Prüfung nicht bestanden, oder der Zustand von Defender hat sich geändert.",
   "b76d67181a576b1c": "Nichts wurde geändert: Das sind zu viele Ordner. Wähle weniger aus.",
   "9343e3d3dd11fa91": "Windows hat die Änderung nicht bestätigt. Öffne diese Seite noch einmal, um zu sehen, was ausgenommen ist.",
-  "089eaa95d32869ae": "Vor dieser Frage",
   "5dab0c42dd3a2389": "Vorherige Version",
   "2002952404189044": "Nächste Version",
   "210ec94ae884000a": "Versionen anzeigen",
@@ -25018,6 +25007,5 @@
   "bc8949221f5939d0": "Versionen erneut laden",
   "a45c1cbbdfc3c133": "Keine gespeicherten Versionen",
   "6780df75f1caf63b": "Neueste",
-  "2af2dba2d7a88dd4": "Version aus der Frage anzeigen",
   "16816b98825d6c7e": "Abschnitte der Notiz"
 }

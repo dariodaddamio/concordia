@@ -173,22 +173,90 @@ export interface CodexAppServerProviderSnapshot {
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
 }
 
-const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
-  "approval-required": "read-only",
-  "auto-accept-edits": "workspace-write",
-  auto: "workspace-write",
-  "full-access": "danger-full-access",
-} as const satisfies Record<RuntimeMode, CodexSchema.V2ConfigRequirementsReadResponse__SandboxMode>;
+/** What a turn sends for each runtime mode. */
+export function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
+  readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
+  readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
+  readonly sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy;
+} {
+  switch (runtimeMode) {
+    case "approval-required":
+      return {
+        approvalPolicy: "untrusted",
+        approvalsReviewer: "user",
+        sandboxPolicy: {
+          type: "readOnly",
+        },
+      };
+    case "auto-accept-edits":
+      return {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+        },
+      };
+    case "auto":
+      return {
+        approvalPolicy: "on-request",
+        approvalsReviewer: "auto_review",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+        },
+      };
+    case "full-access":
+      return {
+        // `never` also rejects browser and app access prompts before the client sees them.
+        approvalPolicy: {
+          granular: {
+            mcp_elicitations: true,
+            request_permissions: false,
+            rules: false,
+            sandbox_approval: false,
+            skill_approval: false,
+          },
+        },
+        approvalsReviewer: "user",
+        sandboxPolicy: {
+          type: "dangerFullAccess",
+        },
+      };
+  }
+}
 
-/** The modes whose sandbox Codex's managed requirements (requirements.toml or MDM) allow. */
+const CODEX_SANDBOX_MODES = {
+  readOnly: "read-only",
+  workspaceWrite: "workspace-write",
+  dangerFullAccess: "danger-full-access",
+  externalSandbox: undefined,
+} as const satisfies Record<
+  CodexSchema.V2TurnStartParams__SandboxPolicy["type"],
+  CodexSchema.V2ConfigRequirementsReadResponse__SandboxMode | undefined
+>;
+
+/**
+ * The modes that Codex's managed requirements (requirements.toml, MDM or the workspace) allow.
+ * Codex compares each setting of a turn with its list exactly, so `never` does not stand in for
+ * the granular policy of Full access.
+ */
 export function codexSupportedRuntimeModes(
   response: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
 ): ReadonlyArray<RuntimeMode> | undefined {
-  const allowed = response?.requirements?.allowedSandboxModes;
-  if (!allowed) return undefined;
-  const modes = RuntimeMode.literals.filter((mode) =>
-    allowed.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
-  );
+  const requirements = response?.requirements;
+  if (!requirements) return undefined;
+  const { allowedApprovalPolicies, allowedApprovalsReviewers, allowedSandboxModes } = requirements;
+  if (!allowedApprovalPolicies && !allowedApprovalsReviewers && !allowedSandboxModes) {
+    return undefined;
+  }
+  const modes = RuntimeMode.literals.filter((mode) => {
+    const { approvalPolicy, approvalsReviewer, sandboxPolicy } = codexRuntimeModeTurnDefaults(mode);
+    const sandboxMode = CODEX_SANDBOX_MODES[sandboxPolicy.type];
+    return (
+      (allowedApprovalPolicies?.some((allowed) => Equal.equals(allowed, approvalPolicy)) ?? true) &&
+      (allowedApprovalsReviewers?.includes(approvalsReviewer) ?? true) &&
+      (allowedSandboxModes?.some((allowed) => allowed === sandboxMode) ?? true)
+    );
+  });
   return modes.length === 0 ? undefined : modes;
 }
 

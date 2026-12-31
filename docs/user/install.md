@@ -67,7 +67,7 @@ The `concordia` command works in Concordia's own [terminals](./terminal.md). To 
 A build takes 5 to 15 minutes and about 10 GB of disk space.
 
 1. Install [Git](https://git-scm.com/downloads) and the build tools for [Linux](#build-on-linux) or [Windows](#build-on-windows).
-2. Install [Rust](https://rustup.rs), [Node.js 26.14.0](https://nodejs.org/dist/v26.14.0/) and pnpm with `npm install --global pnpm@12.26.0`.
+2. Install [Rust](https://rustup.rs), [Node.js 26.15.1](https://nodejs.org/dist/v26.15.1/) and pnpm with `npm install --global pnpm@12.26.0`.
 3. Get the source:
 
    ```sh

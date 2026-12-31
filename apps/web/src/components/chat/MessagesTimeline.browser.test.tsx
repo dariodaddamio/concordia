@@ -963,7 +963,7 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).not.toMatch(/Feedback for|Sample subject/);
   });
 
-  it("shows empty answers to a question in the row and its details", async () => {
+  it("shows empty answers to a question", async () => {
     setup();
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
@@ -997,10 +997,10 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    const row = screen.button(/Which target\?/);
-    expect(row.textContent).toContain("Submit empty value · None selected");
-    await click(row);
-    await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Which target?Submit empty value");
+      expect(screen.text()).toContain("Which extras?None selected");
+    });
   });
 });
 

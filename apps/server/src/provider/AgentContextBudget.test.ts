@@ -101,6 +101,7 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
+import * as CloudAgents from "./CloudAgents.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -300,6 +301,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
       Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, Keybindings.layer)),
     ),
   ),
+  Layer.provide(CloudAgents.layer),
   Layer.provide(layerPeersAndHandoff),
 );
 

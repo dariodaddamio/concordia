@@ -216,7 +216,7 @@ describe("preview file tab context menu", () => {
     await using screen = await render(
       <RightPanelTabs
         {...(panel(previewFile).props as RightPanelTabsProps)}
-        surfaces={[previewFile, keptFile]}
+        surfaces={[previewFile, { ...keptFile, title: "tidy-up" }]}
         activeSurfaceId={previewFile.id}
         onKeepFile={onKeepFile}
       >
@@ -240,7 +240,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce(null);
     await act(async () => {
       screen
-        .getByRole("button", { name: "kept.ts" })
+        .getByRole("button", { name: "tidy-up" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });

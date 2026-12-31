@@ -183,6 +183,8 @@ function claudeCloudAgentState(session: Session, nowMs: number): CloudAgentState
   }
 }
 
+export const claudeCloudAgentUrl = (agentId: string) => `https://claude.ai/code/${agentId}`;
+
 function claudeCloudAgent(row: unknown, nowMs: number): CloudAgent | undefined {
   const session = Option.getOrUndefined(decodeSession(row));
   // A Remote Control session runs on a computer of the user's own.
@@ -204,7 +206,7 @@ function claudeCloudAgent(row: unknown, nowMs: number): CloudAgent | undefined {
     createdAt: session.created_at,
     lastActiveAt: session.last_event_at ?? session.updated_at,
     archived: session.lifecycle_status === "archived",
-    url: `https://claude.ai/code/${session.id}`,
+    url: claudeCloudAgentUrl(session.id),
     ...(session.trigger_id ? { scheduleId: session.trigger_id } : {}),
   };
 }
@@ -315,7 +317,7 @@ function asksPerson(lines: ReadonlyArray<string>) {
   const text = lines.join("").replace(/\s/g, "").toLowerCase();
   return (
     !text.includes("createdcloudsession") &&
-    /trustthisfolder|choosethetextstyle|selectloginmethod/.test(text)
+    /trustthis(?:folder|repository)|choosethetextstyle|selectloginmethod/.test(text)
   );
 }
 

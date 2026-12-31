@@ -8,6 +8,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@concordia/contracts";
+import { modeOnAccount } from "@concordia/shared/accountSwitch";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -81,16 +82,11 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "concordia/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
-export function providerRuntimeMode(
+/** A mode with no narrower one on offer stays, so the provider refuses it and says why. */
+export const providerRuntimeMode = (
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
-): RuntimeMode {
-  return supportedRuntimeModes === undefined ||
-    supportedRuntimeModes.length === 0 ||
-    supportedRuntimeModes.includes(runtimeMode)
-    ? runtimeMode
-    : "approval-required";
-}
+): RuntimeMode => modeOnAccount({ supportedRuntimeModes }, runtimeMode) ?? runtimeMode;
 
 const refuseAboveCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],

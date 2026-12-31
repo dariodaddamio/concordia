@@ -35,14 +35,17 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { LimitWaitActions } from "../chat/LimitWaitActions";
 import { RefusedCommandDetails } from "../chat/RefusedCommandDetails";
 import { RestartLossAction } from "../chat/RestartLossBanner";
+import { StepDetails } from "../chat/StepDetails";
 import { openAtLimitQuestion } from "../settings/atLimitQuestionStore";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { FailedScheduledRuns } from "./FailedScheduledRuns";
 import { FinishedWork } from "./FinishedWork";
 import { IssueDecisions } from "./IssueDecisions";
+import { LaterItems } from "./LaterItems";
+import { QuestionChoice } from "./QuestionChoice";
 import { RowAction } from "./RowAction";
-import { ATTENTION_KINDS } from "./attentionPresentation";
+import { ATTENTION_KINDS, STEP_ICONS } from "./attentionPresentation";
 import { useAttentionLine } from "./useAttentionLine";
 import { useOpenAttentionItem } from "./useOpenAttentionItem";
 
@@ -113,6 +116,7 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
           </ul>
         )}
         <IssueDecisions {...issues} showMachine={environments.length > 1} />
+        <LaterItems showMachine={environments.length > 1} onOpened={onOpened} />
         <FinishedWork now={now} showMachine={environments.length > 1} onOpened={onOpened} />
       </div>
     </AnimatedHeight>
@@ -178,7 +182,9 @@ function AttentionRow({
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const open = useOpenAttentionItem();
-  const { Icon, tone, label } = ATTENTION_KINDS[item.kind];
+  const { Icon: KindIcon, tone, label } = ATTENTION_KINDS[item.kind];
+  const Icon =
+    item.kind === "question" && item.step !== null ? STEP_ICONS[item.step.kind] : KindIcon;
   const machine = useEnvironment(item.environmentId);
   const offline = machine !== null && machine.connection.phase !== "connected";
   const line = useAttentionLine(item, timestampFormat, now);
@@ -203,8 +209,10 @@ function AttentionRow({
                   dir="auto"
                   className={cn(
                     "text-foreground text-sm",
-                    // The time stands at the end, so this line is never cut.
-                    item.kind === "limit" ? "wrap-anywhere" : "truncate",
+                    // The time stands at the end, and a step says what to do, so these are never cut.
+                    item.kind === "limit" || (item.kind === "question" && item.step !== null)
+                      ? "wrap-anywhere"
+                      : "truncate",
                   )}
                 />
               }
@@ -240,7 +248,20 @@ function AttentionRow({
         ) : null}
       </div>
       {item.kind === "question" && item.choice !== null && !offline ? (
-        <QuestionChoice item={item} choice={item.choice} question={line} />
+        <div className="flex flex-col gap-2 ps-9 pe-2.5 pb-2">
+          {item.step === null ? null : <StepDetails step={item.step} />}
+          <QuestionChoice
+            threadRef={{ environmentId: item.environmentId, threadId: item.threadId }}
+            requestId={item.requestId}
+            choice={item.choice}
+            step={item.step}
+            question={line}
+            onSayMore={() => {
+              onOpened();
+              open(item);
+            }}
+          />
+        </div>
       ) : null}
       {item.kind === "approval" && item.refusedCommand !== null && !offline ? (
         <RefusedCommandChoice item={item} refusedCommand={item.refusedCommand} question={line} />
@@ -392,74 +413,6 @@ function RefusedCommandChoice({
           >
             {m(label)}
           </Button>
-        ))}
-      </div>
-      {error === null ? null : (
-        <p role="alert" className="text-destructive-foreground text-xs">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function QuestionChoice({
-  item,
-  choice,
-  question,
-}: {
-  readonly item: Extract<AttentionItem, { kind: "question" }>;
-  readonly choice: NonNullable<Extract<AttentionItem, { kind: "question" }>["choice"]>;
-  readonly question: string;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const allowed = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
-  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
-    reportFailure: false,
-  });
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const send = async (label: string) => {
-    if (answer !== null) return;
-    setAnswer(label);
-    setError(null);
-    const result = await respond({
-      environmentId: item.environmentId,
-      input: {
-        threadId: item.threadId,
-        requestId: item.requestId,
-        answers: { [choice.questionId]: label },
-      },
-    });
-    // The row stays as sent until the server takes the question away.
-    if (result._tag === "Success") return;
-    setAnswer(null);
-    if (isAtomCommandInterrupted(result)) return;
-    setError(
-      thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Failed to submit user input.`,
-    );
-  };
-  return (
-    <div className="flex flex-col gap-1 ps-9 pe-2.5 pb-2">
-      <div role="group" aria-label={question} className="flex flex-wrap gap-1.5">
-        {choice.options.map(({ label, description }) => (
-          <SharedTooltipTrigger
-            key={label}
-            render={<span className="flex" />}
-            label={description}
-            side="bottom"
-          >
-            <Button
-              size="xs"
-              variant={answer === label ? "secondary" : "outline"}
-              aria-description={description}
-              disabled={!allowed || answer !== null}
-              onClick={() => void send(label)}
-            >
-              {label}
-            </Button>
-          </SharedTooltipTrigger>
         ))}
       </div>
       {error === null ? null : (

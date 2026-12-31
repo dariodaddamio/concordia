@@ -43,6 +43,7 @@ import type * as ProviderAdapter from "@concordia/provider-core/server/ProviderA
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { threadAfterEvents } from "./laterItems.ts";
 
 export const ROLLBACK_FAILED_MESSAGE =
   "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
@@ -513,9 +514,25 @@ export const layer: Layer.Layer<
                 }) as Event,
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
+          const rolledBack = new Set(runsToRollback.map((run) => run.id));
+          const asking = yield* projections.getThread(input.threadId);
+          if (asking.laterItems?.some((item) => rolledBack.has(item.runId))) {
+            events.push(
+              yield* makeEvent({
+                type: "thread.tags-updated",
+                threadId: input.threadId,
+                providerInstanceId: asking.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...asking,
+                  laterItems: asking.laterItems.filter((item) => !rolledBack.has(item.runId)),
+                },
+              }),
+            );
+          }
           // First, so a client that sees the runs rolled back already knows what was left.
           if (input.requestId !== undefined && unrestorable.length > 0) {
-            const thread = yield* projections.getThread(input.threadId);
+            const thread = threadAfterEvents(events, input.threadId) ?? asking;
             events.push(
               yield* makeEvent({
                 type: "thread.metadata-updated",

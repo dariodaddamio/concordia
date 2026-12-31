@@ -33,7 +33,7 @@ test(
       };
     });
     await concordia.open(thread);
-    const recap = screen.getByRole("region", /^What happened since/);
+    const recap = screen.getByRole("region", /^Since /);
     await expect(screen.getByRole("textbox").last()).toBeVisible();
     // The chat changes while the user is elsewhere, but nothing happens that a recap tells.
     await concordia.open(other);

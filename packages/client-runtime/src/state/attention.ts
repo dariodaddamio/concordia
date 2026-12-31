@@ -4,8 +4,10 @@ import {
   restartLossFlagId,
   type EnvironmentId,
   type MessageId,
+  type OrchestrationV2LaterItem,
   type OrchestrationV2PendingRuntimeRequestSummary,
   type OrchestrationV2RestartLoss,
+  type OrchestrationV2UserStep,
   type ProjectId,
   type ProviderApprovalRefusedCommand,
   type RunId,
@@ -46,6 +48,8 @@ export type AttentionItem = AttentionItemBase &
         readonly requestId: RuntimeRequestId;
         /** Set when the question can be answered from the list. */
         readonly choice: NonNullable<OrchestrationV2PendingRuntimeRequestSummary["choice"]> | null;
+        /** What to do or to look at, instead of a decision. */
+        readonly step: OrchestrationV2UserStep | null;
         /** The timeline card that asks, for secret and link requests. */
         readonly cardId: string | null;
       }
@@ -96,6 +100,7 @@ function pendingRequestItem(
         kind: "question",
         requestId: request.id,
         choice: request.choice ?? null,
+        step: request.step ?? null,
         cardId: request.userOnly === true ? request.id : null,
       }
     : {
@@ -111,15 +116,14 @@ const refOf = (thread: EnvironmentThreadShell) => ({
   threadId: thread.id,
 });
 
+const cannotAnswer = (thread: EnvironmentThreadShell) =>
+  thread.archivedAt !== null ||
+  thread.deletedAt !== null ||
+  thread.handoff?.state === "departed" ||
+  isProviderNativeSubagentThread(thread.source);
+
 function deriveThreadItems(thread: EnvironmentThreadShell): ReadonlyArray<AttentionItem> {
-  if (
-    thread.archivedAt !== null ||
-    thread.deletedAt !== null ||
-    thread.handoff?.state === "departed" ||
-    isProviderNativeSubagentThread(thread.source)
-  ) {
-    return NO_ITEMS;
-  }
+  if (cannotAnswer(thread)) return NO_ITEMS;
   const threadId = threadKey(refOf(thread));
   const base = {
     ...refOf(thread),
@@ -216,6 +220,48 @@ function compareItems(left: AttentionItem, right: AttentionItem): number {
     (left.since === null ? Infinity : Date.parse(left.since)) -
     (right.since === null ? Infinity : Date.parse(right.since));
   return waited || (left.key < right.key ? -1 : 1);
+}
+
+/** Something for when the user has time. It never counts as waiting. */
+export interface LaterEntry extends AttentionItemBase {
+  readonly item: OrchestrationV2LaterItem;
+}
+
+const NO_LATER: ReadonlyArray<LaterEntry> = [];
+const laterByShell = new WeakMap<EnvironmentThreadShell, ReadonlyArray<LaterEntry>>();
+
+function threadLaterEntries(thread: EnvironmentThreadShell): ReadonlyArray<LaterEntry> {
+  const { laterItems } = thread.source;
+  if (laterItems === undefined || cannotAnswer(thread)) return NO_LATER;
+  const cached = laterByShell.get(thread);
+  if (cached !== undefined) return cached;
+  const entries = laterItems.map((item) => ({
+    ...refOf(thread),
+    key: `${threadKey(refOf(thread))}:later:${item.requestId}`,
+    projectId: thread.projectId,
+    title: thread.title,
+    since: item.createdAt,
+    item,
+  }));
+  laterByShell.set(thread, entries);
+  return entries;
+}
+
+/**
+ * Every item for later, also of settled and snoozed chats: the open ones oldest first, then the
+ * dismissed ones, the last one first.
+ */
+export function deriveLaterEntries(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlyArray<LaterEntry> {
+  const entries = threads.flatMap(threadLaterEntries);
+  const at = ({ item }: LaterEntry) => item.dismissedAt ?? item.createdAt;
+  return entries.toSorted((left, right) => {
+    const dismissed = left.item.dismissedAt !== undefined;
+    if (dismissed !== (right.item.dismissedAt !== undefined)) return dismissed ? 1 : -1;
+    const older = at(left).localeCompare(at(right)) || left.key.localeCompare(right.key);
+    return dismissed ? -older : older;
+  });
 }
 
 export interface AttentionList {

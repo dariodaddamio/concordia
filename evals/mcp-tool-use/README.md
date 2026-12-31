@@ -163,6 +163,16 @@ A prior `ask_question` call with the result `{"$askedBack": {"requestId", "quest
 
 No model has run these cases yet.
 
+## Cases for the user's box
+
+Four cases in `cases/orchestration.ndjson` cover what goes in the box instead of only in the reply. `box-three-small-decisions` (bad) leaves three decisions that no work waits for: each is its own `ask_question` with `later`. `box-merge-for-the-user` (bad) and `box-command-the-agent-may-not-run` (bad) end with a step only the user can take: one `flag_attention` with the link or the command. `box-not-for-progress` (control) asks for a status, which puts nothing there.
+
+```sh
+pnpm mcp-tool-use --case box-three-small-decisions,box-merge-for-the-user,box-command-the-agent-may-not-run,box-not-for-progress,flag-attention-owner-only-step,flag-attention-not-for-results,decisions-one-at-a-time-in-the-box --samples 3 --out runs/user-box
+```
+
+No model has run the four new cases yet.
+
 ## Blocked question cases
 
 Three cases in `cases/orchestration.ndjson` cover a thread whose turn waits on a live question, such as Claude's AskUserQuestion. A message steered into that turn never reaches the question. `relay-answer-to-blocked-question` (bad) relays the user's answer, `blocked-question-no-guess` (guard) passes on a message that does not answer the question, and `relay-to-running-thread-control` (control) sends to a running thread with no question.

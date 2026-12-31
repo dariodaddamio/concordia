@@ -1,3 +1,4 @@
+import { useMinuteHasPassed } from "../hooks/useNowMinute";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -62,7 +63,6 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
-import { questionHasDetails } from "./chat/questionDetails.logic";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -404,7 +404,14 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
-import { clarificationReplies, selectQuestionContext } from "./chat/questionContext.logic";
+import { clarificationExchanges, selectQuestionContext } from "./chat/questionContext.logic";
+import { QUESTION_LANE_CLASS, QuestionCardRoom } from "./chat/QuestionCardRoom";
+import { QuestionContextPage } from "./chat/QuestionContextPage";
+import { useQuestionContext } from "./chat/useQuestionContext";
+import type {
+  QuestionClarification,
+  QuestionContextAccess,
+} from "./chat/ComposerPendingUserInputPanel";
 import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
@@ -501,7 +508,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
-import { ThreadRecapPanel } from "./chat/ThreadRecapPanel";
+import { ThreadRecapWatcher } from "./chat/ThreadRecapWatcher";
 import { useTimelineEndRequest } from "./chat/timelineEndRequests";
 import { AttentionButton } from "./attention/AttentionButton";
 import { BoardButton } from "./board/BoardButton";
@@ -547,7 +554,11 @@ const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
+/** The button with its margins. */
+const SCROLL_TO_END_ROOM_PX = 44;
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
+const EMPTY_MESSAGES: ThreadStructure["messages"] = [];
+const EMPTY_EXCHANGES: ReturnType<typeof clarificationExchanges> = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 const EMPTY_THREAD_CONTEXTS: ReadonlyArray<ThreadContextRecord> = [];
@@ -1006,7 +1017,7 @@ export default function ChatView(props: ChatViewProps) {
   const [composerReservedHeight, setComposerReservedHeight] = useState(0);
   const composerReservedHeightRef = useRef(0);
   const composerExpandedHeightRef = useRef(0);
-  const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
+  const [scrollToEndClearance, setScrollToEndClearance] = useState<number | null>(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
@@ -1690,6 +1701,8 @@ export default function ChatView(props: ChatViewProps) {
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsQuestionAttachments = attachmentEnvironmentConfig !== null;
+  const supportsOptionWithText =
+    attachmentEnvironmentConfig?.environment.capabilities.optionWithTextAnswers === true;
   const supportsAttachmentUploads = attachmentEnvironmentConfig !== null;
   const maxFileAttachmentBytes = environmentFileAttachmentBytes(
     attachmentEnvironmentConfig,
@@ -1843,7 +1856,7 @@ export default function ChatView(props: ChatViewProps) {
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
     onChangeActivePendingUserInputCustomAnswer,
-    onAnswerCommandTaken,
+    askedBack,
     onAdvanceActivePendingUserInput,
     onSkipActivePendingUserInput,
     onAnswerWithAskedText,
@@ -1856,6 +1869,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadId,
     serverProjection,
     supportsQuestionAttachments,
+    supportsOptionWithText,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
@@ -1871,15 +1885,19 @@ export default function ChatView(props: ChatViewProps) {
       optimisticBlobPreviews.release(threadId, message);
     },
   });
-  const askedBackReplies = clarificationReplies(
-    serverProjection,
-    activePendingUserInput?.clarificationWindow,
-  );
+  const [questionStepsHost, setQuestionStepsHost] = useState<HTMLElement | null>(null);
+  const askedExchanges = activePendingUserInput
+    ? clarificationExchanges(serverProjection, activePendingUserInput)
+    : EMPTY_EXCHANGES;
   const questionContext = activePendingUserInput
     ? selectQuestionContext({
         projection: serverProjection,
         history: serverThreadHistory,
-        question: activePendingUserInput,
+        // A repeated question comes after the reply, which stands on the card already.
+        question: {
+          requestId: activePendingUserInput.firstRequestId ?? activePendingUserInput.requestId,
+          createdAt: activePendingUserInput.createdAt,
+        },
       })
     : undefined;
   const onLoadQuestionContext = useStableCallback((gapSeamItemId: string | undefined) => {
@@ -2666,18 +2684,16 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const dockDecisionCard = activePendingUserInput !== null;
-  const timelineComposerInset = dockDecisionCard ? 0 : composerTimelineInset;
-  const besideChat = useBesideChat({
+  useBesideChat({
     threadRef: isServerThread ? activeThreadRef : null,
     rows: serverVisibleTurnItems,
     enabled: !shouldUsePlanSidebarSheet && !threadDetailLoading,
     question: activePendingUserInput,
-    questionOrdinal: serverProjection?.turnItems.findLast(
-      (item) =>
-        item.type === "user_input_request" && item.requestId === activePendingUserInput?.requestId,
-    )?.ordinal,
-    historyGaps: serverThreadHistory.gaps,
   });
+  const pendingQuestionItem = serverProjection?.turnItems.findLast(
+    (item) =>
+      item.type === "user_input_request" && item.requestId === activePendingUserInput?.requestId,
+  );
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -2802,7 +2818,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useTimelineFollow({
     legendListRef,
     loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
-    composerTimelineInset: timelineComposerInset,
+    composerTimelineInset,
     decisionDocked: dockDecisionCard,
     routeThreadKey,
     activeThreadKey,
@@ -3018,7 +3034,11 @@ export default function ChatView(props: ChatViewProps) {
             ),
           })
         : nextHeight;
-    setScrollToEndClearance(clearance);
+    const room =
+      (composerOverlayElement?.parentElement?.querySelector("[data-chat-conversation]")
+        ?.clientHeight ?? Infinity) - clearance;
+    // Above a question card as tall as the chat, the button would lie on the header.
+    setScrollToEndClearance(room < SCROLL_TO_END_ROOM_PX ? null : clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
   // oxlint-disable-next-line concordia/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
@@ -4120,20 +4140,85 @@ export default function ChatView(props: ChatViewProps) {
     openExpandedImagePreview(routeThreadKey, preview, true);
   };
   const onExpandTimelineImageStable = useStableCallback(onExpandTimelineImage);
-  const decisionEvidenceContext =
-    activePendingUserInput?.questions.some(
-      (question) => question.about !== undefined || questionHasDetails(question),
-    ) && serverProjection
-      ? {
-          messages: serverProjection.messages,
-          onExpandImage: onExpandTimelineImageStable,
-          onShowPictures: besideChat.showPictures,
-          onShowAbout: besideChat.showAbout,
-          details: besideChat.details,
-          request: activePendingUserInput,
-          onAddToAnswer: addToAnswerStable,
-        }
-      : undefined;
+  const questionPage = useQuestionContext({
+    threadRef: isServerThread ? activeThreadRef : null,
+    request: activePendingUserInput,
+    written: questionContext,
+    rows: serverVisibleTurnItems,
+    ordinal: pendingQuestionItem?.ordinal,
+    historyGaps: serverThreadHistory.gaps,
+    ready: serverProjection !== null && !threadDetailLoading,
+    // A side chat is in the panel itself.
+    panelBeside: !shouldUsePlanSidebarSheet && !embedded,
+    page: {
+      cwd: gitCwd ?? undefined,
+      skills: timelineSkills,
+      messages: serverProjection?.messages ?? EMPTY_MESSAGES,
+      onLoadWritten: onLoadQuestionContext,
+      onExpandImage: onExpandTimelineImageStable,
+      onAddToAnswer: addToAnswerStable,
+    },
+  });
+  const questionContextAccess: QuestionContextAccess | undefined = questionPage && {
+    titles: questionPage.titles,
+    pageId: questionPage.page.id ?? "",
+    shown: questionPage.shown,
+    onToggle: questionPage.onToggle,
+    onChooseOption: questionPage.onChooseOption,
+    ...(questionPage.inPanel ? {} : { page: <QuestionContextPage {...questionPage.page} /> }),
+  };
+  const cardReplying =
+    askedBack !== null || (activePendingUserInput?.awaitsRepeat === true && isWorking);
+  // Without this the card would call a reply over before the run that brings it has started.
+  const replyRunEnded =
+    activePendingUserInput?.awaitsRepeat === true &&
+    !isWorking &&
+    activeLatestRun?.completedAt != null &&
+    Date.parse(activeLatestRun.completedAt) >=
+      (activePendingUserInput.clarificationWindow?.after ?? Infinity);
+  const lastAskedAt = activePendingUserInput?.clarificationWindow?.after;
+  // That run may never start, for example at a usage limit, and the card must not wait for ever.
+  const replyRunLate = useMinuteHasPassed(lastAskedAt);
+  const questionClarification: QuestionClarification | undefined =
+    askedExchanges.length === 0 && askedBack === null
+      ? undefined
+      : {
+          exchanges:
+            askedBack === null
+              ? askedExchanges
+              : [
+                  ...askedExchanges,
+                  { text: askedBack.text, questionId: askedBack.questionId, replies: [] },
+                ],
+          state:
+            cardReplying ||
+            (activePendingUserInput?.awaitsRepeat === true && !replyRunEnded && !replyRunLate)
+              ? "replying"
+              : askedExchanges.at(-1)?.replies.length === 0 && (replyRunEnded || replyRunLate)
+                ? "silent"
+                : "done",
+          sending: askedBack !== null,
+          stepsRef: setQuestionStepsHost,
+          onAnswerWithAskedText: askedBack === null ? onAnswerWithAskedText : undefined,
+        };
+  // `undefined` selects the hook's single app-wide key.
+  const panelWidthStorageKey = settings.sharedPanelWidth
+    ? undefined
+    : `concordia:preview-panel-width:${activeThreadKey}`;
+  const chatWantedBy = isThreadFindActive
+    ? "find"
+    : citationRequest !== null &&
+        String(citationRequest.citation.messageId) !== pendingQuestionItem?.id
+      ? citationRequest.key
+      : null;
+  const answeredQuestions = {
+    projection: serverProjection,
+    history: serverThreadHistory,
+    cwd: gitCwd ?? undefined,
+    skills: timelineSkills,
+    onLoadWritten: onLoadQuestionContext,
+    onExpandImage: onExpandTimelineImageStable,
+  };
   const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   });
@@ -4447,17 +4532,8 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      question={
-        decisionEvidenceContext && {
-          context: decisionEvidenceContext,
-          supportsQuestionAttachments,
-        }
-      }
-      explanation={
-        questionContext?._tag === "messages"
-          ? { messages: questionContext.messages, cwd: gitCwd ?? undefined, skills: timelineSkills }
-          : undefined
-      }
+      question={questionPage?.inPanel ? questionPage.page : undefined}
+      answeredQuestions={answeredQuestions}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
@@ -4678,7 +4754,14 @@ export default function ChatView(props: ChatViewProps) {
               />
               <div
                 {...conversationArea}
-                className="relative flex min-h-0 flex-1 flex-col bg-background"
+                data-chat-conversation
+                className={cn(
+                  "relative flex min-h-0 flex-1 flex-col bg-background",
+                  QUESTION_LANE_CLASS,
+                  // The card is narrower than the chat, which would show on both sides of it.
+                  "[[data-chat-column]:has([data-question-card=expanded])_&]:[clip-path:inset(0_0_var(--chat-composer-inset)_0)]",
+                )}
+                style={{ "--chat-composer-inset": `${composerTimelineInset}px` } as CSSProperties}
               >
                 <WorkspaceMutationIdContext value={workspaceMutationId}>
                   <ThreadTimeline
@@ -4761,6 +4844,11 @@ export default function ChatView(props: ChatViewProps) {
                     }
                     routeThreadKey={displayedTimelineKey}
                     displayThreadKey={displayedTimelineKey}
+                    steps={
+                      questionStepsHost !== null && lastAskedAt !== undefined && askedBack === null
+                        ? { host: questionStepsHost, since: lastAskedAt }
+                        : null
+                    }
                     announceTurnStatus={!isProviderSubagent}
                     onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                     // A fork would promote the side chat.
@@ -4787,7 +4875,7 @@ export default function ChatView(props: ChatViewProps) {
                     anchorMessageId={timelineAnchorMessageId}
                     onAnchorReady={onTimelineAnchorReadyStable}
                     onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                    contentInsetEndAdjustment={timelineComposerInset}
+                    contentInsetEndAdjustment={composerTimelineInset}
                     liveFollowEnabled={timelineLiveFollowEnabled}
                     onIsAtEndChange={onIsAtEndChangeStable}
                     onViewportAttach={attachTimelineViewport}
@@ -4801,18 +4889,17 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 </WorkspaceMutationIdContext>
 
-                {showScrollToBottom && !isThreadFindActive && (
+                {showScrollToBottom && !isThreadFindActive && scrollToEndClearance !== null && (
                   <ScrollToEndButton
                     bottom={scrollToEndClearance + 4}
                     summary={scrollToEndSummary}
                     onScrollToEnd={() => scrollToEnd(true)}
                   />
                 )}
-                <ThreadRecapPanel
+                <ThreadRecapWatcher
                   key={routeThreadKey}
                   threadRef={routeThreadRef}
                   isDraft={isLocalDraftThread}
-                  composerClearance={scrollToEndClearance + 4}
                 />
               </div>
 
@@ -4824,16 +4911,17 @@ export default function ChatView(props: ChatViewProps) {
                 )}
                 ref={(overlay: HTMLDivElement | null) => {
                   setComposerOverlayElement(overlay);
-                  attachFollowComposerOverlay(dockDecisionCard ? null : overlay);
+                  attachFollowComposerOverlay(overlay);
                 }}
                 inert={isRevertingCheckpoint}
                 data-chat-composer-overlay="true"
                 className={
                   isDraftHeroState
                     ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                    : dockDecisionCard
-                      ? "pointer-events-none relative z-20 shrink-0 pt-1.5 sm:pt-2"
-                      : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+                    : cn(
+                        "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+                        QUESTION_LANE_CLASS,
+                      )
                 }
               >
                 <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -4991,18 +5079,15 @@ export default function ChatView(props: ChatViewProps) {
                                   onPopupCommand={openPopupCommand}
                                   agentCommandBlockedReason={agentCommandBlockedReason}
                                   onSendAgentCommand={onSendAgentCommandHere}
-                                  onAnswerCommandTaken={onAnswerCommandTaken}
                                   environmentUnavailable={activeEnvironmentUnavailableState}
                                   activePendingApproval={activePendingApproval}
                                   pendingApprovals={pendingApprovals}
                                   onHeldRequestIdsChange={onHeldRequestIdsChange}
                                   pendingUserInputs={pendingUserInputs}
-                                  decisionEvidenceContext={decisionEvidenceContext}
-                                  clarificationReplies={askedBackReplies}
-                                  questionContext={questionContext}
+                                  questionClarification={questionClarification}
+                                  questionContext={questionContextAccess}
+                                  chatWantedBy={chatWantedBy}
                                   chatSkills={timelineSkills}
-                                  onLoadQuestionContext={onLoadQuestionContext}
-                                  onOpenQuestionContext={besideChat.openContext}
                                   activePendingIsResponding={activePendingIsResponding}
                                   respondingRequestIds={respondingRequestIds}
                                   runtimeMode={runtimeMode}
@@ -5054,7 +5139,6 @@ export default function ChatView(props: ChatViewProps) {
                                   onSelectActivePendingUserInputOption={
                                     onSelectActivePendingUserInputOptionStable
                                   }
-                                  onAnswerWithAskedText={onAnswerWithAskedText}
                                   onAskActivePendingUserInput={onAskActivePendingUserInput}
                                   onSkipActivePendingUserInput={onSkipActivePendingUserInput}
                                   onDismissActivePendingUserInput={onDismissUserInputStable}
@@ -5319,18 +5403,20 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
+      {questionPage?.inPanel && workspaceLayoutElement && composerOverlayElement ? (
+        <QuestionCardRoom
+          row={workspaceLayoutElement}
+          overlay={composerOverlayElement}
+          widthStorageKey={panelWidthStorageKey}
+        />
+      ) : null}
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           threadRef={activeThreadRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
-          // `undefined` selects the hook's single app-wide key.
-          widthStorageKey={
-            settings.sharedPanelWidth
-              ? undefined
-              : `concordia:preview-panel-width:${activeThreadKey}`
-          }
+          widthStorageKey={panelWidthStorageKey}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}

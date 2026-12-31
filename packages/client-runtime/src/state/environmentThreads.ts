@@ -296,11 +296,12 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
 }
 
 function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjection): boolean {
-  const pending = new Set(
-    projection.runtimeRequests
+  const pending = new Set([
+    ...projection.runtimeRequests
       .filter((request) => request.kind === "user_input" && request.status === "pending")
       .map((request) => request.id),
-  );
+    ...(projection.thread.laterItems ?? []).map((item) => item.requestId),
+  ]);
   if (pending.size === 0) return false;
   for (const item of projection.turnItems) {
     if (item.type === "user_input_request") pending.delete(item.requestId);
@@ -412,7 +413,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const owns = resumeCache === undefined || resumeCache.owner === owner;
     if (owns && current.status === "deleted") announceRequests([]);
     else if (owns && current.status === "live" && Option.isSome(current.data))
-      announceRequests(current.data.value.runtimeRequests);
+      announceRequests(current.data.value.runtimeRequests, current.data.value.turnItems);
     const projection = Option.getOrNull(current.data);
     committed = {
       state: current,

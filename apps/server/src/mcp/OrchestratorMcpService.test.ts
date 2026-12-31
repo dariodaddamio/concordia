@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
+  CloudAgentError,
+  type CloudAgentStartInput,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -15,6 +17,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
@@ -36,6 +39,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -91,6 +95,8 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as CloudAgents from "../provider/CloudAgents.ts";
+import type { CloudAgentStarts } from "../provider/cloudAgentStarters.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -412,6 +418,7 @@ interface McpServiceOverrides {
   readonly wrapScheduledTasks?: (
     real: ScheduledTaskService.ScheduledTaskService["Service"],
   ) => ScheduledTaskService.ScheduledTaskService["Service"];
+  readonly cloudAgents?: Partial<CloudAgents.CloudAgents["Service"]>;
 }
 
 const layerOrchestratorMcp = (
@@ -447,6 +454,16 @@ const layerOrchestratorMcp = (
         ProviderAdapterRegistry.layerFromAdapters(
           overrides.adapterInstanceIds.map((instanceId) => makeStubAdapter(instanceId)),
         ),
+      ),
+    );
+  }
+  if (overrides.cloudAgents !== undefined) {
+    layer = layer.pipe(
+      Layer.provide(
+        Layer.succeed(CloudAgents.CloudAgents, {
+          ...McpToolkitSupport.noCloudAgents,
+          ...overrides.cloudAgents,
+        }),
       ),
     );
   }
@@ -1977,6 +1994,148 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       sequence: 1,
                       storedEvents: [subagentUpdatedEvent(1, task)],
                     }),
+                  ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("puts steps and questions for later in the user's box and goes on", () =>
+    Effect.gen(function* () {
+      const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const child = yield* Ref.make(false);
+      const standing = yield* Ref.make<
+        | Pick<
+            Extract<OrchestrationV2ServerCommand, { type: "later_item.put" }>,
+            "requestId" | "questions"
+          >
+        | undefined
+      >(undefined);
+      const sent = Ref.getAndSet(commands, []);
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const merge = {
+          kind: "do",
+          text: "Merge the fix",
+          url: "https://github.com/acme/app/pull/7",
+          merge: true,
+        } as const;
+        const listed = yield* service.flagAttention(scope, { ...merge, when: "later" });
+        assert.equal(listed.status, "listed");
+        const [link, put] = yield* sent;
+        // Concordia follows a linked pull request until it is merged.
+        assert.deepInclude(link, { type: "thread.pull-request.link", number: 7 });
+        assert(put?.type === "later_item.put");
+        assert.deepEqual(put.questions[0]?.step, { kind: "do", url: merge.url, merge: true });
+
+        // What says something new is a new item, which one command puts in the old one's place.
+        yield* Ref.set(standing, { requestId: listed.requestId, questions: put.questions });
+        const replaces = listed.requestId;
+        const changed = { ...merge, text: "Merge the other fix", replaces };
+        const update = yield* service.flagAttention(scope, { ...changed, when: "later" });
+        assert.notEqual(update.requestId, listed.requestId);
+        yield* service.flagAttention(scope, { ...changed, when: "now" });
+        const moved = (yield* sent).filter(({ type }) => type !== "thread.pull-request.link");
+        assert.deepEqual(
+          moved.map((command) => [command.type, "replaces" in command && command.replaces]),
+          [
+            ["later_item.put", replaces],
+            ["decision_question.record", replaces],
+          ],
+        );
+        const same = yield* service.flagAttention(scope, { ...merge, when: "later", replaces });
+        assert.equal(same.requestId, listed.requestId);
+        yield* sent;
+
+        const noMerge = yield* Effect.flip(
+          service.flagAttention(scope, { ...merge, when: "later", command: "npm run deploy" }),
+        );
+        assert.equal(noMerge.code, "invalid_request");
+
+        yield* service.flagAttention(scope, {
+          kind: "check",
+          when: "now",
+          text: "Read the letter",
+          command: "cat letter.md",
+        });
+        const [record] = yield* sent;
+        assert.deepInclude(record, { type: "decision_question.record", answerInChat: true });
+
+        // It returns at once, so three small questions stand side by side.
+        for (const id of ["one", "two", "three"]) {
+          const result = yield* service.askQuestion(scope, {
+            later: true,
+            questions: [
+              { id, header: id, question: `${id}?`, options: [{ label: "Yes", description: "y" }] },
+            ],
+          });
+          assert.equal(result.status, "listed");
+        }
+        const puts = (yield* sent).flatMap((command) =>
+          command.type === "later_item.put" ? [command.requestId] : [],
+        );
+        assert.equal(new Set(puts).size, 3);
+
+        yield* Ref.set(child, true);
+        const refused = yield* Effect.flip(
+          service.flagAttention(scope, { ...merge, when: "later" }),
+        );
+        assert.include(refused.message, "Put this in your result");
+        assert.deepEqual(yield* sent, []);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () =>
+                  Effect.gen(function* () {
+                    const projection = parentProjection([]);
+                    const card = yield* Ref.get(standing);
+                    if (!(yield* Ref.get(child))) {
+                      return {
+                        ...projection,
+                        turnItems:
+                          card === undefined
+                            ? []
+                            : [
+                                {
+                                  ...card,
+                                  type: "user_input_request" as const,
+                                  id: TurnItemId.make("turn-item:standing"),
+                                  threadId: parentThreadId,
+                                  runId: null,
+                                  nodeId: null,
+                                  providerThreadId: null,
+                                  providerTurnId: null,
+                                  nativeItemRef: null,
+                                  parentItemId: null,
+                                  ordinal: 1,
+                                  status: "completed" as const,
+                                  title: null,
+                                  startedAt: null,
+                                  completedAt: null,
+                                  updatedAt: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+                                  responseMode: "message" as const,
+                                  later: "open" as const,
+                                },
+                              ],
+                      };
+                    }
+                    const { thread } = projection;
+                    return {
+                      ...projection,
+                      thread: {
+                        ...thread,
+                        lineage: { ...thread.lineage, relationshipToParent: "subagent" as const },
+                      },
+                    };
+                  }),
+                dispatch: (command) =>
+                  Ref.update(commands, (all) => [...all, command]).pipe(
+                    Effect.as(emptyDispatchResult),
                   ),
               }),
           }),
@@ -3581,6 +3740,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     { what: "no Worker offers the model", target: { model: "lead-only" }, to: "codex" },
     // The task waits for the first Worker's reset instead of costing money.
     { what: "the free Worker costs extra", target: undefined, extraUsage: true, to: "worker-1" },
+    {
+      what: "the free Worker costs extra and only the provider was named",
+      target: { driverKind: "codex" },
+      extraUsage: true,
+      to: "worker-1",
+    },
   ])("a Lead's delegated work goes to $to when $what", ({ target, extraUsage = false, to }) =>
     Effect.gen(function* () {
       const codex = ProviderDriverKind.make("codex");
@@ -3674,6 +3839,381 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ),
       );
     }),
+  );
+
+  it.effect.each([
+    { what: "its limit is used up", limits: {}, refused: true },
+    { what: "extra usage pays", limits: { extraUsage: true }, constraint: " Extra usage pays." },
+    { what: "its reset has passed", window: { resetsAt: "1969-12-31T00:00:00.000Z" } },
+    { what: "its limit names no reset", window: { resetsAt: undefined } },
+    { what: "a later check failed", limits: { failedCheckAt: "1970-01-01T00:00:00.000Z" } },
+    { what: "only one model's limit is used up", window: { id: "seven_day_opus" } },
+    { what: "its limits are unknown", limits: null },
+  ])("a named account when $what", ({ limits = {}, window, refused = false, constraint }) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const held = ProviderInstanceId.make("claude-held");
+      const free = ProviderInstanceId.make("claude-free");
+      const resetsAt = "1970-01-02T00:00:00.000Z";
+      const heldSnapshot: ServerProvider = {
+        ...providerSnapshot({ instanceId: held, driver, model: "opus" }),
+        ...(limits === null
+          ? {}
+          : {
+              usageLimits: {
+                checkedAt: "1970-01-01T00:00:00.000Z",
+                windows: [
+                  {
+                    id: "seven_day",
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 100,
+                    resetsAt,
+                    ...window,
+                  },
+                ],
+                ...limits,
+              },
+            }),
+      };
+      const providers = [
+        providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+        }),
+        heldSnapshot,
+        providerSnapshot({ instanceId: free, driver, model: "opus" }),
+      ];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        model: "opus",
+        status: "running",
+      });
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = (yield* service.capabilities(scope)).providers.find(
+          (provider) => provider.providerInstanceId === held,
+        );
+        const text = `Plan limit used up until ${resetsAt}.`;
+        assert.equal(listed?.canRunChildTask, !refused);
+        assert.deepEqual(
+          listed?.constraints,
+          refused ? [text] : constraint === undefined ? [] : [`${text}${constraint}`],
+        );
+
+        const delegate = (target: OrchestratorMcpTarget) =>
+          service.delegateTask(scope, { task: "Summarize the diff.", target, mode: "async" });
+        const named = yield* delegate({ providerInstanceId: held }).pipe(Effect.result);
+        if (refused) {
+          assert.isTrue(Result.isFailure(named));
+          if (Result.isFailure(named)) assert.include(named.failure.message, text);
+          assert.lengthOf(commands, 0);
+        } else {
+          assert.isTrue(Result.isSuccess(named), JSON.stringify(named));
+        }
+        // Naming only the provider picks an account that can work.
+        yield* delegate({ driverKind: driver });
+        assert.equal(
+          (commands.at(-1) as { modelSelection: ModelSelection }).modelSelection.instanceId,
+          refused ? free : held,
+        );
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: {
+              providerInstances: Object.fromEntries(
+                providers.map((provider) => [
+                  provider.instanceId,
+                  { driver: provider.driver, enabled: true },
+                ]),
+              ),
+            },
+            providers,
+            adapterInstanceIds: providers.map(({ instanceId }) => instanceId),
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                refreshInstance: () => Effect.die("asked a provider"),
+                refreshUsageLimits: () => Effect.die("asked a provider"),
+              }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(commands.length > 0 ? [task] : [])
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  /** A pushed checkout, two Claude Workers with different room, and what the cloud was asked. */
+  const cloudSetup = Effect.fnUntraced(function* (options: {
+    readonly caller?: string;
+    readonly runtimeMode?: RuntimeMode;
+    /** Percent of its plan that each Worker used; one that is left out does not allow usage access. */
+    readonly used?: { readonly "worker-1"?: number; readonly "worker-2"?: number };
+    readonly start?: CloudAgents.CloudAgents["Service"]["start"];
+    readonly starts?: CloudAgentStarts;
+    readonly monitorOff?: boolean;
+    readonly signIn?: ServerProvider["auth"]["status"];
+  }) {
+    const { caller = "lead", runtimeMode = "full-access", signIn = "authenticated" } = options;
+    const used: Record<string, number | undefined> = options.used ?? {
+      "worker-1": 70,
+      "worker-2": 20,
+    };
+    const fileSystem = yield* FileSystem.FileSystem;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const workspaceRoot = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "concordia-mcp-cloud-" }),
+    );
+    const git = (...args: Array<string>) =>
+      driver.execute({ operation: "cloud-test", cwd: workspaceRoot, args });
+    yield* git("init", "-b", "feat/pushed");
+    yield* git("config", "user.email", "delegate@example.test");
+    yield* git("config", "user.name", "Delegate");
+    yield* git("commit", "--allow-empty", "-m", "root");
+    yield* git("remote", "add", "origin", "https://github.com/acme/app.git");
+    yield* git("update-ref", "refs/remotes/origin/feat/pushed", "HEAD");
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const codex = ProviderDriverKind.make("codex");
+    const providers = [
+      { id: "codex", driver: codex, model: "gpt-5.4" },
+      { id: "lead", driver: claude, model: "opus" },
+      { id: "worker-1", driver: claude, model: "opus" },
+      { id: "worker-2", driver: claude, model: "opus" },
+    ].map(({ id, driver: kind, model }) => ({
+      ...providerSnapshot({ instanceId: ProviderInstanceId.make(id), driver: kind, model }),
+      displayName: `Account ${id}`,
+      auth: { status: signIn },
+      usageLimits: {
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "seven_day",
+            kind: "weekly" as const,
+            label: "Weekly",
+            usedPercent: used[id] ?? 0,
+            resetsAt: "1970-01-02T00:00:00.000Z",
+          },
+        ],
+      },
+    }));
+    const asked: Array<CloudAgentStartInput> = [];
+    const layer = layerOrchestratorMcp({
+      settings: {
+        cloudAgentMonitor: options.monitorOff !== true,
+        providerInstances: Object.fromEntries(
+          providers.map(({ instanceId, driver: kind }) => [
+            instanceId,
+            {
+              driver: kind,
+              enabled: true,
+              ...(used[instanceId] === undefined ? {} : { usageAccess: "allowed" as const }),
+            },
+          ]),
+        ),
+        accountRoles: {
+          [ProviderInstanceId.make("lead")]: "lead",
+          [ProviderInstanceId.make("worker-1")]: "worker",
+          [ProviderInstanceId.make("worker-2")]: "worker",
+        },
+      },
+      providers,
+      adapterInstanceIds: providers.map(({ instanceId }) => instanceId),
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          getThreadRecords: () => {
+            const parent = parentProjection([], {
+              instanceId: ProviderInstanceId.make(caller),
+              model: caller === "codex" ? "gpt-5.4" : "opus",
+            });
+            return Effect.succeed({
+              ...parent,
+              thread: { ...parent.thread, runtimeMode, worktreePath: workspaceRoot },
+            });
+          },
+        }),
+      cloudAgents: {
+        starts: Effect.succeed(options.starts ?? new Map()),
+        start: (input) =>
+          Effect.suspend(() => {
+            asked.push(input);
+            return options.start?.(input) ?? Effect.succeed({ agentId: "session_started1" });
+          }),
+      },
+    });
+    const delegate = Effect.fnUntraced(function* (
+      input: Omit<OrchestratorMcpDelegateTaskInput, "task" | "isolation"> = {},
+    ) {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.delegateToCloud(scope, { task: "Run the long tests.", ...input });
+    });
+    return { asked, delegate, git, layer, workspaceRoot };
+  });
+
+  it.effect.each([
+    { what: "nobody named an account", to: "worker-2" },
+    {
+      what: "the roomiest Worker is used up",
+      used: { "worker-1": 70, "worker-2": 100 },
+      to: "worker-1",
+    },
+    { what: "the roomiest Worker is not allowed", used: { "worker-1": 70 }, to: "worker-1" },
+    { what: "no Worker can", used: {}, to: "lead" },
+    { what: "an account was named", target: { providerInstanceId: "worker-1" }, to: "worker-1" },
+    { what: "no sign-in could be checked", signIn: "unknown" as const, to: "worker-2" },
+    { what: "nobody is signed in", signIn: "unauthenticated" as const, refusal: "not signed in" },
+    { what: "Codex asks and a Worker can", caller: "codex", to: "worker-2" },
+    {
+      what: "Codex asks and no Worker can",
+      caller: "codex",
+      used: {},
+      refusal: "No Claude account",
+    },
+    { what: "Codex was named", target: { providerInstanceId: "codex" }, refusal: "Only Claude" },
+  ])("a cloud agent's account when $what", ({ target, to, refusal, ...options }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { asked, delegate, layer } = yield* cloudSetup(options);
+        const result = yield* delegate(
+          target === undefined ? {} : { target: yield* decodeTarget(target) },
+        ).pipe(Effect.provide(layer), Effect.result);
+        assert.deepEqual(
+          asked.map(({ instanceId }) => instanceId as string),
+          to === undefined ? [] : [to],
+        );
+        if (Result.isFailure(result)) assert.include(result.failure.message, refusal ?? "started");
+        else assert.equal(result.success.account, `Account ${to}`);
+      }),
+    ),
+  );
+
+  it.effect("a cloud agent starts only from a branch whose commits are on GitHub", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { asked, delegate, git, layer, workspaceRoot } = yield* cloudSetup({});
+        yield* Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* fileSystem.writeFileString(`${workspaceRoot}/draft.txt`, "draft");
+          const started = yield* delegate();
+          assert.equal(started.url, "https://claude.ai/code/session_started1");
+          assert.include(started.notice, "uncommitted files");
+          assert.include(started.next, "wakes this thread");
+          assert.deepEqual(
+            asked.map(({ cwd, model }) => ({ cwd, model })),
+            [{ cwd: workspaceRoot, model: "opus" }],
+          );
+
+          yield* git("commit", "--allow-empty", "-m", "only here");
+          assert.include((yield* Effect.flip(delegate())).message, "1 commit that GitHub");
+          // Its upstream is a branch on GitHub, but the branch itself is not there.
+          yield* git("checkout", "-b", "feat/local", "--track", "origin/feat/pushed");
+          assert.include((yield* Effect.flip(delegate())).message, "feat/local is not on GitHub");
+          yield* git("remote", "set-url", "origin", "https://git.example.com/acme/app.git");
+          assert.include((yield* Effect.flip(delegate())).message, "not a GitHub repository");
+          assert.lengthOf(asked, 1);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+  );
+
+  it.effect("the same request starts one cloud agent, also after a restart", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const again = { clientRequestId: "cloud-once" };
+        const release = yield* Deferred.make<void>();
+        const setup = yield* cloudSetup({
+          start: () => Deferred.await(release).pipe(Effect.as({ agentId: "session_once11" })),
+        });
+        yield* Effect.gen(function* () {
+          // The first caller goes away while the agent starts.
+          const first = yield* setup
+            .delegate(again)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          const second = yield* setup
+            .delegate(again)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Fiber.interrupt(first);
+          yield* Deferred.succeed(release, undefined);
+          assert.equal((yield* Fiber.join(second)).agentId, "session_once11");
+          assert.equal((yield* setup.delegate(again)).agentId, "session_once11");
+          assert.lengthOf(setup.asked, 1);
+        }).pipe(Effect.provide(setup.layer));
+
+        const restarted = yield* cloudSetup({
+          starts: new Map([
+            [
+              "session_once11",
+              { threadId: parentThreadId, at: 0, instanceId: "worker-1", requestId: "cloud-once" },
+            ],
+          ]),
+        });
+        const known = yield* restarted.delegate(again).pipe(Effect.provide(restarted.layer));
+        assert.deepInclude(known, { agentId: "session_once11", account: "Account worker-1" });
+        assert.lengthOf(restarted.asked, 0);
+
+        // One that may run is not started again; one that did not start is.
+        for (const [reason, starts] of [
+          ["startUnconfirmed", 1],
+          ["notStarted", 2],
+        ] as const) {
+          const failing = yield* cloudSetup({
+            start: () => Effect.fail(new CloudAgentError({ reason })),
+          });
+          yield* Effect.flip(failing.delegate(again)).pipe(
+            Effect.andThen(Effect.flip(failing.delegate(again))),
+            Effect.provide(failing.layer),
+          );
+          assert.lengthOf(failing.asked, starts);
+        }
+      }),
+    ),
+  );
+
+  it.effect("a cloud agent never gets more than its caller, nor options it would ignore", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const limited = yield* cloudSetup({ runtimeMode: "auto" });
+        const refused = yield* Effect.flip(limited.delegate()).pipe(Effect.provide(limited.layer));
+        assert.equal(refused.code, "runtime_mode_escalation_denied");
+        const free = yield* cloudSetup({ monitorOff: true });
+        yield* Effect.gen(function* () {
+          for (const [input, word] of [
+            [{ runtimeMode: "approval-required" }, "approval-required"],
+            [{ interactionMode: "plan" }, "plan mode"],
+            [{ mode: "wait" }, "mode 'wait'"],
+            [{ target: { options: [{ id: "effort", value: "high" }] } }, "target.options"],
+          ] as const) {
+            assert.include((yield* Effect.flip(free.delegate(input))).message, word);
+          }
+          assert.lengthOf(free.asked, 0);
+          assert.include((yield* free.delegate()).next, "nothing wakes this thread");
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const status = service.taskStatus(scope, NodeId.make("session_started1"));
+          assert.include((yield* Effect.flip(status)).message, "is a cloud agent, not a task");
+        }).pipe(Effect.provide(free.layer));
+        assert.lengthOf(limited.asked, 0);
+      }),
+    ),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
@@ -5260,6 +5800,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       Effect.gen(function* () {
         assert.equal(yield* resolveRuntimeMode("full-access", "inherit", muse), "full-access");
         assert.equal(yield* resolveRuntimeMode("auto", undefined, muse), "approval-required");
+        const restricted = { ...muse, supportedRuntimeModes: ["auto-accept-edits"] as const };
+        assert.equal(yield* resolveRuntimeMode("auto", "inherit", restricted), "auto-accept-edits");
+        const refused = yield* resolveRuntimeMode("approval-required", "inherit", restricted).pipe(
+          Effect.flip,
+        );
+        assert.equal(refused.code, "invalid_request");
       }),
     );
   });

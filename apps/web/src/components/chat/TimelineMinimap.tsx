@@ -51,10 +51,17 @@ export function TimelineMinimap({
   onSelect,
   environmentId = null,
   runs = [],
+  labels,
 }: {
   /** Names the accounts and models of session breaks. */
   environmentId?: EnvironmentId | null;
   runs?: ReadonlyArray<HandoffTimelineRun>;
+  /** What the marks stand for, where they are not the turns of a chat. */
+  labels?: {
+    readonly jumpTo: (title: string) => string;
+    readonly previous: string;
+    readonly next: string;
+  };
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
@@ -92,11 +99,16 @@ export function TimelineMinimap({
 
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
+  const resolvedCurrentIndex =
+    currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
   const breakText = useSessionBreakText(environmentId, activeItem?.sessionBreak ?? null, runs);
   const activeTitle = breakText?.ended ?? activeItem?.userText ?? gt`User message`;
+  // With nothing pointed at, a click by keyboard goes to the part in view.
+  const labelledTitle =
+    activeItem?.userText ?? items[resolvedCurrentIndex ?? 0]?.userText ?? activeTitle;
   const activeDetail = breakText?.goesOn ?? activeItem?.assistantText ?? null;
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
@@ -104,8 +116,6 @@ export function TimelineMinimap({
     resolvedActiveIndex === null
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
-  const resolvedCurrentIndex =
-    currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
   const currentRowIndex =
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex]?.rowIndex ?? null);
   // These step through turns. A `/clear` break shares the row of its message.
@@ -209,6 +219,7 @@ export function TimelineMinimap({
         >
           <TimelineMinimapNavigationButton
             direction="previous"
+            label={labels?.previous ?? gt`Previous turn`}
             disabled={previousItem === null}
             interactive={navigationInteractive}
             onClick={() => {
@@ -219,7 +230,7 @@ export function TimelineMinimap({
             aria-label={
               breakText
                 ? gt`Jump to the session change: ${{ text: `${breakText.ended}. ${breakText.goesOn}` }}`
-                : gt`Jump to message: ${{ text: activeTitle }}`
+                : (labels?.jumpTo(labelledTitle) ?? gt`Jump to message: ${{ text: activeTitle }}`)
             }
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onBlur={() => setActiveIndex(null)}
@@ -344,6 +355,7 @@ export function TimelineMinimap({
           </button>
           <TimelineMinimapNavigationButton
             direction="next"
+            label={labels?.next ?? gt`Next turn`}
             disabled={nextItem === null}
             interactive={navigationInteractive}
             onClick={() => {
@@ -358,18 +370,18 @@ export function TimelineMinimap({
 
 function TimelineMinimapNavigationButton({
   direction,
+  label,
   disabled,
   interactive,
   onClick,
 }: {
   direction: "previous" | "next";
+  label: string;
   disabled: boolean;
   interactive: boolean;
   onClick: () => void;
 }) {
-  const gt = useGT();
   const previous = direction === "previous";
-  const label = previous ? gt`Previous turn` : gt`Next turn`;
   const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
 
   return (

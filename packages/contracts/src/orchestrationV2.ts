@@ -737,6 +737,48 @@ export const OrchestrationV2AttentionFlag = Schema.Struct({
 });
 export type OrchestrationV2AttentionFlag = typeof OrchestrationV2AttentionFlag.Type;
 
+/** `done`: Concordia saw it itself, such as a merged pull request. */
+const LaterItemState = Schema.Literals(["open", "dismissed", "withdrawn", "done"]);
+export type LaterItemState = typeof LaterItemState.Type;
+
+/** How many items for later one thread may hold open, so an agent cannot fill the list. */
+export const MAX_OPEN_LATER_ITEMS = 12;
+/** How many dismissed ones a thread keeps for the user to bring back. */
+export const MAX_DISMISSED_LATER_ITEMS = 12;
+
+/** The answers of a lone plain question, for a list that never loads the thread. */
+const PlainQuestionChoice = Schema.Struct({
+  questionId: TrimmedNonEmptyString,
+  options: Schema.Array(
+    Schema.Struct({
+      label: TrimmedNonEmptyString,
+      /** Present when it says more than the label. */
+      description: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+/**
+ * Something for the user when they have time. Its card is the `user_input_request` item with the
+ * same request id. It leaves the list with its answer, or when the agent withdraws it.
+ */
+export const OrchestrationV2LaterItem = Schema.Struct({
+  requestId: RuntimeRequestId,
+  /** The turn that asked, so that taking the turn back takes this too. */
+  runId: RunId,
+  kind: Schema.Literals(["decide", "do", "check"]),
+  prompt: TrimmedNonEmptyString,
+  command: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  /** The merge of the pull request at `url` finishes it. */
+  merge: Schema.optionalKey(Schema.Literal(true)),
+  choice: Schema.optionalKey(PlainQuestionChoice),
+  createdAt: IsoDateTime,
+  /** The user put it away. It can be brought back. */
+  dismissedAt: Schema.optionalKey(IsoDateTime),
+});
+export type OrchestrationV2LaterItem = typeof OrchestrationV2LaterItem.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -800,6 +842,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   attentionFlags: Schema.optional(Schema.Array(OrchestrationV2AttentionFlag)),
+  laterItems: Schema.optional(Schema.Array(OrchestrationV2LaterItem)),
   /** Absent until something is written on the chat's board. */
   board: Schema.optional(BoardSummary),
   restartLoss: Schema.optional(Schema.NullOr(OrchestrationV2RestartLoss)),
@@ -1829,7 +1872,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       mapTokens: Schema.optional(NonNegativeInt),
     }),
   ),
-  /** To compare ways of going on from one's own use. Absent in handoffs from before 1.0.1. */
+  /** To compare ways of going on from one's own use. Absent in handoffs from before 1.1.0. */
   made: Schema.optional(
     Schema.Struct({
       concordiaVersion: Schema.String,
@@ -1975,6 +2018,11 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   answers: Schema.optional(ProviderUserInputAnswers),
   clarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
   clarificationProviderSessionId: Schema.optionalKey(ProviderSessionId),
+  /**
+   * An item for when the user has time. Its status never is `pending`, so nothing waits for it and
+   * older clients show no card. While it can be answered, it stands in the thread's `laterItems`.
+   */
+  later: Schema.optionalKey(Schema.Literal(true)),
   /** The provider asked the same questions again under a new id, so clients move their drafts. */
   repeatedAs: Schema.optionalKey(
     Schema.Struct({
@@ -2067,6 +2115,10 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
+      /** The ended turns of cloud agents that this wake tells of, so that none is told twice. */
+      cloudAgents: Schema.optional(
+        Schema.Array(Schema.Struct({ agentId: Schema.String, turn: Schema.String })),
+      ),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
@@ -2301,6 +2353,35 @@ export const OrchestrationV2QuestionEvidence = Schema.Struct({
 });
 export type OrchestrationV2QuestionEvidence = typeof OrchestrationV2QuestionEvidence.Type;
 
+// What a screen does not draw, draws as an ordinary space, or lets reorder the text beside it.
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+
+/** Whether the user sees everything a command does. A line break looks like a wrapped line. */
+export const isPlainStepCommand = (command: string): boolean => !UNSEEN.test(command);
+
+/**
+ * The address a browser opens for `url`, its host as it is looked up (`xn--…`). Undefined when it
+ * carries user info, which reads as a host, or characters nobody sees.
+ */
+export function stepAddress(url: string): string | undefined {
+  if (UNSEEN.test(url) || !URL.canParse(url)) return undefined;
+  const { protocol, username, password, href } = new URL(url);
+  return (protocol === "https:" || protocol === "http:") && username === "" && password === ""
+    ? href
+    : undefined;
+}
+
+/** Something the user does or looks at, instead of a choice. Older clients see its answer as an option. */
+export const OrchestrationV2UserStep = Schema.Struct({
+  kind: Schema.Literals(["do", "check"]),
+  /** For the user to copy. Concordia never runs it. */
+  command: Schema.optionalKey(evidenceText(2000)),
+  url: Schema.optionalKey(evidenceText(2048).check(Schema.isPattern(/^https?:\/\//i))),
+  /** The step is to merge the pull request at `url`, so the merge finishes it. */
+  merge: Schema.optionalKey(Schema.Literal(true)),
+});
+export type OrchestrationV2UserStep = typeof OrchestrationV2UserStep.Type;
+
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
@@ -2322,6 +2403,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   about: Schema.optionalKey(BesideChatId),
   /** Set on every question of a review. The options are its verdicts. */
   review: Schema.optionalKey(ReviewContent),
+  step: Schema.optionalKey(OrchestrationV2UserStep),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
@@ -2843,6 +2925,10 @@ const QuestionSentItem = Schema.Struct({
 
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
+  const QuestionClarificationWindow = Schema.Struct({
+    askedAt: timestamp,
+    anchor: Schema.optionalKey(Schema.Struct({ messageId: MessageId, end: NonNegativeInt })),
+  });
   const base = {
     ...OrchestrationV2TurnItemBaseFields,
     startedAt: Schema.NullOr(timestamp),
@@ -2918,18 +3004,19 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
       responseMode: Schema.optional(Schema.Literals(["message", "tool"])),
       previousClarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
-      clarificationWindow: Schema.optionalKey(
-        Schema.Struct({
-          askedAt: timestamp,
-          anchor: Schema.optionalKey(
-            Schema.Struct({
-              messageId: MessageId,
-              end: NonNegativeInt,
-            }),
-          ),
-        }),
+      clarificationWindow: Schema.optionalKey(QuestionClarificationWindow),
+      /** Follow-ups before `previousClarification`, oldest first. No message of the chat has their text. */
+      earlierClarifications: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            ...OrchestrationV2QuestionClarification.fields,
+            ...QuestionClarificationWindow.fields,
+          }),
+        ),
       ),
       decisionToolOwner: Schema.optionalKey(CommandId),
+      /** Set on an item for when the user has time, until it is answered. */
+      later: Schema.optionalKey(LaterItemState),
       /**
        * What the agent had written since the user's last message when it asked, oldest first, as
        * the length each message's text had then and the `textDigest` of that text, which tells an
@@ -3414,18 +3501,9 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   /** A refused command short enough for a list to show all of it. */
   refusedCommand: Schema.optional(ProviderApprovalRefusedCommand),
   /** The request is one plain question, answerable without opening the thread. */
-  choice: Schema.optional(
-    Schema.Struct({
-      questionId: TrimmedNonEmptyString,
-      options: Schema.Array(
-        Schema.Struct({
-          label: TrimmedNonEmptyString,
-          /** Present when it says more than the label. */
-          description: Schema.optional(Schema.String),
-        }),
-      ),
-    }),
-  ),
+  choice: Schema.optional(PlainQuestionChoice),
+  /** What the user does or looks at. Absent for a decision. */
+  step: Schema.optional(OrchestrationV2UserStep),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;
@@ -3565,6 +3643,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Flags the user has not closed. Absent when none, and from older servers. */
   attentionFlags: Schema.optional(Schema.Array(OrchestrationV2AttentionFlag)),
+  /** For when the user has time, dismissed ones too. They never count as waiting. */
+  laterItems: Schema.optional(Schema.Array(OrchestrationV2LaterItem)),
   /** Absent once a later run started or the user closed it. */
   restartLoss: Schema.optional(Schema.NullOr(OrchestrationV2RestartLoss)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3661,6 +3741,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   attentionFlags: OrchestrationV2ThreadShell.fields.attentionFlags,
+  laterItems: OrchestrationV2ThreadShell.fields.laterItems,
   restartLoss: OrchestrationV2ThreadShell.fields.restartLoss,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   finishedWork: OrchestrationV2ThreadShell.fields.finishedWork,
@@ -4867,6 +4948,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
   }),
+  /** Brings a dismissed item for later back. */
+  Schema.Struct({
+    type: Schema.Literal("thread.later-item.restore"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
@@ -5229,10 +5317,39 @@ const OrchestrationV2InternalCommand = Schema.Union([
     rootNodeId: NodeId,
     requestId: RuntimeRequestId,
     previousClarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
+    /** An open item, now or for later, that this one takes the place of. */
+    replaces: Schema.optionalKey(RuntimeRequestId),
+    /** No tool call waits for the reply, so it goes to the chat. */
+    answerInChat: Schema.optionalKey(Schema.Literal(true)),
     questions: Schema.Array(OrchestrationV2UserInputQuestion).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(REVIEW_MAX_ITEMS),
     ),
+  }),
+  /**
+   * Adds an item for when the user has time. One that says something new gets a new id, so that an
+   * answer to what stood there before does not count for it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("later_item.put"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    rootNodeId: NodeId,
+    requestId: RuntimeRequestId,
+    /** An open item, now or for later, that this one takes the place of. */
+    replaces: Schema.optionalKey(RuntimeRequestId),
+    questions: Schema.Array(OrchestrationV2UserInputQuestion).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(4),
+    ),
+  }),
+  /** The agent takes back what it asked for, now or for later. */
+  Schema.Struct({
+    type: Schema.Literal("later_item.withdraw"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
   }),
   Schema.Struct({
     type: Schema.Literal("decision_question.defer"),

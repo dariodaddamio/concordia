@@ -100,6 +100,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   sessionKeyPairing: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),
   questionAttachments: Schema.optionalKey(Schema.Boolean),
+  /** Takes `[option, text]` for a single choice of an agent's own tool; send others one text. */
+  optionWithTextAnswers: Schema.optionalKey(Schema.Boolean),
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
       maxUploadBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -116,6 +118,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   cloudAgents: Schema.optionalKey(Schema.Boolean),
   /** Serves `cloudAgents.start` and `cloudAgents.bringHere`. */
   cloudAgentStart: Schema.optionalKey(Schema.Boolean),
+  /** Tells a chat when a cloud agent it started stops, and keeps the `cloudAgentMonitor` setting. */
+  cloudAgentMonitor: Schema.optionalKey(Schema.Boolean),
   /** Serves `feedback.*`, so feedback can be sent through this server's GitHub sign-in. */
   feedback: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */

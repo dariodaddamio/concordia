@@ -6,6 +6,8 @@ import {
   type RunId,
   RuntimeRequestId,
   type OrchestratorMcpAskQuestionInput,
+  type OrchestratorMcpFlagAttentionInput,
+  type OrchestratorMcpFlagAttentionResult,
   type OrchestratorMcpAskQuestionResult,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2QuestionClarification,
@@ -15,9 +17,11 @@ import {
   type RequestReviewAnswer,
   type RequestReviewInput,
   type OrchestrationV2RuntimeRequest,
+  CloudAgentStartInput,
   DecisionEvidencePictureMimeType,
   decisionEvidenceQuoteSource,
   matchRepeatedDecisionQuestions,
+  stepAddress,
   idleCompactionOf,
   isProviderAvailable,
   MessageId,
@@ -25,6 +29,8 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DispatchCommandResult,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
@@ -41,6 +47,7 @@ import {
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpCloudAgentResult,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
@@ -75,6 +82,7 @@ import {
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  ProviderInstanceId,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -96,12 +104,14 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@conco
 import { backgroundWorkHoldsCompletion } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@concordia/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@concordia/shared/projectSettings";
-import { clarificationInstruction } from "@concordia/shared/questionAnswers";
+import { clarificationInstruction, listedInstruction } from "@concordia/shared/questionAnswers";
 import { entryById, reviewPinPercent, reviewPinTarget } from "@concordia/shared/reviewCard";
 import { resolveModelFavoriteSlug } from "@concordia/shared/serverSettings";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@concordia/shared/threadPullRequests";
 import { fileChangeOperation } from "@concordia/shared/toolActivity";
+import { spentPlanWindow } from "@concordia/shared/usageLimits";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -113,8 +123,10 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -152,7 +164,11 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as AccountWaits from "../orchestration-v2/AccountWaits.ts";
+import { accountLabel } from "../orchestration-v2/accountSwitch.ts";
+import { claudeCloudAgentUrl } from "../provider/ClaudeCloudAgents.ts";
+import * as CloudAgents from "../provider/CloudAgents.ts";
 import { handOnRefusal } from "./accountRoleAccess.ts";
+import { checkCloudRequest, pushedBranch } from "./cloudDelegation.ts";
 import { accountRole } from "@concordia/shared/accountRoles";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -330,8 +346,15 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpDelegateTaskInput,
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation"> & {
+      readonly isolation?: "shared" | "worktree" | undefined;
+    },
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  /** Starts a cloud agent on the pushed branch. It is no task: the cloud agent monitor reports it. */
+  readonly delegateToCloud: (
+    scope: McpInvocationScope,
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation">,
+  ) => Effect.Effect<OrchestratorMcpCloudAgentResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
     taskId: NodeId,
@@ -360,6 +383,15 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  readonly flagAttention: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpFlagAttentionInput,
+  ) => Effect.Effect<OrchestratorMcpFlagAttentionResult, OrchestratorMcpFailure>;
+  /** Takes back an item the calling chat put in front of the user. */
+  readonly withdrawItem: (
+    scope: McpInvocationScope,
+    requestId: RuntimeRequestId,
+  ) => Effect.Effect<OrchestrationV2DispatchCommandResult, OrchestratorMcpFailure>;
   readonly askQuestion: (
     scope: McpInvocationScope,
     input: OrchestratorMcpAskQuestionInput,
@@ -410,6 +442,8 @@ export class OrchestratorMcpService extends Context.Service<
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
+const decodeCloudAgentStart = Schema.decodeUnknownEffect(CloudAgentStartInput);
+
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
 }
@@ -446,6 +480,34 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
 function agentStopReason(reason: string | undefined): string {
   return reason === undefined ? "Stopped by an agent" : `Stopped by an agent: ${reason}`;
 }
+
+/** A step as the one question of a card, so that it is answered, kept and delivered like any other. */
+function stepQuestion(input: OrchestratorMcpFlagAttentionInput): OrchestrationV2UserInputQuestion {
+  // Older clients know no steps, so what to run or open also stands with the answer.
+  const url = input.url === undefined ? undefined : stepAddress(input.url);
+  const what = [input.command, url].filter((part) => part !== undefined).join("\n");
+  return {
+    id: "step",
+    header: input.kind === "do" ? "To do" : "To check",
+    question: input.text,
+    options: [
+      input.kind === "do"
+        ? { label: "Done", description: what === "" ? "You did this." : what }
+        : { label: "Accept", description: what === "" ? "It stays as it is." : what },
+    ],
+    ...(input.why === undefined ? {} : { evidence: { reason: input.why } }),
+    ...(input.about === undefined ? {} : { about: input.about }),
+    step: {
+      kind: input.kind,
+      ...(input.command === undefined ? {} : { command: input.command }),
+      ...(url === undefined ? {} : { url }),
+      ...(input.merge === true ? { merge: true as const } : {}),
+    },
+  };
+}
+
+const listedForUser = (requestId: RuntimeRequestId, when: "now" | "later") =>
+  ({ status: "listed", requestId, instruction: listedInstruction(when) }) as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -696,6 +758,21 @@ function providerConstraints(
     constraints.push("Provider is not authenticated.");
   }
   return constraints;
+}
+
+/**
+ * The plan limit that holds an account now, from the last reading. One that is old, because a later
+ * check failed, or that names no reset holds nothing: it could refuse work long after it ended.
+ */
+function planLimitHold({ driver, usageLimits }: ServerProvider, nowMs: number) {
+  if (usageLimits?.failedCheckAt !== undefined || usageLimits?.unavailable) return undefined;
+  const until = spentPlanWindow(driver, usageLimits, nowMs)?.resetsAt;
+  if (until === undefined) return undefined;
+  const paidOn = usageLimits?.extraUsage === true;
+  return {
+    constraint: `Plan limit used up until ${until}.${paidOn ? " Extra usage pays." : ""}`,
+    stopsWork: !paidOn,
+  };
 }
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
@@ -1753,6 +1830,82 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const accountWaits = yield* AccountWaits.AccountWaits;
+  const cloudAgents = yield* CloudAgents.CloudAgents;
+  const serviceScope = yield* Effect.scope;
+
+  /** Cloud agents that started, start, or may have started, by their chat and `clientRequestId`. */
+  const cloudStarts = new Map<
+    string,
+    Deferred.Deferred<Omit<OrchestratorMcpCloudAgentResult, "next">, OrchestratorMcpFailure>
+  >();
+
+  const startCloudAgent = Effect.fn("OrchestratorMcpService.startCloudAgent")(function* (
+    thread: OrchestrationV2ThreadProjection["thread"],
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation">,
+    mayHaveStarted: () => void,
+  ) {
+    const { clientRequestId, target } = input;
+    if (clientRequestId !== undefined) {
+      // A restart forgets `cloudStarts`, but the chat still has the call and its answer.
+      for (const [agentId, start] of yield* cloudAgents.starts) {
+        if (start.threadId !== thread.id || start.requestId !== clientRequestId) continue;
+        const providerInstanceId = ProviderInstanceId.make(start.instanceId ?? "");
+        return {
+          agentId,
+          url: claudeCloudAgentUrl(agentId),
+          providerInstanceId,
+          account: accountLabel(yield* loadProviders, providerInstanceId),
+          notice:
+            "An earlier call with this clientRequestId started it. No second one was started.",
+        };
+      }
+    }
+    const choice = yield* accountWaits.forCloudAgent(thread, target);
+    if (typeof choice === "string") return yield* failure("provider_unavailable", choice);
+    const { instanceId, label, model } = choice;
+    const cwd = thread.worktreePath ?? (yield* requireProject(thread.projectId)).workspaceRoot;
+    const { branch, hasUncommittedFiles } = yield* pushedBranch(gitDriver, cwd);
+    const started = yield* decodeCloudAgentStart({
+      instanceId,
+      cwd,
+      text: taskPrompt(input),
+      ...(model === undefined ? {} : { model }),
+    }).pipe(
+      Effect.mapError(() =>
+        failure("invalid_request", "The task or model cannot go to the cloud."),
+      ),
+      Effect.flatMap((start) =>
+        cloudAgents.start(start).pipe(
+          Effect.mapError((error) => {
+            if (error.reason === "startUnconfirmed") mayHaveStarted();
+            return failure(
+              "orchestration_error",
+              [`${label}: ${error.message}`, error.detail].filter(Boolean).join(" "),
+            );
+          }),
+        ),
+      ),
+    );
+    const notice = [
+      started.notice,
+      hasUncommittedFiles
+        ? `The agent does not have the uncommitted files of this checkout, only ${branch} as it is on GitHub.`
+        : undefined,
+      input.title === undefined
+        ? undefined
+        : "The cloud names its agents itself, so `title` was not used.",
+    ]
+      .filter((line) => line !== undefined)
+      .join(" ");
+    return {
+      agentId: started.agentId,
+      url: claudeCloudAgentUrl(started.agentId),
+      providerInstanceId: instanceId,
+      account: label,
+      ...(model === undefined ? {} : { model }),
+      ...(notice === "" ? {} : { notice }),
+    };
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2131,7 +2284,10 @@ const make = Effect.gen(function* () {
     const { instanceId } = modelSelection;
     // Another provider's account has no model or options to inherit from this thread.
     return driverOf(instanceId) === driverOf(parent.thread.modelSelection.instanceId)
-      ? { parent: { ...parent, thread: { ...parent.thread, modelSelection } }, target }
+      ? {
+          parent: { ...parent, thread: { ...parent.thread, modelSelection } },
+          target: target?.driverKind ? { ...target, providerInstanceId: instanceId } : target,
+        }
       : { parent, target: { ...target, providerInstanceId: instanceId } };
   });
 
@@ -2233,10 +2389,13 @@ const make = Effect.gen(function* () {
       const inheritedCandidate = healthyCandidates.find(
         (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
       );
+      const nowMs = yield* Clock.currentTimeMillis;
+      const isHeld = (candidate: ServerProvider) =>
+        planLimitHold(candidate, nowMs)?.stopsWork === true;
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
-      ];
+      ].toSorted((left, right) => Number(isHeld(left)) - Number(isHeld(right)));
       for (const candidate of orderedCandidates) {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
@@ -2372,6 +2531,12 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
+    if (/^session_[A-Za-z0-9]+$/.test(taskId)) {
+      return yield* failure(
+        "task_not_found",
+        `${taskId} is a cloud agent, not a task: it cannot be read or cancelled here. Concordia tells the chat that started it when it ends or needs input. Only the user can stop it, at ${claudeCloudAgentUrl(taskId)}.`,
+      );
+    }
     const owner = yield* threadManagement
       .findAppOwnedTaskThreadId(taskId)
       .pipe(Effect.mapError(threadManagementFailure));
@@ -3020,6 +3185,8 @@ const make = Effect.gen(function* () {
     readonly requestId: RuntimeRequestId;
     readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
     readonly previousClarification: OrchestrationV2QuestionClarification | undefined;
+    /** An item for later that this card takes the place of. */
+    readonly replaces?: RuntimeRequestId | undefined;
     readonly pending: A;
     /** Undefined while the user has not replied. `takeReply` is false when chat already has it. */
     readonly readReply: (
@@ -3037,6 +3204,7 @@ const make = Effect.gen(function* () {
         rootNodeId: run.rootNodeId,
         requestId,
         questions: input.questions,
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
         ...(input.previousClarification === undefined
           ? {}
           : { previousClarification: input.previousClarification }),
@@ -3179,6 +3347,77 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const withdrawItem = Effect.fn("OrchestratorMcpService.withdrawItem")(function* (
+    scope: McpInvocationScope,
+    requestId: RuntimeRequestId,
+  ) {
+    const { scope: threadScope } = yield* loadThreadCaller(scope, "pending_request");
+    const uuid = yield* requestKey(undefined);
+    const { sequence } = yield* threadManagement
+      .dispatch({
+        type: "later_item.withdraw",
+        commandId: CommandId.make(`mcp:withdraw:${uuid}`),
+        threadId: threadScope.thread.threadId,
+        requestId,
+      })
+      .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+    return { sequence };
+  });
+
+  /** One chat holds what the user has to do, so a delegate hands its steps to who gave the task. */
+  const requireOwnUser = (thread: OrchestrationV2AppThread) =>
+    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom !== undefined
+      ? Effect.fail(
+          failure(
+            "invalid_request",
+            "You work on a task for another agent. Put this in your result, and that agent passes it on to the user.",
+          ),
+        )
+      : Effect.void;
+
+  /** Puts an item under "When you have time"; the calling turn goes on. */
+  const listForLater = Effect.fn("OrchestratorMcpService.listForLater")(
+    function* (input: {
+      readonly scope: McpInvocationScope;
+      readonly threadId: ThreadId;
+      readonly run: Pick<OrchestrationV2Run, "id"> & { readonly rootNodeId: NodeId };
+      readonly commandId: CommandId;
+      readonly replaces: RuntimeRequestId | undefined;
+      readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+    }) {
+      const cards =
+        input.replaces === undefined
+          ? []
+          : (yield* threadManagement.getThreadRecords(input.threadId, ["turnItems"], {
+              turnItemRequestIds: [input.replaces],
+            })).turnItems;
+      // Only an item that still says the same keeps its id, and with it an answer under way.
+      const unchanged = cards.some(
+        (item) =>
+          item.type === "user_input_request" &&
+          item.requestId === input.replaces &&
+          item.later !== undefined &&
+          Equal.equals(item.questions, input.questions),
+      );
+      const requestId =
+        unchanged && input.replaces !== undefined
+          ? input.replaces
+          : RuntimeRequestId.make(input.commandId);
+      yield* threadManagement.dispatch({
+        type: "later_item.put",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        runId: input.run.id,
+        rootNodeId: input.run.rootNodeId,
+        requestId,
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+        questions: input.questions,
+      });
+      return listedForUser(requestId, "later");
+    },
+    Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+  );
+
   /** What the user sent since the last delivery, with pasted pictures as files the agent can read. */
   const reviewReply = Effect.fn("OrchestratorMcpService.reviewReply")(function* (
     threadId: ThreadId,
@@ -3270,7 +3509,7 @@ const make = Effect.gen(function* () {
   /** A question can only point at what the user can see, or its options would select nothing. */
   const assertShown = Effect.fn("OrchestratorMcpService.assertShown")(function* (
     threadId: ThreadId,
-    question: OrchestratorMcpAskQuestionInput["questions"][number],
+    question: Pick<OrchestrationV2UserInputQuestion, "about" | "options">,
   ) {
     const wanted = question.options.flatMap((option) => option.shows ?? []);
     if (question.about === undefined) {
@@ -3294,6 +3533,32 @@ const make = Effect.gen(function* () {
         `"${question.about}" has no item "${missing}". Its items: ${show.items.map((item) => item.id).join(", ")}.`,
       );
     }
+  });
+
+  /** The questions with evidence that quotes this chat only. */
+  const verifiedQuestions = Effect.fn("OrchestratorMcpService.verifiedQuestions")(function* (
+    threadId: ThreadId,
+    input: ReadonlyArray<{
+      readonly question: OrchestratorMcpAskQuestionInput["questions"][number];
+      readonly evidence: OrchestrationV2UserInputQuestion["evidence"];
+    }>,
+  ) {
+    const needsMessages = input.some(({ evidence }) =>
+      evidence?.blocks?.some((block) => block._tag === "quote" || block._tag === "pictures"),
+    );
+    const messages = needsMessages
+      ? (yield* threadManagement
+          .getThreadRecords(threadId, ["messages"])
+          .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error)))))
+          .messages
+      : [];
+    return yield* Effect.forEach(input, ({ question, evidence }) =>
+      evidence === undefined
+        ? Effect.succeed(question)
+        : validateDecisionEvidence(evidence, messages).pipe(
+            Effect.map((verified) => ({ ...question, evidence: verified })),
+          ),
+    );
   });
 
   return OrchestratorMcpService.of({
@@ -3507,6 +3772,81 @@ const make = Effect.gen(function* () {
         return { scheduledTaskId: existing.id, deleted: true };
       },
     ),
+    withdrawItem,
+    flagAttention: Effect.fn("OrchestratorMcpService.flagAttention")(function* (scope, input) {
+      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "flag_attention");
+      const threadId = threadScope.thread.threadId;
+      const latest = ThreadManagementService.latestActiveRun(parent);
+      if (
+        latest === undefined ||
+        latest.rootNodeId === null ||
+        latest.providerInstanceId !== threadScope.thread.providerInstanceId
+      ) {
+        return yield* failure("parent_not_active", "This needs an active chat.");
+      }
+      yield* requireOwnUser(parent.thread);
+      const run = { ...latest, rootNodeId: latest.rootNodeId };
+      const mergeLink =
+        input.merge === true && input.url !== undefined
+          ? sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link
+          : undefined;
+      if (
+        input.merge === true &&
+        (mergeLink === undefined || input.kind !== "do" || input.command !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "`merge` is for a step that is only the merge: kind do, the pull request as `url`, and no command.",
+        );
+      }
+      const question = stepQuestion(input);
+      yield* assertShown(threadId, question);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: run.id + ":" + (yield* requestKey(input.clientRequestId)),
+        operation: "flag-attention",
+      });
+      // Only the pull requests of a chat are followed until they merge.
+      if (mergeLink !== undefined && input.url !== undefined) {
+        yield* threadManagement
+          .dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`${commandId}:link`),
+            threadId,
+            host: mergeLink.host,
+            repository: mergeLink.repository,
+            number: mergeLink.number,
+            url: input.url,
+            source: "agent",
+          })
+          .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      }
+      if (input.when === "later") {
+        return yield* listForLater({
+          scope,
+          threadId,
+          run,
+          commandId,
+          replaces: input.replaces,
+          questions: [question],
+        });
+      }
+      const requestId = RuntimeRequestId.make(commandId);
+      yield* threadManagement
+        .dispatch({
+          type: "decision_question.record",
+          commandId,
+          threadId,
+          runId: run.id,
+          rootNodeId: run.rootNodeId,
+          requestId,
+          ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+          answerInChat: true,
+          questions: [question],
+        })
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      return listedForUser(requestId, "now");
+    }),
     askQuestion: Effect.fn("OrchestratorMcpService.askQuestion")(function* (scope, input) {
       const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "ask_question");
       const threadId = threadScope.thread.threadId;
@@ -3536,6 +3876,67 @@ const make = Effect.gen(function* () {
           );
         }
       }
+      if (input.later === true) yield* requireOwnUser(parent.thread);
+      const laterItems = (parent.thread.laterItems ?? []).filter(
+        (item) => item.dismissedAt === undefined,
+      );
+      const laterCards =
+        laterItems.length === 0
+          ? []
+          : (yield* threadManagement
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemRequestIds: laterItems.map((item) => item.requestId),
+              })
+              .pipe(
+                Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+              )).turnItems;
+      const named = input.replaces ?? input.afterClarification;
+      // The same question again is the same item, also when the agent leaves out its id.
+      const laterCard =
+        laterCards.find((item) => "requestId" in item && item.requestId === named) ??
+        (named !== undefined || input.questions.length === 0
+          ? undefined
+          : laterCards.find(
+              (item) =>
+                item.type === "user_input_request" &&
+                item.questions.length === input.questions.length &&
+                matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined,
+            ));
+      const laterId = laterCard?.type === "user_input_request" ? laterCard.requestId : undefined;
+      if (input.replaces !== undefined && laterId === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "This item for later was answered, dismissed or withdrawn. Do not ask it again.",
+        );
+      }
+      if (laterId !== undefined && input.questions.length === 0) {
+        yield* withdrawItem(scope, laterId);
+        return { status: "closed" } as const;
+      }
+      if (
+        input.questions.length > 0 &&
+        (input.later === true ||
+          (laterId !== undefined && input.later !== false && named !== undefined))
+      ) {
+        yield* Effect.forEach(input.questions, (question) => assertShown(threadId, question), {
+          discard: true,
+        });
+        return yield* listForLater({
+          scope,
+          threadId,
+          run: { ...run, rootNodeId: run.rootNodeId },
+          commandId: stableCommandId({
+            scope,
+            requestKey: run.id + ":" + (yield* requestKey(input.clientRequestId)),
+            operation: "later-question",
+          }),
+          replaces: laterId,
+          questions: yield* verifiedQuestions(
+            threadId,
+            input.questions.map((question) => ({ question, evidence: question.evidence })),
+          ),
+        });
+      }
       const prior = yield* threadManagement
         .getThreadRecords(threadId, ["runtimeRequests", "turnItems"], {
           turnItemTypes: ["user_input_request"],
@@ -3554,17 +3955,19 @@ const make = Effect.gen(function* () {
             request.clarification !== undefined,
         );
       const afterClarification =
-        input.afterClarification ??
-        prior.turnItems
-          .flatMap((item) =>
-            input.questions.length > 0 &&
-            item.type === "user_input_request" &&
-            waitsForRepeat(item.requestId) &&
-            matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined
-              ? [item.requestId]
-              : [],
-          )
-          .at(-1);
+        laterId !== undefined
+          ? undefined
+          : (input.afterClarification ??
+            prior.turnItems
+              .flatMap((item) =>
+                input.questions.length > 0 &&
+                item.type === "user_input_request" &&
+                waitsForRepeat(item.requestId) &&
+                matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined
+                  ? [item.requestId]
+                  : [],
+              )
+              .at(-1));
       const previousRequest = prior.runtimeRequests.find(
         (candidate) => candidate.id === afterClarification,
       );
@@ -3659,25 +4062,7 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(inputWithEvidence, ({ question }) => assertShown(threadId, question), {
         discard: true,
       });
-      const needsMessages = inputWithEvidence.some(({ evidence }) =>
-        evidence?.blocks?.some((block) => block._tag === "quote" || block._tag === "pictures"),
-      );
-      const messages = needsMessages
-        ? (yield* threadManagement
-            .getThreadRecords(threadId, ["messages"])
-            .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error)))))
-            .messages
-        : [];
-      const questions = yield* Effect.forEach(inputWithEvidence, ({ question, evidence }) =>
-        evidence === undefined
-          ? Effect.succeed(question)
-          : validateDecisionEvidence(evidence, messages).pipe(
-              Effect.map((verified) => ({
-                ...question,
-                evidence: verified,
-              })),
-            ),
-      );
+      const questions = yield* verifiedQuestions(threadId, inputWithEvidence);
       const key = run.id + ":" + (yield* requestKey(input.clientRequestId));
       const commandId = stableCommandId({ scope, requestKey: key, operation: "decision-question" });
       const requestId = afterClarification ?? RuntimeRequestId.make(commandId);
@@ -3696,6 +4081,8 @@ const make = Effect.gen(function* () {
         requestId,
         questions,
         previousClarification,
+        // Work waits for it now, so it leaves the other group.
+        replaces: laterId,
         pending,
         readReply: Effect.fn("OrchestratorMcpService.askQuestion.readReply")(
           function* (request, takeReply) {
@@ -4084,6 +4471,7 @@ const make = Effect.gen(function* () {
         parent === undefined
           ? null
           : handOnRefusal(settings, parent.thread.modelSelection.instanceId);
+      const nowMs = yield* Clock.currentTimeMillis;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -4102,13 +4490,15 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = [
+          const hold = enabledForCaller(provider) ? planLimitHold(provider, nowMs) : undefined;
+          const blockers = [
             ...(refusal === null ? [] : [refusal]),
             ...providerConstraints(
               enabledForCaller(provider) ? provider : { ...provider, enabled: false },
               orchestrationCapableInstanceIds.has(provider.instanceId),
             ),
           ];
+          const canRunChildTask = blockers.length === 0 && hold?.stopsWork !== true;
           const role = accountRole(settings, provider.instanceId);
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
@@ -4146,9 +4536,9 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            canRunChildTask,
+            canRunCrossProviderChildTask: canRunChildTask,
+            constraints: hold === undefined ? blockers : [...blockers, hold.constraint],
           };
         }),
         features: {
@@ -4163,6 +4553,48 @@ const make = Effect.gen(function* () {
         },
       };
     }),
+    delegateToCloud: Effect.fn("OrchestratorMcpService.delegateToCloud")(
+      function* (callerScope, input) {
+        const { parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+        const { thread } = parent;
+        yield* checkCloudRequest(
+          thread,
+          input,
+          PeerForwarding.remoteTarget(callerScope, input.target?.environmentId) !== undefined,
+        );
+        const key = `${thread.id}:${yield* requestKey(input.clientRequestId)}`;
+        let start = cloudStarts.get(key);
+        if (start === undefined) {
+          const begun = Deferred.makeUnsafe<
+            Omit<OrchestratorMcpCloudAgentResult, "next">,
+            OrchestratorMcpFailure
+          >();
+          start = begun;
+          cloudStarts.set(key, begun);
+          // A caller that goes away must not leave it unknown whether the agent started.
+          let forget = true;
+          yield* startCloudAgent(thread, input, () => (forget = false)).pipe(
+            Effect.onError(() => Effect.sync(() => forget && cloudStarts.delete(key))),
+            Deferred.into(begun),
+            Effect.forkIn(serviceScope),
+          );
+        }
+        const started = yield* Deferred.await(start);
+        const { cloudAgentMonitor } = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const woken =
+          thread.lineage.relationshipToParent === "subagent"
+            ? "the chat this thread works for"
+            : "this thread";
+        return {
+          ...started,
+          next: cloudAgentMonitor
+            ? `Concordia wakes ${woken} when the agent ends its turn, needs input, fails or is stuck. Do not wait on it or poll it. task_status and task_cancel do not know it.`
+            : "The user turned off news about cloud agents, so nothing wakes this thread. Give the user the url to follow it. task_status and task_cancel do not know it.",
+        };
+      },
+    ),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
       const namedRepositories = input.repositories ?? [];
@@ -4220,13 +4652,27 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const handedOn = yield* handingOn(parent, input.target);
       const target = yield* resolveTargetRechecking({
-        ...(yield* handingOn(parent, input.target)),
+        ...handedOn,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      // An account that a role chose waits for its reset by design.
+      const chosenByRole = handedOn.parent !== parent || handedOn.target !== input.target;
+      if (!isRetryOfAcceptedDelegation && !chosenByRole) {
+        const { instanceId } = target.modelSelection;
+        const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+        const hold = provider && planLimitHold(provider, yield* Clock.currentTimeMillis);
+        if (hold?.stopsWork) {
+          return yield* failure(
+            "provider_unavailable",
+            `Provider ${instanceId} cannot run a child task: ${hold.constraint}`,
+          );
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -5428,4 +5874,5 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
+  | CloudAgents.CloudAgents
 > = Layer.effect(OrchestratorMcpService, make).pipe(Layer.provide(RecentShows.layer));

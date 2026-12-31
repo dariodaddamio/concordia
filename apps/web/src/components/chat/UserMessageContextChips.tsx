@@ -61,11 +61,7 @@ import { formatComposerContextReference } from "@concordia/shared/composerContex
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
-import {
-  SkillChipPopover,
-  skillInstructionsOpener,
-  skillPopoverDescription,
-} from "./SkillInlineText";
+import { SkillChip } from "./SkillInlineText";
 import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
@@ -198,11 +194,11 @@ function UserMessageSkillChip(props: {
   const { skills, threadRef } = use(TimelineRowCtx);
   const skill = skills.find((candidate) => candidate.name === props.record.name);
   return (
-    <SkillChipPopover
+    <SkillChip
       label={props.record.label || props.record.name}
-      description={skill ? skillPopoverDescription(skill) : null}
+      skill={skill ?? { name: props.record.name, displayName: props.record.label }}
+      threadRef={threadRef}
       copyMarkdown={props.copyMarkdown}
-      onViewInstructions={skillInstructionsOpener(threadRef, skill)}
     />
   );
 }

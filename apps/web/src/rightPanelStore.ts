@@ -88,6 +88,8 @@ export type RightPanelSurface =
       tabMode?: "preview";
       /** Set once this tab shows the source instead of the drawn file. */
       view?: "source";
+      /** Names the tab after what the file is, such as a skill, whose files all have one name. */
+      title?: string;
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
@@ -134,7 +136,7 @@ export type RightPanelSurface =
   | LinkedThreadSurface
   /** What an agent showed beside the chat. The show's id names the tab, so a new version replaces it. */
   | BesideSurface
-  /** The long part of the question that waits in this chat. */
+  /** What there is to know about a question of this chat. */
   | QuestionSurface
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
@@ -146,12 +148,19 @@ export type RightPanelSurface =
     };
 
 export interface QuestionSurface {
-  id: "question" | "question-context";
+  /** The question that waits, which is no tab but takes the panel for itself, or an answered one. */
+  id: typeof WAITING_QUESTION_ID | `question:${string}`;
   kind: "question";
   title: string;
+  /** The answered question's item. */
+  itemId?: string;
   /** The panel was closed before, so it closes again with the question. */
   openedPanel?: true;
+  /** The tab that was in front, which comes back after the question. */
+  previousSurfaceId?: string;
 }
+
+export const WAITING_QUESTION_ID = "question";
 
 export interface BesideSurface {
   id: `beside:${string}`;
@@ -298,6 +307,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
     /** Without one, an open tab keeps the view it has. */
     view?: FileView,
+    /** Without one, an open tab keeps the title it has, and a new one has the file's name. */
+    title?: string,
   ) => void;
   setFileView: (ref: ScopedThreadRef, relativePath: string, view: FileView) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
@@ -339,14 +350,11 @@ interface RightPanelStoreState {
   keepShowBrowserTab: (ref: ScopedThreadRef, tabId: string) => void;
   /** Marks a call's show as opened here. False when it already was. */
   claimShowCall: (ref: ScopedThreadRef, callId: string) => boolean;
-  /** Puts the details of a waiting question in front; behind an open side chat when `by` is not the user. */
-  openQuestion: (
-    ref: ScopedThreadRef,
-    title: string,
-    by: "user" | "question",
-    surfaceId?: QuestionSurface["id"],
-  ) => void;
-  /** Takes the details away once no question needs them. */
+  /** Puts the page of the waiting question in front; behind an open side chat unless the user asks. */
+  openQuestion: (ref: ScopedThreadRef, title: string, by: "user" | "question") => void;
+  /** Opens an answered question as a tab. */
+  openAnsweredQuestion: (ref: ScopedThreadRef, title: string, itemId: string) => void;
+  /** Takes the waiting question's page away and gives the panel back what it showed before. */
   retireQuestion: (ref: ScopedThreadRef) => void;
   /** Same as `openBeside` or `presentBeside`, for a show that is a browser tab. */
   showBrowserTab: (ref: ScopedThreadRef, showId: string, tab: ShowBrowserTab, by: ShownBy) => void;
@@ -1601,7 +1609,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", view) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", view, title) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1617,13 +1625,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 surface.id === surfaceId && surface.kind === "file",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
+            const shownTitle = title ?? existing?.title;
             const surface = withFileView(
-              fileSurface(
-                relativePath,
-                normalizeRevealLine(line),
-                ++lastFileRevealRequestId,
-                preview ? "preview" : "kept",
-              ),
+              {
+                ...fileSurface(
+                  relativePath,
+                  normalizeRevealLine(line),
+                  ++lastFileRevealRequestId,
+                  preview ? "preview" : "kept",
+                ),
+                ...(shownTitle === undefined ? {} : { title: shownTitle }),
+              },
               view ?? existing?.view,
             );
             const previewIndex = preview
@@ -1791,18 +1803,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           })),
         );
       },
-      openQuestion: (ref, title, by, surfaceId = "question") => {
+      openQuestion: (ref, title, by) => {
         const threadKey = scopedThreadKey(ref);
-        const { isOpen, surfaces } = selectThreadRightPanelState(get().byThreadKey, ref);
-        const previous = surfaces.find((entry) => entry.id === surfaceId);
-        const surface: QuestionSurface = {
-          id: surfaceId,
-          kind: "question",
-          title,
-          ...(!isOpen || (previous?.kind === "question" && previous.openedPanel)
-            ? { openedPanel: true }
-            : {}),
-        };
+        const { isOpen, surfaces, activeSurfaceId } = selectThreadRightPanelState(
+          get().byThreadKey,
+          ref,
+        );
+        const inFront = isOpen && activeSurfaceId === WAITING_QUESTION_ID;
+        const previous = surfaces.find((entry) => entry.id === WAITING_QUESTION_ID);
+        const surface: QuestionSurface =
+          inFront && previous?.kind === "question"
+            ? { ...previous, title }
+            : {
+                id: WAITING_QUESTION_ID,
+                kind: "question",
+                title,
+                ...(isOpen ? {} : { openedPanel: true }),
+                ...(activeSurfaceId === null || activeSurfaceId === WAITING_QUESTION_ID
+                  ? {}
+                  : { previousSurfaceId: activeSurfaceId }),
+              };
         set((state) =>
           by === "user"
             ? userAction(state, threadKey, (current) =>
@@ -1813,17 +1833,32 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ),
         );
       },
+      openAnsweredQuestion: (ref, title, itemId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const id = `question:${itemId}` as const;
+            return activated(replaceSurface(current, { id, kind: "question", title, itemId }), id);
+          }),
+        ),
       retireQuestion: (ref) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
-            const surfaces = current.surfaces.filter((entry) => entry.kind === "question");
-            if (surfaces.length === 0) return current;
-            const next = withoutSurfaces(current, new Set(surfaces.map(({ id }) => id)));
-            return surfaces.some(
-              ({ openedPanel, id }) => openedPanel && current.activeSurfaceId === id,
-            )
-              ? { ...next, isOpen: false }
-              : next;
+            // Two surfaces when an older version saved them.
+            const waiting = current.surfaces.filter(
+              (entry) => entry.kind === "question" && entry.itemId === undefined,
+            );
+            if (waiting.length === 0) return current;
+            const next = withoutSurfaces(current, new Set(waiting.map(({ id }) => id)));
+            const inFront = waiting.find(({ id }) => id === current.activeSurfaceId);
+            if (inFront?.kind !== "question") return next;
+            const { openedPanel, previousSurfaceId } = inFront;
+            return {
+              ...next,
+              isOpen: next.isOpen && openedPanel !== true,
+              activeSurfaceId: next.surfaces.some(({ id }) => id === previousSurfaceId)
+                ? (previousSurfaceId ?? null)
+                : next.activeSurfaceId,
+            };
           }),
         ),
       claimShowCall: (ref, callId) => {

@@ -31,6 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsBoard } from "./ThreadDetailsBoard";
+import { ThreadDetailsRecap } from "./ThreadDetailsRecap";
 import { ThreadDetailsSkills } from "./ThreadDetailsSkills";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
@@ -372,6 +373,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
+            {props.draftId ? null : (
+              <ThreadDetailsRecap
+                key={`${props.environmentId}:${props.threadId}`}
+                threadRef={activeThreadRef}
+              />
+            )}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 

@@ -1,4 +1,5 @@
 import { collectComposerModelMentions } from "@concordia/client-runtime/composer-model-mentions";
+import { collectOptionMentions } from "@concordia/client-runtime/composer-option-mentions";
 import { pastedSecretReferenceFiles } from "@concordia/client-runtime/secret-request";
 import type { AssistantCitation } from "@concordia/contracts";
 import { collectAssistantCitations } from "@concordia/shared/assistantCitations";
@@ -34,6 +35,11 @@ export type ComposerPromptSegment =
       type: "model";
       instanceId: string;
       model: string;
+      source: string;
+    }
+  | {
+      type: "option";
+      position: number;
       source: string;
     }
   | {
@@ -134,12 +140,14 @@ export function collectComposerPromptInlineTokens(text: string) {
     models.length === 0
       ? inlineTokens
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
+  const options = collectOptionMentions(text).filter(({ end }) => /\s/.test(text[end] ?? ""));
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  if (citations.length === 0 && references.length === 0 && options.length === 0) return tokens;
 
-  // An unfinished @ mention can otherwise consume the start of a link label.
+  // An unfinished @ mention can otherwise consume the start of a link label or an option's name.
   const links = [
+    ...options.map((match) => ({ ...match, type: "option" as const })),
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
   ];
@@ -184,6 +192,8 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         path: match.value,
         source: match.source,
       });
+    } else if (match.type === "option") {
+      segments.push({ type: "option", position: match.position, source: match.source });
     } else if (match.type === "model") {
       segments.push({
         type: "model",

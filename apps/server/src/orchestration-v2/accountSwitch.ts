@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Run,
   type ModelSelection,
   type OrchestrationV2AccountWait,
+  type OrchestratorMcpTarget,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -31,7 +32,11 @@ import {
   sharesRole,
 } from "@concordia/shared/accountSwitch";
 import { modelOf } from "@concordia/shared/modelStandIns";
-import { exhaustedUsageWindow } from "@concordia/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  planUsageWindows,
+  windowLimitsModel,
+} from "@concordia/shared/usageLimits";
 import { makeProviderFailure } from "@concordia/provider-core/server/failure";
 import { handoffBudget } from "@concordia/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
@@ -144,6 +149,7 @@ function usableAccount(
   { settings, providers }: AccountsNow,
   thread: MovingChat,
   instanceId: ProviderInstanceId,
+  signIns: ReadonlyArray<ServerProvider["auth"]["status"]> = ["authenticated"],
 ): ServerProvider | null {
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (
@@ -151,7 +157,7 @@ function usableAccount(
     !provider.enabled ||
     !provider.installed ||
     !isProviderAvailable(provider) ||
-    provider.auth.status !== "authenticated" ||
+    !signIns.includes(provider.auth.status) ||
     !resolveProjectProviderInstanceEnabled(settings, thread.projectId, instanceId) ||
     modeOnAccount(provider, thread.runtimeMode) === null ||
     // Without a plan mode the chat would start to edit files.
@@ -205,6 +211,81 @@ export function heldLaunchFailure(
     }),
     ...(named ? { accountLimit: { signal: "launch.held", scope: hold.scope } } : {}),
   };
+}
+
+/** How much of its plan an account has left for this model, in percent; -1 where nobody knows. */
+function roomLeft(provider: ServerProvider, model: string, nowMs: number): number {
+  const used = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? [])
+    .filter((window) => window.id !== "monthly_spend" && windowLimitsModel(window, model))
+    .map(({ usedPercent, resetsAt }) =>
+      resetsAt !== undefined && Date.parse(resetsAt) <= nowMs ? 0 : (usedPercent ?? 0),
+    );
+  return used.length === 0 ? -1 : 100 - Math.max(...used);
+}
+
+interface CloudAgentAccountChoice {
+  readonly instanceId: ProviderInstanceId;
+  readonly label: string;
+  /** Absent leaves it to the cloud. */
+  readonly model?: string;
+}
+
+/**
+ * The Claude account that a chat's cloud agent starts on: the one it names, else the Worker with
+ * the most room, else its own. A text says why there is none.
+ */
+export function accountForCloudAgent(
+  accounts: AccountsNow,
+  thread: MovingChat,
+  selection: ModelSelection,
+  asked: Pick<OrchestratorMcpTarget, "providerInstanceId" | "driverKind" | "model"> = {},
+): CloudAgentAccountChoice | string {
+  const { settings, providers, nowMs } = accounts;
+  const isClaude = (instanceId: ProviderInstanceId) =>
+    providers.find((entry) => entry.instanceId === instanceId)?.driver === "claudeAgent";
+  const named = asked.providerInstanceId;
+  if (
+    (asked.driverKind !== undefined && asked.driverKind !== "claudeAgent") ||
+    (named !== undefined &&
+      providers.some((entry) => entry.instanceId === named) &&
+      !isClaude(named))
+  )
+    return "Only Claude has cloud agents. Name a Claude account, or leave the cloud out for another provider.";
+  const choose = (instanceId: ProviderInstanceId) => {
+    const provider = usableAccount(accounts, thread, instanceId, ["authenticated", "unknown"]);
+    if (provider === null || (asked.model !== undefined && !offers(provider, asked.model)))
+      return null;
+    const model = asked.model ?? selectionOnAccount(accounts, selection, provider)?.model;
+    return {
+      provider,
+      choice: {
+        instanceId,
+        label: accountLabel(providers, instanceId),
+        ...(model === undefined ? {} : { model }),
+      } satisfies CloudAgentAccountChoice,
+    };
+  };
+  const unusable = (instanceId: ProviderInstanceId) =>
+    `${accountLabel(providers, instanceId)} (${instanceId}) cannot start one: it is not signed in, not turned on for this project${asked.model === undefined ? "" : `, or does not offer the model ${asked.model}`}.`;
+  if (named !== undefined) return choose(named)?.choice ?? unusable(named);
+  const workers = providers.flatMap(({ instanceId }) => {
+    if (
+      !isClaude(instanceId) ||
+      accountRole(settings, instanceId) !== "worker" ||
+      settings.providerInstances[instanceId]?.usageAccess !== "allowed"
+    )
+      return [];
+    const chosen = choose(instanceId);
+    const model = chosen?.choice.model ?? "";
+    return chosen === null || accountLimit(accounts, chosen.provider, model) !== null
+      ? []
+      : [{ choice: chosen.choice, room: roomLeft(chosen.provider, model, nowMs) }];
+  });
+  const [best] = workers.toSorted((left, right) => right.room - left.room);
+  if (best !== undefined) return best.choice;
+  const own = selection.instanceId;
+  if (isClaude(own)) return choose(own)?.choice ?? unusable(own);
+  return "No Claude account can take it: no Worker is signed in, allows usage access and has usage left, and this chat does not run on Claude. Name an account in target.providerInstanceId, or ask the user to look at Settings > Accounts & limits.";
 }
 
 /** The accounts that could take this chat's turn now. One that a person took out is not offered. */

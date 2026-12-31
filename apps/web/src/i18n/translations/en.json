@@ -8680,6 +8680,7 @@
   "1b97c33e42a717f1": "The draft's environment is unavailable for transcript cleanup.",
   "1db011556ef33d67": "The original transcript was added.",
   "6efe47ed9a984825": "Transcript cleanup failed",
+  "de2becf70e11022a": "Its cloud agents could not be read",
   "7d84ca217dea3f4c": [
     [
       "count",
@@ -8872,6 +8873,16 @@
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
   "d982aa7a55f924d6": [["minutes"], "m"],
   "288031dec53431e0": [["hours"], "h"],
+  "6e20900eaa72e45d": ["You asked back: “", ["text"], "”"],
+  "bf109d7c6cf64ffe": "Fold",
+  "dd7d7e9ef2bdd0b3": "Show everything",
+  "249b9c3219992d31": "Options and context",
+  "3e016dfd9f2f7e14": "Only my answer",
+  "91956954ecf0a555": "All options",
+  "145abbcea8c2b33c": "Closed without an answer.",
+  "4e36b46f56b14a7b": "(your answer)",
+  "2a8039339e59c49a": "You left this question open.",
+  "9cd2b457bbad23ae": "None selected",
   "14d9b85ca6b5394f": "Show beside the chat",
   "f1a84eb2e1519fa6": [
     [
@@ -8986,8 +8997,8 @@
   "84f4cf2931251360": "Send feedback to decline this request",
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
   "a3bbbf319e38df99": "Choose an option above",
+  "5418dd145fc5fee1": "Or say what to change",
   "f0974c4ebb196184": "Type your answer",
-  "5ab6871c01dee1db": "Type your own answer, or leave this blank to use the selected option",
   "ac410aa390720c88": "Choose a project above to start a chat",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
@@ -9001,7 +9012,6 @@
       "v": "v"
     }
   ],
-  "6a9f325282c95d8d": "Ask sends your text as a question. The card stays open.",
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
   "c911f47362db81b0": "Chat breadcrumb",
@@ -9214,9 +9224,11 @@
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
+  "4a1a03e77de8443f": "To do",
+  "83e991fd9c132245": "To check",
+  "e7797d8e462ec976": "Show the question",
+  "c56777a7172b666f": "Put the question away and read the chat",
   "da66269910274810": "Nothing chosen",
-  "6c11f1262e9345cf": "Show the question and its options",
-  "8d81f55316b149aa": "Hide the question and its options",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "de30683cebb9eafd": [
     "This agent needs an answer to each of these ",
@@ -9226,9 +9238,12 @@
   "ba167431634968cd": ["The answers to these ", ["count"], " questions are sent together."],
   "90bcc98a3816a4b2": ["Question ", ["position"], " still needs an answer."],
   "0ad62d166a9e61f4": "Your other answers, sent with this one",
+  "488e2a06172afc68": "Show",
+  "9d5a2c4bc2e187a5": "Hide",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
   "5df4ae7aee07f400": "Next question",
+  "27743223b605e4c0": "Could not load this file.",
   "3e6dabf84db3ba18": "Submit answers",
   "2e34de0062311a6e": "Submit answer",
   "3f3fb47cac945d51": "Stopping",
@@ -9556,6 +9571,11 @@
   "39aaa5d9fd739713": "Erase",
   "ad422c0ee1a91555": "Stroke color",
   "e1f48e1e3fde408a": "The drawing could not be saved. Try again or cancel.",
+  "ee09e48ce8cef603": ["When you have time: ", ["what"]],
+  "1431cc4ce1b0d58c": ["You dismissed: ", ["what"]],
+  "ab3a37a9fc6f7e44": ["No longer needed: ", ["what"]],
+  "5a69372f76477c3c": ["Done by itself: ", ["what"]],
+  "c679e76bf8742e39": "Open",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
   "3b9e74970ae903b3": ["Link ", ["target"], " to this environment"],
   "6f9afd26b0a99540": "Choose machine…",
@@ -9941,14 +9961,16 @@
   "cca1b18e73991009": [["model"], " subagent: ", ["status"]],
   "ae51240f58f43cb1": "Runs on its own",
   "6e213186f9f6f071": "Open parent",
-  "0100f7f85368ec95": ["The message before this question, ", ["time"]],
+  "3a18adeea219442b": ["Go to: ", ["title"]],
+  "63af9a3ffbaf5feb": "Previous part",
+  "40b1cb2fa865f2b5": "Next part",
   "d3281f72bb83ff41": "Loading the message before this question",
-  "b0dbe8bf66bd40b7": "The agent wrote nothing before this question.",
   "a3f9c740b0918fe1": "This message is further up in the chat",
-  "31bb0dcbd92084b4": "It isn't clear what the agent wrote right before this question.",
   "e11c1df742311e35": "Couldn't load the message before this question",
   "dcc777fc1bee54a4": "Load earlier messages",
-  "541fd49e701fbe92": "Before this question:",
+  "49ef10d0f51471bf": "Your questions to the agent",
+  "2ca63ed86f16253a": "The agent stopped before it replied. You can ask again or answer.",
+  "8e7f0b1d39b10a44": "Earlier:",
   "2975dee3fd366ae2": "Waiting questions",
   "be79f8ca674eaa35": ["Moved to position ", ["position"], " of ", ["total"], "."],
   "6b80e82ac19d547c": ["Not moved. Still at position ", ["position"], " of ", ["total"], "."],
@@ -10018,9 +10040,13 @@
   "a5e57fdfde50aade": "Add to chat",
   "492a438bf9dbd45d": "This side chat was deleted.",
   "9702ff27e58aaa7e": "This chat is no longer available.",
+  "83c020b3b2daec26": "Show in chat",
   "40e1974e273b1144": ["Skill ", ["label"]],
+  "10425bd0df06757e": ["Open skill ", ["label"]],
   "0b63f56d3b1ca80b": "No description is available for this skill.",
+  "c0e82c47cef0f2f4": "The file of this skill is not available.",
   "274e087f814611a7": "View instructions",
+  "1d3ee41e71d808d3": "Show in chat",
   "9f8cb9c969a72070": "Copy snapshot",
   "7fd226b539c077b0": "Accessibility data",
   "3f81eb238e67cde3": "No accessibility data",
@@ -10030,6 +10056,9 @@
   "23fefe40b683dceb": "Accessibility data",
   "6bf2a0fd092728b2": "Structured accessibility elements were included, but they have no readable names or values.",
   "2b3277dfb1df94a4": "The app or capture backend did not provide verified accessibility data.",
+  "eaf2ed0d44d2ce15": "Done",
+  "f31175f1884bc36e": "Accept",
+  "396d234b289cfd50": "Command to copy",
   "89052811c1c99cf6": "idle",
   "912e2ec7f0916961": "pending",
   "ee09132fd00f7052": "running",
@@ -10545,7 +10574,6 @@
   "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
-  "148f53437981c2da": ["What happened since ", ["time"]],
   "e968b80a38a09e77": ["Since ", ["time"]],
   "88b368dd7428691d": [
     [
@@ -10554,16 +10582,6 @@
       {
         "one": [["count"], " earlier result"],
         "other": [["count"], " earlier results"]
-      }
-    ]
-  ],
-  "b84642440549d274": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " update since ", ["time"]],
-        "other": [["count"], " updates since ", ["time"]]
       }
     ]
   ],
@@ -10727,7 +10745,6 @@
   "9c434c9aebbfb143": "Skills:",
   "ec9783554041565c": "You asked for it",
   "ad75c27786cabf53": "Chosen by the agent",
-  "50f4e33bb6669243": "The file of this skill is not known.",
   "cae46a46dd63a4bd": "Given to the skill",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
@@ -11558,6 +11575,7 @@
   "5fe5dba1cc9d4f85": "Answer changed while preparing attachments. Review it and send again.",
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
   "cf08e690c050c0af": "Failed to submit user input.",
+  "181ef500511435cc": "Say what to change",
   "022f41a4d57cfd40": "Nothing waits for you",
   "18f24ea56f085bd6": "What happens when an account reaches its limit?",
   "1f2a9d7c7c82288a": "You have not chosen yet. Chats go on with your next account.",
@@ -11631,6 +11649,8 @@
   ],
   "fdc9eafdf083ea23": "Comment and remove label",
   "bad12a2d8c3e3553": "You cannot write to GitHub through this connection right now.",
+  "9d6b03b34e7962c9": "When you have time",
+  "6e96ce482c3d701e": "Dismissed",
   "a400c4040bb2a105": "Approval",
   "cd510d9826cff631": "Question",
   "183ea39c411ac89b": "Flagged by the agent",
@@ -12126,6 +12146,8 @@
   ],
   "c8bc8bb58c64cb20": "The messages could not be read. Only the title is added.",
   "1a1203287957a5a8": "Pictures",
+  "04599cc27b691353": "Command",
+  "066eabbb424b515c": "What the agent wrote",
   "b5949d9079210d14": ["Picture ", ["number"]],
   "42f9ba999d200dc6": ["Cover parts of picture ", ["number"]],
   "43daca06ffb00c56": ["Remove picture ", ["number"]],
@@ -12474,6 +12496,10 @@
   "aaf2510c07249f3b": "The path resolves to a location outside the workspace.",
   "18f26fa9b4f77e2a": "The workspace folder could not be accessed.",
   "623482ca8f86ccef": "The file could not be accessed or read. It may be missing or inaccessible.",
+  "f05f9e7ce750bfdf": [
+    ["path"],
+    " changed on disk while you were editing. Open it again to choose which version to keep."
+  ],
   "ae5369a4ed8ad286": "Loading file",
   "e94ce5cca0d498b3": "Load anyway",
   "f1437ead1647b865": "The file could not be loaded. Close it and try again.",
@@ -19140,6 +19166,7 @@
   "7f8f1d8bd00978d2": "Show the version and check for an update",
   "d5937d24246de125": "Say what happened in Concordia, or what you would like",
   "870e15d06501c868": "List the commands that open a window",
+  "08d3a1bd16f4c921": "Quote",
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
   "9e36adf4dc5897ed": "Switch off",
@@ -19152,6 +19179,7 @@
   "579a261154e2db62": "Copy MCP URL",
   "4a1e6124e121d54f": "Copy trace ID",
   "ffd3cdd328e21c9d": "Copy",
+  "91006c30801bb295": "The command could not be copied. Select it and copy it yourself.",
   "903d91cbbe864b52": "No saved remote environments",
   "942ef46648d0a37b": "Click “Add environment” to pair another environment.",
   "b7ea7dfbb8ca647c": "Su",
@@ -19605,6 +19633,8 @@
   "0b9bf3c26e587da8": "Resume after usage limits",
   "3c55fee49e5d5ac8": "What your next message does in a Claude chat over 200,000 tokens once its prompt cache has expired, usually after an hour: start a fresh session with a map, or read the whole chat again. Scheduled tasks do the same. Each Claude provider can override this.",
   "f969738f6417c716": "Snooze until limits reset",
+  "107b7bdd133c37ef": "When a cloud agent ends its turn, fails, needs input or stops moving, the chat that started it is told and goes on.",
+  "f9111fcf8b9125ce": "Tell chats about their cloud agents",
   "d5110e041bd41b25": "Snooze options",
   "ce4c1599719b5fd0": "Word wrap",
   "50ae4184e50fc9f0": "Composer context",
@@ -20750,9 +20780,10 @@
   "b1fb0e60a53e5522": "Scan a code to read your chats and answer questions from your phone.",
   "39227b14750df56e": "Try a question",
   "8b3ecc3767f64433": "A sample question",
-  "915c4274728570df": "This is the box above the message field. Nothing is sent.",
+  "6356687f467550bf": "This is how an agent asks you in a chat. Nothing is sent.",
   "be873c03e24bec4b": "Done. In a chat, the agent now goes on with your answer.",
   "968118757f16bcfa": "Show it again",
+  "74a70575448e22cd": "Answer",
   "686436cb50603a3b": "Open the bell",
   "3fa8bd8449444dab": "Choose who takes over",
   "4317aae249eaf49d": "See a map",
@@ -21062,6 +21093,16 @@
   "e0b808b15d869b20": "Search matches",
   "4afab85ec995a8cb": "Current match",
   "5933fca88a9e6e44": "Context",
+  "4f8d79a2dba19161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " other tab"],
+        "other": [["count"], " other tabs"]
+      }
+    ]
+  ],
   "a304b478ac9d5bd6": "Sidebar background",
   "93bcc448d9f131d0": "Sidebar controls",
   "5351d8c32e601f49": "Sidebar selection",
@@ -21796,6 +21837,7 @@
   "39194bef4bf64ce3": "hide show sidebar tabs pull requests issues usage",
   "097214df6550b5b2": "sort projects sidebar manual created recent",
   "f1057208d1899124": "snooze presets times later tonight tomorrow next week remind",
+  "57a14a90e17466b8": "claude cloud agent monitor wake finished failed stuck notify",
   "79cc709a153be9b7": "usage quota rate limit reset wake recover continue",
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "951ec4dfcc70728c": "hide fold running monitoring chats inbox sidebar shelf",
@@ -23061,6 +23103,7 @@
   "40e7d7bfbb84326d": "Never asks.",
   "d0f5ed9081f143af": ["Asks before ", ["actions"], "."],
   "dc9511f912c413aa": "What it reads out, and the window title",
+  "cdb7ed84255d5088": "Agents put what only you can do next in the question box: decisions, steps such as a merge, and drafts to check. When off, they may also ask in their reply. Applies when a chat's agent next starts.",
   "ddb4eff81475fcdd": "Closed elsewhere",
   "53df0600313b6fc3": [
     [
@@ -24486,7 +24529,6 @@
   "a21e489b810e0fbb": "Leave this question open. The agent is told that you skipped it.",
   "9cd7a627d22dac08": "Skip",
   "33a3b5ee69129da8": "The agent replies and shows this question again. Nothing is decided yet.",
-  "e4a8231595b1df3b": "Evidence",
   "745f8195bc39d8ea": ["Enlarge ", ["_gt_1"]],
   "300a52a884a523e9": "Go to message",
   "0090a5164cfacb9f": "Keep the clarification to 2,000 characters.",
@@ -24500,70 +24542,18 @@
   "ede5697f1e36ced1": "You asked",
   "7c61a9a89f241696": "Send as answer",
   "abf53e85a8cb255b": "Use as answer",
-  "6c8183e349f03eb3": "The agent has your question. Its reply will be here.",
   "414d42d99481b463": "Ask",
   "36805bee4f1e667a": "The agent provided a link that cannot be opened.",
   "449a042f7b441929": "The agent quoted text that could not be found in this chat.",
   "4b0550fe2347fe9f": "Some pictures could not be loaded.",
-  "2b7ebfc4e4112798": "More below",
-  "bbaa68617c667cba": "This agent cannot take a question here.",
   "75483275b0bf0d04": "You left this question open. The agent is told that you skipped it.",
+  "a075e0ce4be0b0ce": "Back to the question",
   "623416c4536e2f21": "Assistant",
   "5ae7fd1fc9c3f5a9": "System",
   "f66773e8f8474143": "User",
   "5a6840ccd77d7b66": "Asked just now",
   "1a955604250a8ec1": ["Asked ", ["time"]],
   "09833972bd2606b3": "Choose an option or type an answer first.",
-  "ad136a66b4910b40": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more row"],
-        "other": [["count"], " more rows"]
-      }
-    ]
-  ],
-  "8ced4b5746234df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " quote"],
-        "other": [["count"], " quotes"]
-      }
-    ]
-  ],
-  "021fef50c7e57fbe": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " picture"],
-        "other": [["count"], " pictures"]
-      }
-    ]
-  ],
-  "ac852b605060acb5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " link"],
-        "other": [["count"], " links"]
-      }
-    ]
-  ],
-  "c6881d6ed0dd6fb8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more option"],
-        "other": [["count"], " more options"]
-      }
-    ]
-  ],
   "c344e5ed61c99ac6": [
     [
       "count",
@@ -24646,7 +24636,6 @@
   "fae4b450da821426": "Decisions",
   "321d0e151efabd70": "Open",
   "6f45071d34993d8f": "Board",
-  "a1110e6de6b330fa": "Agents ask you for decisions in the question box, one at a time, and show what a decision is about beside the chat. When off, they may also ask in their reply. Applies when a chat's agent next starts.",
   "b8faf6e5ed0eeee5": "Ask for decisions in the question box",
   "5679c3078d0d9d2f": "agent questions decision card ask reply beside the chat",
   "8b6403b1f982747e": "Windows antivirus and computer load",
@@ -24685,7 +24674,6 @@
   "492bc99abbe449f1": "Nothing changed: a folder did not pass the check, or Defender's state changed.",
   "b76d67181a576b1c": "Nothing changed: these are too many folders. Choose fewer.",
   "9343e3d3dd11fa91": "Windows did not confirm the change. Open this page again to see what is left out.",
-  "089eaa95d32869ae": "Before this question",
   "5dab0c42dd3a2389": "Previous version",
   "2002952404189044": "Next version",
   "210ec94ae884000a": "Show versions",
@@ -24693,6 +24681,5 @@
   "bc8949221f5939d0": "Retry loading versions",
   "a45c1cbbdfc3c133": "No saved versions",
   "6780df75f1caf63b": "Newest",
-  "2af2dba2d7a88dd4": "Show the version asked about",
   "16816b98825d6c7e": "Note sections"
 }

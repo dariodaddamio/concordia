@@ -252,10 +252,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(concordi
   /* One-off arrivals in a workflow run's timeline; nothing here loops. */
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
-  /* About half a pixel a step: a smooth turn at 15 frames a second, not one per vsync. */
-  --animate-recap-first-half: recap-half-turn var(--recap-half-time, 6s) steps(90) both;
-  --animate-recap-second-half: recap-half-turn var(--recap-half-time, 6s) steps(90)
-    var(--recap-half-time, 6s) both;
   --animate-check-draw: check-draw 200ms ease-out;
   /* The voice level's bars grow in once when its capsule appears. */
   --animate-voice-level-in: voice-level-in 240ms ease-out;
@@ -373,15 +369,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(concordi
       opacity: 1;
     }
   }
-  @keyframes recap-half-turn {
-    from {
-      rotate: 45deg;
-    }
-    to {
-      rotate: 225deg;
-    }
-  }
-
   @keyframes step-in {
     from {
       opacity: 0;

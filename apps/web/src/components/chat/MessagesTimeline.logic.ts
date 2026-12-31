@@ -1241,6 +1241,17 @@ function withoutSupersededBlankReplies(
   return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
 
+/** An answered card, or something the agent left for when the user has time: no work folds it away. */
+function isQuestionRow({
+  questionAnswer,
+  projectedItem,
+}: Extract<TimelineEntry, { kind: "work" }>["entry"]): boolean {
+  const item = projectedItem?.item;
+  return (
+    questionAnswer !== undefined || (item?.type === "user_input_request" && item.later === "open")
+  );
+}
+
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
     if (isBlankSettledReply(entry.message)) return null;
@@ -1552,7 +1563,7 @@ function deriveTurnFolds(input: {
       ) {
         continue;
       }
-      if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
+      if (entry.kind === "work" && isQuestionRow(entry.entry)) continue;
       hiddenEntryIds.add(entry.id);
     }
     if (hiddenEntryIds.size === 0) {
@@ -1841,7 +1852,7 @@ function workShownAsFinalAnswerOnly(
     (item?.type === "approval_request" &&
       (item.refusedCommand !== undefined ||
         pendingApprovalRequestIds?.has(item.requestId) === true)) ||
-    work.questionAnswer !== undefined ||
+    isQuestionRow(work) ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
@@ -2247,7 +2258,7 @@ export function deriveMessagesTimelineRows(
         entry.entry.itemType === "system_notice" ||
         isStandaloneNotification(entry.entry) ||
         entry.entry.itemType === "todo_list" ||
-        entry.entry.questionAnswer !== undefined ||
+        isQuestionRow(entry.entry) ||
         isShownApproval(entry.entry) ||
         !runIdIsActiveResponse(entry.entry.runId) ||
         entry.entry.sourceActivityKind === "context-compaction" ||
@@ -2607,7 +2618,7 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.itemType === "system_notice" ||
         isStandaloneNotification(timelineEntry.entry) ||
         timelineEntry.entry.itemType === "todo_list" ||
-        timelineEntry.entry.questionAnswer !== undefined
+        isQuestionRow(timelineEntry.entry)
       ) {
         nextRows.push({
           kind: "work",
@@ -2636,7 +2647,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.entry.itemType === "system_notice" ||
             isStandaloneNotification(nextEntry.entry) ||
             nextEntry.entry.itemType === "todo_list" ||
-            nextEntry.entry.questionAnswer !== undefined ||
+            isQuestionRow(nextEntry.entry) ||
             isShownApproval(nextEntry.entry) ||
             activeWorkEntryIds.has(nextEntry.id) ||
             collapsedEntryIds.has(nextEntry.id) ||

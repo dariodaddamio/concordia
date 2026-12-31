@@ -36,6 +36,15 @@ import {
 import { canonicalizeGitCafePullRequestUrl } from "@concordia/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
+  decisionTurnItemId,
+  isMergedStep,
+  makeLaterItem,
+  openLaterItem,
+  openLaterItems,
+  threadAfterEvents,
+  trimDismissed,
+} from "./laterItems.ts";
+import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
@@ -59,6 +68,10 @@ import {
   NodeId,
   type ModelSelection,
   MAX_OPEN_ATTENTION_FLAGS,
+  MAX_OPEN_LATER_ITEMS,
+  type LaterItemState,
+  type OrchestrationV2LaterItem,
+  matchRepeatedDecisionQuestions,
   type GetThreadBoardInput,
   type ThreadBoard,
   type OrchestrationV2AttentionFlag,
@@ -87,6 +100,7 @@ import {
   type OrchestrationV2DelegatedCompletionDelivery,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2QuestionClarification,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -165,6 +179,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
@@ -309,6 +324,7 @@ import { limitRecoveryCommand, UNKNOWN_RESET_HOLD_MS } from "./usageLimitRecover
 import { accountSwitchEnabled } from "@concordia/shared/accountSwitch";
 import { sameContextWindow } from "@concordia/shared/contextPressure";
 import {
+  answersForProvider,
   clarificationReplyFrame,
   formatQuestionReplyText,
   isTypedAnswer,
@@ -326,6 +342,20 @@ import {
 } from "./contextOverflow.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { resendingFields, sendingFields } from "./messageTime.ts";
+
+/** Keeps the last follow-up of a card with those before it when the user asks another one. */
+const withEarlierClarification = (
+  item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
+  clarification: OrchestrationV2QuestionClarification | undefined,
+) =>
+  clarification === undefined || item.clarificationWindow === undefined || isReview(item.questions)
+    ? {}
+    : {
+        earlierClarifications: [
+          ...(item.earlierClarifications ?? []),
+          { ...clarification, ...item.clarificationWindow },
+        ],
+      };
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -884,6 +914,9 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
+    case "thread.later-item.restore":
+    case "later_item.put":
+    case "later_item.withdraw":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
     case "thread.background-work.settle":
@@ -919,6 +952,13 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.merge_back":
       return command.targetThreadId;
   }
+}
+
+/** An answered item for later is a question like any other. */
+function withoutLaterState(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "user_input_request") return item;
+  const { later: _later, ...answered } = item;
+  return answered;
 }
 
 // Validate before resolving the request: adapters may otherwise coerce unusable answers.
@@ -6837,6 +6877,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
       if (link === undefined) return;
+      const before = threadPullRequestsOf(thread).find((candidate) =>
+        threadPullRequestKeysEqual(candidate, link),
+      );
+      if (link.snapshot?.state === "merged" && before?.snapshot?.state !== "merged") {
+        yield* finishMergedSteps(
+          command,
+          updatedThread,
+          { mergedAt: link.snapshot.mergedAt ?? null, first: before?.snapshot == null },
+          events,
+          effects,
+        );
+      }
       yield* emit(
         events,
         command,
@@ -13153,6 +13205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   )(function* (
     command: Extract<OrchestrationV2InternalCommand, { readonly type: "decision_question.record" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const projection = yield* projectionStore
       .getRunProviderRecords(command.threadId, command.runId, command.rootNodeId)
@@ -13191,6 +13244,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause:
           "The user has answered or dismissed these questions. An answer arrives as a chat message, so do not ask them again.",
       });
+    if (command.questions.some(({ step }) => step?.merge === true)) {
+      const thread = yield* projectionStore
+        .getThread(command.threadId)
+        .pipe(mapDispatchError(command));
+      yield* refuseMergedStep(command, thread);
+    }
+    if (command.replaces !== undefined) {
+      yield* dispatchLaterItemWithdraw(
+        {
+          type: "later_item.withdraw",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          requestId: command.replaces,
+        },
+        events,
+        effects,
+      );
+    }
     const now = yield* DateTime.now;
     const nodeId = earlier?.item?.nodeId ?? NodeId.make("decision:" + command.requestId);
     const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
@@ -13242,7 +13313,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...base,
       type: "turn-item.updated",
       payload: {
-        id: earlier?.item?.id ?? TurnItemId.make("decision:" + command.requestId),
+        id: earlier?.item?.id ?? decisionTurnItemId(command.requestId),
         threadId: command.threadId,
         runId: command.runId,
         nodeId,
@@ -13259,16 +13330,474 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "user_input_request",
         requestId: command.requestId,
         questions: command.questions,
-        responseMode: "tool",
-        decisionToolOwner: command.commandId,
+        ...(command.answerInChat === true
+          ? { responseMode: "message" as const }
+          : { responseMode: "tool" as const, decisionToolOwner: command.commandId }),
         ...(command.previousClarification === undefined
           ? {}
           : { previousClarification: command.previousClarification }),
         ...(earlier?.item?.type === "user_input_request" && earlier.item.clarificationWindow
           ? { clarificationWindow: earlier.item.clarificationWindow }
           : {}),
+        ...(earlier?.item?.type === "user_input_request" && earlier.item.earlierClarifications
+          ? { earlierClarifications: earlier.item.earlierClarifications }
+          : {}),
       },
     });
+  });
+
+  const refuseMergedStep = Effect.fn("orchestrationV2.refuseMergedStep")(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "decision_question.record" | "later_item.put" }
+    >,
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (!command.questions.some(({ step }) => isMergedStep(thread, step))) return;
+    return yield* new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "That pull request is merged already.",
+    });
+  });
+
+  /** Last in its command, so that no other change to the thread puts the old list back. */
+  const writeLaterItems = Effect.fn("orchestrationV2.writeLaterItems")(function* (
+    command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    change: (
+      items: ReadonlyArray<OrchestrationV2LaterItem>,
+    ) => ReadonlyArray<OrchestrationV2LaterItem>,
+  ) {
+    const thread =
+      threadAfterEvents(yield* Ref.get(events), command.threadId) ??
+      (yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)));
+    yield* emit(
+      events,
+      command,
+    )({
+      // Like a tag, it is no activity of the chat, and older clients decode this event.
+      type: "thread.tags-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: { ...thread, laterItems: trimDismissed(change(thread.laterItems ?? [])) },
+    });
+  });
+
+  const markLaterCard = Effect.fn("orchestrationV2.markLaterCard")(function* (
+    command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    requestId: RuntimeRequestId,
+    later: LaterItemState,
+  ) {
+    const { item } = yield* projectionStore
+      .getRuntimeResponseContext(command.threadId, requestId)
+      .pipe(mapDispatchError(command));
+    if (item?.type !== "user_input_request") return;
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      ...(item.runId === null ? {} : { runId: item.runId }),
+      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+      occurredAt: now,
+      payload: { ...item, later, updatedAt: now },
+    });
+  });
+
+  const closeLaterItem = Effect.fn("orchestrationV2.closeLaterItem")(function* (
+    command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    requestId: RuntimeRequestId,
+    state: Exclude<LaterItemState, "open">,
+  ) {
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(mapDispatchError(command));
+    // The agent may withdraw what the user put away, so that it cannot come back outdated.
+    const known =
+      state === "dismissed"
+        ? openLaterItem(thread, requestId) !== undefined
+        : thread.laterItems?.some((item) => item.requestId === requestId) === true;
+    if (!known) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This item is no longer open.",
+      });
+    }
+    const dismissedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* markLaterCard(command, events, requestId, state);
+    yield* writeLaterItems(command, events, (items) =>
+      state === "dismissed"
+        ? items.map((item) => (item.requestId === requestId ? { ...item, dismissedAt } : item))
+        : items.filter((item) => item.requestId !== requestId),
+    );
+  });
+
+  const dispatchLaterItemRestore = Effect.fn("orchestrationV2.dispatch.laterItemRestore")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.later-item.restore" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const thread = yield* projectionStore
+        .getThread(command.threadId)
+        .pipe(mapDispatchError(command));
+      const dismissed = thread.laterItems?.find(
+        (item) => item.requestId === command.requestId && item.dismissedAt !== undefined,
+      );
+      if (dismissed === undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This item cannot be brought back.",
+        });
+      }
+      yield* markLaterCard(command, events, command.requestId, "open");
+      yield* writeLaterItems(command, events, (items) =>
+        items.map((item) => {
+          if (item.requestId !== command.requestId) return item;
+          const { dismissedAt: _dismissedAt, ...open } = item;
+          return open;
+        }),
+      );
+    },
+  );
+
+  const dispatchLaterItemWithdraw = Effect.fn("orchestrationV2.dispatch.laterItemWithdraw")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "later_item.withdraw" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const request = yield* projectionStore
+        .getRuntimeRequest(command.threadId, command.requestId)
+        .pipe(mapDispatchError(command));
+      if (request?.later === true) {
+        return yield* closeLaterItem(command, events, command.requestId, "withdrawn");
+      }
+      yield* dispatchThreadUserInputDismiss(
+        {
+          type: "thread.user-input.dismiss",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          requestId: command.requestId,
+        },
+        events,
+        effects,
+      );
+    },
+  );
+
+  /**
+   * A merged pull request finishes the steps that ask for it. One for later just goes; one that
+   * held up work is answered, so that its agent goes on. An agent that asked for a merge which had
+   * happened already is told in either case.
+   */
+  const finishMergedSteps = Effect.fn("orchestrationV2.finishMergedSteps")(function* (
+    command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
+    updated: OrchestrationV2AppThread,
+    /** `first`: Concordia had not seen the pull request before, open or not. */
+    merge: { readonly mergedAt: string | null; readonly first: boolean },
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { runtimeRequests } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runtimeRequests"], {
+        runtimeRequestStatuses: ["pending"],
+      })
+      .pipe(mapDispatchError(command));
+    for (const request of runtimeRequests) {
+      if (request.kind !== "user_input" || request.responseCapability.type !== "message") continue;
+      const { item } = yield* projectionStore
+        .getRuntimeResponseContext(command.threadId, request.id)
+        .pipe(mapDispatchError(command));
+      const question = item?.type === "user_input_request" ? item.questions[0] : undefined;
+      if (question === undefined || !isMergedStep(updated, question.step)) continue;
+      yield* dispatchRuntimeRequestRespond(
+        {
+          type: "runtime-request.respond",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          requestId: request.id,
+          answers: { [question.id]: "Done: the pull request is merged." },
+          createdBy: "system",
+          creationSource: "server",
+        },
+        events,
+        effects,
+      );
+    }
+    const merged: Array<OrchestrationV2LaterItem> = [];
+    for (const item of updated.laterItems ?? []) {
+      if (!isMergedStep(updated, item)) continue;
+      const askedTooLate =
+        merge.mergedAt === null
+          ? merge.first
+          : Date.parse(merge.mergedAt) < Date.parse(item.createdAt);
+      if (!askedTooLate || item.dismissedAt !== undefined || item.choice === undefined) {
+        merged.push(item);
+        continue;
+      }
+      yield* dispatchRuntimeRequestRespond(
+        {
+          type: "runtime-request.respond",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          requestId: item.requestId,
+          answers: { [item.choice.questionId]: "Done: the pull request was merged already." },
+          createdBy: "system",
+          creationSource: "server",
+        },
+        events,
+        effects,
+      );
+    }
+    if (merged.length === 0) return;
+    for (const { requestId } of merged) yield* markLaterCard(command, events, requestId, "done");
+    yield* writeLaterItems(command, events, (items) =>
+      items.filter((item) => !merged.some(({ requestId }) => requestId === item.requestId)),
+    );
+  });
+
+  /**
+   * What the user asked back stands on the card that repeats the same choice, and clients keep that
+   * card open and move its draft there. A step has none: its Done must not go along.
+   */
+  const moveClarifications = Effect.fn("orchestrationV2.moveClarifications")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "later_item.put" }>,
+    requestId: RuntimeRequestId,
+    earlier:
+      | Effect.Success<ReturnType<typeof projectionStore.getRuntimeResponseContext>>
+      | undefined,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { request, item } = earlier ?? {};
+    if (
+      request?.clarification === undefined ||
+      item?.type !== "user_input_request" ||
+      [...item.questions, ...command.questions].some(({ step }) => step !== undefined)
+    ) {
+      return {};
+    }
+    const repeated = matchRepeatedDecisionQuestions(item.questions, command.questions);
+    if (repeated === undefined) return {};
+    const questionIds = Object.fromEntries(
+      repeated.map(({ id }, index) => [id, command.questions[index]!.id]),
+    );
+    const now = yield* DateTime.now;
+    const { clarification, decisionDelivery: _delivery, ...superseded } = request;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "runtime-request.updated",
+      threadId: command.threadId,
+      ...(item.runId === null ? {} : { runId: item.runId }),
+      nodeId: request.nodeId,
+      occurredAt: now,
+      payload: {
+        ...superseded,
+        status: "resolved",
+        resolvedAt: now,
+        repeatedAs: { requestId: command.requestId, questionIds },
+      },
+    });
+    const moved = <A extends { readonly questionId: string }>(asked: A) => ({
+      ...asked,
+      questionId: entryById(questionIds, asked.questionId) ?? asked.questionId,
+    });
+    return {
+      previousClarification: moved(clarification),
+      ...(item.clarificationWindow === undefined
+        ? {}
+        : { clarificationWindow: item.clarificationWindow }),
+      ...(item.earlierClarifications === undefined
+        ? {}
+        : { earlierClarifications: item.earlierClarifications.map(moved) }),
+    };
+  });
+
+  const dispatchLaterItemPut = Effect.fn("orchestrationV2.dispatch.laterItemPut")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "later_item.put" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const projection = yield* projectionStore
+      .getRunProviderRecords(command.threadId, command.runId, command.rootNodeId)
+      .pipe(mapDispatchError(command));
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    if (
+      !run ||
+      (run.status !== "running" && run.status !== "waiting") ||
+      run.rootNodeId !== command.rootNodeId
+    ) {
+      return yield* refuse("The run that asked for this is no longer active.");
+    }
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(mapDispatchError(command));
+    const open = openLaterItems(thread);
+    const { replaces } = command;
+    const replaced = open.find((item) => item.requestId === replaces);
+    const earlier =
+      replaces === undefined
+        ? undefined
+        : yield* projectionStore
+            .getRuntimeResponseContext(command.threadId, replaces)
+            .pipe(mapDispatchError(command));
+    if (
+      replaces !== undefined &&
+      replaced === undefined &&
+      earlier?.request?.status !== "pending"
+    ) {
+      return yield* refuse("This item was answered or dismissed. Do not add it again.");
+    }
+    if (replaced === undefined && open.length >= MAX_OPEN_LATER_ITEMS) {
+      return yield* refuse(
+        `This thread already has ${MAX_OPEN_LATER_ITEMS} open items for later. Withdraw what is outdated.`,
+      );
+    }
+    yield* refuseMergedStep(command, thread);
+    const earlierItem = earlier?.item?.type === "user_input_request" ? earlier.item : undefined;
+    const inPlace = replaces === command.requestId;
+    if (inPlace && !Equal.equals(earlierItem?.questions, command.questions)) {
+      return yield* refuse("An item that says something new needs a new request id.");
+    }
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make("decision:" + command.requestId);
+    const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
+    const base = {
+      threadId: command.threadId,
+      runId: command.runId,
+      nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    };
+    const emitEvent = emit(events, command);
+    if (inPlace && earlier !== undefined && earlierItem !== undefined) {
+      yield* emitEvent({
+        ...base,
+        ...(earlierItem.runId === null ? {} : { runId: earlierItem.runId }),
+        type: "turn-item.updated",
+        payload: {
+          ...earlierItem,
+          updatedAt: now,
+          // The card shows the reply to a question back up to here.
+          ...(earlier.request?.clarification === undefined
+            ? {}
+            : { previousClarification: earlier.request.clarification, startedAt: now }),
+        },
+      });
+      if (earlier.request?.clarification !== undefined) {
+        const { clarification: _asked, decisionDelivery: _delivery, ...request } = earlier.request;
+        yield* emitEvent({ ...base, type: "runtime-request.updated", payload: request });
+      }
+    } else {
+      const askedBack =
+        replaced === undefined
+          ? {}
+          : yield* moveClarifications(command, replaced.requestId, earlier, events);
+      if (replaced !== undefined) {
+        yield* markLaterCard(command, events, replaced.requestId, "withdrawn");
+      } else if (replaces !== undefined) {
+        yield* dispatchLaterItemWithdraw(
+          {
+            type: "later_item.withdraw",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            requestId: replaces,
+          },
+          events,
+          effects,
+        );
+      }
+      yield* emitEvent({
+        ...base,
+        type: "node.updated",
+        payload: {
+          id: nodeId,
+          threadId: command.threadId,
+          runId: command.runId,
+          parentNodeId: command.rootNodeId,
+          rootNodeId: command.rootNodeId,
+          kind: "user_input_request",
+          status: "completed",
+          countsForRun: false,
+          providerThreadId: run.providerThreadId,
+          providerTurnId,
+          nativeItemRef: null,
+          runtimeRequestId: command.requestId,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      yield* emitEvent({
+        ...base,
+        type: "runtime-request.updated",
+        payload: {
+          id: command.requestId,
+          nodeId,
+          providerTurnId,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "expired",
+          later: true,
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: now,
+        },
+      });
+      yield* emitEvent({
+        ...base,
+        type: "turn-item.updated",
+        payload: {
+          id: decisionTurnItemId(command.requestId),
+          threadId: command.threadId,
+          runId: command.runId,
+          nodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId: command.requestId,
+          questions: command.questions,
+          responseMode: "message",
+          later: "open",
+          ...askedBack,
+        },
+      });
+    }
+    const item = makeLaterItem({
+      requestId: command.requestId,
+      // Taking back the turn that wrote the card takes the item too.
+      runId: inPlace && replaced !== undefined ? replaced.runId : command.runId,
+      questions: command.questions,
+      createdAt: replaced?.createdAt ?? DateTime.formatIso(now),
+    });
+    yield* writeLaterItems(command, events, (items) =>
+      replaced === undefined
+        ? [...items, item]
+        : items.map((candidate) => (candidate.requestId === replaced.requestId ? item : candidate)),
+    );
   });
 
   const dispatchDecisionQuestionDefer = Effect.fn("orchestrationV2.dispatch.decisionQuestionDefer")(
@@ -14134,14 +14663,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const runtimeRequest = context.request;
-      if (runtimeRequest === undefined) {
+      const storedRequest = context.request;
+      if (storedRequest === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: "This request is no longer open, so your answer was not used.",
         });
       }
+      if (
+        command.createdBy === "agent" &&
+        context.item?.type === "user_input_request" &&
+        context.item.questions.some(({ step }) => step !== undefined)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Only the user finishes this step. An agent can withdraw a step of its own that is outdated.",
+        });
+      }
+      const later =
+        storedRequest.later === true &&
+        openLaterItem(
+          yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
+          command.requestId,
+        ) !== undefined;
+      if (later && (command.decision === "cancel" || command.decision === "decline")) {
+        return yield* closeLaterItem(command, events, command.requestId, "dismissed");
+      }
+      // Nothing waits for an item for later, so its stored status is not `pending`.
+      const runtimeRequest = later
+        ? { ...storedRequest, status: "pending" as const }
+        : storedRequest;
       if (runtimeRequest.status !== "pending") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14357,7 +14911,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const resolvedNodeStatus =
         clarification !== undefined
-          ? ("waiting" as const)
+          ? later
+            ? ("completed" as const)
+            : ("waiting" as const)
           : command.decision === "decline" || command.decision === "cancel"
             ? ("cancelled" as const)
             : ("completed" as const);
@@ -14506,8 +15062,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { decisionDelivery: _previousDelivery, ...previousRequest } = runtimeRequest;
       const resolvedRequest = {
         ...previousRequest,
-        status: clarification === undefined ? ("resolved" as const) : ("pending" as const),
-        resolvedAt: clarification === undefined ? now : null,
+        status:
+          clarification === undefined
+            ? ("resolved" as const)
+            : later
+              ? storedRequest.status
+              : ("pending" as const),
+        resolvedAt: clarification === undefined ? now : later ? storedRequest.resolvedAt : null,
         ...(clarification === undefined
           ? {}
           : {
@@ -14677,7 +15238,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: {
             ...requestNode,
             status: resolvedNodeStatus,
-            completedAt: clarification === undefined ? now : null,
+            completedAt: clarification === undefined || later ? now : null,
           },
         });
       }
@@ -14696,7 +15257,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
           occurredAt: now,
           payload: {
-            ...approvalTurnItem,
+            ...(later && clarification === undefined
+              ? withoutLaterState(approvalTurnItem)
+              : approvalTurnItem),
             ...(approvalTurnItem.type === "user_input_request" &&
             answers !== undefined &&
             clarification === undefined
@@ -14726,9 +15289,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
+            // The chat shows what the user asked back on a card that closed without an answer.
+            ...(approvalTurnItem.type === "user_input_request" &&
+            resolvedNodeStatus === "cancelled" &&
+            runtimeRequest.clarification !== undefined
+              ? { previousClarification: runtimeRequest.clarification }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && clarification !== undefined
               ? {
                   responseMode: "message" as const,
+                  ...withEarlierClarification(
+                    approvalTurnItem,
+                    runtimeRequest.clarification ?? approvalTurnItem.previousClarification,
+                  ),
                   clarificationWindow: {
                     askedAt: now,
                     ...(replyAnchor === undefined
@@ -14740,7 +15313,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }
               : {}),
             status: resolvedNodeStatus,
-            completedAt: clarification === undefined ? now : null,
+            completedAt: clarification === undefined || later ? now : null,
             updatedAt: now,
           },
         });
@@ -14757,6 +15330,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode,
         };
         yield* dispatchMessage(answer, events, effects);
+        if (later && clarification === undefined) {
+          yield* writeLaterItems(command, events, (items) =>
+            items.filter((item) => item.requestId !== command.requestId),
+          );
+        }
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;
@@ -14787,7 +15365,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(clarificationReply === undefined ? {} : { clarification: clarificationReply }),
-            ...(answers === undefined ? {} : { answers }),
+            ...(answers === undefined
+              ? {}
+              : {
+                  answers:
+                    approvalTurnItem?.type === "user_input_request"
+                      ? answersForProvider(approvalTurnItem.questions, answers)
+                      : answers,
+                }),
             ...(nativeClarification ? { hasDecisionFallback: true as const } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,
@@ -15214,6 +15799,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
+      if (request?.later === true && request.status !== "resolved") {
+        return yield* closeLaterItem(command, events, command.requestId, "dismissed");
+      }
       if (request === undefined || request.status !== "pending") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -20264,6 +20852,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);
         break;
+      case "thread.later-item.restore":
+        yield* dispatchLaterItemRestore(command, events);
+        break;
+      case "later_item.put":
+        yield* dispatchLaterItemPut(command, events, effects);
+        break;
+      case "later_item.withdraw":
+        yield* dispatchLaterItemWithdraw(command, events, effects);
+        break;
       case "subagent.stop":
         yield* dispatchSubagentStop(command, events, effects);
         break;
@@ -20518,7 +21115,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchCreatedThreadRecord(command, events);
         break;
       case "decision_question.record":
-        yield* dispatchDecisionQuestionRecord(command, events);
+        yield* dispatchDecisionQuestionRecord(command, events, effects);
         break;
       case "decision_question.defer":
         yield* dispatchDecisionQuestionDefer(command, events);

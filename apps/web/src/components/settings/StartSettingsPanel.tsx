@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@concordia/contracts";
 import {
+  resolvePendingUserInputAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@concordia/client-runtime/state/pending-user-input";
@@ -21,6 +22,7 @@ import type { PendingUserInput } from "../../session-logic";
 import { finishedWorkCountAtom } from "../../state/finishedWork";
 import { providersIgnoringCheckedAtAtom, NO_PROVIDERS_ATOM } from "../../state/server";
 import { AttentionList } from "../attention/AttentionList";
+import { QuestionContextPage } from "../chat/QuestionContextPage";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
 import { SessionBreak } from "../chat/SessionBreak";
 import { SessionMapText } from "../chat/SessionMapText";
@@ -123,7 +125,7 @@ function QuestionsCard() {
                 <T>A sample question</T>
               </DialogTitle>
               <DialogDescription>
-                <T>This is the box above the message field. Nothing is sent.</T>
+                <T>This is how an agent asks you in a chat. Nothing is sent.</T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -141,6 +143,18 @@ function SampleQuestion() {
   const [createdAt] = useState(() => new Date().toISOString());
   const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const [answered, setAnswered] = useState(false);
+  const [showsContext, setShowsContext] = useState(false);
+  const contextTitle = gt`Orders last week`;
+  const orders = {
+    _tag: "table" as const,
+    title: contextTitle,
+    columns: [gt`Time`, gt`Orders`],
+    columnStyles: ["text" as const, "number" as const],
+    rows: [
+      ["22:00", "31"],
+      ["3:00", "0"],
+    ],
+  };
   const question: PendingUserInput["questions"][number] = {
     id: "sample",
     header: gt`Backup time`,
@@ -156,18 +170,7 @@ function SampleQuestion() {
     ],
     evidence: {
       reason: gt`The backup slows the shop down while people still order.`,
-      blocks: [
-        {
-          _tag: "table",
-          title: gt`Orders last week`,
-          columns: [gt`Time`, gt`Orders`],
-          columnStyles: ["text", "number"],
-          rows: [
-            ["22:00", "31"],
-            ["3:00", "0"],
-          ],
-        },
-      ],
+      blocks: [orders],
     },
   };
   if (answered) {
@@ -182,6 +185,7 @@ function SampleQuestion() {
           onClick={() => {
             setAnswers({});
             setAnswered(false);
+            setShowsContext(false);
           }}
         >
           <T>Show it again</T>
@@ -189,40 +193,74 @@ function SampleQuestion() {
       </div>
     );
   }
+  const canAnswer = resolvePendingUserInputAnswer(question, answers.sample) !== null;
   return (
-    <SettingsGroup divided={false}>
-      <ComposerPendingUserInputPanel
-        pendingUserInputs={[
-          {
-            requestId: SAMPLE_REQUEST_ID,
-            createdAt,
-            dismissible: false,
-            responseCapability: "live",
-            responseMode: "tool",
-            supportsClarification: true,
-            questions: [question],
-          },
-        ]}
-        cwd={undefined}
-        threadRef={SAMPLE_THREAD}
-        respondingRequestIds={[]}
-        answers={answers}
-        questionIndex={0}
-        onToggleOption={(questionId, optionValue) => {
-          setAnswers((current) => ({
-            ...current,
-            [questionId]: togglePendingUserInputOptionSelection(
-              question,
-              current[questionId],
-              optionValue,
+    <div className="flex flex-col items-end gap-3">
+      <SettingsGroup divided={false} className="w-full">
+        <ComposerPendingUserInputPanel
+          pendingUserInputs={[
+            {
+              requestId: SAMPLE_REQUEST_ID,
+              createdAt,
+              dismissible: false,
+              responseCapability: "live",
+              responseMode: "tool",
+              supportsClarification: true,
+              questions: [question],
+            },
+          ]}
+          cwd={undefined}
+          threadRef={SAMPLE_THREAD}
+          respondingRequestIds={[]}
+          answers={answers}
+          questionIndex={0}
+          onToggleOption={(questionId, optionValue) => {
+            setAnswers((current) => ({
+              ...current,
+              [questionId]: togglePendingUserInputOptionSelection(
+                question,
+                current[questionId],
+                optionValue,
+              ),
+            }));
+          }}
+          context={{
+            titles: [contextTitle],
+            pageId: "sample-context",
+            shown: showsContext,
+            onToggle: () => setShowsContext(!showsContext),
+            onChooseOption: () => {},
+            page: (
+              <QuestionContextPage
+                id="sample-context"
+                threadRef={SAMPLE_THREAD}
+                parts={[
+                  {
+                    id: "orders",
+                    kind: "evidence",
+                    title: contextTitle,
+                    block: orders,
+                    blockIndex: 0,
+                  },
+                ]}
+                question={question.question}
+                evidence={{ messages: [], onExpandImage: () => {} }}
+                cwd={undefined}
+                skills={undefined}
+                onLoadWritten={() => {}}
+              />
             ),
-          }));
-          return true;
-        }}
-        onAdvance={() => setAnswered(true)}
-        onDismiss={() => setAnswered(true)}
-      />
-    </SettingsGroup>
+          }}
+          onAdvance={() => {
+            if (canAnswer) setAnswered(true);
+          }}
+          onDismiss={() => setAnswered(true)}
+        />
+      </SettingsGroup>
+      <Button size="sm" disabled={!canAnswer} onClick={() => setAnswered(true)}>
+        <T>Answer</T>
+      </Button>
+    </div>
   );
 }
 

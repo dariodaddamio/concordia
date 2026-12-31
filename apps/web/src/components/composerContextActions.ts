@@ -7,6 +7,8 @@ export interface ComposerContextActions {
   threadRef?: ScopedThreadRef | undefined;
   cwd?: string | undefined;
   projectId?: ProjectId | undefined;
+  /** The options of the question being answered, which `@Option 1` names. */
+  questionOptions?: ReadonlyArray<{ readonly label: string }> | undefined;
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;

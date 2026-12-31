@@ -59,6 +59,8 @@ export const CloudAgentAccount = Schema.Struct({
    */
   state: Schema.Literals(["read", "notAllowed", "unreadable"]),
   agents: Schema.Array(CloudAgent),
+  /** Set on an unreadable account: the chats that waited for its agents when it was last read. */
+  unreadChats: Schema.optionalKey(Schema.Array(ThreadId)),
   /** The account has more agents than were read. */
   truncated: Schema.Boolean,
 });

@@ -203,6 +203,17 @@ it("surfaces Codex managed requirements rejections for simple and compound polic
   );
   assert.notInclude(sandboxFailure.message, "/private/secret");
 
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approvals_reviewer`: `AutoReview` is not in the allowed set [User] (set by enterprise-managed requirements Workspace default)",
+        ),
+      ),
+    }).message,
+    "This Codex workspace forbids automatic approval. Use Auto-accept edits (`auto-accept-edits`) instead of Auto; a retry in Auto fails the same way.",
+  );
+
   // Codex 0.177's permission-profile requirements reject Full access with this wording.
   const profileFailure = makeProviderFailure({
     cause: Cause.fail(codexRejection("managed requirements do not allow `:danger-full-access`")),

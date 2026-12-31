@@ -1,3 +1,4 @@
+import type { OptimisticProjectFile } from "@concordia/client-runtime/state/projects";
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -152,7 +153,8 @@ describe("project query refresh", () => {
       AsyncResult.success(file("cached contents")),
     ).pipe(Atom.keepAlive);
     projectMocks.readFile.mockReturnValue(read);
-    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    const optimistic = Atom.make<OptimisticProjectFile | null>(null).pipe(Atom.keepAlive);
+    projectMocks.optimisticFile.mockReturnValue(optimistic);
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
     try {
@@ -179,6 +181,29 @@ describe("project query refresh", () => {
       // Keeping the old contents leaves the editor live, and its autosave recreates the file.
       expect(query.data).toBeNull();
       expect(query.isFile).toBe(false);
+
+      // An unsaved draft stays visible so the user does not lose edits.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: false,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
+        "unsaved draft",
+      );
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;

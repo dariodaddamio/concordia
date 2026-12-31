@@ -206,3 +206,14 @@ export function threadRecapLines(
   if (waits !== null) lines.unshift({ kind: "waiting", item: waits });
   return lines.slice(0, MAX_RECAP_LINES);
 }
+
+/** All a recap tells; null when nothing happened since. */
+export function threadRecapContent(
+  recap: OrchestrationV2ThreadRecap,
+  waiting: AttentionItem | null,
+  since: string,
+) {
+  const results = threadRecapResults(recap);
+  const lines = threadRecapLines(recap, waiting, since, results.length);
+  return results.length + lines.length === 0 ? null : { results, lines };
+}

@@ -8,10 +8,13 @@ import {
   type OrchestrationV2AccountRoutingUpdate,
   type OrchestrationV2Command,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2InternalCommand,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2QuestionClarification,
+  type OrchestrationV2UserInputQuestion,
   type ProjectId,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
@@ -38,7 +41,11 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<
+  | OrchestrationV2Command
+  | Extract<OrchestrationV2InternalCommand, { type: "later_item.put" | "later_item.withdraw" }>,
+  StepFailed
+>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -71,6 +78,23 @@ export const projectionOf = (
   orchestrator
     .getThreadProjection(threadId)
     .pipe(Effect.mapError((cause) => new StepFailed({ message: `${threadId}: ${cause.message}` })));
+
+const laterCommand = (
+  type: "later_item.withdraw" | "thread.user-input.dismiss" | "thread.later-item.restore",
+  threadId: ThreadId,
+  requestId: string,
+): CommandBuilder => ({
+  _tag: "CommandBuilder",
+  label: `${type} (${requestId})`,
+  threadId,
+  build: (ctx, tid) =>
+    Effect.succeed({
+      type,
+      commandId: ctx.nextCommandId("later-item"),
+      threadId: tid,
+      requestId: RuntimeRequestId.make(requestId),
+    }),
+});
 
 const activeRunId = (projection: OrchestrationV2ThreadProjection): RunId | undefined =>
   projection.runs.findLast(
@@ -594,6 +618,8 @@ export const Thread = {
       readonly answers?: ProviderUserInputAnswers;
       readonly skippedQuestionIds?: ReadonlyArray<string>;
       readonly feedback?: string;
+      readonly createdBy?: "agent";
+      readonly clarification?: OrchestrationV2QuestionClarification;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -606,6 +632,91 @@ export const Thread = {
         threadId: tid,
         requestId: RuntimeRequestId.make(requestId),
         ...input,
+      }),
+  }),
+
+  /** What an agent leaves for when the user has time, from the thread's running turn. */
+  putLater: (
+    threadId: ThreadId,
+    requestId: string,
+    question: Pick<OrchestrationV2UserInputQuestion, "question"> &
+      Partial<Pick<OrchestrationV2UserInputQuestion, "options" | "step" | "evidence">>,
+    options: { readonly replaces?: string } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `putLater (${question.question})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.gen(function* () {
+        const { runs } = yield* ctx.orchestrator.getThreadProjection(tid).pipe(Effect.orDie);
+        const run = runs.at(-1);
+        return {
+          type: "later_item.put" as const,
+          commandId: ctx.nextCommandId("put-later"),
+          threadId: tid,
+          runId: run!.id,
+          rootNodeId: run!.rootNodeId!,
+          requestId: RuntimeRequestId.make(requestId),
+          ...(options.replaces === undefined
+            ? {}
+            : { replaces: RuntimeRequestId.make(options.replaces) }),
+          questions: [
+            {
+              id: "q",
+              header: "To do",
+              options: [{ label: "Done", description: "You did this." }],
+              ...question,
+            },
+          ],
+        };
+      }),
+  }),
+
+  withdrawLater: (threadId: ThreadId, requestId: string): CommandBuilder =>
+    laterCommand("later_item.withdraw", threadId, requestId),
+  dismissQuestion: (threadId: ThreadId, requestId: string): CommandBuilder =>
+    laterCommand("thread.user-input.dismiss", threadId, requestId),
+  restoreLater: (threadId: ThreadId, requestId: string): CommandBuilder =>
+    laterCommand("thread.later-item.restore", threadId, requestId),
+
+  /** Links a pull request to the thread, or reports it merged. */
+  pullRequest: (
+    threadId: ThreadId,
+    number: number,
+    state: "linked" | "merged",
+    /** When the host says it was merged. Now by default. */
+    mergedAt?: string,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `pull request ${number} ${state}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.gen(function* () {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const key = { host: "github.com", repository: "acme/app", number };
+        const common = {
+          commandId: ctx.nextCommandId("pull-request"),
+          threadId: tid,
+          ...key,
+          url: `https://github.com/acme/app/pull/${number}`,
+        };
+        return state === "linked"
+          ? { type: "thread.pull-request.link" as const, ...common, source: "agent" as const }
+          : {
+              type: "thread.pull-request-link.sync" as const,
+              ...common,
+              stack: null,
+              snapshot: {
+                state: "merged" as const,
+                title: "Ship it",
+                headBranch: "feat/ship",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: now,
+                syncedAt: now,
+                mergedAt: mergedAt ?? now,
+              },
+            };
       }),
   }),
 

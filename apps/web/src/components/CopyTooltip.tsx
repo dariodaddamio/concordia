@@ -42,10 +42,13 @@ export function TooltipCopyButton({
   label,
   isCopied,
   onCopy,
+  tabIndex = -1,
 }: {
   label: string;
   isCopied: boolean;
   onCopy: () => void;
+  /** 0 where the button is not in a tooltip, and Tab reaches it by itself. */
+  tabIndex?: number;
 }) {
   const gt = useGT();
   return (
@@ -57,7 +60,7 @@ export function TooltipCopyButton({
         aria-label={isCopied ? gt`Copied` : label}
         data-tooltip-action=""
         // At the end of the document, far from the trigger: Tab on the trigger or its menu get here.
-        tabIndex={-1}
+        tabIndex={tabIndex}
         // The pointer leaves focus where it was: this button goes away with its tooltip.
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {

@@ -12,12 +12,15 @@ import {
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskInput,
+  OrchestratorMcpCloudAgentResult,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpDeleteScheduledTaskInput,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpAskQuestionInput,
   OrchestratorMcpAskQuestionResult,
+  OrchestratorMcpFlagAttentionInput,
+  OrchestratorMcpFlagAttentionResult,
   OrchestratorMcpRequestReviewResult,
   OrchestratorMcpRequestSecretInput,
   OrchestratorMcpRequestSecretResult,
@@ -99,9 +102,9 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Pushed code, such as long tests, can run in the cloud: `isolation:'cloud'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
-  success: OrchestratorMcpDelegateTaskResult,
+  success: Schema.Union([OrchestratorMcpDelegateTaskResult, OrchestratorMcpCloudAgentResult]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -229,6 +232,21 @@ const AskQuestionTool = Tool.make("ask_question", {
   dependencies,
 })
   .annotate(Tool.Title, "Ask a decision question")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const FlagAttentionTool = Tool.make("flag_attention", {
+  description:
+    "Put a step in the user's box: something only they can do (merge, sign in, run a command you may not run) or look at and accept (a draft, a video, a before and after). They finish it with Done, Accept, or what to change, and that comes as a chat message. Not for progress, results, what you can do yourself, or ideas you do not recommend. A choice: ask_question. A secret: request_secret.",
+  parameters: OrchestratorMcpFlagAttentionInput,
+  success: OrchestratorMcpFlagAttentionResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Give the user a step")
+  // It writes only the caller's own thread, so a read-only or plan-mode agent can still ask.
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
@@ -439,6 +457,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   AskQuestionTool,
+  FlagAttentionTool,
   RequestReviewTool,
   RequestSecretTool,
   CreateThreadsTool,

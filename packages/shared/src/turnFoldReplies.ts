@@ -48,7 +48,7 @@ const INTERACTIVE_PAUSE_TOOL_RE =
   /(?:^|[\s._:/-])(?:askuserquestion|ask_question|request_review|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
-  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|background_wait|taskstop|manage_task|preview_close|device_close|thread_organize)$/i;
+  /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|flag_attention|background_wait|taskstop|manage_task|preview_close|device_close|thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;
@@ -58,7 +58,8 @@ const MIN_ANSWER_LENGTH = 180;
 // replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
-function isShortInterimNarration(text: string): boolean {
+/** A line such as "I'll check the config first", which says what the agent does next. */
+export function isShortInterimNarration(text: string): boolean {
   return (
     text.length < 320 &&
     !text.includes("\n\n") &&

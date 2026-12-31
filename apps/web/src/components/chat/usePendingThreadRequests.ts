@@ -1,11 +1,16 @@
 import { useMessages, msg } from "gt-react";
+import { nameMentionedOptions } from "@concordia/client-runtime/composer-option-mentions";
 import { containsDecisionSecret } from "@concordia/client-runtime/secret-request";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { scopedThreadKey, scopeThreadRef } from "@concordia/client-runtime/environment";
 import { thrownErrorMessage } from "@concordia/client-runtime/errors";
 
 import type { ThreadStructure } from "@concordia/client-runtime/state/shell";
-import { SKIPPED_QUESTION_ANSWER } from "@concordia/shared/questionAnswers";
+import {
+  answersForProvider,
+  isTypedAnswer,
+  SKIPPED_QUESTION_ANSWER,
+} from "@concordia/shared/questionAnswers";
 import { readSentAnswer } from "@concordia/client-runtime/work-log/user-input";
 import {
   AuthOrchestrationOperateScope,
@@ -88,7 +93,6 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
 
 import { pendingReview, type Review } from "../review/review.logic";
-import { startsLikeCommand } from "./popupCommands";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
@@ -310,7 +314,6 @@ function copyPreview(
 function makePendingCustomAnswerSetter(input: {
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
-  readonly noteAnswerCommand: (question: { readonly id: string }, value: string) => void;
   readonly writePrompt: (prompt: string) => void;
   readonly withdrawRestoredAnswer: (questionId: string, value: string) => void;
   readonly setPendingUserInputAnswersByRequestId: (
@@ -326,7 +329,6 @@ function makePendingCustomAnswerSetter(input: {
     if (!question || question.allowCustomAnswer === false) {
       return;
     }
-    input.noteAnswerCommand(question, value);
     input.writePrompt(value);
     input.withdrawRestoredAnswer(questionId, value);
     input.setPendingUserInputAnswersByRequestId((existing) => ({
@@ -349,6 +351,8 @@ export function usePendingThreadRequests(input: {
   readonly activeThreadId: ThreadId | null;
   readonly serverProjection: ThreadStructure | null;
   readonly supportsQuestionAttachments: boolean;
+  /** False for an older server, which drops an option with text beside it for some agents. */
+  readonly supportsOptionWithText: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
@@ -365,6 +369,7 @@ export function usePendingThreadRequests(input: {
     activeThreadId,
     serverProjection,
     supportsQuestionAttachments,
+    supportsOptionWithText,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
@@ -393,11 +398,6 @@ export function usePendingThreadRequests(input: {
       readonly attachmentIds: ReadonlyArray<string>;
     }>
   >([]);
-  const optionsBeforeCommand = useRef<{
-    readonly requestKey: string;
-    readonly id: string;
-    readonly selected: NonNullable<PendingUserInputDraftAnswer["selectedOptionValues"]>;
-  } | null>(null);
   // This hook outlives a thread switch, and each thread has its own draft.
   const displacedDraftKey =
     typeof composerDraftTarget === "string"
@@ -409,6 +409,14 @@ export function usePendingThreadRequests(input: {
   >([]);
   // Kept after a success: the reply can arrive before the projection that drops the request.
   const [sentAnswers, setSentAnswers] = useState<ReadonlyArray<SentAnswer>>([]);
+  /** A question back on its way, shown on the card before the server has it. */
+  const [askedBack, setAskedBack] = useState<{
+    readonly requestId: RuntimeRequestId;
+    readonly questionId: string;
+    readonly text: string;
+    /** When the question back before it was asked, which tells the card's own one apart. */
+    readonly afterAskedAt: number | undefined;
+  } | null>(null);
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const pendingRequests =
@@ -437,13 +445,18 @@ export function usePendingThreadRequests(input: {
       ? undefined
       : state[scopedThreadKey(scopeThreadRef(environmentId, activeThreadId))],
   );
+  const waitingInputs = openInputs.pendingUserInputs.some((input) => input.later)
+    ? openInputs.pendingUserInputs.filter(
+        (input) => !input.later || input.requestId === chosenRequestId,
+      )
+    : openInputs.pendingUserInputs;
   const chosenRequestIndex = Math.max(
     0,
-    openInputs.pendingUserInputs.findIndex((input) => input.requestId === chosenRequestId),
+    waitingInputs.findIndex((input) => input.requestId === chosenRequestId),
   );
-  const pendingUserInputs = withRequestFirst(openInputs.pendingUserInputs, chosenRequestIndex);
+  const pendingUserInputs = withRequestFirst(waitingInputs, chosenRequestIndex);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const waitingQuestions = countWaitingQuestions(openInputs.pendingUserInputs, chosenRequestIndex);
+  const waitingQuestions = countWaitingQuestions(waitingInputs, chosenRequestIndex);
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,
@@ -521,7 +534,7 @@ export function usePendingThreadRequests(input: {
     );
     const prepareAndRespond = async () => {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
-      const providerAnswers = { ...answers };
+      let providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       const pick =
         typeof composerDraftTarget !== "string" &&
@@ -543,10 +556,18 @@ export function usePendingThreadRequests(input: {
         if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return;
         // A skipped optional question has no entry and must not gain an undefined one.
         if (Object.hasOwn(answers, question.id)) {
-          providerAnswers[question.id] = projectPendingUserInputAnswer(
+          const { options } = question;
+          const projected = projectPendingUserInputAnswer(
             answers[question.id],
             answerContextRecords(draft, threadDraft),
           );
+          const named = (entry: unknown) =>
+            typeof entry === "string" && isTypedAnswer(question, entry)
+              ? nameMentionedOptions(entry, options)
+              : entry;
+          providerAnswers[question.id] = Array.isArray(projected)
+            ? projected.map(named)
+            : named(projected);
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
         if (attachments.length === 0) continue;
@@ -576,6 +597,10 @@ export function usePendingThreadRequests(input: {
           return;
         }
         attachmentsByQuestionId.set(question.id, uploaded as UserInputAttachments[string]);
+      }
+      // A card's answer reaches the agent as a message, which older servers write from both parts.
+      if (!supportsOptionWithText && pendingInput.responseCapability === "live") {
+        providerAnswers = answersForProvider(pendingInput.questions, providerAnswers);
       }
       const hasKey = Object.values(providerAnswers)
         .flat()
@@ -873,39 +898,9 @@ export function usePendingThreadRequests(input: {
       }
     }
   });
-  // Typing into an answer can deselect its options. A command is not an answer, so once it has
-  // opened its window the options come back.
-  const noteAnswerCommand = useStableCallback(({ id }: { readonly id: string }, value: string) => {
-    const selected =
-      usePendingUserInputAnswers.getState()[activePendingRequestKey]?.[id]?.selectedOptionValues;
-    // An emptied answer keeps them: clearing the command is what empties it.
-    if (!startsLikeCommand(value)) {
-      optionsBeforeCommand.current = null;
-    } else if (selected && selected.length > 0) {
-      optionsBeforeCommand.current = { requestKey: activePendingRequestKey, id, selected };
-    }
-  });
-  const onAnswerCommandTaken = useStableCallback(() => {
-    const before = optionsBeforeCommand.current;
-    optionsBeforeCommand.current = null;
-    if (before === null) return;
-    setPendingUserInputAnswersByRequestId((existing) => {
-      const answers = existing[before.requestKey];
-      const answer = answers?.[before.id];
-      if (!answer || answer.customAnswer?.trim() || answer.selectedOptionValues) return existing;
-      return {
-        ...existing,
-        [before.requestKey]: {
-          ...answers,
-          [before.id]: { ...answer, selectedOptionValues: before.selected },
-        },
-      };
-    });
-  });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
     activePendingUserInput,
     activePendingRequestKey,
-    noteAnswerCommand,
     writePrompt,
     withdrawRestoredAnswer,
     setPendingUserInputAnswersByRequestId,
@@ -913,15 +908,19 @@ export function usePendingThreadRequests(input: {
 
   const onAskActivePendingUserInput = useStableCallback(
     async (questionId: string, rawText: string) => {
-      const text = rawText.trim();
+      const typed = rawText.trim();
       if (
         !activeThreadId ||
         !activePendingUserInput ||
-        !text ||
+        !typed ||
         activePendingUserInput.supportsClarification !== true ||
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       )
         return false;
+      const text = nameMentionedOptions(
+        typed,
+        activePendingUserInput.questions.find(({ id }) => id === questionId)?.options ?? [],
+      );
       if (text.length > 2000) {
         setThreadError(activeThreadId, m(msg("Keep the clarification to 2,000 characters.")));
         return false;
@@ -949,8 +948,26 @@ export function usePendingThreadRequests(input: {
       if (userInputResponsesInFlight.current.has(responseKey)) return false;
       userInputResponsesInFlight.current.add(responseKey);
       setRespondingUserInputRequestIds((existing) => [...existing, requestId]);
+      const draftKey = userInputDraftKey(environmentId, activeThreadId, requestId);
+      const editAnswer = (
+        edit: (answer: PendingUserInputDraftAnswer) => PendingUserInputDraftAnswer,
+      ) =>
+        setPendingUserInputAnswersByRequestId((existing) => {
+          const answers = existing[draftKey];
+          const answer = answers?.[questionId];
+          return answer === undefined
+            ? existing
+            : { ...existing, [draftKey]: { ...answers, [questionId]: edit(answer) } };
+        });
       const sendClarification = async () => {
         if (containsDecisionSecret(text) && !(await confirmPossibleDecisionKey())) return false;
+        setAskedBack({
+          requestId,
+          questionId,
+          text,
+          afterAskedAt: activePendingUserInput.clarificationWindow?.after,
+        });
+        editAnswer((answer) => withoutAskedText(answer, typed));
         const result = await respondToThreadUserInput({
           environmentId,
           input: {
@@ -959,24 +976,19 @@ export function usePendingThreadRequests(input: {
             clarification: { questionId, text },
           },
         });
-        if (result._tag === "Failure") {
-          if (!isAtomCommandInterrupted(result)) {
-            const error = squashAtomCommandFailure(result);
-            setThreadError(
-              activeThreadId,
-              thrownErrorMessage(error, m) ?? m(msg("Could not send the clarification.")),
-            );
-          }
-          return false;
+        if (result._tag === "Success") return true;
+        setAskedBack(null);
+        editAnswer((answer) =>
+          answer.customAnswer?.trim() ? answer : { ...answer, customAnswer: rawText },
+        );
+        if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          setThreadError(
+            activeThreadId,
+            thrownErrorMessage(error, m) ?? m(msg("Could not send the clarification.")),
+          );
         }
-        const key = userInputDraftKey(environmentId, activeThreadId, requestId);
-        setPendingUserInputAnswersByRequestId((existing) => {
-          const draft = existing[key];
-          const answer = draft?.[questionId];
-          if (answer === undefined) return existing;
-          return { ...existing, [key]: { ...draft, [questionId]: withoutAskedText(answer, text) } };
-        });
-        return true;
+        return false;
       };
       return sendClarification().finally(() => {
         userInputResponsesInFlight.current.delete(responseKey);
@@ -1035,12 +1047,14 @@ export function usePendingThreadRequests(input: {
     setActivePendingUserInputQuestionIndex(activePendingProgress.questionIndex + 1);
   };
 
-  /** Takes a question back: its text becomes the answer, and a card with one question is sent. */
+  /** Takes a question back: its text alone becomes the answer, and a card with one question is sent. */
   const onAnswerWithAskedText = useStableCallback(() => {
     const asked = activePendingUserInput?.previousClarification;
     const index =
       activePendingUserInput?.questions.findIndex(({ id }) => id === asked?.questionId) ?? -1;
     if (!activePendingUserInput || !asked || index < 0 || activePendingIsResponding) return;
+    // A choice or files that are still there were not part of it, and nobody would see them go.
+    if (!replaceActivePendingUserInputAnswer(asked.questionId, () => ({}))) return;
     setActivePendingUserInputQuestionIndex(index);
     onChangeActivePendingUserInputCustomAnswer(asked.questionId, asked.text);
     if (activePendingUserInput.questions.length === 1) onAdvanceActivePendingUserInput();
@@ -1073,7 +1087,7 @@ export function usePendingThreadRequests(input: {
       showPendingUserInputQuestion(threadRef, activePendingUserInput.requestId, nextIndex);
       return;
     }
-    const request = openInputs.pendingUserInputs[chosenRequestIndex + step];
+    const request = waitingInputs[chosenRequestIndex + step];
     if (!request) return;
     showPendingUserInputQuestion(
       threadRef,
@@ -1099,10 +1113,16 @@ export function usePendingThreadRequests(input: {
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
     onChangeActivePendingUserInputCustomAnswer,
-    onAnswerCommandTaken,
     onAdvanceActivePendingUserInput,
     onSkipActivePendingUserInput,
     onAnswerWithAskedText,
+    /** Until the card has the question back itself. */
+    askedBack:
+      askedBack !== null &&
+      askedBack.requestId === activePendingUserInput?.requestId &&
+      askedBack.afterAskedAt === activePendingUserInput.clarificationWindow?.after
+        ? askedBack
+        : null,
     onAskActivePendingUserInput: activePendingUserInput?.supportsClarification
       ? onAskActivePendingUserInput
       : undefined,

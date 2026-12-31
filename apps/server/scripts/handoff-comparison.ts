@@ -49,7 +49,7 @@ interface EventRow {
   readonly beforeTokens: Tokens;
 }
 
-/** Before 1.0.1 no row says how it was made. What was kept with it does, as far as it goes. */
+/** Before 1.1.0 no row says how it was made. What was kept with it does, as far as it goes. */
 function wayOf(event: EventRow): string {
   if (event.hasMap === 0 || event.mapTokens === null) return "messages, no map";
   if (event.way !== null) return event.way;
@@ -341,7 +341,7 @@ const command = Command.make(
       `  steps        tool calls saved for those turns, since nobody stores how often a model was asked`,
       `  -            the provider does not report it, or nothing was stored`,
       "",
-      "Ways: compaction, map-0.4.0, map-1.0, map-1.0-brief, and from 1.0.1 on the name stored with the switch. 'unknown': it cannot be told whether a brief was sent. 'messages, no map': the chat's newest messages were sent instead.",
+      "Ways: compaction, map-0.4.0, map-1.0, map-1.0-brief, and from 1.1.0 on the name stored with the switch. 'unknown': it cannot be told whether a brief was sent. 'messages, no map': the chat's newest messages were sent instead.",
       "",
       "What these numbers cannot show:",
       "  - Whether the agent remembered well: forgotten rules, work done twice or wrong answers cost no extra line here.",

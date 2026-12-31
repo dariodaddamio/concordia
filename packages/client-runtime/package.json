@@ -78,6 +78,10 @@
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
     },
+    "./composer-option-mentions": {
+      "types": "./src/composerOptionMentions.ts",
+      "default": "./src/composerOptionMentions.ts"
+    },
     "./contract-labels": {
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"

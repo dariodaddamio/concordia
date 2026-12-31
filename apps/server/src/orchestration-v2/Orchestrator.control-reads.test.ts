@@ -846,15 +846,21 @@ it.effect(
             type: "user_input_request",
             requestId,
             // "invalid" keeps the value checks below from failing on the key instead.
-            questions: ["text", "list", "codex", "invalid"].map((id) => ({
+            questions: ["text", "list", "codex", "both", "invalid"].map((id) => ({
               id,
               header: id,
               question: id,
-              options: [],
+              options:
+                id === "both" ? [{ label: "Dark", description: "At night", value: "d" }] : [],
             })),
           },
         });
-        const answers = { text: "Blue", list: ["Red"], codex: { answers: ["Green"] } };
+        const answers = {
+          text: "Blue",
+          list: ["Red"],
+          codex: { answers: ["Green"] },
+          both: ["d", "but not in print"],
+        };
         const normalizedAnswers = { ...answers, codex: ["Green"] };
         if (mode === "live") {
           const pending = yield* projections.getRuntimeResponseContext(threadId, requestId);
@@ -932,7 +938,8 @@ it.effect(
                 type: "runtime-request.respond",
                 providerSessionId: sessionId,
                 requestId,
-                answers: normalizedAnswers,
+                // An agent's own tool has one value for one choice, so the text goes with it.
+                answers: { ...normalizedAnswers, both: "Dark\n\nbut not in print" },
               },
             ],
           );
@@ -3512,6 +3519,8 @@ it.effect.each([
       const closed = yield* projections.getRuntimeResponseContext(threadId, requestId);
       assert.equal(closed.request?.decision, "cancel");
       assert.notEqual(closed.request?.status, "pending");
+      // The question back stands in no message, so the chat reads it from the closed card.
+      assert.deepInclude(closed.item, { previousClarification: clarification });
       return;
     }
     if (scenario === "take back Ask") {
@@ -3657,6 +3666,36 @@ it.effect.each([
           repeated.item.clarificationWindow !== undefined,
       );
       assert.isUndefined(repeated.request?.clarification);
+      // No message holds what the user asked first, so the card keeps it when they ask again.
+      const again = { questionId: "report", text: "Who reads it?" };
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("clarify-decision-again"),
+        threadId,
+        requestId,
+        clarification: again,
+      });
+      yield* orchestrator.dispatch({
+        type: "decision_question.record",
+        commandId: CommandId.make("repeat-decision-again"),
+        threadId,
+        runId: run.id,
+        rootNodeId,
+        requestId,
+        questions,
+        previousClarification: again,
+      });
+      const askedTwice = yield* projections.getRuntimeResponseContext(threadId, requestId);
+      assert.deepInclude(askedTwice.item, { previousClarification: again });
+      assert.isTrue(askedTwice.item?.type === "user_input_request");
+      if (askedTwice.item?.type !== "user_input_request") return;
+      assert.deepEqual(
+        askedTwice.item.earlierClarifications?.map(({ questionId, text }) => ({
+          questionId,
+          text,
+        })),
+        [clarification],
+      );
     }
     yield* projections.apply({
       id: EventId.make("event:deferred-decision-finished"),

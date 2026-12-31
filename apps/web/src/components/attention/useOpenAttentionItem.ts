@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { openTimelineEntry, sideChatParentId } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { choosePendingUserInput } from "../../questionAttachments";
 import { readThreadShell } from "../../state/entities";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { requestTimelineEnd } from "../chat/timelineEndRequests";
@@ -21,6 +22,8 @@ export function useOpenAttentionItem() {
       openTimelineEntry(navigate, threadRef, entryId, sideChatParentId(shell));
       return;
     }
+    // Another card of the chat may have been opened before.
+    if (item.kind === "question") choosePendingUserInput(threadRef, item.requestId);
     // Approvals and failures are the last rows; a question sits above the composer.
     requestTimelineEnd(threadRef);
     if (revealThreadPopout(threadRef)) return;

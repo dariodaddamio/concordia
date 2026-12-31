@@ -47,10 +47,12 @@ export function writeEdit(cwd, { path, text }) {
   return file;
 }
 
-/** Pictures are named from the project's folder, and the tool wants full paths. */
+/** Pictures are named from the project's folder, and the tool wants full paths. Notes have none. */
 export const showInput = (cwd, show) => ({
   ...show,
-  items: show.items.map((item) => ({ ...item, path: NodePath.join(cwd, item.path) })),
+  items: show.items.map((item) =>
+    item.path === undefined ? item : { ...item, path: NodePath.join(cwd, item.path) },
+  ),
 });
 
 /** Resolves with the tool's result, which for a question comes once the user has answered. */

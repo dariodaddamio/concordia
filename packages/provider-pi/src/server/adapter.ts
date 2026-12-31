@@ -5581,6 +5581,8 @@ function piQuestion(
     header: detail === undefined ? "Question" : questionTitle,
     question: detail ?? questionTitle,
     ...(method === "editor" ? { initialAnswer: recordString(event, "prefill") ?? "" } : {}),
+    // The extension compares what a select returns with its own options.
+    ...(method === "select" && options.length > 0 ? { allowCustomAnswer: false } : {}),
     options,
   };
 }

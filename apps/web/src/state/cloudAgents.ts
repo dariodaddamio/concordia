@@ -377,6 +377,23 @@ function useAwaitedCloudAgentCount(chat: ScopedThreadRef | null): number {
   );
 }
 
+/** Chats whose cloud agents are on an account that cannot be read now, by scoped key. */
+const unreadChatsAtom = Atom.make(
+  (get): ReadonlySet<string> =>
+    new Set(
+      get(markHiddenAtom)
+        ? []
+        : get(cloudAgentsAtom("sidebar")).accounts.flatMap(({ environmentId, unreadChats }) =>
+            (unreadChats ?? []).map((threadId) => scopedThreadKey({ environmentId, threadId })),
+          ),
+    ),
+);
+
+export const useCloudAgentsUnread = (chat: ScopedThreadRef | null): boolean =>
+  useAtomValue(unreadChatsAtom, (chats) => chat !== null && chats.has(scopedThreadKey(chat)));
+
+export const CLOUD_AGENTS_UNREAD = msg("Its cloud agents could not be read");
+
 /** What a chat says while cloud agents work for it, in the same words wherever it says it. */
 export const waitsForCloudAgents = (count: number) =>
   msg`${plural(
@@ -387,10 +404,12 @@ export const waitsForCloudAgents = (count: number) =>
     },
   )}`;
 
-/** `waitsForCloudAgents` for this chat, or null when it waits for none. */
+/** What this chat says of the cloud agents it waits for, or null when it waits for none. */
 export function useCloudAgentsWaitLabel(chat: ScopedThreadRef | null): string | null {
   const m = useMessages();
   const count = useAwaitedCloudAgentCount(chat);
+  const unread = useCloudAgentsUnread(chat);
+  if (unread) return m(CLOUD_AGENTS_UNREAD);
   return count === 0 ? null : m(waitsForCloudAgents(count));
 }
 

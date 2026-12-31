@@ -58,7 +58,11 @@ import {
 } from "@concordia/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@concordia/provider-testing/adapterHarness";
 import * as HostProcess from "@concordia/shared/HostProcess";
-import { formatClaudeResumeCompactionQuestion } from "@concordia/shared/claudeCompaction";
+import {
+  claudeResumeCompactionAge,
+  formatClaudeResumeCompactionQuestion,
+} from "@concordia/shared/claudeCompaction";
+import { answersForProvider } from "@concordia/shared/questionAnswers";
 import { backgroundWorkHoldsCompletion } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@concordia/shared/toolOutput";
 import { Tool } from "effect/ai";
@@ -1876,15 +1880,17 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           assert.equal(planEvent.plan.markdown, longPlan.trim());
         }
 
-        const dialog = yield* h.claude
-          .requestUserDialog(
-            {
-              dialogKind: "resume_return",
-              payload: { sessionAgeMinutes: 90, estimatedTokens: 120000 },
-            },
-            { requestId: "dialog-resume-1" },
-          )
-          .pipe(Effect.forkScoped);
+        const openDialog = (requestId: string) =>
+          h.claude
+            .requestUserDialog(
+              {
+                dialogKind: "resume_return",
+                payload: { sessionAgeMinutes: 90, estimatedTokens: 120000 },
+              },
+              { requestId },
+            )
+            .pipe(Effect.forkScoped);
+        const dialog = yield* openDialog("dialog-resume-1");
         const dialogReq = yield* h.harness.awaitRequest(
           (r) => r.kind === "user_input" && r.id !== questionReq.id,
         );
@@ -1901,6 +1907,40 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           answers: { [resumeQuestion]: "Compact and continue" },
         });
         assert.deepEqual(yield* Fiber.join(dialog), { behavior: "completed", result: "compact" });
+
+        // The dialog takes one of its options. A client that sends more with one still chose it.
+        const seen = new Set([questionReq.id, dialogReq.id]);
+        for (const [option, dialogResult] of [
+          ["Compact and continue", "compact"],
+          ["Don't ask again", "never"],
+        ] as const) {
+          const noted = yield* openDialog(`dialog-resume-${dialogResult}`);
+          const request = yield* h.harness.awaitRequest(
+            (r) => r.kind === "user_input" && !seen.has(r.id),
+          );
+          seen.add(request.id);
+          const { turnItem: asked } = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) =>
+              turnItem.type === "user_input_request" && turnItem.requestId === request.id,
+          );
+          assert.isTrue(asked.type === "user_input_request");
+          if (asked.type !== "user_input_request") return;
+          assert.isFalse(asked.questions[0]?.allowCustomAnswer);
+          const answers = { [resumeQuestion]: [option, "keep the plan"] };
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: request.id,
+            answers: answersForProvider(asked.questions, answers),
+          });
+          assert.deepEqual(yield* Fiber.join(noted), {
+            behavior: "completed",
+            result: dialogResult,
+          });
+          assert.equal(
+            claudeResumeCompactionAge({ answers }),
+            dialogResult === "compact" ? "1h 30m" : null,
+          );
+        }
 
         assert.deepEqual(
           yield* h.claude.requestUserDialog(
@@ -4194,6 +4234,37 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.include(h.harness.assistantText(), "Steer reply.");
       yield* h.harness.awaitMatchingEvent(
         () => steerStatuses()["message-steer-unread"] === "completed",
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.steerTurn(turn, "First steer", { messageId: MessageId.make("message-first") });
+      yield* h.steerTurn(turn, "Second steer", { messageId: MessageId.make("message-second") });
+      const prompt = h.claude.promptUuid(0);
+      const first = h.claude.promptUuid(1);
+      const second = h.claude.promptUuid(2);
+      yield* h.claude.emitAll([
+        F.result({ result: "Built.", userMessageUuid: prompt }),
+        F.commandLifecycle(first, "started"),
+        F.result({ result: "", terminalReason: "aborted_streaming", userMessageUuid: first }),
+        F.commandLifecycle(second, "started"),
+        F.assistantText("Second steer reply."),
+        F.result({ result: "Second steer reply.", userMessageUuid: second }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.include(h.harness.assistantText(), "Second steer reply.");
+      assert.deepEqual(
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );

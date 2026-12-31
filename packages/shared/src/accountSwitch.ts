@@ -1,13 +1,14 @@
 import {
   type AccountRole,
   defaultInstanceIdForDriver,
+  isRuntimeModeAbove,
   type ModelSelection,
   NO_STAND_IN,
   type OrchestrationV2AccountRouting,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
-  type RuntimeMode,
+  RuntimeMode,
   type ServerProvider,
   type ServerSettings,
 } from "@concordia/contracts";
@@ -91,14 +92,20 @@ export const paidByPlan = (provider: Pick<ServerProvider, "auth" | "usageLimits"
 
 /**
  * The mode a chat runs in on an account: its own, or Supervised where the account does not offer
- * that. Null when it offers neither, because anything else would allow more than the person did.
+ * that, or else the broadest one below its own. Null when it offers none of them, because anything
+ * else would allow more than the person did.
  */
 export function modeOnAccount(
   { supportedRuntimeModes: modes }: Pick<ServerProvider, "supportedRuntimeModes">,
   mode: RuntimeMode,
 ): RuntimeMode | null {
   if (modes === undefined || modes.length === 0 || modes.includes(mode)) return mode;
-  return modes.includes("approval-required") ? "approval-required" : null;
+  if (modes.includes("approval-required")) return "approval-required";
+  return (
+    RuntimeMode.literals.findLast(
+      (offered) => modes.includes(offered) && !isRuntimeModeAbove(offered, mode),
+    ) ?? null
+  );
 }
 
 type AtLimitSettings = Pick<

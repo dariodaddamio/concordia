@@ -412,6 +412,10 @@ const CONCORDIA_MCP_TOOL_DEFINITIONS = {
   ),
   pending_request_list: tool(["List", "Listing", "Listed", "pending questions"], "question-list"),
   pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
+  pending_request_withdraw: tool(
+    ["Withdraw", "Withdrawing", "Withdrew", "what is outdated"],
+    "flag",
+  ),
   pending_request_respond: tool(
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",

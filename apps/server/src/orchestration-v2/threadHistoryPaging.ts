@@ -1158,13 +1158,17 @@ function isLocalProjectedRow(
 }
 
 export function pendingRequestIdsOf(
-  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests"> & {
+    readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "laterItems">;
+  },
 ): ReadonlySet<string> {
-  return new Set(
-    projection.runtimeRequests
+  // An item for later is answered on the same card, also long after its turn.
+  return new Set([
+    ...projection.runtimeRequests
       .filter((request) => request.status === "pending")
       .map((request) => String(request.id)),
-  );
+    ...(projection.thread.laterItems ?? []).map((item) => String(item.requestId)),
+  ]);
 }
 
 // Clients build the answer panel of an open question or approval from its row,

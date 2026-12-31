@@ -529,6 +529,10 @@ const layerBase: Layer.Layer<
               event.payload.clarificationWindow !== undefined
                 ? {}
                 : { clarificationWindow: current.clarificationWindow }),
+              ...(current.earlierClarifications === undefined ||
+              event.payload.earlierClarifications !== undefined
+                ? {}
+                : { earlierClarifications: current.earlierClarifications }),
               ...(current.precedingMessages === undefined
                 ? {}
                 : { precedingMessages: current.precedingMessages }),
@@ -599,7 +603,7 @@ const layerBase: Layer.Layer<
         item.type !== "user_input_request" ||
         item.precedingMessages !== undefined ||
         item.precedingContext !== undefined ||
-        item.completedAt !== null
+        (item.completedAt !== null && item.later === undefined)
       )
         return item;
       const stored = yield* sql`
@@ -747,9 +751,9 @@ const layerBase: Layer.Layer<
         return [event];
       const { clarification, decisionDelivery: _delivery, ...superseded } = request;
       const earlierQuestions = matchRepeatedDecisionQuestions(previous.questions, next.questions);
-      const questionIndex =
-        earlierQuestions?.findIndex((question) => question.id === clarification.questionId) ?? -1;
-      const repeatedQuestionId = next.questions[questionIndex]?.id ?? clarification.questionId;
+      const repeatedId = (id: string) =>
+        next.questions[earlierQuestions?.findIndex((question) => question.id === id) ?? -1]?.id ??
+        id;
       const old = {
         ...event,
         runId: previous.runId ?? undefined,
@@ -797,10 +801,21 @@ const layerBase: Layer.Layer<
           ...event,
           payload: {
             ...next,
-            previousClarification: { ...clarification, questionId: repeatedQuestionId },
+            previousClarification: {
+              ...clarification,
+              questionId: repeatedId(clarification.questionId),
+            },
             ...(previous.clarificationWindow === undefined
               ? {}
               : { clarificationWindow: previous.clarificationWindow }),
+            ...(previous.earlierClarifications === undefined
+              ? {}
+              : {
+                  earlierClarifications: previous.earlierClarifications.map((earlier) => ({
+                    ...earlier,
+                    questionId: repeatedId(earlier.questionId),
+                  })),
+                }),
           },
         },
       ];

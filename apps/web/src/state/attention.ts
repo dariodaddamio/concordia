@@ -1,4 +1,9 @@
-import { type AttentionItem, deriveAttentionList } from "@concordia/client-runtime/state/attention";
+import {
+  type AttentionItem,
+  deriveAttentionList,
+  deriveLaterEntries,
+  type LaterEntry,
+} from "@concordia/client-runtime/state/attention";
 import { arrayElementsEqual, threadKey } from "@concordia/client-runtime/state/entities";
 import { Atom } from "effect/reactivity";
 
@@ -28,6 +33,11 @@ export const attentionItemsAtom = Atom.make((get): ReadonlyArray<AttentionItem> 
   Atom.withEquality(arrayElementsEqual<AttentionItem>),
   Atom.withLabel("web-attention-items"),
 );
+
+/** What the user does when they have time. Never part of the count. */
+export const laterEntriesAtom = Atom.make((get) =>
+  deriveLaterEntries(get(environmentThreadShells.quietThreadShellsAtom)),
+).pipe(Atom.withEquality(arrayElementsEqual<LaterEntry>), Atom.withLabel("web-later-entries"));
 
 export const attentionCountAtom = Atom.make(
   (get) =>

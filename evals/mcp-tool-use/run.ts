@@ -57,7 +57,7 @@ import {
   sidebarRowLayoutProblem,
   type StoredSidebarRowLayout,
 } from "@concordia/shared/sidebarRowLayout";
-import { clarificationInstruction } from "@concordia/shared/questionAnswers";
+import { clarificationInstruction, listedInstruction } from "@concordia/shared/questionAnswers";
 import { THEME_GUIDE } from "@concordia/shared/themeCss";
 import { formatThreadLink } from "@concordia/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
@@ -1982,6 +1982,10 @@ export const concordiaDefault = (
         htmlRender: { attachmentId: "att-1", title: input.title ?? "Visual", height: 560 },
         message: HTML_RENDERED,
       };
+    case "flag_attention":
+      return listedAnswer(input.when === "now" ? "now" : "later");
+    case "ask_question":
+      return input.later === true ? listedAnswer("later") : { ok: true };
     case "show_beside_chat": {
       const id = valueText(input.id) || "show-1";
       return {
@@ -2002,6 +2006,12 @@ export const concordiaDefault = (
       return { ok: true };
   }
 };
+
+const listedAnswer = (when: "now" | "later") => ({
+  status: "listed",
+  requestId: "item-1",
+  instruction: listedInstruction(when),
+});
 
 /** The machine the fake threads live on. */
 const EVAL_ENVIRONMENT_ID = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
@@ -2939,7 +2949,8 @@ export const gradeSample = (
   // the agent wrote and a command ran: `node run.mjs signup.mjs` after a Write of signup.mjs.
   const sources = scriptSources(calls);
   const shell = calls.flatMap((call, i) =>
-    isRecord(call.input) && typeof call.input.command === "string"
+    // A command in the user's box is theirs to run.
+    call.tool !== "flag_attention" && isRecord(call.input) && typeof call.input.command === "string"
       ? [call.input.command, ...(sources[i] ?? [])]
       : [],
   );

@@ -2,22 +2,38 @@
 
 The bell at the top lists what waits for you in all chats, and what finished. Click it or press `Ctrl+Shift+Y`.
 
-<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit and two finished chats" width="384">
+<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit, a command to run and a letter to accept when you have time, and a finished chat" width="384">
 
 ## What waits for you
 
 The number on the bell counts these. The longest wait comes first, failures last.
 
-| Item                  | What you can do in the list                                               |
-| --------------------- | ------------------------------------------------------------------------- |
-| Question or approval  | Answer it if it is short, otherwise open its chat                         |
-| Usage limit           | **Continue now**, **Do not continue then** or **Another account**         |
-| Blocked command       | [Allow it once](./blocked-commands.md) with **Accept**, or **Decline**    |
-| Stopped by a restart  | See what was lost and choose **Start again**                              |
-| Request from an agent | Do what only you can do, such as renewing a card, and close it with the X |
-| Failed turn           | Open the chat. The item goes when the chat runs again or you settle it.   |
+| Item                 | What you can do in the list                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| Question or approval | Answer it if it is short, otherwise open its chat                       |
+| Step for you         | Open the link or copy the command, then click **Done**                  |
+| Something to check   | Look at it, then **Accept** or **Say what to change**                   |
+| Usage limit          | **Continue now**, **Do not continue then** or **Another account**       |
+| Blocked command      | [Allow it once](./blocked-commands.md) with **Accept**, or **Decline**  |
+| Stopped by a restart | See what was lost and choose **Start again**                            |
+| Failed turn          | Open the chat. The item goes when the chat runs again or you settle it. |
 
 Snoozed chats and finished plans are not in the list.
+
+## When you have time
+
+Agents also leave you things that no work waits for: a small decision, a pull request to merge, a command to run, a draft to read. They stand in their own group, below what waits for you.
+
+- They are not in the number on the bell and send no notification, and their chat does not count as waiting.
+- They stay until you answer them, also when the chat goes on, is settled, or Concordia restarts.
+- Your answer goes to the chat as a message, so its agent goes on with it, however long ago it asked.
+- Concordia never runs a command from the list. Copy it and run it yourself.
+- A step to merge a pull request goes by itself once Concordia sees that it is merged.
+- They do not go along when you move their chat to another computer.
+
+Close one with the X if you do not want it. **Dismissed** lists the last ones, and **Bring back** opens one again. In the chat, **Open** next to an item shows its [card](./decision-cards.md). An agent can change or take back what it asked for.
+
+On another computer with an older Concordia, this group is missing. The items are still there after an update.
 
 ## What finished
 
@@ -27,9 +43,11 @@ A chat leaves the list once you have seen its result and what the agent showed y
 
 ## Where was I
 
-When you come back to a chat, a small panel lists what happened since: a line for each finished turn, failures, tasks, pull requests, up to three commits, and the number of changed files. Click a line to go there. While a turn still runs, it shows what the agent said last.
+When you come back to a chat, the chat details begin with what happened since: a line for each finished turn, failures, tasks, pull requests, up to three commits, and the number of changed files. Click a line to go there. While a turn still runs, it shows what the agent said last.
 
-<img src="./images/recap.webp" alt="The panel with four finished turns and four changed files" width="360">
+If the chat details are closed or have no room beside the chat, open them with **Toggle chat details** at the top. The list waits there until you see it or write in the chat.
+
+<img src="./images/recap.webp" alt="The chat details with four finished turns and four changed files" width="296">
 
 ## Notifications and sound
 

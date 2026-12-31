@@ -35,11 +35,13 @@ const handlers = {
     }),
   ),
   delegate_task: McpToolAccess.handsWorkOn(
-    McpToolAccess.actsAsCaller((input) =>
+    McpToolAccess.actsAsCaller(({ isolation, ...input }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.delegateTask(scope, input);
+        return isolation === "cloud"
+          ? yield* service.delegateToCloud(scope, input)
+          : yield* service.delegateTask(scope, { ...input, isolation });
       }),
     ),
   ),
@@ -178,6 +180,13 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.askQuestion(scope, input);
+    }),
+  ),
+  flag_attention: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.flagAttention(scope, input);
     }),
   ),
   request_review: McpToolAccess.actsAsCaller((input) =>
