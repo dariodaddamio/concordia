@@ -149,6 +149,7 @@ function usableAccount(
   { settings, providers }: AccountsNow,
   thread: MovingChat,
   instanceId: ProviderInstanceId,
+  signIns: ReadonlyArray<ServerProvider["auth"]["status"]> = ["authenticated"],
 ): ServerProvider | null {
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (
@@ -156,7 +157,7 @@ function usableAccount(
     !provider.enabled ||
     !provider.installed ||
     !isProviderAvailable(provider) ||
-    provider.auth.status !== "authenticated" ||
+    !signIns.includes(provider.auth.status) ||
     !resolveProjectProviderInstanceEnabled(settings, thread.projectId, instanceId) ||
     modeOnAccount(provider, thread.runtimeMode) === null ||
     // Without a plan mode the chat would start to edit files.
@@ -251,7 +252,7 @@ export function accountForCloudAgent(
   )
     return "Only Claude has cloud agents. Name a Claude account, or leave the cloud out for another provider.";
   const choose = (instanceId: ProviderInstanceId) => {
-    const provider = usableAccount(accounts, thread, instanceId);
+    const provider = usableAccount(accounts, thread, instanceId, ["authenticated", "unknown"]);
     if (provider === null || (asked.model !== undefined && !offers(provider, asked.model)))
       return null;
     const model = asked.model ?? selectionOnAccount(accounts, selection, provider)?.model;

@@ -3972,8 +3972,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     readonly start?: CloudAgents.CloudAgents["Service"]["start"];
     readonly starts?: CloudAgentStarts;
     readonly monitorOff?: boolean;
+    readonly signIn?: ServerProvider["auth"]["status"];
   }) {
-    const { caller = "lead", runtimeMode = "full-access" } = options;
+    const { caller = "lead", runtimeMode = "full-access", signIn = "authenticated" } = options;
     const used: Record<string, number | undefined> = options.used ?? {
       "worker-1": 70,
       "worker-2": 20,
@@ -4001,6 +4002,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     ].map(({ id, driver: kind, model }) => ({
       ...providerSnapshot({ instanceId: ProviderInstanceId.make(id), driver: kind, model }),
       displayName: `Account ${id}`,
+      auth: { status: signIn },
       usageLimits: {
         checkedAt: "1970-01-01T00:00:00.000Z",
         windows: [
@@ -4078,6 +4080,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     { what: "the roomiest Worker is not allowed", used: { "worker-1": 70 }, to: "worker-1" },
     { what: "no Worker can", used: {}, to: "lead" },
     { what: "an account was named", target: { providerInstanceId: "worker-1" }, to: "worker-1" },
+    { what: "no sign-in could be checked", signIn: "unknown" as const, to: "worker-2" },
+    { what: "nobody is signed in", signIn: "unauthenticated" as const, refusal: "not signed in" },
     { what: "Codex asks and a Worker can", caller: "codex", to: "worker-2" },
     {
       what: "Codex asks and no Worker can",
