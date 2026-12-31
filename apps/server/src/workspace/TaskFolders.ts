@@ -1670,7 +1670,13 @@ const make = Effect.gen(function* () {
         ) {
           return yield* Effect.failCause(firstLeftOutCause);
         }
-        const taskFolder = current();
+        // `created` is in the order Git claimed the checkouts, which differs from run to run.
+        const taskFolder: TaskFolder = {
+          ...empty,
+          repositories: taskPlan.repositories.flatMap((repository) =>
+            created.filter((worktree) => worktree.repositoryPath === repository.path),
+          ),
+        };
         yield* store.put(taskFolder);
         return {
           taskFolder,

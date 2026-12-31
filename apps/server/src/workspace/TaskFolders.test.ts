@@ -110,6 +110,7 @@ const create = Effect.fnUntraced(function* (
   repositories?: ReadonlyArray<{ readonly path: string }>,
   baseBranch?: string,
   linksOnlyFiles?: boolean,
+  onRepository: (progress: { readonly name: string }) => Effect.Effect<void> = () => Effect.void,
 ) {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const plan = yield* taskFolders.plan({ projectId, repositories });
@@ -121,6 +122,7 @@ const create = Effect.fnUntraced(function* (
     baseBranch,
     startFromOrigin: false,
     linksOnlyFiles,
+    onRepository,
     projectCommands: "permitted",
   });
 });
@@ -157,39 +159,42 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
       state.workspaceRoot = shop;
       state.trackedFolders = tracked(api, web, unpicked, unborn, path.join(shop, "notes"));
 
-      const { taskFolder, branch } = yield* create("feature", [
-        { path: api },
-        { path: web },
-        { path: unborn },
-      ]);
+      // The first repository finishes last; the folder still lists them in the project's order.
+      const webDone = yield* Deferred.make<void>();
+      state.onCreateWorktree = (cwd) => (cwd === api ? Deferred.await(webDone) : Effect.void);
+      const { taskFolder, branch } = yield* create(
+        "feature",
+        [{ path: api }, { path: web }, { path: unborn }],
+        undefined,
+        undefined,
+        ({ name }) =>
+          name === "web" ? Effect.asVoid(Deferred.succeed(webDone, undefined)) : Effect.void,
+      );
       const root = taskFolder.root;
 
       assert.equal(branch, "feature");
-      assert.deepEqual(
-        { ...taskFolder, repositories: taskFolder.repositories.toSorted(byName) },
-        {
-          root,
-          projectId,
-          projectRoot: shop,
-          anchor: shop,
-          projectPath: root,
-          projectIsWorktree: false,
-          repositories: [
-            {
-              repositoryPath: api,
-              worktreePath: path.join(root, "services", "api"),
-              name: "api",
-              chosen: true,
-            },
-            {
-              repositoryPath: web,
-              worktreePath: path.join(root, "web"),
-              name: "web",
-              chosen: true,
-            },
-          ],
-        },
-      );
+      assert.deepEqual(taskFolder, {
+        root,
+        projectId,
+        projectRoot: shop,
+        anchor: shop,
+        projectPath: root,
+        projectIsWorktree: false,
+        repositories: [
+          {
+            repositoryPath: api,
+            worktreePath: path.join(root, "services", "api"),
+            name: "api",
+            chosen: true,
+          },
+          {
+            repositoryPath: web,
+            worktreePath: path.join(root, "web"),
+            name: "web",
+            chosen: true,
+          },
+        ],
+      });
       // Shared with the original, never copied.
       assert.isTrue(yield* linksTo(path.join(root, "AGENTS.md"), path.join(shop, "AGENTS.md")));
       assert.isTrue(yield* isLink(path.join(root, "notes")));
