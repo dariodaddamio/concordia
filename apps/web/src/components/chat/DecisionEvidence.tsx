@@ -342,7 +342,7 @@ function EvidencePictures({
               src={src}
               alt={image.alt}
               onError={() => setFailedUrls((previous) => new Set(previous).add(src))}
-              className="max-h-64 w-full object-contain object-top"
+              className="max-h-[32rem] w-full object-contain"
             />
           </button>
           {image.caption ? <figcaption className="mt-1 text-xs">{image.caption}</figcaption> : null}
