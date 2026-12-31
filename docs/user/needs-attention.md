@@ -2,7 +2,7 @@
 
 The bell at the top lists what waits for you in all chats, and what finished. Click it or press `Ctrl+Shift+Y`.
 
-<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit and two finished chats" width="384">
+<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit, a command to run and a letter to accept when you have time, and a finished chat" width="384">
 
 ## What waits for you
 
@@ -28,7 +28,8 @@ Agents also leave you things that no work waits for: a small decision, a pull re
 - They stay until you answer them, also when the chat goes on, is settled, or Concordia restarts.
 - Your answer goes to the chat as a message, so its agent goes on with it, however long ago it asked.
 - Concordia never runs a command from the list. Copy it and run it yourself.
-- The step for a pull request goes by itself once Concordia sees that it is merged.
+- A step to merge a pull request goes by itself once Concordia sees that it is merged.
+- They do not go along when you move their chat to another computer.
 
 Close one with the X if you do not want it. **Dismissed** lists the last ones, and **Bring back** opens one again. In the chat, **Open** next to an item shows its [card](./decision-cards.md). An agent can change or take back what it asked for.
 

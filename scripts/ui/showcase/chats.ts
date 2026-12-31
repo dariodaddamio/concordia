@@ -172,6 +172,7 @@ export const BOX_CHATS: ReadonlyArray<ShowcaseChat> = [
                 text: "Merge the login fix",
                 why: "The release starts from the main branch, so it waits for this. The checks passed.",
                 url: "https://github.com/acme/web/pull/212",
+                merge: true,
               },
               {
                 kind: "do",

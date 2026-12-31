@@ -770,6 +770,8 @@ export const OrchestrationV2LaterItem = Schema.Struct({
   prompt: TrimmedNonEmptyString,
   command: Schema.optionalKey(Schema.String),
   url: Schema.optionalKey(Schema.String),
+  /** The merge of the pull request at `url` finishes it. */
+  merge: Schema.optionalKey(Schema.Literal(true)),
   choice: Schema.optionalKey(PlainQuestionChoice),
   createdAt: IsoDateTime,
   /** The user put it away. It can be brought back. */
@@ -2351,12 +2353,32 @@ export const OrchestrationV2QuestionEvidence = Schema.Struct({
 });
 export type OrchestrationV2QuestionEvidence = typeof OrchestrationV2QuestionEvidence.Type;
 
+// What a screen does not draw, draws as an ordinary space, or lets reorder the text beside it.
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+
+/** Whether the user sees everything a command does. A line break looks like a wrapped line. */
+export const isPlainStepCommand = (command: string): boolean => !UNSEEN.test(command);
+
+/**
+ * The address a browser opens for `url`, its host as it is looked up (`xn--…`). Undefined when it
+ * carries user info, which reads as a host, or characters nobody sees.
+ */
+export function stepAddress(url: string): string | undefined {
+  if (UNSEEN.test(url) || !URL.canParse(url)) return undefined;
+  const { protocol, username, password, href } = new URL(url);
+  return (protocol === "https:" || protocol === "http:") && username === "" && password === ""
+    ? href
+    : undefined;
+}
+
 /** Something the user does or looks at, instead of a choice. Older clients see its answer as an option. */
 export const OrchestrationV2UserStep = Schema.Struct({
   kind: Schema.Literals(["do", "check"]),
   /** For the user to copy. Concordia never runs it. */
   command: Schema.optionalKey(evidenceText(2000)),
   url: Schema.optionalKey(evidenceText(2048).check(Schema.isPattern(/^https?:\/\//i))),
+  /** The step is to merge the pull request at `url`, so the merge finishes it. */
+  merge: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2UserStep = typeof OrchestrationV2UserStep.Type;
 
@@ -5295,6 +5317,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     rootNodeId: NodeId,
     requestId: RuntimeRequestId,
     previousClarification: Schema.optionalKey(OrchestrationV2QuestionClarification),
+    /** An open item, now or for later, that this one takes the place of. */
+    replaces: Schema.optionalKey(RuntimeRequestId),
     /** No tool call waits for the reply, so it goes to the chat. */
     answerInChat: Schema.optionalKey(Schema.Literal(true)),
     questions: Schema.Array(OrchestrationV2UserInputQuestion).check(
@@ -5302,7 +5326,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
       Schema.isMaxLength(REVIEW_MAX_ITEMS),
     ),
   }),
-  /** Adds an item for when the user has time, or replaces what an open one says. */
+  /**
+   * Adds an item for when the user has time. One that says something new gets a new id, so that an
+   * answer to what stood there before does not count for it.
+   */
   Schema.Struct({
     type: Schema.Literal("later_item.put"),
     commandId: CommandId,
@@ -5310,8 +5337,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     runId: RunId,
     rootNodeId: NodeId,
     requestId: RuntimeRequestId,
-    /** The item must be there already. */
-    replaces: Schema.Boolean,
+    /** An open item, now or for later, that this one takes the place of. */
+    replaces: Schema.optionalKey(RuntimeRequestId),
     questions: Schema.Array(OrchestrationV2UserInputQuestion).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(4),

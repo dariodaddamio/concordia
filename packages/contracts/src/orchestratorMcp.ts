@@ -49,6 +49,8 @@ import {
   OrchestrationV2TurnItemStatus,
   OrchestrationV2QuestionEvidence,
   OrchestrationV2UserStep,
+  isPlainStepCommand,
+  stepAddress,
   OrchestrationV2QuestionClarification,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -1358,11 +1360,29 @@ export const OrchestratorMcpFlagAttentionInput = Schema.Struct({
     description:
       "What it is for and what happens without it, for someone who has not read the chat.",
   }),
-  command: Schema.optionalKey(OrchestrationV2UserStep.fields.command.schema).annotate({
-    description: "To copy and run themselves. The app never runs it.",
+  command: Schema.optionalKey(
+    OrchestrationV2UserStep.fields.command.schema.check(
+      Schema.makeFilter(
+        (command) =>
+          isPlainStepCommand(command) ||
+          "Give the command as one line without control or invisible characters.",
+      ),
+    ),
+  ).annotate({
+    description: "One line, to copy and run themselves. The app never runs it.",
   }),
-  url: Schema.optionalKey(OrchestrationV2UserStep.fields.url.schema).annotate({
-    description: "To open. The step of a pull request closes by itself once that is merged.",
+  url: Schema.optionalKey(
+    OrchestrationV2UserStep.fields.url.schema.check(
+      Schema.makeFilter(
+        (url) =>
+          stepAddress(url) !== undefined ||
+          "Give an http or https address without user info, control or invisible characters.",
+      ),
+    ),
+  ).annotate({ description: "To open." }),
+  merge: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "true: the step is only to merge the pull request at `url`. It closes by itself once that is merged.",
   }),
   about: Schema.optionalKey(BesideChatId).annotate({
     description: "Id from show_beside_chat of what to look at.",

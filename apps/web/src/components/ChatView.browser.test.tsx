@@ -2204,6 +2204,9 @@ function threadForLater(name: string): FakeThread {
         runId,
         kind: "check",
         prompt: "Read the letter",
+        // The first letter of the host is Cyrillic.
+        url: "https://\u0430pple.example/letter",
+        command: "cat letter.md\u202E",
         choice: choice("Accept"),
         createdAt: "2026-03-17T19:01:00.000Z",
       },
@@ -2231,6 +2234,11 @@ it("lists what is for later without counting it, copies its command and takes Do
   await userEvent.click(page.getByRole("button", { name: "Needs attention, nothing waits" }));
   const group = page.getByRole("region", { name: "When you have time" });
   await expect.element(group.getByText("Read the letter")).toBeVisible();
+
+  // It names the host the browser opens, and copies no command with something nobody sees in it.
+  const link = group.getByRole("link", { name: "xn--pple-43d.example/letter" });
+  await expect.element(link).toHaveAttribute("href", "https://xn--pple-43d.example/letter");
+  await expect.element(group.getByText("U+202E")).toBeVisible();
 
   await userEvent.click(group.getByRole("button", { name: "Copy command" }));
   await expect.element(group.getByRole("button", { name: "Copied" })).toBeVisible();

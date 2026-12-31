@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2LaterItem,
   type OrchestrationV2UserInputQuestion,
+  type OrchestrationV2UserStep,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
@@ -45,6 +46,7 @@ export function makeLaterItem(input: {
     prompt: prompt ?? "Question",
     ...(step?.command === undefined ? {} : { command: step.command }),
     ...(step?.url === undefined ? {} : { url: step.url }),
+    ...(step?.merge === undefined ? {} : { merge: step.merge }),
     ...(choice === undefined ? {} : { choice }),
     createdAt: input.createdAt,
   };
@@ -69,18 +71,19 @@ function isPullRequestAt(link: ThreadPullRequestLink, url: string | undefined): 
   return link.url === url || (key !== undefined && threadPullRequestKeysEqual(link, key));
 }
 
-/** Whether the address is a pull request of this thread that Concordia saw merged. */
-export const isMergedPullRequest = (
+/** Whether the step is a merge that Concordia saw happen in this thread's pull requests. */
+export const isMergedStep = (
   thread: Pick<OrchestrationV2AppThread, "pullRequests" | "linkedPullRequest" | "createdAt">,
-  url: string | undefined,
+  step: Pick<OrchestrationV2UserStep, "merge" | "url"> | undefined,
 ): boolean =>
+  step?.merge === true &&
   threadPullRequestsOf(thread).some(
-    (link) => link.snapshot?.state === "merged" && isPullRequestAt(link, url),
+    (link) => link.snapshot?.state === "merged" && isPullRequestAt(link, step.url),
   );
 
 /** Whether the user still has to merge it, so its state matters also in a settled chat. */
 export const awaitsMerge = (thread: WithLaterItems, link: ThreadPullRequestLink): boolean =>
-  openLaterItems(thread).some((item) => item.kind === "do" && isPullRequestAt(link, item.url));
+  openLaterItems(thread).some((item) => item.merge === true && isPullRequestAt(link, item.url));
 
 /** The thread as the events of one command leave it, before any of them is stored. */
 export function threadAfterEvents(

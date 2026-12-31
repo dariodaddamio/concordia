@@ -20,6 +20,7 @@ import {
   DecisionEvidencePictureMimeType,
   decisionEvidenceQuoteSource,
   matchRepeatedDecisionQuestions,
+  stepAddress,
   idleCompactionOf,
   isProviderAvailable,
   MessageId,
@@ -120,6 +121,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -464,7 +466,8 @@ function agentStopReason(reason: string | undefined): string {
 /** A step as the one question of a card, so that it is answered, kept and delivered like any other. */
 function stepQuestion(input: OrchestratorMcpFlagAttentionInput): OrchestrationV2UserInputQuestion {
   // Older clients know no steps, so what to run or open also stands with the answer.
-  const what = [input.command, input.url].filter((part) => part !== undefined).join("\n");
+  const url = input.url === undefined ? undefined : stepAddress(input.url);
+  const what = [input.command, url].filter((part) => part !== undefined).join("\n");
   return {
     id: "step",
     header: input.kind === "do" ? "To do" : "To check",
@@ -479,7 +482,8 @@ function stepQuestion(input: OrchestratorMcpFlagAttentionInput): OrchestrationV2
     step: {
       kind: input.kind,
       ...(input.command === undefined ? {} : { command: input.command }),
-      ...(input.url === undefined ? {} : { url: input.url }),
+      ...(url === undefined ? {} : { url }),
+      ...(input.merge === true ? { merge: true as const } : {}),
     },
   };
 }
@@ -3060,6 +3064,8 @@ const make = Effect.gen(function* () {
     readonly requestId: RuntimeRequestId;
     readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
     readonly previousClarification: OrchestrationV2QuestionClarification | undefined;
+    /** An item for later that this card takes the place of. */
+    readonly replaces?: RuntimeRequestId | undefined;
     readonly pending: A;
     /** Undefined while the user has not replied. `takeReply` is false when chat already has it. */
     readonly readReply: (
@@ -3077,6 +3083,7 @@ const make = Effect.gen(function* () {
         rootNodeId: run.rootNodeId,
         requestId,
         questions: input.questions,
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
         ...(input.previousClarification === undefined
           ? {}
           : { previousClarification: input.previousClarification }),
@@ -3248,29 +3255,47 @@ const make = Effect.gen(function* () {
       : Effect.void;
 
   /** Puts an item under "When you have time"; the calling turn goes on. */
-  const listForLater = Effect.fn("OrchestratorMcpService.listForLater")(function* (input: {
-    readonly scope: McpInvocationScope;
-    readonly threadId: ThreadId;
-    readonly run: Pick<OrchestrationV2Run, "id"> & { readonly rootNodeId: NodeId };
-    readonly commandId: CommandId;
-    readonly replaces: RuntimeRequestId | undefined;
-    readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
-  }) {
-    const requestId = input.replaces ?? RuntimeRequestId.make(input.commandId);
-    yield* threadManagement
-      .dispatch({
+  const listForLater = Effect.fn("OrchestratorMcpService.listForLater")(
+    function* (input: {
+      readonly scope: McpInvocationScope;
+      readonly threadId: ThreadId;
+      readonly run: Pick<OrchestrationV2Run, "id"> & { readonly rootNodeId: NodeId };
+      readonly commandId: CommandId;
+      readonly replaces: RuntimeRequestId | undefined;
+      readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
+    }) {
+      const cards =
+        input.replaces === undefined
+          ? []
+          : (yield* threadManagement.getThreadRecords(input.threadId, ["turnItems"], {
+              turnItemRequestIds: [input.replaces],
+            })).turnItems;
+      // Only an item that still says the same keeps its id, and with it an answer under way.
+      const unchanged = cards.some(
+        (item) =>
+          item.type === "user_input_request" &&
+          item.requestId === input.replaces &&
+          item.later !== undefined &&
+          Equal.equals(item.questions, input.questions),
+      );
+      const requestId =
+        unchanged && input.replaces !== undefined
+          ? input.replaces
+          : RuntimeRequestId.make(input.commandId);
+      yield* threadManagement.dispatch({
         type: "later_item.put",
         commandId: input.commandId,
         threadId: input.threadId,
         runId: input.run.id,
         rootNodeId: input.run.rootNodeId,
         requestId,
-        replaces: input.replaces !== undefined,
+        ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
         questions: input.questions,
-      })
-      .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
-    return listedForUser(requestId, "later");
-  });
+      });
+      return listedForUser(requestId, "later");
+    },
+    Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+  );
 
   /** What the user sent since the last delivery, with pasted pictures as files the agent can read. */
   const reviewReply = Effect.fn("OrchestratorMcpService.reviewReply")(function* (
@@ -3640,6 +3665,19 @@ const make = Effect.gen(function* () {
       }
       yield* requireOwnUser(parent.thread);
       const run = { ...latest, rootNodeId: latest.rootNodeId };
+      const mergeLink =
+        input.merge === true && input.url !== undefined
+          ? sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link
+          : undefined;
+      if (
+        input.merge === true &&
+        (mergeLink === undefined || input.kind !== "do" || input.command !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "`merge` is for a step that is only the merge: kind do, the pull request as `url`, and no command.",
+        );
+      }
       const question = stepQuestion(input);
       yield* assertShown(threadId, question);
       const commandId = stableCommandId({
@@ -3648,46 +3686,27 @@ const make = Effect.gen(function* () {
         operation: "flag-attention",
       });
       // Only the pull requests of a chat are followed until they merge.
-      const link =
-        input.kind === "do" && input.url !== undefined
-          ? sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link
-          : undefined;
-      if (link !== undefined && input.url !== undefined) {
+      if (mergeLink !== undefined && input.url !== undefined) {
         yield* threadManagement
           .dispatch({
             type: "thread.pull-request.link",
             commandId: CommandId.make(`${commandId}:link`),
             threadId,
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
+            host: mergeLink.host,
+            repository: mergeLink.repository,
+            number: mergeLink.number,
             url: input.url,
             source: "agent",
           })
           .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
       }
-      const replacesLater =
-        input.replaces !== undefined &&
-        parent.thread.laterItems?.some((item) => item.requestId === input.replaces) === true;
-      if (input.when === "later" && (input.replaces === undefined || replacesLater)) {
-        return yield* listForLater({
-          scope,
-          threadId,
-          run,
-          commandId,
-          replaces: input.replaces,
-          questions: [question],
-        });
-      }
-      // One that changes between now and later is a new item in the other group.
-      if (input.replaces !== undefined) yield* withdrawItem(scope, input.replaces);
       if (input.when === "later") {
         return yield* listForLater({
           scope,
           threadId,
           run,
           commandId,
-          replaces: undefined,
+          replaces: input.replaces,
           questions: [question],
         });
       }
@@ -3700,6 +3719,7 @@ const make = Effect.gen(function* () {
           runId: run.id,
           rootNodeId: run.rootNodeId,
           requestId,
+          ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
           answerInChat: true,
           questions: [question],
         })
@@ -3796,8 +3816,6 @@ const make = Effect.gen(function* () {
           ),
         });
       }
-      // Work waits for it now, so it leaves the other group.
-      if (laterId !== undefined) yield* withdrawItem(scope, laterId);
       const prior = yield* threadManagement
         .getThreadRecords(threadId, ["runtimeRequests", "turnItems"], {
           turnItemTypes: ["user_input_request"],
@@ -3816,17 +3834,19 @@ const make = Effect.gen(function* () {
             request.clarification !== undefined,
         );
       const afterClarification =
-        input.afterClarification ??
-        prior.turnItems
-          .flatMap((item) =>
-            input.questions.length > 0 &&
-            item.type === "user_input_request" &&
-            waitsForRepeat(item.requestId) &&
-            matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined
-              ? [item.requestId]
-              : [],
-          )
-          .at(-1);
+        laterId !== undefined
+          ? undefined
+          : (input.afterClarification ??
+            prior.turnItems
+              .flatMap((item) =>
+                input.questions.length > 0 &&
+                item.type === "user_input_request" &&
+                waitsForRepeat(item.requestId) &&
+                matchRepeatedDecisionQuestions(item.questions, input.questions) !== undefined
+                  ? [item.requestId]
+                  : [],
+              )
+              .at(-1));
       const previousRequest = prior.runtimeRequests.find(
         (candidate) => candidate.id === afterClarification,
       );
@@ -3940,6 +3960,8 @@ const make = Effect.gen(function* () {
         requestId,
         questions,
         previousClarification,
+        // Work waits for it now, so it leaves the other group.
+        replaces: laterId,
         pending,
         readReply: Effect.fn("OrchestratorMcpService.askQuestion.readReply")(
           function* (request, takeReply) {

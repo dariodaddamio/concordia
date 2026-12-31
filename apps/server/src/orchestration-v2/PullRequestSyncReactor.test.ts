@@ -813,6 +813,7 @@ describe("PullRequestSyncReactor", () => {
                 kind: "do",
                 prompt: "Merge it",
                 url: `${merge.url}/files`,
+                merge: true,
                 createdAt: NOW,
               },
             ],

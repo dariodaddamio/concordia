@@ -1989,6 +1989,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     Effect.gen(function* () {
       const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const child = yield* Ref.make(false);
+      const standing = yield* Ref.make<
+        | Pick<
+            Extract<OrchestrationV2ServerCommand, { type: "later_item.put" }>,
+            "requestId" | "questions"
+          >
+        | undefined
+      >(undefined);
       const sent = Ref.getAndSet(commands, []);
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -1996,15 +2003,39 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           kind: "do",
           text: "Merge the fix",
           url: "https://github.com/acme/app/pull/7",
+          merge: true,
         } as const;
-        assert.include(yield* service.flagAttention(scope, { ...merge, when: "later" }), {
-          status: "listed",
-        });
+        const listed = yield* service.flagAttention(scope, { ...merge, when: "later" });
+        assert.equal(listed.status, "listed");
         const [link, put] = yield* sent;
         // Concordia follows a linked pull request until it is merged.
         assert.deepInclude(link, { type: "thread.pull-request.link", number: 7 });
         assert(put?.type === "later_item.put");
-        assert.deepEqual(put.questions[0]?.step, { kind: "do", url: merge.url });
+        assert.deepEqual(put.questions[0]?.step, { kind: "do", url: merge.url, merge: true });
+
+        // What says something new is a new item, which one command puts in the old one's place.
+        yield* Ref.set(standing, { requestId: listed.requestId, questions: put.questions });
+        const replaces = listed.requestId;
+        const changed = { ...merge, text: "Merge the other fix", replaces };
+        const update = yield* service.flagAttention(scope, { ...changed, when: "later" });
+        assert.notEqual(update.requestId, listed.requestId);
+        yield* service.flagAttention(scope, { ...changed, when: "now" });
+        const moved = (yield* sent).filter(({ type }) => type !== "thread.pull-request.link");
+        assert.deepEqual(
+          moved.map((command) => [command.type, "replaces" in command && command.replaces]),
+          [
+            ["later_item.put", replaces],
+            ["decision_question.record", replaces],
+          ],
+        );
+        const same = yield* service.flagAttention(scope, { ...merge, when: "later", replaces });
+        assert.equal(same.requestId, listed.requestId);
+        yield* sent;
+
+        const noMerge = yield* Effect.flip(
+          service.flagAttention(scope, { ...merge, when: "later", command: "npm run deploy" }),
+        );
+        assert.equal(noMerge.code, "invalid_request");
 
         yield* service.flagAttention(scope, {
           kind: "check",
@@ -2045,7 +2076,37 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 getThreadRecords: () =>
                   Effect.gen(function* () {
                     const projection = parentProjection([]);
-                    if (!(yield* Ref.get(child))) return projection;
+                    const card = yield* Ref.get(standing);
+                    if (!(yield* Ref.get(child))) {
+                      return {
+                        ...projection,
+                        turnItems:
+                          card === undefined
+                            ? []
+                            : [
+                                {
+                                  ...card,
+                                  type: "user_input_request" as const,
+                                  id: TurnItemId.make("turn-item:standing"),
+                                  threadId: parentThreadId,
+                                  runId: null,
+                                  nodeId: null,
+                                  providerThreadId: null,
+                                  providerTurnId: null,
+                                  nativeItemRef: null,
+                                  parentItemId: null,
+                                  ordinal: 1,
+                                  status: "completed" as const,
+                                  title: null,
+                                  startedAt: null,
+                                  completedAt: null,
+                                  updatedAt: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+                                  responseMode: "message" as const,
+                                  later: "open" as const,
+                                },
+                              ],
+                      };
+                    }
                     const { thread } = projection;
                     return {
                       ...projection,

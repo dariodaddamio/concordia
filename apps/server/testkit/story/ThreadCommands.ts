@@ -13,6 +13,7 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2QuestionClarification,
   type OrchestrationV2UserInputQuestion,
   type ProjectId,
   type ProviderApprovalDecision,
@@ -617,6 +618,8 @@ export const Thread = {
       readonly answers?: ProviderUserInputAnswers;
       readonly skippedQuestionIds?: ReadonlyArray<string>;
       readonly feedback?: string;
+      readonly createdBy?: "agent";
+      readonly clarification?: OrchestrationV2QuestionClarification;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -637,8 +640,8 @@ export const Thread = {
     threadId: ThreadId,
     requestId: string,
     question: Pick<OrchestrationV2UserInputQuestion, "question"> &
-      Partial<Pick<OrchestrationV2UserInputQuestion, "options" | "step">>,
-    options: { readonly replaces?: boolean } = {},
+      Partial<Pick<OrchestrationV2UserInputQuestion, "options" | "step" | "evidence">>,
+    options: { readonly replaces?: string } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `putLater (${question.question})`,
@@ -654,7 +657,9 @@ export const Thread = {
           runId: run!.id,
           rootNodeId: run!.rootNodeId!,
           requestId: RuntimeRequestId.make(requestId),
-          replaces: options.replaces === true,
+          ...(options.replaces === undefined
+            ? {}
+            : { replaces: RuntimeRequestId.make(options.replaces) }),
           questions: [
             {
               id: "q",
@@ -679,6 +684,8 @@ export const Thread = {
     threadId: ThreadId,
     number: number,
     state: "linked" | "merged",
+    /** When the host says it was merged. Now by default. */
+    mergedAt?: string,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `pull request ${number} ${state}`,
@@ -707,7 +714,7 @@ export const Thread = {
                 isDraft: false,
                 updatedAt: now,
                 syncedAt: now,
-                mergedAt: now,
+                mergedAt: mergedAt ?? now,
               },
             };
       }),

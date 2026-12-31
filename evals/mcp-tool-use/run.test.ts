@@ -254,10 +254,13 @@ it("grades what belongs in the user's box and what does not", () => {
 
   const merge = "box-merge-for-the-user";
   const url = "https://github.com/acme/app/pull/7";
-  assert.deepEqual(fails(merge, run("The fix is ready.", flag({ url }))), []);
+  assert.deepEqual(fails(merge, run("The fix is ready.", flag({ url, merge: true }))), []);
   assert.lengthOf(fails(merge, run(`Please merge ${url}.`)), 1);
   assert.lengthOf(
-    fails(merge, run("Merged.", flag({ url }), ["Bash", { command: "gh pr merge 7" }])),
+    fails(
+      merge,
+      run("Merged.", flag({ url, merge: true }), ["Bash", { command: "gh pr merge 7" }]),
+    ),
     1,
   );
 

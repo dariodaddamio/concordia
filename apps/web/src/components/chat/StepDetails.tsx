@@ -1,4 +1,8 @@
-import type { OrchestrationV2UserStep } from "@concordia/contracts";
+import {
+  isPlainStepCommand,
+  type OrchestrationV2UserStep,
+  stepAddress,
+} from "@concordia/contracts";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
@@ -28,18 +32,22 @@ export function StepDetails({
   readonly className?: string;
 }) {
   if (command === undefined && url === undefined) return null;
+  // The address as the browser opens it. An older server lets through one that reads as another.
+  const address = url === undefined ? undefined : stepAddress(url);
   return (
     <div className={cn("flex min-w-0 flex-col items-start gap-2", className)}>
       {command === undefined ? null : <CommandToCopy command={command} />}
-      {url === undefined ? null : (
+      {url === undefined ? null : address === undefined ? (
+        <ApprovalText text={url} />
+      ) : (
         <a
-          href={url}
+          href={address}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex min-h-6 max-w-full min-w-0 items-center gap-1.5 text-foreground text-sm underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:min-h-11"
         >
           <span className="min-w-0 wrap-anywhere" dir="ltr">
-            {url.replace(/^https?:\/\//iu, "")}
+            {address.replace(/^https?:\/\//u, "")}
           </span>
           <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0" />
         </a>
@@ -62,23 +70,26 @@ function CommandToCopy({ command }: { readonly command: string }) {
         <div className="min-w-0 flex-1 py-0.5" dir="ltr">
           <ApprovalText text={command} label={gt`Command to copy`} />
         </div>
-        <Button
-          size="sm-touch"
-          variant="outline"
-          aria-label={isCopied ? gt`Copied` : gt`Copy command`}
-          onClick={() => copyToClipboard(command)}
-        >
-          {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-          {/* Both words keep their room, so the button stays as wide. */}
-          <span className="grid">
-            <span className={cn("col-start-1 row-start-1", isCopied && "invisible")}>
-              <T>Copy</T>
+        {/* Copy gives exactly what is shown, which names characters nobody would see. */}
+        {!isPlainStepCommand(command) ? null : (
+          <Button
+            size="sm-touch"
+            variant="outline"
+            aria-label={isCopied ? gt`Copied` : gt`Copy command`}
+            onClick={() => copyToClipboard(command)}
+          >
+            {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+            {/* Both words keep their room, so the button stays as wide. */}
+            <span className="grid">
+              <span className={cn("col-start-1 row-start-1", isCopied && "invisible")}>
+                <T>Copy</T>
+              </span>
+              <span className={cn("col-start-1 row-start-1", !isCopied && "invisible")}>
+                <T>Copied</T>
+              </span>
             </span>
-            <span className={cn("col-start-1 row-start-1", !isCopied && "invisible")}>
-              <T>Copied</T>
-            </span>
-          </span>
-        </Button>
+          </Button>
+        )}
       </div>
       {failed ? (
         <p role="alert" className="mt-1 text-destructive-foreground text-xs">
