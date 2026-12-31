@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { BesideChatId } from "./besideChat.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { CloudAgentStarted } from "./cloudAgent.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -209,9 +210,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
   isolation: Schema.optional(
-    Schema.Literals(["shared", "worktree"]).annotate({
+    Schema.Literals(["shared", "worktree", "cloud"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out. 'cloud': Claude cloud agent on the pushed branch.",
     }),
   ),
   repositories: Schema.optional(
@@ -344,6 +345,19 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
+
+/** `delegate_task` with isolation "cloud". The server finds the chat of an agent by this answer. */
+export const OrchestratorMcpCloudAgentResult = Schema.Struct({
+  agentId: CloudAgentStarted.fields.agentId,
+  url: Schema.String,
+  providerInstanceId: ProviderInstanceId,
+  account: Schema.String,
+  /** Absent when the cloud picks its own. */
+  model: Schema.optional(Schema.String),
+  notice: Schema.optional(Schema.String),
+  next: Schema.String,
+});
+export type OrchestratorMcpCloudAgentResult = typeof OrchestratorMcpCloudAgentResult.Type;
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,

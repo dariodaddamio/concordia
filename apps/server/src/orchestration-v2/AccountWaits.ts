@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  accountForCloudAgent,
   accountForHandedOnWork,
   accountLabel,
   type AccountsNow,
@@ -48,6 +49,14 @@ export class AccountWaits extends Context.Service<
         readonly model?: string | undefined;
       },
     ) => Effect.Effect<ModelSelection | null>;
+    /** The account a chat's cloud agent starts on, or a text that says why there is none. */
+    readonly forCloudAgent: (
+      thread: Pick<
+        OrchestrationV2AppThread,
+        "projectId" | "interactionMode" | "runtimeMode" | "modelSelection"
+      >,
+      asked?: Parameters<typeof accountForCloudAgent>[3],
+    ) => Effect.Effect<ReturnType<typeof accountForCloudAgent>>;
   }
 >()("concordia/orchestration-v2/AccountWaits") {}
 
@@ -73,7 +82,21 @@ const make = Effect.gen(function* () {
     } satisfies AccountsNow;
   });
 
+  const accountsUnread = "The accounts could not be read. Try again.";
+
   return AccountWaits.of({
+    forCloudAgent: Effect.fn("AccountWaits.forCloudAgent")(
+      function* (thread, asked) {
+        if (Option.isNone(registry)) return accountsUnread;
+        const accounts = yield* accountsNow(registry.value, yield* DateTime.now);
+        return accountForCloudAgent(accounts, thread, thread.modelSelection, asked);
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not choose an account for a cloud agent", { cause }).pipe(
+          Effect.as(accountsUnread),
+        ),
+      ),
+    ),
     forHandedOnWork: Effect.fn("AccountWaits.forHandedOnWork")(
       function* (thread, asked) {
         if (Option.isNone(registry)) return null;

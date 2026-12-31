@@ -71,7 +71,7 @@ export class CloudAgents extends Context.Service<
     readonly readNow: (options: ReadOptions) => Effect.Effect<CloudAgentList>;
     /** What clients read of the current agents, so that the monitor learns from it for free. */
     readonly clientReads: Stream.Stream<CloudAgentList>;
-    /** When each cloud agent that a chat asked for starts, by the provider's id of that start. */
+    /** The start of each cloud agent that a chat asked for, by the provider's id of that start. */
     readonly starts: Effect.Effect<CloudAgentStarts>;
     readonly conversation: (
       input: CloudAgentTarget,
@@ -141,9 +141,9 @@ const make = Effect.gen(function* () {
 
   /** Adds to each of these agents the chat that started it. */
   const starterAdder = (agents: ReadonlyArray<CloudAgent>) =>
-    startersOf(agents.flatMap(({ scheduleId }) => scheduleId ?? [])).pipe(
+    startersOf(agents.flatMap(({ id, scheduleId }) => (scheduleId ? [id, scheduleId] : [id]))).pipe(
       Effect.map((starters) => (agent: CloudAgent): CloudAgent => {
-        const startedBy = agent.scheduleId && starters.get(agent.scheduleId);
+        const startedBy = starters.get(agent.id) ?? starters.get(agent.scheduleId ?? "");
         return startedBy ? { ...agent, startedBy } : agent;
       }),
     );
@@ -224,7 +224,10 @@ const make = Effect.gen(function* () {
               if (account.state === "unreadable") {
                 const unreadChats =
                   waitingChats.get(account.instanceId) ??
-                  (yield* chatsSince(account.instanceId, now - DAY_MS));
+                  (yield* chatsSince(
+                    [account.instanceId, ...(account.sharedWith ?? [])],
+                    now - DAY_MS,
+                  ));
                 return unreadChats.length > 0 ? { ...account, unreadChats } : account;
               }
               const agents = account.agents.map(add);

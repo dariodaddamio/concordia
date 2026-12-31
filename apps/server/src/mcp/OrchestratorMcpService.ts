@@ -17,6 +17,7 @@ import {
   type RequestReviewAnswer,
   type RequestReviewInput,
   type OrchestrationV2RuntimeRequest,
+  CloudAgentStartInput,
   DecisionEvidencePictureMimeType,
   decisionEvidenceQuoteSource,
   matchRepeatedDecisionQuestions,
@@ -46,6 +47,7 @@ import {
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpCloudAgentResult,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
@@ -80,6 +82,7 @@ import {
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  ProviderInstanceId,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -120,6 +123,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -160,7 +164,11 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as AccountWaits from "../orchestration-v2/AccountWaits.ts";
+import { accountLabel } from "../orchestration-v2/accountSwitch.ts";
+import { claudeCloudAgentUrl } from "../provider/ClaudeCloudAgents.ts";
+import * as CloudAgents from "../provider/CloudAgents.ts";
 import { handOnRefusal } from "./accountRoleAccess.ts";
+import { checkCloudRequest, pushedBranch } from "./cloudDelegation.ts";
 import { accountRole } from "@concordia/shared/accountRoles";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -338,8 +346,15 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpDelegateTaskInput,
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation"> & {
+      readonly isolation?: "shared" | "worktree" | undefined;
+    },
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  /** Starts a cloud agent on the pushed branch. It is no task: the cloud agent monitor reports it. */
+  readonly delegateToCloud: (
+    scope: McpInvocationScope,
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation">,
+  ) => Effect.Effect<OrchestratorMcpCloudAgentResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
     taskId: NodeId,
@@ -426,6 +441,8 @@ export class OrchestratorMcpService extends Context.Service<
 >()("concordia/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
+
+const decodeCloudAgentStart = Schema.decodeUnknownEffect(CloudAgentStartInput);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
@@ -1813,6 +1830,82 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const accountWaits = yield* AccountWaits.AccountWaits;
+  const cloudAgents = yield* CloudAgents.CloudAgents;
+  const serviceScope = yield* Effect.scope;
+
+  /** Cloud agents that started, start, or may have started, by their chat and `clientRequestId`. */
+  const cloudStarts = new Map<
+    string,
+    Deferred.Deferred<Omit<OrchestratorMcpCloudAgentResult, "next">, OrchestratorMcpFailure>
+  >();
+
+  const startCloudAgent = Effect.fn("OrchestratorMcpService.startCloudAgent")(function* (
+    thread: OrchestrationV2ThreadProjection["thread"],
+    input: Omit<OrchestratorMcpDelegateTaskInput, "isolation">,
+    mayHaveStarted: () => void,
+  ) {
+    const { clientRequestId, target } = input;
+    if (clientRequestId !== undefined) {
+      // A restart forgets `cloudStarts`, but the chat still has the call and its answer.
+      for (const [agentId, start] of yield* cloudAgents.starts) {
+        if (start.threadId !== thread.id || start.requestId !== clientRequestId) continue;
+        const providerInstanceId = ProviderInstanceId.make(start.instanceId ?? "");
+        return {
+          agentId,
+          url: claudeCloudAgentUrl(agentId),
+          providerInstanceId,
+          account: accountLabel(yield* loadProviders, providerInstanceId),
+          notice:
+            "An earlier call with this clientRequestId started it. No second one was started.",
+        };
+      }
+    }
+    const choice = yield* accountWaits.forCloudAgent(thread, target);
+    if (typeof choice === "string") return yield* failure("provider_unavailable", choice);
+    const { instanceId, label, model } = choice;
+    const cwd = thread.worktreePath ?? (yield* requireProject(thread.projectId)).workspaceRoot;
+    const { branch, hasUncommittedFiles } = yield* pushedBranch(gitDriver, cwd);
+    const started = yield* decodeCloudAgentStart({
+      instanceId,
+      cwd,
+      text: taskPrompt(input),
+      ...(model === undefined ? {} : { model }),
+    }).pipe(
+      Effect.mapError(() =>
+        failure("invalid_request", "The task or model cannot go to the cloud."),
+      ),
+      Effect.flatMap((start) =>
+        cloudAgents.start(start).pipe(
+          Effect.mapError((error) => {
+            if (error.reason === "startUnconfirmed") mayHaveStarted();
+            return failure(
+              "orchestration_error",
+              [`${label}: ${error.message}`, error.detail].filter(Boolean).join(" "),
+            );
+          }),
+        ),
+      ),
+    );
+    const notice = [
+      started.notice,
+      hasUncommittedFiles
+        ? `The agent does not have the uncommitted files of this checkout, only ${branch} as it is on GitHub.`
+        : undefined,
+      input.title === undefined
+        ? undefined
+        : "The cloud names its agents itself, so `title` was not used.",
+    ]
+      .filter((line) => line !== undefined)
+      .join(" ");
+    return {
+      agentId: started.agentId,
+      url: claudeCloudAgentUrl(started.agentId),
+      providerInstanceId: instanceId,
+      account: label,
+      ...(model === undefined ? {} : { model }),
+      ...(notice === "" ? {} : { notice }),
+    };
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2435,6 +2528,12 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
+    if (/^session_[A-Za-z0-9]+$/.test(taskId)) {
+      return yield* failure(
+        "task_not_found",
+        `${taskId} is a cloud agent, not a task: it cannot be read or cancelled here. Concordia tells the chat that started it when it ends or needs input. Only the user can stop it, at ${claudeCloudAgentUrl(taskId)}.`,
+      );
+    }
     const owner = yield* threadManagement
       .findAppOwnedTaskThreadId(taskId)
       .pipe(Effect.mapError(threadManagementFailure));
@@ -4451,6 +4550,48 @@ const make = Effect.gen(function* () {
         },
       };
     }),
+    delegateToCloud: Effect.fn("OrchestratorMcpService.delegateToCloud")(
+      function* (callerScope, input) {
+        const { parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+        const { thread } = parent;
+        yield* checkCloudRequest(
+          thread,
+          input,
+          PeerForwarding.remoteTarget(callerScope, input.target?.environmentId) !== undefined,
+        );
+        const key = `${thread.id}:${yield* requestKey(input.clientRequestId)}`;
+        let start = cloudStarts.get(key);
+        if (start === undefined) {
+          const begun = Deferred.makeUnsafe<
+            Omit<OrchestratorMcpCloudAgentResult, "next">,
+            OrchestratorMcpFailure
+          >();
+          start = begun;
+          cloudStarts.set(key, begun);
+          // A caller that goes away must not leave it unknown whether the agent started.
+          let forget = true;
+          yield* startCloudAgent(thread, input, () => (forget = false)).pipe(
+            Effect.onError(() => Effect.sync(() => forget && cloudStarts.delete(key))),
+            Deferred.into(begun),
+            Effect.forkIn(serviceScope),
+          );
+        }
+        const started = yield* Deferred.await(start);
+        const { cloudAgentMonitor } = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const woken =
+          thread.lineage.relationshipToParent === "subagent"
+            ? "the chat this thread works for"
+            : "this thread";
+        return {
+          ...started,
+          next: cloudAgentMonitor
+            ? `Concordia wakes ${woken} when the agent ends its turn, needs input, fails or is stuck. Do not wait on it or poll it. task_status and task_cancel do not know it.`
+            : "The user turned off news about cloud agents, so nothing wakes this thread. Give the user the url to follow it. task_status and task_cancel do not know it.",
+        };
+      },
+    ),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
       const namedRepositories = input.repositories ?? [];
@@ -5730,4 +5871,5 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
+  | CloudAgents.CloudAgents
 > = Layer.effect(OrchestratorMcpService, make).pipe(Layer.provide(RecentShows.layer));

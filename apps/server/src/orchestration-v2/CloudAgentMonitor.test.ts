@@ -23,6 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CloudAgents from "../provider/CloudAgents.ts";
+import { makeCloudAgentStarters } from "../provider/cloudAgentStarters.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -49,6 +50,7 @@ const minutesAgo = (minutes: number) =>
 const provider = {
   agents: [] as ReadonlyArray<CloudAgent>,
   readable: true,
+  instanceId,
   starts: new Map<string, { threadId: string; at: number }>(),
   reads: 0,
 };
@@ -56,7 +58,7 @@ const layerProvider = Layer.succeed(CloudAgents.CloudAgents, {
   readNow: ({ wantsLatestMessage }: Parameters<CloudAgents.CloudAgents["Service"]["readNow"]>[0]) =>
     Effect.sync((): CloudAgentList => {
       provider.reads += 1;
-      const account = { instanceId, displayName: "Work", truncated: false };
+      const account = { instanceId: provider.instanceId, displayName: "Work", truncated: false };
       return {
         accounts: [
           provider.readable
@@ -159,7 +161,7 @@ const toldTo = Effect.fnUntraced(function* (threadId: ThreadId) {
 
 /** A chat that started an agent an hour after the monitor came on. */
 const setup = Effect.gen(function* () {
-  Object.assign(provider, { agents: [], readable: true, starts: new Map(), reads: 0 });
+  Object.assign(provider, { agents: [], readable: true, instanceId, starts: new Map(), reads: 0 });
   yield* TestClock.setTime(Date.parse("2026-03-01T10:00:00.000Z"));
   const watch = yield* monitor;
   assert.isNull(yield* watch.sweep);
@@ -349,5 +351,44 @@ it.effect("tells a settled chat and leaves an archived one alone", () =>
     assert.lengthOf(yield* toldTo(threadId), 1);
     assert.isNull((yield* engine.getThreadProjection(threadId)).thread.settledOverride);
     assert.lengthOf(yield* toldTo(archived), 0);
+  }).pipe(Effect.provide(layerTest())),
+);
+
+it.effect("wakes the chat whose delegate_task started an agent on another account", () =>
+  Effect.gen(function* () {
+    const { threadId, watch } = yield* setup;
+    yield* createChat("bystander");
+    const sql = yield* SqlClient.SqlClient;
+    const agent = yield* agentOf(threadId, "Tester", { turnEnd: "done" });
+    const item = {
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "mcp__concordia__delegate_task",
+      input: { task: "Run the tests.", isolation: "cloud" },
+      output: JSON.stringify({ agentId: agent.id, providerInstanceId: "worker" }),
+    };
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+      turn_item_id: "delegated",
+      thread_id: threadId,
+      ordinal: 1,
+      type: item.type,
+      status: item.status,
+      updated_at: agent.createdAt,
+      payload_json: JSON.stringify(item),
+    })}`;
+    const { starts, startersOf } = yield* makeCloudAgentStarters;
+    provider.starts = new Map(yield* starts);
+    provider.instanceId = ProviderInstanceId.make("worker");
+    const startedBy = (yield* startersOf([agent.id])).get(agent.id);
+    // The row has only what a start is found by, which is too little to read the chat back below.
+    yield* sql`DELETE FROM orchestration_v2_projection_turn_items`;
+    assert.isDefined(startedBy);
+    provider.agents = [{ ...agent, startedBy }];
+    yield* watch.sweep;
+    assert.deepEqual(
+      (yield* toldTo(threadId)).map(({ summary }) => summary),
+      ['Cloud agent "Tester" is done'],
+    );
+    assert.lengthOf(yield* toldTo(ThreadId.make("bystander")), 0);
   }).pipe(Effect.provide(layerTest())),
 );

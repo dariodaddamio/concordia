@@ -35,11 +35,13 @@ const handlers = {
     }),
   ),
   delegate_task: McpToolAccess.handsWorkOn(
-    McpToolAccess.actsAsCaller((input) =>
+    McpToolAccess.actsAsCaller(({ isolation, ...input }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.delegateTask(scope, input);
+        return isolation === "cloud"
+          ? yield* service.delegateToCloud(scope, input)
+          : yield* service.delegateTask(scope, { ...input, isolation });
       }),
     ),
   ),

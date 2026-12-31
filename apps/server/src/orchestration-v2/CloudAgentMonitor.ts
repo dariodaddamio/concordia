@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as CloudAgents from "../provider/CloudAgents.ts";
+import { delegatesToCloud } from "../provider/cloudAgentStarters.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { historyRedaction } from "./historyRedaction.ts";
@@ -128,6 +129,7 @@ function mayMoveCloudAgent(
   }
   if (item.type !== "dynamic_tool") return undefined;
   if (item.toolName === "SendMessage") return "send";
+  if (delegatesToCloud(item.toolName, item.input)) return "create";
   const action = Predicate.isObject(item.input) ? item.input.action : undefined;
   return item.toolName === "RemoteTrigger" && (action === "create" || action === "run")
     ? action
