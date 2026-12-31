@@ -7,14 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 import { ProviderInstanceId } from "@concordia/contracts";
-import {
-  type HandoffBrief,
-  handoffBriefLines,
-  limitHandoffBrief,
-} from "@concordia/provider-core/server/handoffBrief";
-import { handoffBriefChat } from "@concordia/provider-core/server/handoffBriefChat";
 import * as HandoffMap from "@concordia/provider-core/server/handoffMap";
-import { buildHandoffBriefPrompt } from "@concordia/provider-core/server/textGenerationPrompts";
 import * as Schema from "effect/Schema";
 
 import { historyRedaction } from "../../apps/server/src/orchestration-v2/historyRedaction.ts";
@@ -25,48 +18,25 @@ import { ask, eachLimited, spent } from "./claude.ts";
 const { values } = NodeUtil.parseArgs({
   options: {
     out: { type: "string" },
-    model: { type: "string", default: "haiku" },
     reader: { type: "string", default: "sonnet" },
     case: { type: "string", multiple: true },
     before: { type: "string" },
   },
 });
-if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--case <id>].");
+if (!values.out)
+  throw new Error("Use --out <directory> [--reader <id>] [--case <id>] [--before <checkout>].");
 const out = values.out;
 NodeFS.mkdirSync(out, { recursive: true });
 
-/** The last turn a brief knows; it is written some turns before the chat moves. */
-const TURNS_AFTER_BRIEF = 4;
-const SWITCHES = 3;
-
-interface Builder {
-  readonly map: typeof HandoffMap;
-  readonly briefChat: typeof handoffBriefChat;
-  readonly prompt: typeof buildHandoffBriefPrompt;
-  readonly limit: typeof limitHandoffBrief;
-}
-const today: Builder = {
-  map: HandoffMap,
-  briefChat: handoffBriefChat,
-  prompt: buildHandoffBriefPrompt,
-  limit: limitHandoffBrief,
-};
 // The code of an earlier commit, from a checkout of it, so that this eval holds no copy.
-const load = (name: string) =>
-  import(
-    NodeURL.pathToFileURL(
-      NodePath.resolve(values.before!, `packages/provider-core/src/server/${name}.ts`),
-    ).href
-  );
-const before: Builder | undefined =
+const before: typeof HandoffMap | undefined =
   values.before === undefined
     ? undefined
-    : {
-        map: await load("handoffMap"),
-        briefChat: (await load("handoffBriefChat")).handoffBriefChat,
-        prompt: (await load("textGenerationPrompts")).buildHandoffBriefPrompt,
-        limit: (await load("handoffBrief")).limitHandoffBrief,
-      };
+    : await import(
+        NodeURL.pathToFileURL(
+          NodePath.resolve(values.before, "packages/provider-core/src/server/handoffMap.ts"),
+        ).href
+      );
 
 const Answers = Schema.Struct({
   answers: Schema.Array(Schema.Struct({ number: Schema.Int, answer: Schema.String })),
@@ -122,37 +92,7 @@ const sizes = earlier.sizes.filter(notAgain);
 for (const [purpose, total] of Object.entries(earlier.spent)) spent.set(purpose, { ...total });
 
 const missing = { missing: "not part of this chat" };
-const stateOf = (
-  chat: ReturnType<typeof chatOf>,
-  facts: ReturnType<typeof HandoffMap.handoffMapFacts>,
-  reason: string,
-) => {
-  return {
-    ...HandoffMap.UNKNOWN_LIVE_STATE,
-    chat: "Example",
-    from: "Work, model model-a",
-    to: "Work, model model-a",
-    reason,
-    tasks: missing,
-    git: missing,
-    running: missing,
-    ports: missing,
-    openItems: missing,
-    recent: {
-      turns: (facts.recentTurns ?? []).map(({ runId }) =>
-        runId === null ? [] : (chat.answers.get(runId) ?? []),
-      ),
-    },
-  };
-};
-
-type Brief = NonNullable<HandoffMap.HandoffMapLiveState["brief"]>;
-const mapOf = (
-  { map }: Builder,
-  chat: ReturnType<typeof chatOf>,
-  brief?: Brief,
-  reason = "the context was nearly full",
-) => {
+const mapOf = (map: typeof HandoffMap, chat: ReturnType<typeof chatOf>) => {
   const facts = map.handoffMapFacts({
     sourceThreadId: chat.threadId,
     fromProviderInstanceId: ProviderInstanceId.make("claude"),
@@ -163,40 +103,23 @@ const mapOf = (
   });
   return map.renderHandoffMap({
     facts,
-    live: { ...stateOf(chat, facts, reason), ...(brief === undefined ? {} : { brief }) },
+    live: {
+      ...HandoffMap.UNKNOWN_LIVE_STATE,
+      chat: "Example",
+      from: "Work, model model-a",
+      to: "Work, model model-a",
+      reason: "the context was nearly full",
+      tasks: missing,
+      git: missing,
+      running: missing,
+      ports: missing,
+      openItems: missing,
+      recent: { turns: [] },
+    },
     budget: 64_000,
     finish: (text) => text,
   })!.text;
 };
-
-async function writeBrief(
-  purpose: string,
-  chat: ReturnType<typeof chatOf>,
-  turns: { readonly from: number; readonly to: number },
-  previous?: Brief,
-  builder = today,
-): Promise<Brief> {
-  const runs = chat.runs.slice(turns.from - 1, turns.to);
-  const ids = new Set(runs.map((run) => run.id));
-  const { prompt, outputSchema } = builder.prompt({
-    chat: builder.briefChat({
-      items: chat.items.filter((item) => item.runId !== null && ids.has(item.runId)),
-      runs,
-      answers: chat.answers,
-      redact: (text) => text,
-    }),
-    ...(previous === undefined
-      ? {}
-      : {
-          previous: {
-            text: handoffBriefLines(previous.parts).join("\n"),
-            throughTurn: previous.throughTurn,
-          },
-        }),
-  });
-  const parts: HandoffBrief = builder.limit(await ask(purpose, values.model, prompt, outputSchema));
-  return { parts, model: values.model, throughTurn: turns.to };
-}
 
 await eachLimited(cases, 8, async (plot) => {
   const testCase = readCase(file(plot.id));
@@ -207,35 +130,9 @@ await eachLimited(cases, 8, async (plot) => {
     readTurns(file(`routine-${plot.routine}`)).turns,
   );
   const chat = chatOf({ id: plot.id, turns });
-  const last = turns.length - TURNS_AFTER_BRIEF;
-  const inOneGo = writeBrief("briefs", chat, { from: 1, to: last });
-  // A quiet chat gets its brief after its last turn, however empty its context still is.
-  const whileQuiet = writeBrief("briefs in a break", chat, { from: 1, to: turns.length });
-  const earlierBrief =
-    before === undefined
-      ? undefined
-      : writeBrief("briefs before", chat, { from: 1, to: last }, undefined, before);
-  // Each brief sees only the turns since the switch before it, as in a chat too long to read whole.
-  const inTurns = (async () => {
-    let brief: Brief | undefined;
-    for (let part = 1; part <= SWITCHES; part++)
-      brief = await writeBrief(
-        `briefs of ${SWITCHES} switches`,
-        chat,
-        {
-          from: Math.floor((last * (part - 1)) / SWITCHES) + 1,
-          to: Math.floor((last * part) / SWITCHES),
-        },
-        brief,
-      );
-    return brief!;
-  })();
   const maps: Record<string, string> = {
-    ...(before === undefined ? {} : { before: mapOf(before, chat, await earlierBrief) }),
-    A: mapOf(today, chat),
-    B: mapOf(today, chat, await inOneGo),
-    "B after a break": mapOf(today, chat, await whileQuiet, "the chat was quiet for 3 hours"),
-    [`B after ${SWITCHES} switches`]: mapOf(today, chat, await inTurns),
+    ...(before === undefined ? {} : { before: mapOf(before, chat) }),
+    now: mapOf(HandoffMap, chat),
   };
   const answers = await Promise.all(
     Object.entries(maps).map(async ([name, map]) => {
@@ -257,7 +154,7 @@ await eachLimited(cases, 8, async (plot) => {
     }),
   );
   // The readers have letters, so the grader does not know which map an answer comes from.
-  const letters = "RKTMW";
+  const letters = "RK";
   const { grades } = await ask(
     "grades",
     values.reader,
@@ -308,7 +205,7 @@ const table = (first: string, groups: ReadonlyArray<string>, of: (row: Row) => s
   ),
 ];
 const summary = [
-  `Briefs by ${values.model}, answers and grades by ${values.reader}.`,
+  `Answers and grades by ${values.reader}.`,
   "",
   `| | ${names.join(" | ")} |`,
   `| --- | ${names.map(() => "---:").join(" | ")} |`,

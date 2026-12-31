@@ -244,11 +244,6 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateThreadTitle(input),
         v2: v2.generateThreadTitle(input),
       }),
-    generateHandoffBrief: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.generateHandoffBrief(input),
-        v2: v2.generateHandoffBrief(input),
-      }),
     generateReviewGuide: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateReviewGuide(input),

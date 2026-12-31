@@ -1,13 +1,14 @@
 import {
-  BOARD_PAGE_SIZE,
   type OrchestrationV2AppThread,
   type OrchestrationV2HandoffMapFacts,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  type RunId,
   type ThreadId,
 } from "@concordia/contracts";
-import type { HandoffMapPart } from "@concordia/provider-core/server/handoffMap";
+import type {
+  HandoffMapLiveState,
+  HandoffMapPart,
+} from "@concordia/provider-core/server/handoffMap";
 import { pendingBackgroundTurnItems } from "@concordia/shared/orchestrationV2PendingBackgroundWork";
 import { questionAnswerEntries } from "@concordia/shared/questionAnswers";
 import * as DateTime from "effect/DateTime";
@@ -19,13 +20,13 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { historyRedaction } from "./historyRedaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { BOARD_TOOL_NAME } from "./threadBoard.ts";
 
 /** All parts start at once and share the database, so this covers waiting for the others too. */
 const PART_TIME_LIMIT = Duration.seconds(3);
 /** Comparing thousands of files takes Git seconds on Windows, and the rest does without it. */
 const DIFF_TIME_LIMIT = Duration.seconds(1);
-const BOARD_DECISIONS = 10;
+/** More than a map has room for. */
+const BOARD_ENTRIES = 100;
 const GIT_OUTPUT_BYTES = 64 * 1024;
 
 const shorten = (safe: string, max: number) => {
@@ -91,47 +92,6 @@ const questionLines = (item: Extract<OrchestrationV2TurnItem, { type: "user_inpu
     return `asked: ${oneLine(entry.question ?? "a question", 400)} -> ${oneLine(answer, ANSWER_CHARS)}${cutAt}`;
   });
 };
-
-/** What was asked and answered in some turns, by their run, from the threads they ran in. */
-export const readAnswers = Effect.fn("HandoffMapState.readAnswers")(function* (
-  projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadRecords" | "getThreadBoard">,
-  turns: ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId | null }>,
-) {
-  const lines = new Map<RunId, string[]>();
-  const runs = new Set(turns.map((turn) => turn.runId));
-  const add = (runId: RunId | null | undefined, line: string) => {
-    if (runId == null || !runs.has(runId)) return;
-    const known = lines.get(runId);
-    if (known === undefined) lines.set(runId, [line]);
-    else known.push(line);
-  };
-  yield* Effect.forEach(
-    new Set(turns.map((turn) => turn.threadId)),
-    Effect.fnUntraced(function* (threadId) {
-      const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["user_input_request"],
-      });
-      for (const item of turnItems) {
-        if (item.type !== "user_input_request") continue;
-        for (const line of questionLines(item)) add(item.runId, line);
-      }
-      const { entries } = yield* projections.getThreadBoard({
-        threadId,
-        limit: BOARD_PAGE_SIZE,
-      });
-      for (const entry of entries) {
-        // An answered card is on the board too, and stands above as a question.
-        if (entry.card !== undefined || entry.removedAt !== undefined) continue;
-        if (entry.answer === undefined) continue;
-        add(
-          entry.answer.runId,
-          `${entry.kind === "decision" ? "decided" : "answered the owner"} (${BOARD_TOOL_NAME} id ${entry.id}): ${oneLine(entry.text, 400)}${entry.answer.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, ANSWER_CHARS)}`}`,
-        );
-      }
-    }),
-  );
-  return lines as ReadonlyMap<RunId, ReadonlyArray<string>>;
-});
 
 /** Reads what is true now, beside the conversation: tasks, Git, processes and open items. */
 export const make = Effect.gen(function* () {
@@ -258,6 +218,7 @@ export const make = Effect.gen(function* () {
   const readOpenItems = Effect.fn("HandoffMapState.readOpenItems")(function* (
     thread: OrchestrationV2AppThread,
     runs: ReadonlyArray<OrchestrationV2Run>,
+    asked: ReadonlySet<string>,
   ) {
     const queued = runs.filter((run) => run.status === "queued");
     const { runtimeRequests } = yield* projections.getThreadRecords(
@@ -277,15 +238,13 @@ export const make = Effect.gen(function* () {
         : yield* projections.getThreadRecords(thread.id, ["messages"], {
             messageIds: queued.map((run) => run.userMessageId),
           });
-    const board =
-      thread.board === undefined
-        ? undefined
-        : yield* projections.getThreadBoard({ threadId: thread.id, limit: BOARD_DECISIONS });
     return [
-      ...runtimeRequests.map((request) => {
+      ...runtimeRequests.flatMap((request) => {
         const item = turnItems.find(
           (candidate) => "requestId" in candidate && candidate.requestId === request.id,
         );
+        // The map's questions hold it already.
+        if (item !== undefined && asked.has(item.id)) return [];
         return `${request.kind === "user_input" ? "question" : "approval"} waiting for the owner: ${(request.kind === "user_input" ? oneLine : commandLine)(requestText(item) || request.kind, 400)}`;
       }),
       ...messages.map((message) => `queued message: ${oneLine(message.text, 400)}`),
@@ -294,34 +253,73 @@ export const make = Effect.gen(function* () {
           (link) => link.snapshot?.state === "open" && link.snapshot.checksState === "failing",
         )
         .map((link) => `failing checks: ${link.url}`),
-      ...(board?.entries ?? []).flatMap((entry) =>
-        entry.kind === "question" && entry.answer === undefined && entry.removedAt === undefined
-          ? [
-              `owner's question without an answer (${BOARD_TOOL_NAME} id ${entry.id}): ${oneLine(entry.text, 400)}`,
-            ]
-          : [],
-      ),
-      ...(board?.entries ?? [])
-        .flatMap((entry) =>
-          entry.kind === "decision" && entry.removedAt === undefined
-            ? [
-                `decided, on the chat's board: ${oneLine(entry.text, 240)}${entry.answer?.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, 240)}`}`,
-              ]
-            : [],
-        )
-        .slice(0, BOARD_DECISIONS),
-      ...(thread.board === undefined || thread.board.answered + thread.board.decided === 0
-        ? []
-        : [
-            `on the chat's board: ${thread.board.answered} answered, ${thread.board.decided} decided; read them with ${BOARD_TOOL_NAME}({})`,
-          ]),
     ];
   });
 
-  /** What each of the last turns asked, decided and did through tools, from the thread it ran in. */
+  /**
+   * What agents noted on the board of the chat, and on that of the chat it was forked from up to
+   * then. An entry goes with its turn, so one that was taken back or cleared away leaves none.
+   */
+  const readBoard = Effect.fn("HandoffMapState.readBoard")(function* (
+    thread: OrchestrationV2AppThread,
+    source: { readonly threadId: ThreadId; readonly fromTurn: number },
+  ) {
+    const boards = yield* Effect.forEach(
+      new Set([source.threadId, thread.id]),
+      Effect.fnUntraced(function* (threadId) {
+        const board = yield* projections.getThreadBoard({ threadId, limit: BOARD_ENTRIES });
+        const kept = board.entries.filter(
+          (entry) =>
+            // An answered card is on the board too, and the map has it from the chat itself.
+            entry.card === undefined &&
+            entry.removedAt === undefined &&
+            (threadId === thread.id ||
+              Date.parse(entry.createdAt) <= DateTime.toEpochMillis(thread.createdAt)),
+        );
+        if (kept.length === 0) return [];
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const runById = new Map(runs.map((run) => [run.id, run]));
+        const runByMessage = new Map(runs.map((run) => [run.userMessageId, run]));
+        return kept.flatMap((entry) => {
+          const run =
+            entry.answer?.runId === undefined
+              ? entry.askedIn && runByMessage.get(entry.askedIn)
+              : runById.get(entry.answer.runId);
+          if (
+            run?.status === "rolled_back" ||
+            (run !== undefined && threadId === source.threadId && run.ordinal < source.fromTurn)
+          )
+            return [];
+          return [
+            {
+              id: entry.id,
+              kind: entry.kind,
+              turn: run?.ordinal ?? null,
+              text: oneLine(entry.text, 400),
+              open: entry.kind === "question" && entry.answer === undefined,
+              ...(entry.answer?.text === undefined
+                ? {}
+                : { answer: oneLine(entry.answer.text, 400) }),
+              ...(entry.askedIn === undefined ? {} : { askedIn: entry.askedIn }),
+            },
+          ];
+        });
+      }),
+    );
+    return {
+      entries: boards.flat(),
+      omitted:
+        Math.max(0, (thread.board?.answered ?? 0) - BOARD_ENTRIES) +
+        Math.max(0, (thread.board?.decided ?? 0) - BOARD_ENTRIES),
+    } satisfies HandoffMapLiveState["board"];
+  });
+
+  /** What each of the last turns did through tools, from the thread it ran in. */
   const readRecent = Effect.fn("HandoffMapState.readRecent")(function* (
     thread: OrchestrationV2AppThread,
     turns: NonNullable<OrchestrationV2HandoffMapFacts["recentTurns"]>,
+    /** For the facts of an older version, which hold no questions. */
+    withCards: boolean,
   ) {
     const { plans } = yield* projections.getThreadRecords(thread.id, ["plans"]);
     const current = plans.findLast(
@@ -329,13 +327,6 @@ export const make = Effect.gen(function* () {
     );
     const listed = new Set(
       current?.kind === "todo_list" ? current.steps.map((step) => step.text) : [],
-    );
-    const boards = new Map(
-      yield* Effect.forEach(new Set(turns.map((turn) => turn.threadId)), (threadId) =>
-        projections
-          .getThreadBoard({ threadId, limit: BOARD_PAGE_SIZE })
-          .pipe(Effect.map(({ entries }) => [threadId, entries] as const)),
-      ),
     );
     return yield* Effect.forEach(
       turns,
@@ -352,21 +343,12 @@ export const make = Effect.gen(function* () {
             acted.set(line, (acted.get(line) ?? 0) + 1);
           }
         const questions = turnItems.flatMap((item) =>
-          item.type === "user_input_request" ? questionLines(item) : [],
-        );
-        const board = boards.get(threadId)!.flatMap((entry) =>
-          // An answered card is on the board too, and stands above as a question.
-          entry.card !== undefined || entry.removedAt !== undefined || entry.answer?.runId !== runId
-            ? []
-            : [
-                `${entry.kind === "decision" ? "decided" : "answered the owner"} (${BOARD_TOOL_NAME} id ${entry.id}): ${oneLine(entry.text, 400)}${entry.answer.text === undefined ? "" : ` -> ${oneLine(entry.answer.text, ANSWER_CHARS)}`}`,
-              ],
+          withCards && item.type === "user_input_request" ? questionLines(item) : [],
         );
         const steps = turnItems.findLast((item) => item.type === "todo_list");
         return [
           ...[...acted].map(([line, times]) => (times === 1 ? line : `${line}, ${times} times`)),
           ...questions,
-          ...board,
           ...(steps?.type === "todo_list"
             ? steps.steps
                 .filter((step) => step.status !== "completed" && !listed.has(step.text))
@@ -384,7 +366,12 @@ export const make = Effect.gen(function* () {
         readonly thread: OrchestrationV2AppThread;
         readonly runs: ReadonlyArray<OrchestrationV2Run>;
         readonly cwd: string | null;
-        readonly recentTurns: NonNullable<OrchestrationV2HandoffMapFacts["recentTurns"]>;
+        readonly facts: Pick<
+          OrchestrationV2HandoffMapFacts,
+          "sourceThreadId" | "recentTurns" | "questions"
+        >;
+        /** The first turn the map covers. */
+        readonly fromTurn: number;
       }) =>
         Effect.all(
           {
@@ -395,9 +382,25 @@ export const make = Effect.gen(function* () {
                 : part(readGit(input.thread, input.cwd)),
             running: part(readRunning(input.thread)),
             ports: part(readPorts(input.thread)),
-            openItems: part(readOpenItems(input.thread, input.runs)),
+            openItems: part(
+              readOpenItems(
+                input.thread,
+                input.runs,
+                new Set(input.facts.questions?.map((question) => question.itemId)),
+              ),
+            ),
             recent: orMissing(
-              readRecent(input.thread, input.recentTurns).pipe(Effect.map((turns) => ({ turns }))),
+              readRecent(
+                input.thread,
+                input.facts.recentTurns ?? [],
+                input.facts.questions === undefined,
+              ).pipe(Effect.map((turns) => ({ turns }))),
+            ),
+            board: orMissing(
+              readBoard(input.thread, {
+                threadId: input.facts.sourceThreadId,
+                fromTurn: input.fromTurn,
+              }),
             ),
           },
           { concurrency: "unbounded" },

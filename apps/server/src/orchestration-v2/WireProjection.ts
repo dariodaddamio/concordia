@@ -687,7 +687,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, map: _map, delivery, ...projected } = handoff;
+  const { history: _history, map: _map, made: _made, delivery, ...projected } = handoff;
   // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
   return {
     ...projected,

@@ -1469,6 +1469,25 @@ const FreshSessionPercent = Schema.Int.check(
   Schema.isBetween({ minimum: FRESH_SESSION_PERCENT.min, maximum: FRESH_SESSION_PERCENT.max }),
 );
 
+/**
+ * The same point in tokens, whichever comes first; null switches it off. Below the minimum, the
+ * instructions and the map would soon fill a new session up to it again.
+ */
+export const FRESH_SESSION_TOKEN_LIMIT = {
+  min: 150_000,
+  max: 2_000_000,
+  step: 50_000,
+  default: 350_000,
+} as const;
+const FreshSessionTokenLimit = Schema.NullOr(
+  Schema.Int.check(
+    Schema.isBetween({
+      minimum: FRESH_SESSION_TOKEN_LIMIT.min,
+      maximum: FRESH_SESSION_TOKEN_LIMIT.max,
+    }),
+  ),
+);
+
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1689,8 +1708,13 @@ export const ServerSettings = Schema.Struct({
   freshSessionPercent: FreshSessionPercent.pipe(
     Schema.withDecodingDefault(Effect.succeed(FRESH_SESSION_PERCENT.default)),
   ),
-  /** A model notes rules, decisions and open work before a chat goes on in a fresh session. */
-  handoffBrief: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * The tokens that count as nearly full, if they come before `freshSessionPercent`. Null in a
+   * settings file that has a percentage and no limit; see `keepOwnFreshSessionPercent`.
+   */
+  freshSessionTokenLimit: FreshSessionTokenLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(FRESH_SESSION_TOKEN_LIMIT.default)),
+  ),
   /** Agents are told to ask for decisions with `ask_question` instead of in their reply. */
   askInQuestionBox: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Each prompt starts with a line that says when it was sent and how long the chat was quiet. */
@@ -1873,7 +1897,22 @@ export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   freshSessionWhenFull: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   askInQuestionBox: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  freshSessionTokenLimit: FreshSessionTokenLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 }));
+
+/**
+ * A settings file holds a percentage only when somebody chose one, as defaults are left out. One
+ * from before the limit in tokens keeps exactly its percentage.
+ */
+export function keepOwnFreshSessionPercent(file: unknown): unknown {
+  return isPlainJsonRecord(file) &&
+    file.freshSessionPercent !== undefined &&
+    file.freshSessionTokenLimit === undefined
+    ? { ...file, freshSessionTokenLimit: null }
+    : file;
+}
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
 export type SparseServerSettings = typeof SparseServerSettings.Type;
@@ -2024,6 +2063,7 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
     promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
     freshSessionWhenFull: DEFAULT_SERVER_SETTINGS.freshSessionWhenFull,
     askInQuestionBox: DEFAULT_SERVER_SETTINGS.askInQuestionBox,
+    freshSessionTokenLimit: DEFAULT_SERVER_SETTINGS.freshSessionTokenLimit,
     ...sparse,
   };
   for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
@@ -2533,7 +2573,7 @@ export const ServerSettingsPatch = Schema.Struct({
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   freshSessionWhenFull: Schema.optionalKey(Schema.Boolean),
   freshSessionPercent: Schema.optionalKey(FreshSessionPercent),
-  handoffBrief: Schema.optionalKey(Schema.Boolean),
+  freshSessionTokenLimit: Schema.optionalKey(FreshSessionTokenLimit),
   askInQuestionBox: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),

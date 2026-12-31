@@ -9,7 +9,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [mcp-tool-use](mcp-tool-use/)             | Whether agents use Concordia's MCP tools correctly, including device routing and recovery, in fake threads. |
 | [page-list](page-list/)                   | Whether agents solve browser tasks from the list `preview_snapshot` returns, and what they read for it.     |
 | [chat-search](chat-search/)               | Whether agents find facts in a long saved chat, and check for a refusal or a rule before they start.        |
-| [handoff-map](handoff-map/)               | Whether a fresh session finds in its map what the chat agreed on, with and without a brief.                 |
+| [handoff-map](handoff-map/)               | Whether a fresh session finds in its map what the chat agreed on.                                           |
 | [thread-titles](thread-titles/)           | Whether generated thread titles name the right subject.                                                     |
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.                      |
 | [prompt-suggestions](prompt-suggestions/) | Whether Tab predicts a human follow-up and stays quiet during routine PR updates.                           |

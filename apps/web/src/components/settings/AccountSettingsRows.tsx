@@ -1,6 +1,7 @@
 import { backgroundCompactionDescription } from "@concordia/client-runtime/contract-labels";
 import {
   FRESH_SESSION_PERCENT,
+  FRESH_SESSION_TOKEN_LIMIT,
   globalIdleCompaction,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -125,31 +126,81 @@ export function FreshSessionPercentRow() {
   );
 }
 
-export function HandoffBriefRow() {
+export function FreshSessionTokenLimitRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const { connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["freshSessionTokenLimit"]);
+  const switchMixed = useScopedSettingsMixed(["freshSessionWhenFull"]);
   if (
     connectedEnvironments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.handoffBrief !== true,
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.freshSessionTokenLimit !== true,
     )
   )
     return null;
+  const { min, max, step } = FRESH_SESSION_TOKEN_LIMIT;
+  const limit = settings.freshSessionTokenLimit;
+  const label = gt`Context limit in tokens`;
+  const disabled = !settings.freshSessionWhenFull && !switchMixed;
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["handoffBrief"]}
-      {...setting("handoff-brief")}
-      description={gt`Shortly before a chat moves to a fresh session, a model on its account notes rules, decisions, open work and how things are done for the map. It reads messages and commands with the end of their output, up to about 110,000 tokens a brief, which count toward your limit.`}
+      settingKeys={["freshSessionTokenLimit"]}
+      {...setting("fresh-session-tokens")}
+      description={gt`Also starts a fresh session at this many tokens, if that comes before the percentage above. With a large context, each step reads the whole chat again, which uses up your limits. A small context reaches the percentage first.`}
+      resetAction={
+        mixed || limit !== FRESH_SESSION_TOKEN_LIMIT.default ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset the context limit in tokens to default`}
+            onClick={() =>
+              updateSettings({ freshSessionTokenLimit: FRESH_SESSION_TOKEN_LIMIT.default })
+            }
+          />
+        ) : null
+      }
       control={
-        <ScopedSwitch
-          settingKeys={["handoffBrief"]}
-          checked={settings.handoffBrief}
-          onCheckedChange={(checked) => updateSettings({ handoffBrief: Boolean(checked) })}
-          aria-label={gt`Brief for the fresh session`}
-        />
+        <div className="flex items-center gap-3">
+          {limit === null && !mixed ? null : (
+            <NumberField
+              value={mixed ? null : limit}
+              min={min}
+              max={max}
+              step={step}
+              size="sm"
+              className="w-40"
+              disabled={disabled}
+              onValueCommitted={(value) => {
+                if (value === null) return;
+                const next = Math.min(max, Math.max(min, Math.round(value / step) * step));
+                if (mixed || next !== limit) updateSettings({ freshSessionTokenLimit: next });
+              }}
+            >
+              <NumberFieldGroup>
+                <NumberFieldDecrement aria-label={gt`Decrease ${{ label }}`} />
+                <NumberFieldInput
+                  aria-label={label}
+                  placeholder={mixed ? gt`Mixed` : undefined}
+                  onKeyDown={commitNumberFieldOnEnter}
+                />
+                <NumberFieldIncrement aria-label={gt`Increase ${{ label }}`} />
+              </NumberFieldGroup>
+            </NumberField>
+          )}
+          <ScopedSwitch
+            settingKeys={["freshSessionTokenLimit"]}
+            checked={limit !== null}
+            disabled={disabled}
+            onCheckedChange={(checked) =>
+              updateSettings({
+                freshSessionTokenLimit: checked ? FRESH_SESSION_TOKEN_LIMIT.default : null,
+              })
+            }
+            aria-label={gt`Use a context limit in tokens`}
+          />
+        </div>
       }
     />
   );

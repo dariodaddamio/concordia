@@ -11,8 +11,8 @@ import {
   BackgroundCompactionRow,
   CompactIdleThreadsRow,
   FreshSessionPercentRow,
+  FreshSessionTokenLimitRow,
   FreshSessionWhenFullRow,
-  HandoffBriefRow,
   McpGatewayRow,
   ProviderUpdateChecksRow,
   ShowUsageConsumedRow,
@@ -106,7 +106,7 @@ function LimitAndToolSections({
         ) : null}
         <FreshSessionWhenFullRow />
         <FreshSessionPercentRow />
-        <HandoffBriefRow />
+        <FreshSessionTokenLimitRow />
         <ShowUsageConsumedRow />
       </SettingsSection>
       <SettingsMore>

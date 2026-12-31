@@ -898,11 +898,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("context full percentage threshold limit window handoff map new session")],
   },
   {
-    id: "handoff-brief",
-    title: msg("Brief for the fresh session"),
+    id: "fresh-session-tokens",
+    title: msg("Context limit in tokens"),
     to: "/settings/accounts",
     scope: "environment-defaults",
-    searchTerms: [msg("brief summary handoff map decisions rules model tokens new session")],
+    searchTerms: [
+      msg("context full tokens limit 350000 1M large window handoff map new session off"),
+    ],
   },
   {
     id: "compact-idle-threads",

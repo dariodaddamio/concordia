@@ -7,7 +7,9 @@ import {
   contextIsFull,
   contextIsUrgent,
   contextUsedPercent,
+  freshSessionTokens,
   sameContextWindow,
+  tokensAfterMove,
 } from "@concordia/shared/contextPressure";
 import { resumeCompactionAvailableAtMs } from "@concordia/shared/claudeCompaction";
 import { modelSelectionsEqual } from "@concordia/shared/model";
@@ -92,7 +94,6 @@ import {
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import * as HandoffBriefs from "./HandoffBriefs.ts";
 import * as HandoffMapState from "./HandoffMapState.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -490,7 +491,6 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
-  | HandoffBriefs.HandoffBriefs
   | BackgroundCompactionService.BackgroundCompactions
   | DelegateLaunches.DelegateLaunches
   | EventSink.EventSinkV2
@@ -542,7 +542,6 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const handoffMapState = yield* HandoffMapState.make;
-    const handoffBriefs = yield* HandoffBriefs.HandoffBriefs;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2298,6 +2297,7 @@ export const layer: Layer.Layer<
           legacyInputRunIds,
           missedRuns,
           missedRunIds,
+          window: Math.min(modelContextWindow ?? 0, handoffUsage?.maxTokens ?? Infinity),
           budget: Effect.gen(function* () {
             return handoffBudget({
               tokenCap,
@@ -2423,6 +2423,7 @@ export const layer: Layer.Layer<
                 ),
               ),
             ],
+            limitTokens,
             createdAt,
           });
           return { handoff, transferId, createdAt };
@@ -2447,6 +2448,7 @@ export const layer: Layer.Layer<
       let contextFull = false;
       // Set when the chat leaves its session because of a break this long.
       let quietMinutes: number | undefined;
+      let limitTokens: number | undefined;
       let endedWork: HandoffMapPart | undefined;
       let fullContextPercent: number | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
@@ -2840,10 +2842,17 @@ export const layer: Layer.Layer<
           );
           // Measured against the model this turn runs on, which can have another window.
           const { handoffUsage } = handoffContextForThread(providerThread);
-          const pastStart = contextIsFull(handoffUsage, {
+          const start = {
             percent: settings.freshSessionPercent,
+            tokenLimit: settings.freshSessionTokenLimit,
             driver: session.driver,
-          });
+            movedTokens: tokensAfterMove(projection, providerThread),
+          };
+          const pastStart = contextIsFull(handoffUsage, start);
+          if (handoffUsage !== null) {
+            const tokens = freshSessionTokens(handoffUsage, start);
+            limitTokens = tokens === undefined ? undefined : Math.round(tokens);
+          }
           const overflowed =
             previous?.status === "failed" &&
             sameContextWindow(previous.modelSelection, run.modelSelection) &&
@@ -3039,6 +3048,7 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
+            window: context.window,
             deferInline: slashCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
@@ -3054,6 +3064,7 @@ export const layer: Layer.Layer<
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budget,
+            window: freshContext.window,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3203,6 +3214,7 @@ export const layer: Layer.Layer<
         nativeInputRunIds,
         legacyInputRunIds,
         budget,
+        window,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
@@ -3514,10 +3526,10 @@ export const layer: Layer.Layer<
       const readMapState = Effect.fn("ProviderTurnStartService.readMapState")(function* (
         handoff: OrchestrationV2ContextHandoff,
       ) {
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.orElseSucceed(() => undefined),
+        const instances = yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.providerInstances),
+          Effect.orElseSucceed(() => ({}) as ProviderInstanceConfigMap),
         );
-        const instances: ProviderInstanceConfigMap = settings?.providerInstances ?? {};
         const account = (instanceId: ProviderInstanceId, model: string | undefined) => {
           const name = Object.hasOwn(instances, instanceId)
             ? instances[instanceId]?.displayName
@@ -3532,21 +3544,7 @@ export const layer: Layer.Layer<
               source.ordinal < run.ordinal &&
               source.providerInstanceId === map.fromProviderInstanceId,
           )?.modelSelection.model;
-        // Whatever is stored by now. A switch waits for no brief and needs none.
-        const brief =
-          settings?.handoffBrief !== true
-            ? undefined
-            : yield* handoffBriefs.latest(map.sourceThreadId, handoff.coveredRunOrdinals).pipe(
-                Effect.timeoutOption("200 millis"),
-                Effect.map(Option.getOrUndefined),
-                Effect.catch((cause) =>
-                  Effect.logWarning("handoff brief unreadable", { cause }).pipe(
-                    Effect.as(undefined),
-                  ),
-                ),
-              );
         return {
-          ...(brief === undefined ? {} : { brief }),
           chat: projection.thread.title.replace(/\s+/gu, " ").trim(),
           from: account(map.fromProviderInstanceId, fromModel),
           to: account(run.providerInstanceId, run.modelSelection.model),
@@ -3565,7 +3563,8 @@ export const layer: Layer.Layer<
             thread: projection.thread,
             runs: projection.runs,
             cwd: resolvedRuntimePolicy.cwd,
-            recentTurns: map.recentTurns ?? [],
+            facts: map,
+            fromTurn: handoff.coveredRunOrdinals.from,
           })),
           ...(endedWork === undefined ? {} : { running: endedWork, runningEnded: true }),
         };
@@ -3673,6 +3672,7 @@ export const layer: Layer.Layer<
       let deliveryTarget = {
         providerThread: runningProviderThread,
         budget,
+        window,
         deliveredItemIds,
         retryHandoff,
       };
@@ -3686,6 +3686,7 @@ export const layer: Layer.Layer<
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,
+            window: deliveryTarget.window,
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -3943,6 +3944,7 @@ export const layer: Layer.Layer<
           deliveryTarget = {
             providerThread: recoveredThread,
             budget: freshContext.budget,
+            window: freshContext.window,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };

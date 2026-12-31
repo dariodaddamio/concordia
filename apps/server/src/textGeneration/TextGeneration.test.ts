@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
-  DEFAULT_TEXT_GENERATION_MODEL,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -264,46 +263,26 @@ const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
   },
 ];
 
-const routingLayer = (
-  providers: ReadonlyArray<ServerProvider>,
-  calls: ModelSelection[],
-  reply: string,
-  settingsLayer: ReturnType<typeof ServerSettings.layerTest>,
-) =>
-  Layer.mergeAll(
-    layerProviderInstanceRegistry(
-      providers.map((snapshot): ProviderInstance => ({
-        instanceId: snapshot.instanceId,
-        driverKind: snapshot.driver,
-        continuationIdentity: {
-          driverKind: snapshot.driver,
-          continuationKey: snapshot.instanceId,
-        },
-        displayName: undefined,
-        enabled: true,
-        snapshot: makeStaticSnapshot(snapshot),
-        orchestrationAdapter: makeTestOrchestrationAdapter(snapshot.instanceId, snapshot.driver),
-        textGeneration: makeRecordingTextGeneration(calls, reply),
-      })),
-    ),
-    TextGenerators.layer.pipe(
-      Layer.provide(
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected http request")),
-        ),
-      ),
-      Layer.provide(NodeServices.layer),
-      Layer.provide(NodeCrypto.layer),
-    ),
-    layerEmptySourceControlRegistry,
-    ProviderInstallationGate.layer,
-  ).pipe(Layer.provideMerge(settingsLayer));
-
 it.effect.each(ROUTING_CASES)("who writes a chat title: $name", (testCase) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project-a");
     const calls: ModelSelection[] = [];
+    const instances = testCase.providers.map((snapshot): ProviderInstance => ({
+      instanceId: snapshot.instanceId,
+      driverKind: snapshot.driver,
+      continuationIdentity: {
+        driverKind: snapshot.driver,
+        continuationKey: snapshot.instanceId,
+      },
+      displayName: undefined,
+      enabled: true,
+      snapshot: makeStaticSnapshot(snapshot),
+      orchestrationAdapter: makeTestOrchestrationAdapter(snapshot.instanceId, snapshot.driver),
+      textGeneration: makeRecordingTextGeneration(
+        calls,
+        JSON.stringify({ title: "Generated title" }),
+      ),
+    }));
     const settingsLayer = ServerSettings.layerTest({
       providerInstances: Object.fromEntries(
         testCase.providers.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
@@ -321,12 +300,21 @@ it.effect.each(ROUTING_CASES)("who writes a chat title: $name", (testCase) =>
     });
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
-        routingLayer(
-          testCase.providers,
-          calls,
-          JSON.stringify({ title: "Generated title" }),
-          settingsLayer,
-        ),
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
     const generated = yield* service
@@ -344,74 +332,6 @@ it.effect.each(ROUTING_CASES)("who writes a chat title: $name", (testCase) =>
       expect(testCase.writer).toBeNull();
       expect(TextGeneration.wasNotSent(generated.failure)).toBe(true);
     }
-  }),
-);
-
-it.effect.each([
-  { what: "a Claude plan without extra usage", extraUsage: false, writer: HAIKU },
-  {
-    what: "a Codex plan without extra usage",
-    extraUsage: false,
-    chatDriver: "codex",
-    writer: DEFAULT_TEXT_GENERATION_MODEL,
-  },
-  { what: "a plan with extra usage", extraUsage: true, writer: null },
-  { what: "a plan that does not say", extraUsage: undefined, writer: null },
-  { what: "an API key", extraUsage: false, billing: undefined, writer: null },
-  { what: "a chosen account by API key", extraUsage: false, chosen: "codex", writer: null },
-])("a brief costs nothing extra: $what", ({ extraUsage, writer, ...testCase }) =>
-  Effect.gen(function* () {
-    const calls: ModelSelection[] = [];
-    const billing = "billing" in testCase ? testCase.billing : ("subscription" as const);
-    const usageLimits = {
-      checkedAt: "1970-01-01T00:00:00.000Z",
-      windows: [],
-      ...(extraUsage === undefined ? {} : { extraUsage }),
-    };
-    const providers = [
-      codex({
-        auth: {
-          status: "authenticated",
-          ...(testCase.chatDriver === "codex" ? { billing: "subscription" as const } : {}),
-        },
-        usageLimits,
-      }),
-      claude({
-        auth: { status: "authenticated", ...(billing === undefined ? {} : { billing }) },
-        usageLimits,
-        models: ["claude-opus-5-6", "claude-sonnet-5-6", HAIKU].map((slug) => catalogModel(slug)),
-      }),
-    ];
-    const service = yield* TextGeneration.make.pipe(
-      Effect.provide(
-        routingLayer(
-          providers,
-          calls,
-          JSON.stringify({
-            rules: ["Never push to main"],
-            decisions: [],
-            work: [],
-            done: [],
-            where: [],
-            how: [],
-          }),
-          ServerSettings.layerTest({}),
-        ),
-      ),
-    );
-    const result = yield* service
-      .generateHandoffBrief({
-        cwd: "/tmp",
-        chat: "hello",
-        modelSelection: testCase.chosen === undefined ? null : chatOn("codex", "gpt-6.1-terra"),
-        chatModelSelection:
-          testCase.chatDriver === "codex"
-            ? chatOn("codex", "gpt-6.1-terra")
-            : chatOn("claudeAgent", "claude-opus-5-6"),
-      })
-      .pipe(Effect.result);
-    expect(calls.map(({ model }) => model)).toEqual(writer === null ? [] : [writer]);
-    expect(Result.isSuccess(result)).toBe(writer !== null);
   }),
 );
 

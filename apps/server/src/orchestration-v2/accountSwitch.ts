@@ -161,7 +161,7 @@ function usableAccount(
   return provider;
 }
 
-/** The most a map takes, in the pessimistic units of `handoffBudget`. */
+/** Room for a whole map of the usual size, in the pessimistic units of `handoffBudget`. */
 const MAP_ALLOWANCE = 8_000;
 
 /** Whether a model has room for the map of a chat beside what a person sent in this turn. */

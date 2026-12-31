@@ -118,6 +118,24 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect.each([true, false])(
+    "keeps the percentage of an older policy exact (locked: %s)",
+    (locked) =>
+      Effect.gen(function* () {
+        const policy = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { freshSessionPercent: { value: 70, locked } },
+          }),
+        );
+        assert.deepInclude(policy.settings.applyLocks(policy.settings.defaults), {
+          freshSessionPercent: 70,
+          freshSessionTokenLimit: null,
+        });
+      }),
+  );
+
   it.effect("loads a locked list whose items were written before a field existed", () =>
     Effect.gen(function* () {
       const host = { id: "mac-1", label: "Mac 1", target: "ci@mac-1" };

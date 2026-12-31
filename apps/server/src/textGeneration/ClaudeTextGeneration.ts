@@ -77,15 +77,6 @@ function investigationSettings(
   return deny.length > 0 ? { ...settings, permissions: { deny: [...new Set(deny)] } } : settings;
 }
 
-/**
- * A brief is one long prompt that nobody sends again. Claude Code would keep it in the one-hour
- * prompt cache, which costs twice the input price, and send all of it to a small model for a title.
- */
-const HANDOFF_BRIEF_ENVIRONMENT = {
-  DISABLE_PROMPT_CACHING: "1",
-  CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
-};
-
 const NO_SESSION_PERSISTENCE = "--no-session-persistence";
 // Claude Code before 2.0.63 exits with this on stderr; those runs retry without the flag.
 const NO_SESSION_PERSISTENCE_REJECTED = `error: unknown option '${NO_SESSION_PERSISTENCE}'`;
@@ -376,10 +367,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         { env: claudeEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env:
-          operation === "generateHandoffBrief"
-            ? { ...claudeEnvironment, ...HANDOFF_BRIEF_ENVIRONMENT }
-            : claudeEnvironment,
+        env: claudeEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {

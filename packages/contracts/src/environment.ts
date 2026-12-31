@@ -273,8 +273,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   freshSessionAfterBreak: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshSessionPercent`; older servers ignore it and go on with 80. */
   freshSessionPercent: Schema.optionalKey(Schema.Boolean),
-  /** Server writes briefs for fresh sessions and honors `handoffBrief`; older servers have none. */
-  handoffBrief: Schema.optionalKey(Schema.Boolean),
+  /** Server honors `freshSessionTokenLimit`; older servers go by the percentage alone. */
+  freshSessionTokenLimit: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server stores a scheduled task's `sendMode`; older servers drop it and always queue. */

@@ -1988,6 +1988,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps a percentage from before the limit in tokens exact, and a new one with it", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const stored = fileSystem
+        .readFileString(settingsPath)
+        .pipe(Effect.map((raw) => JSON.parse(raw) as Record<string, unknown>));
+      yield* fileSystem.writeFileString(settingsPath, '{"freshSessionPercent": 70}');
+      const old = yield* serverSettings.getSettings;
+      assert.deepInclude(old, { freshSessionPercent: 70, freshSessionTokenLimit: null });
+
+      yield* serverSettings.updateSettings({ freshSessionTokenLimit: 350_000 });
+      assert.deepInclude(yield* stored, {
+        freshSessionPercent: 70,
+        freshSessionTokenLimit: 350_000,
+      });
+      yield* serverSettings.updateSettings({ freshSessionPercent: 80 });
+      assert.notProperty(yield* stored, "freshSessionTokenLimit");
+      yield* serverSettings.updateSettings({ freshSessionTokenLimit: null });
+      assert.propertyVal(yield* stored, "freshSessionTokenLimit", null);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect.each([
     { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
     { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },

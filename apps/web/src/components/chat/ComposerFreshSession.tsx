@@ -122,10 +122,16 @@ export function afterBreakBannerItem(
 export function contextFullBannerItem(
   {
     percent,
+    fullAtPercent,
+    tokens,
     waitsFor,
     locale,
   }: {
-    readonly percent: number;
+    /** Undefined when the window is unknown. */
+    readonly percent: number | undefined;
+    /** The chosen percentage. Below it the limit in tokens came first, so tokens are shown. */
+    readonly fullAtPercent: number;
+    readonly tokens: string;
     readonly waitsFor: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly locale?: string | undefined;
   },
@@ -141,9 +147,13 @@ export function contextFullBannerItem(
     variant: "info",
     icon: <MapIcon />,
     title:
-      waitsFor.length > 0
-        ? resolve(msg`The context is ${{ percent }}% full`)
-        : resolve(msg`Context ${{ percent }}% full, a fresh session is next`),
+      percent === undefined || percent < fullAtPercent
+        ? waitsFor.length > 0
+          ? resolve(msg`The context holds ${{ tokens }} tokens`)
+          : resolve(msg`${{ tokens }} tokens in the context, a fresh session is next`)
+        : waitsFor.length > 0
+          ? resolve(msg`The context is ${{ percent }}% full`)
+          : resolve(msg`Context ${{ percent }}% full, a fresh session is next`),
     description:
       agents.length > 0
         ? more > 0

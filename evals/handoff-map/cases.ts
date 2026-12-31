@@ -147,7 +147,6 @@ export const withRoutine = (turns: ReadonlyArray<Turn>, routine: ReadonlyArray<T
 export function chatOf(testCase: Pick<Case, "id" | "turns">) {
   const threadId = ThreadId.make(`thread:${testCase.id}`);
   const items: OrchestrationV2TurnItem[] = [];
-  const answers = new Map<RunId, ReadonlyArray<string>>();
   const runs = testCase.turns.map((turn, index) => {
     const runId = RunId.make(`run:${testCase.id}:${index + 1}`);
     const push = (type: string, fields: Record<string, unknown>) => {
@@ -191,11 +190,21 @@ export function chatOf(testCase: Pick<Case, "id" | "turns">) {
         ...(exitCode === 0 ? {} : { status: "failed" }),
       });
     for (const fileName of turn.files) push("file_change", { fileName });
+    if (turn.questions.length > 0) {
+      const byId = (pick: "question" | "answer") =>
+        Object.fromEntries(turn.questions.map((asked, at) => [`q${at}`, asked[pick]]));
+      push("user_input_request", {
+        requestId: `request:${runId}`,
+        questions: [],
+        questionAnswer: {
+          requestId: `request:${runId}`,
+          questionTextById: byId("question"),
+          answers: byId("answer"),
+          attachmentsByQuestionId: {},
+        },
+      });
+    }
     push("assistant_message", { text: turn.reply, streaming: false });
-    answers.set(
-      runId,
-      turn.questions.map(({ question, answer }) => `asked: ${question} -> ${answer}`),
-    );
     return decodeRun({
       id: runId,
       threadId,
@@ -215,5 +224,5 @@ export function chatOf(testCase: Pick<Case, "id" | "turns">) {
       contextHandoffId: null,
     });
   });
-  return { threadId, runs, items, answers };
+  return { threadId, runs, items };
 }

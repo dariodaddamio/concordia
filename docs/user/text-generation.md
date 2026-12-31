@@ -15,8 +15,6 @@ Choose it in **Settings → Chats → Models and names → Text generation model
 
 fx and Kiro cannot write these texts. [Review guides](./source-control.md#review-guides-beta) need Claude or Codex.
 
-The [brief for a fresh session](./portable-handoffs.md#the-brief) uses the model you chose on an eligible account. With no choice, the chat's account uses a small model such as Claude Haiku. A brief is written only when the account's plan covers it.
-
 ## Add a text generator
 
 A direct connection to a model is faster and cheaper than an agent. Choose **Settings → Accounts & limits → Tools → Text generators → Add generator**:

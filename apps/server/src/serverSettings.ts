@@ -25,6 +25,7 @@ import {
   type ServerSettingsPatch,
   type ManagedPolicySummary,
   globalIdleCompaction,
+  keepOwnFreshSessionPercent,
   isSecretReference,
   type SecretReference,
   withIdleCompaction,
@@ -760,7 +761,9 @@ function decodeSettingsFile(
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        keepOwnFreshSessionPercent(
+          managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
@@ -1111,12 +1114,19 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
+      const sparse =
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
-            ),
+            );
+      const sparseSettingsJson = yield* encodeServerSettingsJson(
+        // A percentage alone would read as one from before the limit, which switches it off.
+        Predicate.isObject(sparse) &&
+          "freshSessionPercent" in sparse &&
+          !("freshSessionTokenLimit" in sparse)
+          ? { ...sparse, freshSessionTokenLimit: settings.freshSessionTokenLimit }
+          : sparse,
       );
 
       return yield* writeFileStringAtomically({

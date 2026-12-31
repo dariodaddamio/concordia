@@ -185,6 +185,7 @@ import {
   contextUsedPercent,
   freshSessionTokens,
   sameContextWindow,
+  tokensAfterMove,
 } from "@concordia/shared/contextPressure";
 import { formatModelSlugName, resolveSelectableModel } from "@concordia/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@concordia/shared/projectScripts";
@@ -3277,8 +3278,16 @@ export default function ChatView(props: ChatViewProps) {
   )?.modelSelection;
   // The server decides when the message arrives; this mirrors its rules for an ordinary one.
   // Another model can have another window, so nothing is promised for it.
-  const freshSessionStart = { percent: settings.freshSessionPercent, driver: selectedProvider };
-  const contextFullPercent =
+  const freshSessionStart = {
+    percent: settings.freshSessionPercent,
+    tokenLimit: settings.freshSessionTokenLimit,
+    driver: selectedProvider,
+    movedTokens:
+      serverProjection == null
+        ? undefined
+        : tokensAfterMove(serverProjection, activeProviderThread),
+  };
+  const contextFull =
     settings.freshSessionWhenFull &&
     contextIsFull(activeContextWindow, freshSessionStart) &&
     !isWorking &&
@@ -3290,9 +3299,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelection != null &&
     lastStartedSelection !== undefined &&
     pendingHandoffSelection.instanceId === lastStartedSelection.instanceId &&
-    sameContextWindow(lastStartedSelection, pendingHandoffSelection)
-      ? contextUsedPercent(activeContextWindow)
-      : undefined;
+    sameContextWindow(lastStartedSelection, pendingHandoffSelection);
   const [fullHistoryThreadKeys, setFullHistoryThreadKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -3307,8 +3314,7 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   // A full context ends the session either way, so there only its own notice shows.
-  const freshAfterBreak =
-    idleDeadlinePassed && startsFreshOnReturn && contextFullPercent === undefined;
+  const freshAfterBreak = idleDeadlinePassed && startsFreshOnReturn && !contextFull;
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
   const canRunThreadCommand =
     activePendingApproval === null && pendingUserInputs.length === 0 && !queuedRunEdit.isEditing;
@@ -3470,11 +3476,18 @@ export default function ChatView(props: ChatViewProps) {
                 messages,
               ),
             ]
-          : contextFullPercent !== undefined && (resumeCompactionTokens === null || keepFullHistory)
+          : contextFull &&
+              activeContextWindow &&
+              (resumeCompactionTokens === null || keepFullHistory)
             ? [
                 contextFullBannerItem(
                   {
-                    percent: contextFullPercent,
+                    percent: contextUsedPercent(activeContextWindow),
+                    fullAtPercent: settings.freshSessionPercent,
+                    tokens: formatContextWindowTokens(
+                      activeContextWindow.usedTokens,
+                      formattingLocale,
+                    ),
                     waitsFor: workHoldingSession(
                       pendingBackgroundTasks,
                       serverProjection?.subagents ?? [],

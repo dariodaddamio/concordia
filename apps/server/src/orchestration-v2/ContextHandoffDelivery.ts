@@ -53,6 +53,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
+    /** Tokens the model holds; a large window gets a larger map. */
+    readonly window?: number | undefined;
     readonly deferInline?: boolean;
     /** Read only when a map is sent; without it the map says its live parts were not read. */
     readonly mapState?: (
@@ -81,6 +83,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
     const totalBudget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     const mapped = pending.findLast((handoff) => handoff.map !== undefined);
+    // An older full handoff of the same chat holds nothing the newest one lacks.
+    const coveredByMap = (handoff: OrchestrationV2ContextHandoff) =>
+      handoff.map !== undefined && handoff.map.sourceThreadId === mapped?.map?.sourceThreadId;
     // Long messages can leave even the shortest map over a small budget; the selection goes lower.
     const map =
       mapped?.map === undefined
@@ -89,11 +94,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             facts: mapped.map,
             live: input.mapState === undefined ? UNKNOWN_LIVE_STATE : yield* input.mapState(mapped),
             budget: totalBudget,
+            // Other handoffs need the room that a larger map would take.
+            window: pending.every(coveredByMap) ? input.window : undefined,
             finish: quoteSlashCommands,
           }) ?? undefined);
-    // An older full handoff of the same chat holds nothing the newest one lacks.
     const inMap = (handoff: OrchestrationV2ContextHandoff) =>
-      map !== undefined && handoff.map?.sourceThreadId === mapped?.map?.sourceThreadId;
+      map !== undefined && coveredByMap(handoff);
     const selecting = pending.filter((handoff) => !inMap(handoff));
     const budget = map === undefined ? totalBudget : totalBudget - historyCost([], map.text);
     let coverage = selecting

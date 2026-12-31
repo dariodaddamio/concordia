@@ -298,14 +298,10 @@ Reason: the context was nearly full
 Turns covered: 3 (1 to 3)
 
 ## The owner's messages
-[owner's message 1, turn 1]
-Add delivery days to the shop
-
-[owner's message 2, turn 2]
-Show the next two possible days
-
-[owner's message 3, turn 3]
-Put the same days in the confirmation email`;
+Word for word, in order: [number, turn].
+[1, turn 1] Add delivery days to the shop
+[2, turn 2] Show the next two possible days
+[3, turn 3] Put the same days in the confirmation email`;
 
 function FullChatsCard() {
   const gt = useGT();

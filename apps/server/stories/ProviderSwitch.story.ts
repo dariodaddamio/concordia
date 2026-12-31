@@ -8,9 +8,7 @@ import {
   RuntimeRequestId,
 } from "@concordia/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -729,7 +727,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       Story.when(Thread.send(t, "Now ship it")),
       Story.turnStarts(
         t,
-        /t1 owner's answer: When may the export move\? -> Only in January[\s\S]*decided, on the chat's board: Which format\? -> CSV\n/,
+        /### Answered\n(?=[\s\S]*decided \(question_board id 1\): Which format\? -> CSV\n)[\s\S]*t1 agent asked: When may the export move\? -> owner: Only in January\n(?![\s\S]*Only in January)/,
       ),
       Story.emit(Provider.turnCompleted(t)),
     );
@@ -739,7 +737,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     const t = Thread.ref("nearly-full");
     let sent = "";
     const mapThenMessage =
-      /^# Handoff map[\s\S]*85% full[\s\S]*drops rows of XLSX[\s\S]*- tool mcp__tracker__create_issue\n- answered the owner \(question_board id 2\): Which importer\? -> Ours\n[\s\S]*## Open items[\s\S]*question without an answer \(question_board id 1\): Is CSV safe\?[\s\S]*board: 1 answered, 0 decided[\s\S]*Before you act on a request, search this chat once[\s\S]*User message:\nNow add the header$/;
+      /^# Handoff map[\s\S]*85% full[\s\S]*drops rows of XLSX[\s\S]*### Open\n- t1 owner asked \(question_board id 1\): Is CSV safe\? \[no answer\]\n### Answered\n- t1 owner asked \(question_board id 2\): Which importer\? -> Ours\n[\s\S]*- tool mcp__tracker__create_issue\n[\s\S]*Before you act on a request, search this chat once[\s\S]*User message:\nNow add the header$/;
     // Keeps the prompt the provider got, to compare it with what the chat shows.
     const capture = Object.assign(new RegExp(mapThenMessage), {
       test: (text: string) => {
@@ -785,58 +783,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     );
   });
 
-  it.effect.each([
-    { what: "takes the brief that is ready", ready: true },
-    { what: "does not wait for a brief that is still being written", ready: false },
-  ])("$what when the context is full", ({ ready }) => {
-    const t = Thread.ref("full-with-brief");
-    const asked = Deferred.makeUnsafe<void>();
-    return Effect.gen(function* () {
-      yield* Story.make({
-        name: "full-with-brief",
-        defaultModel: codexModel,
-        providers: { codex: { driver: "codex" } },
-        textGeneration: {
-          generateHandoffBrief: () =>
-            Deferred.done(asked, Exit.void).pipe(
-              Effect.andThen(
-                ready
-                  ? Effect.succeed({
-                      brief: {
-                        rules: ["Amounts are in cents"],
-                        decisions: [],
-                        work: [],
-                        done: [],
-                        where: [],
-                        how: [],
-                      },
-                      modelSelection: codexModel,
-                    })
-                  : Effect.never,
-              ),
-            ),
-        },
-      })(
-        Story.runningTurn(t, "Export the invoices"),
-        ...["May", "June", "July"].map((month) =>
-          Story.emit(Provider.assistantMessage(t, `${month} has a file. `.repeat(1_000))),
-        ),
-        Story.emit(Provider.contextUsage(t, { usedTokens: 170_000, maxTokens: 200_000 })),
-        Story.emit(Provider.turnCompleted(t)),
-        ready ? Story.briefSaved() : [],
-        Story.when(Thread.send(t, "Now add the header")),
-        Story.turnStarts(
-          t,
-          ready
-            ? /^# Handoff map[\s\S]*\n## Brief, written by [^\n]+ up to turn 1\n[\s\S]*- Amounts are in cents\n[\s\S]*Now add the header$/
-            : /^# Handoff map(?![\s\S]*## Brief)[\s\S]*Now add the header$/,
-        ),
-        Story.emit(Provider.turnCompleted(t)),
-      );
-      yield* Deferred.await(asked);
-    });
-  });
-
   it.effect("keeps a nearly full session while the setting is off", () => {
     const t = Thread.ref("nearly-full-off");
     return Story.make({
@@ -851,6 +797,35 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       Story.when(Thread.send(t, "Go on")),
       Story.turnStarts(t, /^Go on$/),
       Story.emit(Provider.turnCompleted(t)),
+    );
+  });
+
+  it.effect("moves at the limit in tokens, and not again before the new session has grown", () => {
+    const t = Thread.ref("token-limit");
+    const turn = (text: string, prompt: RegExp, usedTokens: number) => [
+      Story.when(Thread.send(t, text)),
+      Story.turnStarts(t, prompt),
+      Story.emit(Provider.contextUsage(t, { usedTokens, maxTokens: 1_000_000 })),
+      Story.emit(Provider.turnCompleted(t)),
+    ];
+    return Story.make({
+      name: "token-limit",
+      defaultModel: codexModel,
+      settings: { freshSessionTokenLimit: 350_000 },
+      providers: { codex: { driver: "codex" } },
+    })(
+      Story.runningTurn(t, "Read every log"),
+      Story.emit(Provider.contextUsage(t, { usedTokens: 340_000, maxTokens: 1_000_000 })),
+      Story.emit(Provider.turnCompleted(t)),
+      ...turn("Go on", /^Go on$/, 350_000),
+      ...turn("And now", /^# Handoff map[\s\S]*And now$/, 360_000),
+      // The numbers a later comparison needs cannot be had afterwards.
+      Story.projection(t, ({ contextHandoffs }) => {
+        assert.deepInclude(contextHandoffs[0]?.made, { limitTokens: 350_000 });
+        assert.isAbove(contextHandoffs[0]?.delivery?.mapTokens ?? 0, 0);
+      }),
+      ...turn("Still there", /^Still there$/, 420_000),
+      ...turn("The last", /^# Handoff map[\s\S]*The last$/, 90_000),
     );
   });
 
@@ -1143,48 +1118,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(Provider.turnCompleted(t)),
         Story.when(Thread.send(t, "And the footer")),
         Story.turnStarts(t, /^And the footer$/),
-        Story.emit(Provider.turnCompleted(t)),
-      );
-    });
-
-    it.effect("takes the brief that was written while the chat was quiet", () => {
-      const t = Thread.ref("quiet-brief");
-      return Story.make({
-        name: "quiet-brief",
-        defaultModel: claudeModel,
-        providers: { claude },
-        textGeneration: {
-          generateHandoffBrief: () =>
-            Effect.succeed({
-              brief: {
-                rules: ["Amounts are in cents"],
-                decisions: [],
-                work: [],
-                done: [],
-                where: [],
-                how: [],
-              },
-              modelSelection: claudeModel,
-            }),
-        },
-      })(
-        Story.runningTurn(t, "Export the invoices"),
-        ...["May", "June", "July"].map((month) =>
-          Story.emit(Provider.assistantMessage(t, `${month} has a file. `.repeat(1_000))),
-        ),
-        Story.emit(Provider.contextUsage(t, large)),
-        Story.emit(Provider.turnCompleted(t)),
-        Story.advance("2 minutes"),
-        Story.sweepLimits(),
-        Story.advance("64 minutes"),
-        Story.sweepLimits(),
-        Story.briefSaved(),
-        Story.advance("2 hours"),
-        Story.when(Thread.send(t, "Now add the header")),
-        Story.turnStarts(
-          t,
-          /quiet for 3 hours[\s\S]*\n## Brief, written by [^\n]+ up to turn 1\n[\s\S]*- Amounts are in cents\n/,
-        ),
         Story.emit(Provider.turnCompleted(t)),
       );
     });

@@ -1,6 +1,6 @@
 # How a fresh session gets its map
 
-A chat goes on in a fresh session when it gets too full, after a long break, or on another account. Codex accounts that [share their sessions](./providers-codex.md#share-sessions-between-accounts) need none of this. The new agent then gets a map: a summary that Concordia builds from the saved chat. On eligible accounts, a small model can add a [brief](#the-brief) to it.
+A chat goes on in a fresh session when it gets too full, after a long break, or on another account. Codex accounts that [share their sessions](./providers-codex.md#share-sessions-between-accounts) need none of this. The new agent then gets a map: a summary that Concordia builds from the saved chat. No model writes any part of it.
 
 ![An open map in a chat](./images/handoff-map.webp)
 
@@ -8,14 +8,24 @@ A line in the chat marks the place and says why. Click **Map** on it to read wha
 
 ## What the map holds
 
-- Your first two and last eight messages, word for word
-- What was settled earlier: your rules, your answers on question cards, and what was refused, put on hold or finished
-- The last three turns in which the agent did something: its reply, changed files, commits, pushes, your answers, and what failed
-- Tasks, open questions, waiting messages, the newest decisions on the board and the last error
+- Your messages, word for word and in order. If there is not enough room, a long paste keeps its beginning and its end. If that is not enough, the first two and the last four stay, then those that refuse or rule something, then the newest.
+- [Questions and answers](#questions-and-answers) of the whole chat, the open ones first
+- What was settled earlier, as far as no other part says it: rules, and what was refused, put on hold or finished
+- The last three turns in which the agent did something: its reply, changed files, commits, pushes, and what failed
+- The agent's final reply of earlier turns, as many as fit. The oldest are left out first.
+- Tasks, waiting approvals and messages, failing checks and the last error
 - The Git branch and the files the chat changed
 - Background commands, child agents and dev servers
 - Commands that pushed, deployed or sent something, so that the agent checks before it repeats them
-- One line for each turn. The agent can read any turn in full.
+- One line for each turn. In a long chat, the map names the turns it does not list. The agent can read any turn in full.
+
+### Questions and answers
+
+This part holds what the agent asked you on question cards and at the end of its replies, what you asked it, and what stands on the chat's board. Each question has its turn and a piece of the answer, copied word for word.
+
+Concordia copies here and does not judge. For a question that you typed, it shows the part of the reply that is closest to it, but not whether that answers it. For a question at the end of a reply, it shows your next message. A question counts as open if nobody answered the card or the entry on the board, or if the turn failed, was interrupted or ended without a reply. If you ask the same thing again, the map shows it once with the newest reply.
+
+A question is recognized by its question mark, in every language. Without one, Concordia looks for words such as "why" or "how" in the languages of the app, and can miss some.
 
 ### What the agent looks up
 
@@ -29,36 +39,24 @@ The search needs Concordia's tools. OpenCode on a server that you run yourself d
 
 ### How large a map is
 
-A map has at most about 8,000 tokens and says what was left out. For what was settled earlier, it reads at most the newest 200 replies of the agent. It leaves out attachments, the agent's reasoning and command output, except the end of the output of a command that failed. In a chat with hundreds of turns, repeat an important rule in your next message.
+A map has at most about 16,000 tokens if the model's context holds 400,000 tokens or more, and about 8,000 otherwise. It is smaller when your message or the instructions need the room. Your messages and the questions with their answers go first, the agent's replies get what is left. In a very long chat, a part of the room stays reserved for the agent's newest replies, because they say where the work stands.
 
-## The brief
+The map always says how many messages, questions and replies it leaves out, and how the agent can read them. It never holds attachments, the agent's reasoning or the output of a command, except the last words of one that failed. Every map is made from the saved chat itself, never from an earlier map, so nothing gets shorter each time a chat moves on.
 
-Shortly before a chat moves on, a model writes a brief of at most 1,700 words: your standing rules, decisions and what was rejected, where each topic stands, what is done, where things are, and how the work is done here with the errors and results so far. It has its own part in the map, with the model's name and the last turn it knows. The agent is told that nobody checked it and that the rest of the map wins.
-
-- **When:** after a turn, once the context is within 10 points of where a fresh session starts, or a meter of the account reaches 90% and you have another account. Also about five minutes before [a break](#when-you-come-back-after-a-break) would end the session. It is written again after five more turns; in a quiet chat, turns that a schedule started do not count.
-- **Who writes:** a small model on the chat's account, such as Claude Haiku, or [the model you chose for short texts](./text-generation.md).
-- **What it reads:** messages, your answers, and the commands of the current session with the end of their output. Concordia hides what looks like a password or key first, but cannot know every form of one.
-- **What it costs:** usually 50,000 to 80,000 tokens, at most about 110,000. They count toward that account's limit.
-
-If Concordia was closed while a chat went quiet, it writes the brief about a minute after the next start: for at most five chats, the newest first, from the last three days. Settled and archived chats get none.
-
-The brief is on by default. Concordia sends the code-built map on its own when:
-
-- the brief is still being written, failed, or timed out
-- the account can cost extra, such as with an API key or extra usage, or does not say. Today only Claude and Codex plans say so.
-- the chat is so short that the map holds nearly all of it
-- the fresh session starts after an error, long before the context is full
-- you change the account or the model yourself before a brief was due
-
-To turn it off, use **Settings → Accounts & limits → Brief for the fresh session**.
+For what was settled and for questions at the end of a reply, Concordia reads only the newest 200 replies. In a chat with hundreds of turns, repeat an important rule in your next message.
 
 ## When the context is nearly full
 
-Your next message starts a fresh session when the context is 80% full. A notice above the message box says so before you send. It never happens during a turn or while a question is open.
+Your next message starts a fresh session when the context is 80% full or holds 350,000 tokens, whichever comes first. A context of 200,000 tokens reaches the 80% first, one of a million the 350,000. A notice above the message box says so before you send. It never happens during a turn or while a question is open.
 
 If background work runs, Concordia waits until about 92%. Commands that Claude started end with the old session, and the map tells the agent. Agents that do not report how full they are keep their session.
 
-To turn this off, use **Settings → Accounts & limits → Fresh session when the context is full**. **Context counts as full at** below it changes the 80%, from 30% to 90%. A lower number makes each message cheaper, but the agent forgets details sooner. Codex starts a fresh session at 81% at the latest.
+To turn this off, use **Settings → Accounts & limits → Fresh session when the context is full**. Two settings below it change the point:
+
+- **Context counts as full at** changes the 80%, from 30% to 90%. A lower number makes each message cheaper, but the agent relies on the map more often. Codex starts a fresh session at 81% at the latest.
+- **Context limit in tokens** changes the 350,000 or switches it off. Every step of an agent reads the whole context again, so a very large one uses up your limits faster. After a move, a session first grows by at least 50,000 tokens before this limit moves it again.
+
+If you had chosen a percentage before version 1.0.1, it stays exactly as it was, and the limit in tokens is off until you turn it on.
 
 ### What still compacts a chat
 

@@ -74,15 +74,17 @@ export function deniedBy(
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
-/** Links were once a setting; a policy that locked it off still switches them off. */
-const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
-  const retired = document.settings?.linkedEnvironmentsEnabled;
-  if (retired === undefined) return document;
-  const { linkedEnvironmentsEnabled: _retired, ...settings } = document.settings ?? {};
+/**
+ * Links were once a setting; a policy that locked it off still switches them off. A model once wrote
+ * a brief for a fresh session; none does now, so a policy about it holds whatever it says.
+ */
+const withoutRetiredSettings = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  if (document.settings === undefined) return document;
+  const { linkedEnvironmentsEnabled: links, handoffBrief: _brief, ...settings } = document.settings;
   return {
     ...document,
     settings,
-    ...(retired.locked && retired.value === false
+    ...(links?.locked && links.value === false
       ? { limits: { linkedEnvironments: false, ...document.limits } }
       : {}),
   };
@@ -93,7 +95,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   input: ManagedPolicyDocument | undefined,
 ) {
-  const document = input === undefined ? undefined : withRetiredLinksSetting(input);
+  const document = input === undefined ? undefined : withoutRetiredSettings(input);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,

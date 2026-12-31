@@ -63,7 +63,7 @@ const once = (model: string, prompt: string, schema: Schema.Top) =>
       {
         cwd: folder,
         stdio: ["pipe", "pipe", "pipe"],
-        // As the server writes a brief: no prompt is read twice, so none is kept.
+        // No prompt is read twice, so none is kept.
         env: {
           ...process.env,
           DISABLE_PROMPT_CACHING: "1",

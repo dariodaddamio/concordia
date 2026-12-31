@@ -342,6 +342,18 @@ export function makeManagedSettings(
     });
   }
 
+  // A policy about the percentage alone keeps it exact, as a settings file does.
+  if (
+    Object.hasOwn(settings, "freshSessionPercent") &&
+    !Object.hasOwn(settings, "freshSessionTokenLimit")
+  ) {
+    (settings.freshSessionPercent!.locked ? locks : defaults).push({
+      path: "freshSessionTokenLimit",
+      segments: ["freshSessionTokenLimit"],
+      value: null,
+    });
+  }
+
   for (const lock of locks) {
     const unheld = OVERRIDDEN_BY.find(
       ([overridden, by]) =>

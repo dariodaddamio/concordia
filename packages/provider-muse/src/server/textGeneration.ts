@@ -24,7 +24,6 @@ import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalo
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@concordia/provider-core/server/textGeneration";
 import {
-  generatedHandoffBrief,
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
@@ -33,7 +32,6 @@ import {
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
-  buildHandoffBriefPrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
 } from "@concordia/provider-core/server/textGenerationPrompts";
@@ -397,19 +395,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
-  const generateHandoffBrief: ProviderTextGeneration["generateHandoffBrief"] = Effect.fn(
-    "MuseTextGeneration.generateHandoffBrief",
-  )(function* (input) {
-    const generated = yield* runMuseJson({
-      operation: "generateHandoffBrief",
-      ...buildHandoffBriefPrompt(input),
-      modelSelection: input.modelSelection,
-    });
-    return {
-      brief: yield* generatedHandoffBrief(generated),
-      modelSelection: input.modelSelection,
-    };
-  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -418,7 +403,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
-    generateHandoffBrief,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 });

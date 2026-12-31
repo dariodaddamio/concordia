@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import packageJson from "../../package.json" with { type: "json" };
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 
 import {
@@ -93,6 +94,8 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+    /** Where the context of the session that ends counts as full. */
+    readonly limitTokens?: number | undefined;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -467,6 +470,13 @@ function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
   return text === item.text ? item : { ...item, text };
 }
 
+/**
+ * How the map of a fresh session was made. Give it a new name whenever what a map holds changes, so
+ * that `scripts/handoff-comparison.ts` keeps the ways apart.
+ */
+const HANDOFF_WAY = { map: "map-1.0.1" } as const;
+const made = (way: string) => ({ concordiaVersion: packageJson.version, way });
+
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
     const observe = yield* HistoryReads.HistoryReads;
@@ -530,6 +540,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             omittedItems: selected.omittedItems,
             omittedItemIds: selected.omittedItemIds,
           },
+          made: made("manual_context"),
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,
@@ -601,6 +612,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             omittedItems: selected.omittedItems,
             omittedItemIds: selected.omittedItemIds,
           },
+          made: made("fork_delta_summary"),
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,
@@ -626,6 +638,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+      readonly limitTokens?: number | undefined;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -705,6 +718,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           omittedItemIds: selected.omittedItemIds,
         },
         ...(map === undefined ? {} : { map }),
+        made: {
+          ...made(map === undefined ? input.strategy : HANDOFF_WAY.map),
+          ...(input.limitTokens === undefined ? {} : { limitTokens: input.limitTokens }),
+        },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
@@ -747,6 +764,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           parentThreadId: input.parentThreadId,
           digest: input.parentItems,
         }),
+        made: made("manual_context"),
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
         updatedAt: input.createdAt,

@@ -50,19 +50,18 @@ and permission claims match what the protocol can enforce.
   reach many companies belongs in `MULTI_COMPANY_DRIVERS`
   ([accountTextModel.ts](../../packages/shared/src/accountTextModel.ts)). Do not add a fallback to
   another account: fail, and let the caller use what works without a model.
-- **A text nobody asked for may never add to a bill.** The brief for a fresh session is written on
-  Concordia's own initiative, so it needs an account that says its plan covers everything
-  (`paidByPlan`), even when the person chose the model. No switch waits for it either: the handoff
-  takes what is stored at that moment, because a slow or failed model must not hold up a message.
-  Without an explicit selection, use the small model on the chat's account. The brief shares the
-  release map's byte cap. The renderer reduces the index and older turns before cutting the
-  brief, and gives the owner's exact messages priority over all three.
-- **When a brief is due before a break mirrors when the break ends the session.** `quietBriefDue` in
-  the brief service and `readContextFull` in turn start ask the same questions at different times. A
-  condition added to one alone pays for briefs nobody gets, or loses them.
-- **Command output reaches the brief's writer only through `redactCommandText`,** which runs before
-  the text is cut, so that a cut cannot split a key into something the patterns miss. Output is also
-  foreign text: it is labelled as such, and the prompt takes no rule or decision from it.
+- **No model writes any part of a handoff map.** A model's summary of the chat once took more room
+  than the owner's own words, and a reader could not tell its mistakes from facts. Code copies word
+  for word and says what it cannot know: whether a reply really answers a typed question, for
+  example. The owner's messages get their room before agent replies and command output, and each
+  answer stands in one place of the map. Every map is built from the saved chat, never from an
+  earlier map: a text that is shortened each time a chat moves on loses what nobody saw go.
+- **The point of a move is a share and a number of tokens, whichever comes first.** On a window of
+  200,000 tokens an earlier move cost more than it saved, because a move writes the instructions,
+  the map and what the agent reads back anew. On a window of a million, rereading a large context
+  at every step costs more than that. A share alone cannot fit both. Server and clients must ask
+  [contextPressure.ts](../../packages/shared/src/contextPressure.ts), or the notice promises a move
+  that does not happen.
 - **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
   not fake a mode by auto-answering approvals in Concordia. Unoffered stored modes fall back to Supervised.
   Pass native approval and question option IDs through unchanged, and ensure every request can be

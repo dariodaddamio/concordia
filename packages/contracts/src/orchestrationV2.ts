@@ -1657,7 +1657,9 @@ const HandoffMapExcerpt = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
   text: Schema.String,
-  /** Length of the original text; larger than `text` when it was cut. */
+  /** The end of a long text whose middle was not kept. Absent when `text` is all, and in older handoffs. */
+  end: Schema.optional(Schema.String),
+  /** Length of the original text; larger than `text` and `end` when something was not kept. */
   length: NonNegativeInt,
 });
 
@@ -1671,6 +1673,12 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
   lastMessages: Schema.Array(HandoffMapExcerpt),
   messageCount: NonNegativeInt,
   lastReply: Schema.NullOr(HandoffMapExcerpt),
+  /** The last words of the turns before `recentTurns`, oldest first. Absent in older handoffs. */
+  replies: Schema.optional(
+    Schema.Array(Schema.Struct({ ...HandoffMapExcerpt.fields, turnItemId: TurnItemId })),
+  ),
+  /** How many turns before `recentTurns` ended with a reply. */
+  replyCount: Schema.optional(NonNegativeInt),
   lastError: Schema.NullOr(HandoffMapExcerpt),
   /** The newest turns that did something, oldest first. Absent in handoffs from before it was kept. */
   recentTurns: Schema.optional(
@@ -1703,9 +1711,50 @@ export const OrchestrationV2HandoffMapFacts = Schema.Struct({
         turn: Schema.NullOr(PositiveInt),
         by: Schema.Literals(["owner", "answer", "agent"]),
         text: Schema.String,
+        /** The item it stands in, so that a map does not quote it twice. */
+        itemId: Schema.optional(TurnItemId),
       }),
     ),
   ),
+  /**
+   * The owner's messages between `firstMessages` and `lastMessages`, oldest first, with their place
+   * among all of them. A higher weight stays longer. Absent in older handoffs.
+   */
+  middleMessages: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...HandoffMapExcerpt.fields,
+        number: PositiveInt,
+        weight: NonNegativeInt,
+      }),
+    ),
+  ),
+  /** What both sides asked, oldest first. Absent in older handoffs. */
+  questions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        /** On a card, typed by the owner, or in the last words of an agent's reply. */
+        asked: Schema.Literals(["card", "owner", "reply"]),
+        turn: Schema.NullOr(PositiveInt),
+        threadId: ThreadId,
+        itemId: TurnItemId,
+        messageId: Schema.optional(MessageId),
+        question: Schema.String,
+        /** Nobody answered it: the reason. */
+        open: Schema.optional(Schema.String),
+        /** Absent in one that is not open when the reply was not read. */
+        answer: Schema.optional(Schema.String),
+        /** The item the answer stands in, and whether `answer` is all of it. */
+        answerItemId: Schema.optional(TurnItemId),
+        whole: Schema.optional(Schema.Literal(true)),
+        /** The first turn that asked nearly the same. */
+        since: Schema.optional(PositiveInt),
+        smallTalk: Schema.optional(Schema.Literal(true)),
+      }),
+    ),
+  ),
+  /** All of them, also those that `questions` does not hold. */
+  questionCount: Schema.optional(NonNegativeInt),
   index: Schema.Array(
     Schema.Struct({
       turn: Schema.NullOr(PositiveInt),
@@ -1778,6 +1827,16 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       itemIds: Schema.Array(TurnItemId),
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
       mapTokens: Schema.optional(NonNegativeInt),
+    }),
+  ),
+  /** To compare ways of going on from one's own use. Absent in handoffs from before 1.0.1. */
+  made: Schema.optional(
+    Schema.Struct({
+      concordiaVersion: Schema.String,
+      /** A name of `HANDOFF_WAY` or a strategy; any string, so that a later way stays readable. */
+      way: Schema.String,
+      /** Where the context counted as full. Absent when nothing measured the session that ended. */
+      limitTokens: Schema.optional(NonNegativeInt),
     }),
   ),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),

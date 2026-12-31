@@ -316,7 +316,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       freshSessionAfterBreak: true,
       freshSessionPercent: true,
-      handoffBrief: true,
+      freshSessionTokenLimit: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,

@@ -1,5 +1,11 @@
 #!/usr/bin/env node
-/** Prints how a handoff map and the message selection it replaces answer questions about six chats. */
+/**
+ * Prints how a handoff map and the message selection it replaces answer questions about six chats.
+ * With `--db <statev2.sqlite> --thread <id> [--through-turn <n>]` it prints the map of one real chat
+ * and the size of its parts instead. That needs no server, calls no model and writes nothing.
+ */
+import * as NodeUtil from "node:util";
+
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffByteCap,
@@ -20,6 +26,7 @@ import { ProviderInstanceId } from "@concordia/contracts";
 import { historyRedaction } from "../src/orchestration-v2/historyRedaction.ts";
 import { saysSettled, sentencesOf } from "../src/orchestration-v2/passageRanking.ts";
 import { buildHandoffChat, HANDOFF_CHATS } from "../testkit/HandoffMapChats.ts";
+import { mapOfSavedChat } from "./handoffMapOfSavedChat.ts";
 
 type Chat = ReturnType<typeof buildHandoffChat>;
 
@@ -35,6 +42,31 @@ const live: HandoffMapLiveState = {
   openItems: { lines: [] },
   recent: { turns: [] },
 };
+
+const { values: options } = NodeUtil.parseArgs({
+  options: {
+    print: { type: "string", multiple: true },
+    db: { type: "string" },
+    thread: { type: "string" },
+    "through-turn": { type: "string" },
+  },
+});
+
+/** Characters of each part of a map, by its heading. */
+const partSizes = (text: string) =>
+  text.split(/^(?=## )/mu).map((part) => ({
+    name: part.startsWith("## ") ? part.slice(3, part.indexOf("\n")) : "Head",
+    chars: part.length,
+  }));
+const sizeTable = (text: string) =>
+  [
+    "| Part | Characters | Share |",
+    "| --- | ---: | ---: |",
+    ...partSizes(text).map(
+      ({ name, chars }) => `| ${name} | ${chars} | ${Math.round((chars / text.length) * 100)}% |`,
+    ),
+    `| All, ${Buffer.byteLength(text)} bytes | ${text.length} | |`,
+  ].join("\n");
 
 function mapOf(chat: Chat) {
   const facts = handoffMapFacts({
@@ -76,10 +108,10 @@ const readTurn = (chat: Chat, turn: number) => {
 
 function answerInMap(chat: Chat, text: string, question: Chat["questions"][number]) {
   if (question.answer.test(text)) return "in the text";
-  // Reachable only when an index line names the topic, and that one turn holds the answer.
-  const lines = text.slice(text.indexOf("## Index of turns")).split("\n");
+  // Reachable only when a message or an index line names the topic, and that turn holds the answer.
+  const lines = text.split("\n");
   const found = lines.some((line) => {
-    const turn = /^(\d+)\. /u.exec(line)?.[1];
+    const turn = /^(?:(\d+)\. |\[\d+, turn (\d+)\])/u.exec(line)?.slice(1).find(Boolean);
     return (
       turn !== undefined &&
       question.topic.test(line) &&
@@ -102,48 +134,61 @@ function answerInSelection(chat: Chat, text: string, question: Chat["questions"]
   return holds ? "one call, by bare ID" : "lost";
 }
 
-const rows: string[] = [
-  "| Chat | Turns | Question | Map | Today |",
-  "| --- | ---: | --- | --- | --- |",
-];
-const sizes: string[] = [
-  "| Chat | Turns | Map tokens | Today tokens | Map build ms (median of 5) |",
-  "| --- | ---: | ---: | ---: | ---: |",
-];
-const totals = { map: 0, mapText: 0, today: 0, todayText: 0, asked: 0 };
-for (const script of HANDOFF_CHATS) {
-  const chat = buildHandoffChat(script);
-  const times = Array.from({ length: 5 }, () => {
-    const start = performance.now();
-    mapOf(chat);
-    return performance.now() - start;
-  }).toSorted((a, b) => a - b);
-  const map = mapOf(chat);
-  const selection = selectionOf(chat);
-  sizes.push(
-    `| ${chat.name} | ${chat.turns} | ${map.tokens} | ${estimateTextTokens(selection)} | ${times[2]!.toFixed(1)} |`,
-  );
-  for (const question of chat.questions) {
-    const fromMap = answerInMap(chat, map.text, question);
-    const today = answerInSelection(chat, selection, question);
-    totals.asked++;
-    if (fromMap !== "lost") totals.map++;
-    if (fromMap === "in the text") totals.mapText++;
-    if (today !== "lost") totals.today++;
-    if (today === "in the text") totals.todayText++;
-    rows.push(
-      `| ${chat.name} | ${chat.turns} | ${question.kind}: ${question.question} | ${fromMap} | ${today} |`,
+function reportExamples() {
+  const rows: string[] = [
+    "| Chat | Turns | Question | Map | Today |",
+    "| --- | ---: | --- | --- | --- |",
+  ];
+  const sizes: string[] = [
+    "| Chat | Turns | Map tokens | Today tokens | Map build ms (median of 5) |",
+    "| --- | ---: | ---: | ---: | ---: |",
+  ];
+  const totals = { map: 0, mapText: 0, today: 0, todayText: 0, asked: 0 };
+  for (const script of HANDOFF_CHATS) {
+    const chat = buildHandoffChat(script);
+    const times = Array.from({ length: 5 }, () => {
+      const start = performance.now();
+      mapOf(chat);
+      return performance.now() - start;
+    }).toSorted((a, b) => a - b);
+    const map = mapOf(chat);
+    const selection = selectionOf(chat);
+    sizes.push(
+      `| ${chat.name} | ${chat.turns} | ${map.tokens} | ${estimateTextTokens(selection)} | ${times[2]!.toFixed(1)} |`,
     );
+    for (const question of chat.questions) {
+      const fromMap = answerInMap(chat, map.text, question);
+      const today = answerInSelection(chat, selection, question);
+      totals.asked++;
+      if (fromMap !== "lost") totals.map++;
+      if (fromMap === "in the text") totals.mapText++;
+      if (today !== "lost") totals.today++;
+      if (today === "in the text") totals.todayText++;
+      rows.push(
+        `| ${chat.name} | ${chat.turns} | ${question.kind}: ${question.question} | ${fromMap} | ${today} |`,
+      );
+    }
+    if (options.print?.includes(chat.name))
+      process.stdout.write(`${map.text}\n\n${sizeTable(map.text)}\n\n`);
   }
-  if (process.argv.includes(`--print=${chat.name}`)) process.stdout.write(`${map.text}\n\n`);
+  process.stdout.write(
+    `${[
+      ...rows,
+      "",
+      ...sizes,
+      "",
+      `Map: ${totals.map} of ${totals.asked} answered or one call away (${totals.mapText} in the text).`,
+      `Today: ${totals.today} of ${totals.asked} (${totals.todayText} in the text).`,
+    ].join("\n")}\n`,
+  );
 }
-process.stdout.write(
-  `${[
-    ...rows,
-    "",
-    ...sizes,
-    "",
-    `Map: ${totals.map} of ${totals.asked} answered or one call away (${totals.mapText} in the text).`,
-    `Today: ${totals.today} of ${totals.asked} (${totals.todayText} in the text).`,
-  ].join("\n")}\n`,
-);
+
+if (options.db === undefined) reportExamples();
+else {
+  const throughTurn =
+    options["through-turn"] === undefined ? undefined : Number(options["through-turn"]);
+  if (options.thread === undefined || (throughTurn !== undefined && !(throughTurn >= 1)))
+    throw new Error("Use --db <path to a statev2.sqlite> --thread <id> [--through-turn <n>].");
+  const map = await mapOfSavedChat({ db: options.db, thread: options.thread, throughTurn });
+  process.stdout.write(`${map}\n\n${sizeTable(map)}\n`);
+}

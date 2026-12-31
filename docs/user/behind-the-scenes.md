@@ -16,20 +16,20 @@ An agent runs as you, with your rights. See [Permission modes](./permission-mode
 
 ## What an agent receives
 
-| Text                                                       | Written by                                                           | Where to read it                                                                                       |
-| ---------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| The provider's system prompt                               | The provider                                                         | In its documentation, as far as it is public                                                           |
-| Your rules, such as `CLAUDE.md` or `AGENTS.md`             | You                                                                  | In your project and the account's folder                                                               |
-| Who runs the agent, how to link files and pull requests    | Concordia                                                            | [`runtimeInstructions.ts`](../../packages/provider-core/src/server/runtimeInstructions.ts)             |
-| How to use subagents, other chats, the browser and devices | Concordia                                                            | [`orchestrationInstructions.ts`](../../packages/provider-core/src/server/orchestrationInstructions.ts) |
-| Concordia's tools                                          | Concordia                                                            | `tools.ts` in each folder of [`toolkits`](../../apps/server/src/mcp/toolkits)                          |
-| The [map](./portable-handoffs.md), in a fresh session      | Concordia, and a model its [brief](./portable-handoffs.md#the-brief) | Click **Map** in the chat                                                                              |
+| Text                                                       | Written by   | Where to read it                                                                                       |
+| ---------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------ |
+| The provider's system prompt                               | The provider | In its documentation, as far as it is public                                                           |
+| Your rules, such as `CLAUDE.md` or `AGENTS.md`             | You          | In your project and the account's folder                                                               |
+| Who runs the agent, how to link files and pull requests    | Concordia    | [`runtimeInstructions.ts`](../../packages/provider-core/src/server/runtimeInstructions.ts)             |
+| How to use subagents, other chats, the browser and devices | Concordia    | [`orchestrationInstructions.ts`](../../packages/provider-core/src/server/orchestrationInstructions.ts) |
+| Concordia's tools                                          | Concordia    | `tools.ts` in each folder of [`toolkits`](../../apps/server/src/mcp/toolkits)                          |
+| The [map](./portable-handoffs.md), in a fresh session      | Concordia    | Click **Map** in the chat                                                                              |
 
 Claude gets Concordia's texts at the end of its system prompt, Codex as extra context, and ACP agents in front of your first message. A short note marks messages that come from another chat, a schedule or a script.
 
 The map contains the names you gave your accounts, so the next provider sees them.
 
-A model also writes [titles and other short texts](./text-generation.md#where-the-text-goes) from your messages. For the brief it reads up to 280,000 characters of the chat, with commands and the end of their output, on the chat's own account unless you chose another model. Passwords and keys that Concordia recognizes are left out.
+A model also writes [titles and other short texts](./text-generation.md#where-the-text-goes) from your messages.
 
 ## What is stored and where
 
@@ -37,7 +37,7 @@ Everything is in `~/.concordia`, on Windows `C:\Users\<you>\.concordia`, or wher
 
 | Path in `~/.concordia`    | What it holds                                                                |
 | ------------------------- | ---------------------------------------------------------------------------- |
-| `userdata/statev2.sqlite` | Chats, messages, tool calls, questions and answers, briefs                   |
+| `userdata/statev2.sqlite` | Chats, messages, tool calls, questions and answers                           |
 | `userdata/settings.json`  | Settings                                                                     |
 | `userdata/secrets/`       | Keys you gave to Concordia, and its own. Only your user can open the folder. |
 | `userdata/attachments/`   | Files and pictures from chats                                                |
