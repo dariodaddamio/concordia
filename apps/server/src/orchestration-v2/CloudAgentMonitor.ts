@@ -39,6 +39,7 @@ const TURN_IS_OVER_MS = MINUTE_MS;
 const WAITS_FOR_OTHERS_MS = 3 * MINUTE_MS;
 /** A start is not listed at once, and one that failed never is. */
 const LISTED_WITHIN_MS = 10 * MINUTE_MS;
+const STARTS_TOGETHER_MS = 3 * MINUTE_MS;
 /**
  * Claude Code ends a command after 10 minutes, or after 2 hours in the background, so no test run
  * keeps a turn this quiet. An agent that waits for its tests between turns is not judged by it.
@@ -230,7 +231,10 @@ const make = Effect.gen(function* () {
       held.add(threadId);
       return false;
     }
-    const id = `${threadId}:${over.map(({ agent, turn }) => key(agent.id, turn)).sort()[0]}`;
+    const id = `${threadId}:${over
+      .map(({ agent, turn }) => key(agent.id, turn))
+      .toSorted()
+      .join(",")}`;
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:cloud-agent-monitor:${id}`),
@@ -256,10 +260,14 @@ const make = Effect.gen(function* () {
     const starts = [...(yield* cloudAgents.starts).values()].map(({ at }) => at);
     if (starts.length === 0) return null;
     const before = yield* Clock.currentTimeMillis;
-    // An agent can be listed shortly before the start that it answers.
+    // An agent can be listed shortly before the start that it answers, and of two that start
+    // together one can be listed first, so a new start is looked for again in any case.
     const unlisted = () =>
       [...starts, ranAt].filter(
-        (at) => at <= before && before - at < LISTED_WITHIN_MS && newestStartAt < at - MINUTE_MS,
+        (at) =>
+          at <= before &&
+          before - at < LISTED_WITHIN_MS &&
+          (before - at < STARTS_TOGETHER_MS || newestStartAt < at - MINUTE_MS),
       );
     const readsAll = before < readAllUntil || unlisted().length > 0;
     const nextStart = Math.min(

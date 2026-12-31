@@ -3251,6 +3251,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       askPendingQuestion(options.afterDictation);
       return true;
     }
+    // An option chosen before would go along unseen while the context lies over the question.
+    if (
+      activePendingProgress &&
+      activePendingProgress.selectedOptionValues.length > 0 &&
+      questionContext?.shown &&
+      questionContext.page !== undefined
+    ) {
+      event?.preventDefault();
+      questionContext.onToggle();
+      return false;
+    }
     if (messagesLoading && !activePendingProgress && promptRef.current.trim().length > 0) {
       event?.preventDefault();
       sendAfterLoadingRef.current.set(composerDraftTargetKey, {
