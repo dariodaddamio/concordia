@@ -311,13 +311,11 @@ function EvidencePictures({
     return src && !failedUrls.has(src) ? [{ ...picture, src }] : [];
   });
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="space-y-3">
       {shown.length < block.images.length ? (
-        <div className="col-span-full">
-          <EvidenceUnavailable>
-            <T>Some pictures could not be loaded.</T>
-          </EvidenceUnavailable>
-        </div>
+        <EvidenceUnavailable>
+          <T>Some pictures could not be loaded.</T>
+        </EvidenceUnavailable>
       ) : null}
       {shown.map(({ image, attachmentId, src }, position) => (
         <figure

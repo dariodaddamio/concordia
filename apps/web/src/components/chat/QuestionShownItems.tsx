@@ -52,12 +52,8 @@ export function QuestionShownItems({
       ? []
       : [{ id: item.id, src, name: besideItemLabel(item, m), mimeType: item.mimeType }];
   });
-  const groupSize = (item: BesideChatItem) =>
-    "group" in item && item.group !== undefined
-      ? show.items.filter((other) => "group" in other && other.group === item.group).length
-      : 1;
   return (
-    <div ref={setRoot} className="grid grid-cols-2 gap-x-3 gap-y-5">
+    <div ref={setRoot} className="space-y-5">
       {show.items.map((item) => (
         <figure
           key={item.id}
@@ -65,8 +61,6 @@ export function QuestionShownItems({
           data-beside-item={item.id}
           className={cn(
             "-mx-1.5 min-w-0 rounded-md px-1.5 transition-colors duration-500",
-            // Pictures that belong together stand beside each other.
-            groupSize(item) === 1 && "col-span-2",
             litItemId === item.id && "bg-primary/10",
           )}
         >
