@@ -2284,7 +2284,10 @@ const make = Effect.gen(function* () {
     const { instanceId } = modelSelection;
     // Another provider's account has no model or options to inherit from this thread.
     return driverOf(instanceId) === driverOf(parent.thread.modelSelection.instanceId)
-      ? { parent: { ...parent, thread: { ...parent.thread, modelSelection } }, target }
+      ? {
+          parent: { ...parent, thread: { ...parent.thread, modelSelection } },
+          target: target?.driverKind ? { ...target, providerInstanceId: instanceId } : target,
+        }
       : { parent, target: { ...target, providerInstanceId: instanceId } };
   });
 

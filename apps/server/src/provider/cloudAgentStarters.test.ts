@@ -81,6 +81,17 @@ it.effect("knows the chat of a delegate_task to the cloud, whatever account the 
     yield* call("helper", "create", "trig_byHelper11");
     const { startersOf, starts, chatsSince } = yield* makeCloudAgentStarters;
     yield* starts;
+    yield* thread("quoting", "Quotes a start");
+    yield* saveCall("quoting", "number", {
+      toolName: "mcp__other__delegate_task",
+      input: { isolation: "cloud" },
+      output: 7,
+    });
+    yield* saveCall("quoting", "quote", {
+      toolName: "mcp__other__delegate_task",
+      input: { isolation: "cloud" },
+      output: answer("session_byClaude"),
+    });
     // The log has what ends after the first read; a proxied call has the tool in its input.
     yield* saveCall("captain", "proxied", {
       toolName: "concordia.tool_call",

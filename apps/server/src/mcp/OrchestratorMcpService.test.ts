@@ -3740,6 +3740,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     { what: "no Worker offers the model", target: { model: "lead-only" }, to: "codex" },
     // The task waits for the first Worker's reset instead of costing money.
     { what: "the free Worker costs extra", target: undefined, extraUsage: true, to: "worker-1" },
+    {
+      what: "the free Worker costs extra and only the provider was named",
+      target: { driverKind: "codex" },
+      extraUsage: true,
+      to: "worker-1",
+    },
   ])("a Lead's delegated work goes to $to when $what", ({ target, extraUsage = false, to }) =>
     Effect.gen(function* () {
       const codex = ProviderDriverKind.make("codex");

@@ -31,7 +31,7 @@ interface Call {
   readonly threadId: string;
   readonly toolName: string;
   readonly requestId: string | null;
-  readonly output: string | null;
+  readonly output: string | number | null;
   readonly startsAt: string;
 }
 
@@ -48,7 +48,8 @@ export function delegatesToCloud(toolName: string | null, input: unknown): boole
 }
 
 function startOf(call: Call): readonly [id: string, start: CloudAgentStart] | undefined {
-  const { threadId, output } = call;
+  const { threadId } = call;
+  const output = typeof call.output === "string" ? call.output : undefined;
   const at = Date.parse(call.startsAt);
   if (call.toolName === STARTING_TOOL) {
     const scheduleId = output?.match(CREATED_SCHEDULE)?.[0];
@@ -115,7 +116,10 @@ export const makeCloudAgentStarters = Effect.gen(function* () {
     ).pipe(NodeSqliteClient.readOnly);
     for (const call of calls) {
       const start = startOf(call);
-      if (start !== undefined) startById.set(...start);
+      if (start === undefined) continue;
+      const [id, { at }] = start;
+      const known = startById.get(id);
+      if (known === undefined || at < known.at) startById.set(...start);
     }
     readThrough = newest?.sequence ?? 0;
   });

@@ -416,7 +416,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     setAriaDescribedBy(activeAnchor, popupId, true);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || event.shiftKey || event.defaultPrevented) return;
-      if (!(event.target instanceof HTMLElement) || !api.enterPopup(event.target)) return;
+      const anchorWindow = activeAnchor.ownerDocument.defaultView ?? window;
+      if (!(event.target instanceof anchorWindow.HTMLElement)) return;
+      if (!api.enterPopup(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
     };
