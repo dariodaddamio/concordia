@@ -23,6 +23,15 @@ Event-loop stalls (>2 s) write `server.eventLoop.stall` spans and append to `eve
 
 At trace level Info or above (the default), with timing enabled, the local server file samples routine spans: SQLite, workflow runs (step code, retry schedules, cleanup and the agent threads a run starts are excluded; spans an author adds in the workflow body itself are sampled), and spans marked with `routineSpan` from `@concordia/shared/observability` (high-volume lookups and sweeps). A routine span that succeeds in under 10 ms without events is kept only when its own span ID ends in `00` (about one in 256). The key is per span, not per trace or parent, because background fibers share the server's boot trace and recurring ticks reuse one parent span. Counts and averages for these spans in the local file and Settings → Advanced → Maintenance → Diagnostics are therefore a biased sample. `CONCORDIA_TRACE_MIN_LEVEL=Debug` keeps everything. This sampling does not apply to OTLP export.
 
+## Hangs of the desktop main process
+
+When the Electron main process stops responding for 5 seconds, a thread of its own appends to `main-hangs.ndjson` beside `desktop.trace.ndjson`. The record survives a kill. It starts with the spans that were open and the latest ones that ended, because `desktop.trace.ndjson` holds quiet spans in memory for up to ten minutes and a killed process loses those. Later lines say how long the hang has lasted, and `hang-ended` means it recovered. Nothing is written while the process responds.
+
+- Times are exact to about two seconds. Time asleep does not count, and neither does a native dialog that waits for an answer.
+- `processCpuMs` near zero means the main thread waits for something; near the length of the hang, it spins.
+- Of a span it keeps only the name, without an HTTP path, the IPC channel, the times and whether it failed.
+- Work outside a span does not show. Wrap a suspect with `duringMainActivity` from `apps/desktop/src/telemetry/MainActivity.ts` to name it.
+
 ## Ways a full chat went on
 
 `node apps/server/scripts/handoff-comparison.ts --db <statev2.sqlite>` lists each move to a fresh session and each compaction in a database, with the tokens before and after, and a median for each way. It only reads that file. `--help` says what the numbers cannot show.

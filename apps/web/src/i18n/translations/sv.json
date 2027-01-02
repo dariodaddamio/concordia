@@ -8818,6 +8818,7 @@
   "516ba3b741c07f77": "Ogiltig indata för terminalstart",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "cf7018f75be49753": "Den här anslutningen kan inte ändra trådar eller projekt.",
+  "3763da1b484c39cd": "Stoppad vid användningsgränsen",
   "ee5cfaa820babd64": ["Behöver åtgärdas (", ["shortcut"], ")"],
   "6299380f954608f7": "Kunde inte nå den här miljön. Försök igen.",
   "8083855caa76e0e9": "Agentinloggning",
@@ -8974,6 +8975,13 @@
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "ba8d5d38bac36bdf": "Skickat",
+  "4b7cb719d0892978": "Skickat, väntar i kön",
+  "9e13ab10baece142": "Bearbetas",
+  "640891244d626372": "Klart: agentens omgång är slut",
+  "0fed7a43caf2d2a8": "Misslyckades: agentens omgång avbröts",
+  "091eb5c051793d6e": "Stoppad innan agentens omgång var slut",
+  "83076a3460d1fd37": "Återtaget innan agenten fick det",
   "6e20900eaa72e45d": ["Du frågade tillbaka: ”", ["text"], "”"],
   "bf109d7c6cf64ffe": "Fäll ihop",
   "dd7d7e9ef2bdd0b3": "Visa allt",
@@ -9681,8 +9689,9 @@
   "39aaa5d9fd739713": "Sudda",
   "ad422c0ee1a91555": "Streckfärg",
   "e1f48e1e3fde408a": "Teckningen kunde inte sparas. Försök igen eller avbryt.",
-  "ee09e48ce8cef603": ["När du har tid: ", ["what"]],
+  "29f5e38bfdf1a5f4": ["Att göra för dig: ", ["what"]],
   "1431cc4ce1b0d58c": ["Du stängde: ", ["what"]],
+  "6452e3e186587e25": "Kunde inte ta tillbaka kortet",
   "ab3a37a9fc6f7e44": ["Behövs inte längre: ", ["what"]],
   "5a69372f76477c3c": ["Klart av sig självt: ", ["what"]],
   "c679e76bf8742e39": "Öppna",
@@ -9968,6 +9977,16 @@
   ],
   "d951cb8c12ccd52e": "Öppna i…",
   "88c91fd12cf0f7d7": "Välj redigerare",
+  "d626f8354f2f18ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uppgift för dig i den här chatten"],
+        "other": [["count"], " uppgifter för dig i den här chatten"]
+      }
+    ]
+  ],
   "d119af0197365a72": "Växla panelen med tråddetaljer",
   "5299d19604e380fe": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "73fd2c2c93c2ee2d": "Växla tråddetaljer",
@@ -11722,6 +11741,7 @@
   "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
   "181ef500511435cc": "Säg vad som ska ändras",
   "022f41a4d57cfd40": "Inget väntar på dig",
+  "1cb94243e18fee03": "Agenter väntar på dig",
   "18f24ea56f085bd6": "Vad händer när ett konto når sin gräns?",
   "1f2a9d7c7c82288a": "Du har inte valt än. Chattar fortsätter med ditt nästa konto.",
   "88c87f7ef77da02f": "Markera alla som sedda",
@@ -11738,6 +11758,7 @@
     ]
   ],
   "acd09d6d9fc1a4fe": "Markera som sedd",
+  "a21d65dc47d0d8af": "Du har svarat",
   "48a08556dfe98c25": [
     [
       "count",
@@ -11791,7 +11812,14 @@
   ],
   "fdc9eafdf083ea23": "Kommentera och ta bort etiketten",
   "bad12a2d8c3e3553": "Du kan inte skriva till GitHub via den här anslutningen just nu.",
-  "9d6b03b34e7962c9": "När du har tid",
+  "3489ec8ca1102d0c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Dina uppgifter"
+    },
+    " · ingen agent väntar på dem"
+  ],
   "6e96ce482c3d701e": "Stängda",
   "a400c4040bb2a105": "Godkännande",
   "cd510d9826cff631": "Fråga",
@@ -22332,6 +22360,7 @@
   "f2c2d92538d121a6": "Misslyckades",
   "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
+  "0338e25aebac8a47": "Att göra",
   "e0869444409607c7": "Senaste trådar",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],

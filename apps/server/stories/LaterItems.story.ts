@@ -7,6 +7,7 @@ import {
   type ThreadId,
 } from "@concordia/contracts";
 
+import { questionState } from "../src/orchestration-v2/laterItems.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
@@ -19,6 +20,17 @@ const open = (t: ThreadId, expected: ReadonlyArray<string>) =>
       expected,
     );
     assert.isNull(shell.pendingRuntimeRequest);
+  });
+
+/** What `pending_request` tells the agent of an item. */
+const became = (t: ThreadId, id: string, expected: ReturnType<typeof questionState>) =>
+  Story.projection(t, ({ thread, runtimeRequests, turnItems }) => {
+    const request = runtimeRequests.find((candidate) => candidate.id === id);
+    const card = turnItems.find(
+      (item) => item.type === "user_input_request" && item.requestId === id,
+    );
+    assert(request !== undefined && card?.type === "user_input_request");
+    assert.equal(questionState(thread, request, card), expected);
   });
 
 const MERGE = {
@@ -104,6 +116,8 @@ describe("Spec: Items for when the user has time", () => {
         Story.turnStarts(t, /Which name should the page have\?\nPrices/),
         Story.emit(Provider.turnCompleted(t)),
         open(t, [MERGE.question]),
+        became(t, "merge", "open"),
+        became(t, "name", "answered"),
         Story.projection(t, ({ turnItems }) => {
           const card = turnItems.find(
             (item) => item.type === "user_input_request" && item.requestId === "name",
@@ -204,6 +218,8 @@ describe("Spec: Items for when the user has time", () => {
           ),
         ),
         open(t, ["Prices or Plans?"]),
+        // Its stored request counts as resolved, but nobody answered it.
+        became(t, "name-2", "withdrawn"),
         Story.projection(t, ({ runtimeRequests, turnItems }) => {
           assert.deepEqual(runtimeRequests.find(({ id }) => id === "name-2")?.repeatedAs, {
             requestId: RuntimeRequestId.make("name-4"),
@@ -223,26 +239,128 @@ describe("Spec: Items for when the user has time", () => {
     },
   );
 
-  it.effect("lets only the user finish a step, while an agent still answers a question", () => {
-    const t = Thread.ref("later-owner");
-    const byAgent = (id: string, answers: Record<string, string>) =>
-      Story.when(Thread.respond(t, id, { answers, createdBy: "agent" }));
-    return Story.make({ name: "later-owner" })(
+  it.effect(
+    "leaves steps and items for later to the user, while an agent answers a question that waits",
+    () => {
+      const t = Thread.ref("later-owner");
+      const byAgent = (id: string, answers: Record<string, string>) =>
+        Story.when(Thread.respond(t, id, { answers, createdBy: "agent" }));
+      return Story.make({ name: "later-owner" })(
+        Story.runningTurn(t, "make the page"),
+        Story.when(Thread.putLater(t, "sign-in", SIGN_IN), Thread.putLater(t, "name", NAME)),
+        stepNow(t, "now", { question: "Merge the base", step: {} }),
+        byAgent("now", { step: "Done" }),
+        Story.rejected("OrchestratorDispatchError", /Only the user finishes this step/),
+        byAgent("sign-in", { q: "Done" }),
+        Story.rejected("OrchestratorDispatchError", /Only the user finishes this step/),
+        Story.shell(t, (shell) => assert.equal(shell.pendingRuntimeRequest?.id, "now")),
+        Story.when(Thread.withdrawLater(t, "now"), Thread.withdrawLater(t, "sign-in")),
+        open(t, [NAME.question]),
+        Story.emit(Provider.turnCompleted(t)),
+        byAgent("name", { q: "Prices" }),
+        Story.rejected("OrchestratorDispatchError", /Only the user answers an item for later/),
+        Story.when(Thread.respond(t, "name", { decision: "cancel", createdBy: "agent" })),
+        Story.rejected("OrchestratorDispatchError", /Only the user answers an item for later/),
+        became(t, "name", "open"),
+        Story.when(Thread.withdrawLater(t, "name")),
+        open(t, []),
+
+        Story.when(Thread.send(t, "now the footer")),
+        Story.turnStarts(t, /now the footer/),
+        Story.emit(
+          Provider.userInputRequest(t, {
+            id: "waits",
+            responseMode: "message",
+            questions: [{ id: "q", header: "Name", ...NAME }],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+        byAgent("waits", { q: "Prices" }),
+        Story.turnStarts(t, /Which name should the page have\?\nPrices/),
+        Story.emit(Provider.turnCompleted(t)),
+        became(t, "waits", "answered"),
+      );
+    },
+  );
+
+  it.effect("shows what became of an answer until the user saw its turn end", () => {
+    const t = Thread.ref("later-answered");
+    const answered = (...expected: ReadonlyArray<string>) =>
+      Story.shell(t, (shell) =>
+        assert.deepEqual(
+          (shell.answeredItems ?? []).map(({ prompt, state }) => `${prompt} ${state}`),
+          expected,
+        ),
+      );
+    const answer = (id: string, text: string) =>
+      Story.when(Thread.respond(t, id, { answers: { q: text } }));
+    return Story.make({
+      name: "later-answered",
+      continueThreadsAfterServerUpdate: true,
+    })(
       Story.runningTurn(t, "make the page"),
-      Story.when(Thread.putLater(t, "sign-in", SIGN_IN), Thread.putLater(t, "name", NAME)),
-      stepNow(t, "now", { question: "Merge the base", step: {} }),
-      byAgent("now", { step: "Done" }),
-      Story.rejected("OrchestratorDispatchError", /Only the user finishes this step/),
-      byAgent("sign-in", { q: "Done" }),
-      Story.rejected("OrchestratorDispatchError", /Only the user finishes this step/),
-      Story.shell(t, (shell) => assert.equal(shell.pendingRuntimeRequest?.id, "now")),
-      Story.when(Thread.withdrawLater(t, "now"), Thread.withdrawLater(t, "sign-in")),
-      open(t, [NAME.question]),
+      Story.when(
+        Thread.putLater(t, "name", NAME),
+        Thread.putLater(t, "sign-in", SIGN_IN),
+        Thread.putLater(t, "merge", MERGE),
+      ),
       Story.emit(Provider.turnCompleted(t)),
-      byAgent("name", { q: "Prices" }),
-      Story.turnStarts(t, /Which name should the page have\?\nPrices/),
+      answered(),
+
+      answer("name", "Prices"),
+      Story.turnStarts(t, /\nPrices/),
+      answered(`${NAME.question} working`),
+      Story.when(Thread.resendAnswer(t, "name")),
+      Story.rejected("OrchestratorDispatchError", /does not need to be sent again/),
+      Story.emit(Provider.turnFailed(t, { message: "The connection was lost" })),
+      Story.advance("1 minute"),
+      Story.when(Thread.visit(t)),
+      answered(`${NAME.question} failed`),
+      Story.when(Thread.resendAnswer(t, "name")),
+      Story.turnStarts(t, /\nPrices/),
+      answered(`${NAME.question} working`),
+      Story.advance("1 minute"),
       Story.emit(Provider.turnCompleted(t)),
-      open(t, []),
+      answered(`${NAME.question} ended`),
+      Story.advance("1 minute"),
+      Story.when(Thread.visit(t)),
+      answered(),
+
+      // Behind a turn that only starts, the answer waits, and the user takes it back.
+      Story.when(Thread.send(t, "now the footer")),
+      answer("sign-in", "Done"),
+      answered(`${SIGN_IN.question} queued`),
+      Story.turnStarts(t, /now the footer/),
+      Story.advance("1 minute"),
+      Story.when(Thread.cancelQueued(t)),
+      answered(`${SIGN_IN.question} unsent`),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.resendAnswer(t, "sign-in")),
+      Story.turnStarts(t, /\nDone/),
+
+      // A restart cuts the turn. What goes on with it still works on the answer.
+      Story.advance("1 minute"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t),
+      answered(`${SIGN_IN.question} working`),
+      Story.advance("1 minute"),
+      Story.when(Thread.stop(t)),
+      Story.turnInterrupts(t),
+      answered(`${SIGN_IN.question} stopped`),
+      Story.when(Thread.send(t, "leave it")),
+      Story.turnStarts(t, /leave it/),
+      answered(),
+
+      // The turn ends before its agent reads the answer, which then starts the next one.
+      answer("merge", "Done"),
+      Story.call(Provider.steerTurn, { threadId: t }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      answered(`${MERGE.question} sent`),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t),
+      answered(`${MERGE.question} working`),
+      Story.emit(Provider.turnCompleted(t)),
     );
   });
 
@@ -304,6 +422,7 @@ describe("Spec: Items for when the user has time", () => {
           assert.equal(shell.pendingRuntimeRequest?.id, "merge-now");
           assert.equal(shell.status, "completed");
         }),
+        became(t, "merge", "done"),
         Story.when(Thread.pullRequest(t, 8, "merged")),
         Story.turnStarts(t, /Merge the base\nDone: the pull request is merged\./),
         Story.emit(Provider.turnCompleted(t)),

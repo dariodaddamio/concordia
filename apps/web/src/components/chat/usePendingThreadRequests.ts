@@ -71,6 +71,7 @@ import {
   markAnswerSent,
   moveDraftAttachments,
   questionAttachmentDraftId,
+  rememberClosedCard,
   setQuestionAttachmentsAside,
   showPendingUserInputQuestion,
   useChosenUserInputRequest,
@@ -720,6 +721,9 @@ export function usePendingThreadRequests(input: {
         activeThreadId,
         thrownErrorMessage(error, m) ?? m(msg("Failed to dismiss the question.")),
       );
+    }
+    if (result._tag === "Success") {
+      rememberClosedCard(scopeThreadRef(environmentId, activeThreadId), requestId);
     }
     setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
     return result;

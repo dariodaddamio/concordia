@@ -8888,6 +8888,7 @@
   "516ba3b741c07f77": "Paramètres de lancement du terminal non valides",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "cf7018f75be49753": "Cette connexion ne peut pas modifier les fils ni les projets.",
+  "3763da1b484c39cd": "Arrêté à la limite d’utilisation",
   "ee5cfaa820babd64": ["Requiert votre attention (", ["shortcut"], ")"],
   "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
   "8083855caa76e0e9": "Connexion d’un agent",
@@ -9036,6 +9037,13 @@
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "ba8d5d38bac36bdf": "Envoyée",
+  "4b7cb719d0892978": "Envoyée, en file d’attente",
+  "9e13ab10baece142": "En cours de traitement",
+  "640891244d626372": "Terminé : le tour de l’agent est fini",
+  "0fed7a43caf2d2a8": "Échec : le tour de l’agent s’est interrompu",
+  "091eb5c051793d6e": "Arrêté avant la fin du tour de l’agent",
+  "83076a3460d1fd37": "Retirée avant que l’agent la reçoive",
   "6e20900eaa72e45d": ["Vous avez demandé en retour : « ", ["text"], " »"],
   "bf109d7c6cf64ffe": "Replier",
   "dd7d7e9ef2bdd0b3": "Tout afficher",
@@ -9765,8 +9773,9 @@
   "39aaa5d9fd739713": "Effacer",
   "ad422c0ee1a91555": "Couleur du trait",
   "e1f48e1e3fde408a": "Le dessin n'a pas pu être enregistré. Réessayez ou annulez.",
-  "ee09e48ce8cef603": ["Quand vous aurez le temps : ", ["what"]],
+  "29f5e38bfdf1a5f4": ["À faire de votre côté : ", ["what"]],
   "1431cc4ce1b0d58c": ["Vous avez ignoré : ", ["what"]],
+  "6452e3e186587e25": "Impossible de restaurer la carte",
   "ab3a37a9fc6f7e44": ["Plus nécessaire : ", ["what"]],
   "5a69372f76477c3c": ["Terminé tout seul : ", ["what"]],
   "c679e76bf8742e39": "Ouvrir",
@@ -10048,6 +10057,16 @@
   ],
   "d951cb8c12ccd52e": "Ouvrir dans…",
   "88c91fd12cf0f7d7": "Choisir un éditeur",
+  "d626f8354f2f18ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tâche pour vous dans ce chat"],
+        "other": [["count"], " tâches pour vous dans ce chat"]
+      }
+    ]
+  ],
   "d119af0197365a72": "Afficher/masquer le panneau des détails du fil",
   "5299d19604e380fe": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "73fd2c2c93c2ee2d": "Afficher/masquer les détails du fil",
@@ -11813,6 +11832,7 @@
   "cf08e690c050c0af": "Échec de l’envoi de la réponse.",
   "181ef500511435cc": "Dire quoi changer",
   "022f41a4d57cfd40": "Rien ne vous attend",
+  "1cb94243e18fee03": "Des agents vous attendent",
   "18f24ea56f085bd6": "Que se passe-t-il quand un compte atteint sa limite ?",
   "1f2a9d7c7c82288a": "Vous n'avez pas encore choisi. Les chats continuent avec votre compte suivant.",
   "88c87f7ef77da02f": "Tout marquer comme vu",
@@ -11829,6 +11849,7 @@
     ]
   ],
   "acd09d6d9fc1a4fe": "Marquer comme vu",
+  "a21d65dc47d0d8af": "Vous avez répondu",
   "48a08556dfe98c25": [
     [
       "count",
@@ -11882,7 +11903,14 @@
   ],
   "fdc9eafdf083ea23": "Commenter et retirer le libellé",
   "bad12a2d8c3e3553": "Vous ne pouvez pas écrire sur GitHub avec cette connexion pour le moment.",
-  "9d6b03b34e7962c9": "Quand vous aurez le temps",
+  "3489ec8ca1102d0c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Vos tâches"
+    },
+    " · aucun agent ne les attend"
+  ],
   "6e96ce482c3d701e": "Ignorés",
   "a400c4040bb2a105": "Approbation",
   "cd510d9826cff631": "Question",
@@ -22540,6 +22568,7 @@
   "f2c2d92538d121a6": "Échec",
   "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
+  "0338e25aebac8a47": "À faire",
   "e0869444409607c7": "Fils récents",
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],

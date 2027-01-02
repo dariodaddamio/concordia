@@ -4264,6 +4264,37 @@ it.effect("SQL snapshot windows keep cards for pending requests and items for la
         laterId,
       );
     }
+
+    // One answer or turn that cannot be read leaves the rest of the chat list as it was.
+    const answeredId = request("question:resolved", NodeId.make("node"), "user_input").id;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.lastVisitedAt', '1969-01-01T00:00:00.000Z')
+      WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.questionAnswer',
+        json('{"requestId":"answer","answers":{"scope":"All"},"attachmentsByQuestionId":{}}'))
+      WHERE turn_item_id = 'item:pending-request-window:question:resolved'`;
+    const answered = store
+      .getThreadShell(threadId)
+      .pipe(Effect.map((shell) => shell?.answeredItems?.map((item) => item.requestId) ?? []));
+    assert.deepEqual(yield* answered, [answeredId]);
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = '{broken' WHERE run_id = 'run:pending-request-window:2'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.userMessageId', 3)
+      WHERE run_id = 'run:pending-request-window:3'`;
+    assert.deepEqual(yield* answered, [answeredId]);
+    for (const payload of [
+      `{"type":"user_input_request","requestId":"${answeredId}"}`,
+      "{broken",
+    ]) {
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = ${payload}
+        WHERE turn_item_id = 'item:pending-request-window:question:resolved'`;
+      assert.deepEqual(yield* answered, []);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests
+      SET payload_json = '{broken' WHERE runtime_request_id = ${answeredId}`;
+    assert.deepEqual(yield* answered, []);
   }).pipe(Effect.provide(layerTest)),
 );
 

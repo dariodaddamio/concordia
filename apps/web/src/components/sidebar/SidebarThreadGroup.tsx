@@ -56,6 +56,7 @@ import {
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   SnoozeWakeLabel,
   TopStatusIcon,
+  hasOpenTodo,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -318,7 +319,11 @@ export function SidebarThreadGroup(props: {
     ? resolveHeadingStatus(members, localLastVisitedAtById)
     : null;
   const status = headingStatus
-    ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
+    ? resolveThreadStatusPresentation(gt, {
+        ...headingStatus,
+        woke: false,
+        todo: members.some(hasOpenTodo),
+      })
     : null;
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;

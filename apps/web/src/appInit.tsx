@@ -23,6 +23,7 @@ import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPro
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startAppIconStatus } from "./components/appIconStatus";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
+import { startClosingShowPages } from "./components/beside/closeShowPage";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
@@ -302,6 +303,7 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startAgentOpenedPreviews();
+  startClosingShowPages();
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();

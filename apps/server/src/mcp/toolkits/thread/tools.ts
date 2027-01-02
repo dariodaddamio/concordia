@@ -156,10 +156,11 @@ const question = Schema.Struct({
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
+const laterItem = Schema.Struct({ requestId: RuntimeRequestId, text: Schema.String });
 const PendingRequestTool = Tool.make("pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids, and under `later` this thread's items for when the user has time; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request. withdraw: take back your own item that is outdated.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids, and under `later` this thread's items for when the user has time, under `dismissed` those the user closed unanswered; approvals are not listed. read: one by `requestId`, or what became of it. respond: answer one with `answers`; this cannot approve a permission request. withdraw: take back your own item that is outdated.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond", "withdraw"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -170,9 +171,8 @@ const PendingRequestTool = Tool.make("pending_request", {
   success: Schema.Union([
     Schema.Struct({
       requestIds: Schema.Array(RuntimeRequestId),
-      later: Schema.optionalKey(
-        Schema.Array(Schema.Struct({ requestId: RuntimeRequestId, text: Schema.String })),
-      ),
+      later: Schema.optionalKey(Schema.Array(laterItem)),
+      dismissed: Schema.optionalKey(Schema.Array(laterItem)),
     }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
     OrchestrationV2DispatchCommandResult,

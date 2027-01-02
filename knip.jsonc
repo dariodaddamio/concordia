@@ -90,6 +90,7 @@
         "src/snapShot/GlobalShiftShortcutWorker.ts!",
         "src/snapShot/RegionSnapShotWorker.ts!",
         "src/snapShot/SnapShotAccessibilityWorker.ts!",
+        "src/telemetry/MainHangWorker.ts!",
         "src/boot.ts!",
         "src/compileCache.ts!",
         "src/serverCompileCache.ts!",

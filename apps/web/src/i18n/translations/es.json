@@ -8848,6 +8848,7 @@
   "516ba3b741c07f77": "Datos de inicio de terminal no válidos",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "cf7018f75be49753": "Esta conexión no puede cambiar hilos ni proyectos.",
+  "3763da1b484c39cd": "Detenido en el límite de uso",
   "ee5cfaa820babd64": ["Requiere atención (", ["shortcut"], ")"],
   "6299380f954608f7": "No se pudo acceder a este entorno. Vuelve a intentarlo.",
   "8083855caa76e0e9": "Inicio de sesión del agente",
@@ -8996,6 +8997,13 @@
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "d982aa7a55f924d6": [["minutes"], " min"],
   "288031dec53431e0": [["hours"], " h"],
+  "ba8d5d38bac36bdf": "Enviada",
+  "4b7cb719d0892978": "Enviada, espera en la cola",
+  "9e13ab10baece142": "El agente trabaja en ello",
+  "640891244d626372": "Terminado: el turno del agente acabó",
+  "0fed7a43caf2d2a8": "Error: el turno del agente se interrumpió",
+  "091eb5c051793d6e": "Detenido antes de que acabara el turno del agente",
+  "83076a3460d1fd37": "Retirada antes de llegar al agente",
   "6e20900eaa72e45d": ["Preguntaste antes: «", ["text"], "»"],
   "bf109d7c6cf64ffe": "Contraer",
   "dd7d7e9ef2bdd0b3": "Mostrar todo",
@@ -9707,8 +9715,9 @@
   "39aaa5d9fd739713": "Borrar",
   "ad422c0ee1a91555": "Color del trazo",
   "e1f48e1e3fde408a": "No se pudo guardar el dibujo. Inténtalo de nuevo o cancela.",
-  "ee09e48ce8cef603": ["Cuando tengas tiempo: ", ["what"]],
+  "29f5e38bfdf1a5f4": ["Tu tarea pendiente: ", ["what"]],
   "1431cc4ce1b0d58c": ["Descartaste: ", ["what"]],
+  "6452e3e186587e25": "No se pudo recuperar la tarjeta",
   "ab3a37a9fc6f7e44": ["Ya no hace falta: ", ["what"]],
   "5a69372f76477c3c": ["Se completó solo: ", ["what"]],
   "c679e76bf8742e39": "Abrir",
@@ -9989,6 +9998,16 @@
   ],
   "d951cb8c12ccd52e": "Abrir en…",
   "88c91fd12cf0f7d7": "Elegir editor",
+  "d626f8354f2f18ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarea para ti en este chat"],
+        "other": [["count"], " tareas para ti en este chat"]
+      }
+    ]
+  ],
   "d119af0197365a72": "Mostrar u ocultar el panel de detalles del hilo",
   "5299d19604e380fe": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
   "73fd2c2c93c2ee2d": "Mostrar u ocultar los detalles del hilo",
@@ -11741,6 +11760,7 @@
   "cf08e690c050c0af": "No se pudo enviar la respuesta del usuario.",
   "181ef500511435cc": "Decir qué cambiar",
   "022f41a4d57cfd40": "Nada te espera",
+  "1cb94243e18fee03": "Hay agentes que te esperan",
   "18f24ea56f085bd6": "¿Qué pasa cuando una cuenta alcanza su límite?",
   "1f2a9d7c7c82288a": "Aún no has elegido. Los chats siguen con tu siguiente cuenta.",
   "88c87f7ef77da02f": "Marcar todo como visto",
@@ -11757,6 +11777,7 @@
     ]
   ],
   "acd09d6d9fc1a4fe": "Marcar como visto",
+  "a21d65dc47d0d8af": "Has respondido",
   "48a08556dfe98c25": [
     [
       "count",
@@ -11810,7 +11831,14 @@
   ],
   "fdc9eafdf083ea23": "Comentar y quitar la etiqueta",
   "bad12a2d8c3e3553": "Ahora mismo no puedes escribir en GitHub con esta conexión.",
-  "9d6b03b34e7962c9": "Cuando tengas tiempo",
+  "3489ec8ca1102d0c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Tus tareas"
+    },
+    " · ningún agente las espera"
+  ],
   "6e96ce482c3d701e": "Descartados",
   "a400c4040bb2a105": "Aprobación",
   "cd510d9826cff631": "Pregunta",
@@ -22438,6 +22466,7 @@
   "f2c2d92538d121a6": "Falló",
   "615d2fdc0a93bb24": "Reactivado",
   "3289313a9cc92802": "Hecho",
+  "0338e25aebac8a47": "Pendiente",
   "e0869444409607c7": "Hilos recientes",
   "915c92ecde05b381": "Pendiente",
   "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],

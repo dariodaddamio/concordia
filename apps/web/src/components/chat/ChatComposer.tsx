@@ -176,6 +176,7 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { DISMISSED_QUESTION_BANNER_ID } from "./DismissedQuestionBanner";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
@@ -3842,6 +3843,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? bannerItems.filter(
         (item) =>
           item.id === HELD_COMPOSER_SEND_BANNER_ID ||
+          item.id === DISMISSED_QUESTION_BANNER_ID ||
           (item.group === "environment" &&
             (item.variant === "error" || item.variant === "warning")),
       )

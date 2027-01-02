@@ -6,6 +6,7 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
+import { usePopupCollisionPadding } from "./collision-padding";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
@@ -135,6 +136,7 @@ function SelectPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         className="z-[130] select-none"
+        collisionPadding={usePopupCollisionPadding()}
         data-slot="select-positioner"
         side={side}
         sideOffset={sideOffset}

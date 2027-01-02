@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
+import { usePopupCollisionPadding } from "./collision-padding";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
@@ -183,6 +184,7 @@ function ComboboxPopup({
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
+        collisionPadding={usePopupCollisionPadding()}
         data-slot="combobox-positioner"
         side={side}
         sideOffset={sideOffset}

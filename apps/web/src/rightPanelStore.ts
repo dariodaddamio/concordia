@@ -228,6 +228,8 @@ export interface ThreadRightPanelState {
   dismissedShowIds?: string[];
   /** Browser tabs that hold a show of one address, by the show's id. */
   showBrowserTabs?: Record<string, ShowBrowserTab>;
+  /** Browser tabs a show is done with, until the server has closed their sessions. */
+  closingShowTabs?: string[];
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
 }
@@ -346,6 +348,8 @@ interface RightPanelStoreState {
    * one can come back. Returns the browser tabs it took, whose sessions the caller closes.
    */
   retireShows: (ref: ScopedThreadRef, showIds: ReadonlyArray<string>) => ReadonlyArray<string>;
+  /** Records that a show's browser tab has to close, or that it did. */
+  setShowTabClosing: (ref: ScopedThreadRef, tabId: string, closing: boolean) => void;
   /** The user worked in this browser tab; does nothing when it holds no show. */
   keepShowBrowserTab: (ref: ScopedThreadRef, tabId: string) => void;
   /** Marks a call's show as opened here. False when it already was. */
@@ -596,6 +600,15 @@ const openShow = (current: ThreadRightPanelState, showId: string) =>
     (entry): entry is BesideSurface => entry.kind === "beside" && entry.show.id === showId,
   );
 
+/** Whether the user made a tab their own, through any of the shows that share it. */
+export const isShowTabKept = (
+  showBrowserTabs: ThreadRightPanelState["showBrowserTabs"],
+  tabId: string,
+) =>
+  Object.values(showBrowserTabs ?? {}).some(
+    (tab) => tab.tabId === tabId && tab.keptByUser === true,
+  );
+
 /** The open tabs that hold a show and that the user has not made their own. */
 export const retirableShowTabs = ({
   surfaces,
@@ -606,13 +619,22 @@ export const retirableShowTabs = ({
       ? [{ showId: surface.show.id, surfaceId: surface.id, tabId: undefined }]
       : [],
   ),
-  ...Object.entries(showBrowserTabs ?? {}).flatMap(([showId, { tabId, keptByUser }]) => {
+  ...Object.entries(showBrowserTabs ?? {}).flatMap(([showId, { tabId }]) => {
     const surfaceId = `browser:${tabId}`;
-    return keptByUser === undefined && surfaces.some((surface) => surface.id === surfaceId)
+    return !isShowTabKept(showBrowserTabs, tabId) &&
+      surfaces.some((surface) => surface.id === surfaceId)
       ? [{ showId, surfaceId, tabId }]
       : [];
   }),
 ];
+
+const withoutClosing = (
+  { closingShowTabs, ...rest }: ThreadRightPanelState,
+  tabId: string,
+): ThreadRightPanelState => {
+  const closing = closingShowTabs?.filter((id) => id !== tabId) ?? [];
+  return closing.length === 0 ? rest : { ...rest, closingShowTabs: closing };
+};
 
 const withoutDismissal = (
   { dismissedShowIds, ...rest }: ThreadRightPanelState,
@@ -778,6 +800,7 @@ const updateThreadStateMap = (
     next.seenShowCalls === undefined &&
     next.dismissedShowIds === undefined &&
     next.showBrowserTabs === undefined &&
+    next.closingShowTabs === undefined &&
     next.proactiveSubagentsKey === undefined &&
     next.proactivePullRequestsKey === undefined
   ) {
@@ -1252,6 +1275,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...savedStrings("seenShowCalls", validThreadState?.seenShowCalls),
                   ...savedStrings("dismissedShowIds", validThreadState?.dismissedShowIds),
                   ...savedShowBrowserTabs(validThreadState?.showBrowserTabs),
+                  ...savedStrings("closingShowTabs", validThreadState?.closingShowTabs),
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
@@ -1780,7 +1804,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               current,
               new Set(tabs.map(({ surfaceId }) => surfaceId)),
             );
-            // Forgotten here, so a page whose session fails to close stays as an ordinary tab.
             const kept = Object.entries(showBrowserTabs ?? {}).filter(
               ([, { tabId }]) => !browserTabs.includes(tabId),
             );
@@ -1791,7 +1814,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         );
         return browserTabs;
       },
+      setShowTabClosing: (ref, tabId, closing) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) =>
+            closing
+              ? { ...current, closingShowTabs: withShowRecord(current.closingShowTabs, tabId) }
+              : current.closingShowTabs?.includes(tabId)
+                ? withoutClosing(current, tabId)
+                : current,
+          ),
+        ),
       keepShowBrowserTab: (ref, tabId) => {
+        get().setShowTabClosing(ref, tabId, false);
         const tabs = selectThreadRightPanelState(get().byThreadKey, ref).showBrowserTabs;
         const entry = Object.entries(tabs ?? {}).find(([, tab]) => tab.tabId === tabId);
         if (entry === undefined || entry[1].keptByUser) return;
@@ -1881,7 +1915,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const kept =
               by === "user" || (previous?.tabId === tab.tabId && previous.keptByUser === true);
             return {
-              ...current,
+              ...withoutClosing(current, tab.tabId),
               showBrowserTabs: {
                 ...current.showBrowserTabs,
                 [showId]: { ...tab, ...(kept ? { keptByUser: true } : {}) },

@@ -1,15 +1,18 @@
 import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@concordia/contracts";
 import { readQuestionAnswer } from "@concordia/shared/questionAnswers";
 import { entryById } from "@concordia/shared/reviewCard";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArrowRightIcon, CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
+import { CAP_CENTERED } from "../../lib/capCentered";
 import { cn } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { textDirection } from "../../textDirection";
+import { useAnswerState } from "../../state/answerProgress";
 import { Button } from "../ui/button";
+import { ANSWER_STATES, RetryAnswer } from "./AnswerStatus";
 import { optionTexts } from "./questionContext.logic";
 
 export type AnsweredQuestionItem = Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
@@ -138,6 +141,33 @@ export function AnsweredQuestionCard({
           </Button>
         )}
       </div>
+      {threadRef === null ? null : <AnswerStatus item={item} threadRef={threadRef} />}
+    </div>
+  );
+}
+
+/** What became of the answer, and the way to send it again after its turn broke off. */
+function AnswerStatus({
+  item,
+  threadRef,
+}: {
+  readonly item: AnsweredQuestionItem;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const m = useMessages();
+  const state = useAnswerState(threadRef, item.requestId);
+  if (state === null || item.questionAnswer === undefined) return null;
+  const { Icon, tone, label } = ANSWER_STATES[state];
+  return (
+    <div
+      data-answer-state={state}
+      className="mt-2 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+    >
+      <span className={cn("flex items-center gap-1.5", tone)}>
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+        {m(label)}
+      </span>
+      <RetryAnswer threadRef={threadRef} requestId={item.requestId} state={state} />
     </div>
   );
 }
@@ -226,10 +256,12 @@ function OneAnswer({
                   {isAnswer ? (
                     <CheckIcon aria-hidden className="size-3.5 text-foreground" />
                   ) : (
-                    <span className="text-muted-foreground tabular-nums">{position}</span>
+                    <span className={cn("text-muted-foreground tabular-nums", CAP_CENTERED)}>
+                      {position}
+                    </span>
                   )}
                 </span>
-                <span className="min-w-0 flex-1 leading-snug wrap-anywhere">
+                <span className={cn("min-w-0 flex-1 leading-snug wrap-anywhere", CAP_CENTERED)}>
                   <span
                     className={cn(isAnswer ? "font-medium text-foreground" : "text-foreground/80")}
                     dir={textDirection(option.label)}

@@ -1242,6 +1242,17 @@ export const restoreLaterItem = Effect.fn("EnvironmentCommands.restoreLaterItem"
   });
 });
 
+export const resendAnswer = Effect.fn("EnvironmentCommands.resendAnswer")(function* (
+  input: DismissThreadUserInputInput,
+) {
+  return yield* dispatch({
+    type: "thread.answer.resend",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    requestId: input.requestId,
+  });
+});
+
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {

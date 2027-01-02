@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AttentionItem } from "@concordia/client-runtime/state/attention";
+import { type AttentionItem, blocksWork } from "@concordia/client-runtime/state/attention";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -15,14 +15,14 @@ import {
 } from "@concordia/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, GaugeIcon, XIcon } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useId, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { usePrimarySettings } from "../../hooks/useSettings";
-import { useThreadActions } from "../../hooks/useThreadActions";
+import { CAP_CENTERED } from "../../lib/capCentered";
 import { cn } from "../../lib/utils";
-import { attentionItemsAtom } from "../../state/attention";
+import { attentionCountAtom, attentionRowsAtom } from "../../state/attention";
 import { atLimitQuestionsAtom, closeAtLimitQuestion } from "../../state/atLimitQuestions";
 import { failedScheduledRunsAtom } from "../../state/failedScheduledRuns";
 import { finishedWorkCountAtom } from "../../state/finishedWork";
@@ -39,12 +39,14 @@ import { StepDetails } from "../chat/StepDetails";
 import { openAtLimitQuestion } from "../settings/atLimitQuestionStore";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AnsweredItems } from "./AnsweredItems";
 import { FailedScheduledRuns } from "./FailedScheduledRuns";
 import { FinishedWork } from "./FinishedWork";
 import { IssueDecisions } from "./IssueDecisions";
 import { LaterItems } from "./LaterItems";
 import { QuestionChoice } from "./QuestionChoice";
 import { RowAction } from "./RowAction";
+import { SettleChat } from "./SettleChat";
 import { ATTENTION_KINDS, STEP_ICONS } from "./attentionPresentation";
 import { useAttentionLine } from "./useAttentionLine";
 import { useOpenAttentionItem } from "./useOpenAttentionItem";
@@ -63,7 +65,11 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
 }
 
 export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
-  const items = useAtomValue(attentionItemsAtom);
+  const blockingId = useId();
+  const nothingWaits = useAtomValue(attentionCountAtom) === 0;
+  const items = useAtomValue(attentionRowsAtom);
+  const blocking = items.filter(blocksWork);
+  const others = items.filter((item) => !blocksWork(item));
   const hasFinished = useAtomValue(finishedWorkCountAtom) > 0;
   const { environments } = useEnvironments();
   const issues = useAtomValue(issueDecisionsAtom("list"));
@@ -73,9 +79,7 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
   return (
     <AnimatedHeight>
       <div onKeyDown={moveBetweenRows}>
-        {items.length === 0 &&
-        issues.decisions.length + limitQuestions.length + failedRuns.length >
-          0 ? null : items.length === 0 ? (
+        {nothingWaits ? (
           <p
             className={cn(
               "flex items-center justify-center gap-2 px-4 text-muted-foreground text-sm",
@@ -83,11 +87,35 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
             )}
           >
             <CheckIcon aria-hidden className="size-4 text-success" />
-            <T>Nothing waits for you</T>
+            <span className={CAP_CENTERED}>
+              <T>Nothing waits for you</T>
+            </span>
           </p>
-        ) : (
-          <ul className="flex flex-col gap-0.5 p-1">
-            {items.map((item) => (
+        ) : null}
+        {blocking.length === 0 ? null : (
+          <section aria-labelledby={blockingId} className="p-1">
+            <h3
+              id={blockingId}
+              className="flex min-h-8 items-center truncate px-2.5 font-medium text-warning-foreground text-xs"
+            >
+              <T>Agents wait for you</T>
+            </h3>
+            <ul className="flex flex-col gap-1">
+              {blocking.map((item) => (
+                <AttentionRow
+                  key={item.key}
+                  item={item}
+                  now={now}
+                  showMachine={environments.length > 1}
+                  onOpened={onOpened}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
+        {others.length === 0 ? null : (
+          <ul className="flex flex-col gap-0.5 border-t border-border/60 p-1 first:border-t-0">
+            {others.map((item) => (
               <AttentionRow
                 key={item.key}
                 item={item}
@@ -116,6 +144,7 @@ export function AttentionList({ onOpened }: { readonly onOpened: () => void }) {
           </ul>
         )}
         <IssueDecisions {...issues} showMachine={environments.length > 1} />
+        <AnsweredItems showMachine={environments.length > 1} onOpened={onOpened} />
         <LaterItems showMachine={environments.length > 1} onOpened={onOpened} />
         <FinishedWork now={now} showMachine={environments.length > 1} onOpened={onOpened} />
       </div>
@@ -148,7 +177,7 @@ function AtLimitQuestionRow({
       >
         <GaugeIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-info" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-foreground text-sm wrap-anywhere">
+          <span className={cn("text-foreground text-sm wrap-anywhere", CAP_CENTERED)}>
             <T>What happens when an account reaches its limit?</T>
           </span>
           <span className="text-muted-foreground text-xs">
@@ -189,8 +218,15 @@ function AttentionRow({
   const offline = machine !== null && machine.connection.phase !== "connected";
   const line = useAttentionLine(item, timestampFormat, now);
   const waited = useRelativeTimeState(item.since);
+  const blocks = blocksWork(item);
   return (
-    <li className="rounded-md transition-[opacity,background-color] duration-150 ease-out starting:opacity-0 hover:bg-accent motion-reduce:transition-none">
+    <li
+      data-blocks-work={blocks || undefined}
+      className={cn(
+        "rounded-md transition-[opacity,background-color] duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
+        blocks ? "bg-warning/10 hover:bg-warning/16" : "hover:bg-accent",
+      )}
+    >
       <div className="flex items-start">
         <button
           type="button"
@@ -201,7 +237,11 @@ function AttentionRow({
           }}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
-          <Icon role="img" aria-label={m(label)} className={cn("mt-0.5 size-4 shrink-0", tone)} />
+          <Icon
+            role="img"
+            aria-label={m(label)}
+            className={cn("mt-0.5 size-4 shrink-0", blocks ? "text-warning-foreground" : tone)}
+          />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <SharedTooltipTrigger
               render={
@@ -209,6 +249,8 @@ function AttentionRow({
                   dir="auto"
                   className={cn(
                     "text-foreground text-sm",
+                    CAP_CENTERED,
+                    blocks && "font-medium",
                     // The time stands at the end, and a step says what to do, so these are never cut.
                     item.kind === "limit" || (item.kind === "question" && item.step !== null)
                       ? "wrap-anywhere"
@@ -244,7 +286,7 @@ function AttentionRow({
           <DismissFlag item={item} flagId={restartLossFlagId(item.loss)} />
         ) : null}
         {item.kind === "failed" || (item.kind === "limit" && !item.ofTask) ? (
-          <SettleChat item={item} />
+          <SettleChat threadRef={{ environmentId: item.environmentId, threadId: item.threadId }} />
         ) : null}
       </div>
       {item.kind === "question" && item.choice !== null && !offline ? (
@@ -297,29 +339,6 @@ function DismissFlag({ item, flagId }: { readonly item: AttentionItem; readonly 
         }).then((result) => {
           if (result._tag === "Failure") setDismissing(false);
         });
-      }}
-    />
-  );
-}
-
-/** The way out for a chat the user is done with; a chat that runs again leaves the list by itself. */
-function SettleChat({ item }: { readonly item: AttentionItem }) {
-  const gt = useGT();
-  const { settleThread } = useThreadActions();
-  const allowed = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
-  const [settling, setSettling] = useState(false);
-  return (
-    <RowAction
-      label={gt`Settle chat`}
-      icon={<CheckIcon />}
-      disabled={!allowed || settling}
-      onClick={() => {
-        setSettling(true);
-        void settleThread({ environmentId: item.environmentId, threadId: item.threadId }).then(
-          (result) => {
-            if (result._tag === "Failure") setSettling(false);
-          },
-        );
       }}
     />
   );

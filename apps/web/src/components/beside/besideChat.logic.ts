@@ -3,6 +3,7 @@ import type {
   BesideChatItem,
   BesideChatShow,
   EnvironmentId,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ShownWork,
   TurnItemId,
@@ -162,8 +163,11 @@ export const besideShowAddress = (show: BesideChatShow): string | null => {
   return item?.kind === "web" && others.length === 0 ? item.url : null;
 };
 
-/** What the newest run showed, oldest first. An old chat opens as the user left it. */
-export function latestShowCalls(rows: ReadonlyArray<ShowRow>) {
+/**
+ * What the newest run showed since the user last answered or wrote, oldest first. An old chat opens
+ * as the user left it.
+ */
+export function latestShowCalls(rows: ReadonlyArray<ShowRow>, messages: WrittenMessages) {
   const calls: Array<{
     readonly id: TurnItemId;
     readonly at: number;
@@ -171,13 +175,21 @@ export function latestShowCalls(rows: ReadonlyArray<ShowRow>) {
     readonly show: BesideChatShow;
   }> = [];
   let runId: ShowRow["item"]["runId"] = null;
-  for (const { item, visibility } of rows.toReversed()) {
+  let lastWrittenAt = -Infinity;
+  for (const row of rows.toReversed()) {
+    const { item, visibility } = row;
     runId ??= item.runId;
     if (item.runId !== null && item.runId !== runId) break;
+    if (isUserInput(row)) {
+      const at = writtenAt(row, messages);
+      if (at === undefined) break;
+      lastWrittenAt = Math.max(lastWrittenAt, at);
+      continue;
+    }
     // A fork carries the items of its source, which showed them there.
     if (visibility !== "local") continue;
     const show = showOf(item);
-    if (show === undefined) continue;
+    if (show === undefined || shownAt(row) <= lastWrittenAt) continue;
     calls.unshift({
       id: item.id,
       at: DateTime.toEpochMillis(item.updatedAt),
@@ -199,6 +211,25 @@ const isUserInput = ({ item }: ShowRow) =>
       // Asking back about a question completes it without an answer.
       (item.status === "completed" && item.questionAnswer !== undefined)));
 
+type WrittenMessages = ReadonlyArray<
+  Pick<OrchestrationV2ConversationMessage, "id" | "createdAt" | "sentAt">
+>;
+
+/**
+ * When the user wrote a message. One that waited in the queue gets its row at delivery, so a show
+ * above that row can still be newer than the message.
+ */
+function writtenAt({ item }: ShowRow, messages: WrittenMessages) {
+  if (item.type !== "user_message") return undefined;
+  const message = messages.find(({ id }) => id === item.messageId);
+  if (message === undefined) return undefined;
+  return message.sentAt === undefined
+    ? DateTime.toEpochMillis(message.createdAt)
+    : Date.parse(message.sentAt);
+}
+
+const shownAt = ({ item }: ShowRow) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+
 /**
  * Open shows whose task is over: the user has answered or written since the agent showed them. One
  * that `rows` doesn't hold belongs to a side chat or to older history, so it is left alone.
@@ -206,16 +237,24 @@ const isUserInput = ({ item }: ShowRow) =>
 export function finishedShowIds(
   rows: ReadonlyArray<ShowRow>,
   panel: Parameters<typeof retirableShowTabs>[0],
+  messages: WrittenMessages,
 ): ReadonlyArray<string> {
   // A show that mixes a web page with other items has a tab of its own and one in the browser.
   const open = [...new Set(retirableShowTabs(panel).map(({ showId }) => showId))];
   if (open.length === 0) return open;
-  const lastInput = rows.findLastIndex(isUserInput);
   return open.filter((id) => {
     const shown = rows.findLastIndex(
       (row) => row.visibility === "local" && showOf(row.item)?.id === id,
     );
-    return shown !== -1 && shown < lastInput;
+    const row = rows[shown];
+    return (
+      row !== undefined &&
+      rows
+        .slice(shown + 1)
+        .some(
+          (later) => isUserInput(later) && (writtenAt(later, messages) ?? Infinity) >= shownAt(row),
+        )
+    );
   });
 }
 

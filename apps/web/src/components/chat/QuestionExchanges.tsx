@@ -125,10 +125,16 @@ function EarlierExchange({
         className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-start text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:min-h-11"
       >
         <Chevron aria-hidden className={cn("size-3.5 shrink-0", !open && "rtl:rotate-180")} />
-        <span className="shrink-0">
+        <span className="shrink-0 [text-box:trim-both_cap_alphabetic]">
           <T>Earlier:</T>
         </span>
-        <span className={cn("min-w-0", !open && "truncate")} dir={textDirection(exchange.text)}>
+        <span
+          className={cn(
+            "min-w-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.25",
+            !open && "truncate",
+          )}
+          dir={textDirection(exchange.text)}
+        >
           {exchange.text}
         </span>
       </button>

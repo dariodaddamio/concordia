@@ -1,12 +1,14 @@
 # Needs attention
 
-The bell at the top lists what waits for you in all chats, and what finished. Click it or press `Ctrl+Shift+Y`.
+The bell at the top lists what you have to do in all chats, what became of your answers, and what finished. Click it or press `Ctrl+Shift+Y`.
 
-<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit, a command to run and a letter to accept when you have time, and a finished chat" width="384">
+<img src="./images/needs-attention.webp" alt="The list with an approval, a question, a chat at its usage limit, a command to run and a letter to accept among your to-dos, and a finished chat" width="384">
 
 ## What waits for you
 
-The number on the bell counts these. The longest wait comes first, failures last.
+While anything is open, the bell is filled and its number counts every open item: what agents wait for, what else needs you, and your to-dos. The app icon on the taskbar shows the same number.
+
+What holds up an agent stands at the top, under **Agents wait for you**. Below it, the longest wait comes first, failures last.
 
 | Item                 | What you can do in the list                                             |
 | -------------------- | ----------------------------------------------------------------------- |
@@ -20,24 +22,40 @@ The number on the bell counts these. The longest wait comes first, failures last
 
 Snoozed chats and finished plans are not in the list.
 
-## When you have time
+## Your to-dos
 
-Agents also leave you things that no work waits for: a small decision, a pull request to merge, a command to run, a draft to read. They stand in their own group, below what waits for you.
+Agents also leave you things that no agent waits for: a small decision, a pull request to merge, a command to run, a draft to read. They stand in their own group, below what holds up work.
 
-- They are not in the number on the bell and send no notification, and their chat does not count as waiting.
+- They count in the number on the bell, but send no notification, and their chat does not count as waiting.
+- Their chat says above the message box how many it has for you. **Open** shows the oldest one. In the sidebar, the chat shows **To-do** when nothing more urgent does.
 - They stay until you answer them, also when the chat goes on, is settled, or Concordia restarts.
 - Your answer goes to the chat as a message, so its agent goes on with it, however long ago it asked.
 - Concordia never runs a command from the list. Copy it and run it yourself.
 - A step to merge a pull request goes by itself once Concordia sees that it is merged.
 - They do not go along when you move their chat to another computer.
 
-Close one with the X if you do not want it. **Dismissed** lists the last ones, and **Bring back** opens one again. In the chat, **Open** next to an item shows its [card](./decision-cards.md). An agent can change or take back what it asked for.
+Close one with the X if you do not want it. **Dismissed** lists the last ones, and **Bring back** opens one again. In the chat, **Open** next to an item shows its [card](./decision-cards.md). If you close the card by mistake, **Undo** above the message box brings it back with what you had chosen and typed. An agent can change or take back what it asked for.
 
 On another computer with an older Concordia, this group is missing. The items are still there after an update.
 
+## What became of your answer
+
+After you answer, accept or click **Done**, the item stays in the list under **You answered**, and its card in the chat shows the same status:
+
+| Status            | Meaning                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| Sent              | The agent has not read it yet. It may wait in the queue behind other messages.       |
+| Being worked on   | The agent got it, and its turn runs.                                                 |
+| Finished          | The agent's turn is over. Read the reply to see whether it did what you wanted.      |
+| Failed or stopped | The turn broke off, or you stopped it or took the answer back. Choose **Try again**. |
+
+**Try again** sends the same answer once more. An item leaves the list once its turn is over and you have seen the chat, or when you mark it as seen. A failed one stays and counts on the bell until the chat goes on or you settle it. If Concordia restarts and the chat goes on by itself, the status goes on with it.
+
+If a computer is offline, you see the last status it sent. On a computer with an older Concordia, only the cards in the chat show a status, and **Try again** is missing.
+
 ## What finished
 
-A gray dot on the bell means that chats finished while you were elsewhere. Each one shows the beginning of its last reply, and the pages, pictures and files the agent made. Click one to open it.
+A dot on the bell means that chats finished while you were elsewhere. Each one shows the beginning of its last reply, and the pages, pictures and files the agent made. Click one to open it.
 
 A chat leaves the list once you have seen its result and what the agent showed you, on any device. **Mark all as seen** clears the list, and **Undo** brings it back for ten minutes.
 
@@ -59,7 +77,7 @@ On Windows, a dot on the taskbar icon shows the state of all chats. Turn it off 
 
 | Dot                  | Meaning                       |
 | -------------------- | ----------------------------- |
-| Orange with a number | So many things wait for you   |
+| Orange with a number | So many items are open        |
 | Green                | There is finished work to see |
 | Blue                 | Agents are working            |
 

@@ -2,9 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a clone needs a remote that never answers.
 import * as NodeHttp from "node:http";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
-import * as NodeChildProcess from "node:child_process";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction.
 import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@concordia/shared/HostProcess";
@@ -101,6 +99,34 @@ const fixture = Effect.gen(function* () {
     );
   return { fileSystem, path, tmp, run, repository, isLink, linksTo, worktreeCount };
 });
+
+// Node scripts, because layout commands run through cmd.exe on Windows and sh elsewhere.
+const layoutScript = Effect.fnUntraced(function* (folder: string, name: string, body: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const script = path.join(folder, `${name}.cjs`);
+  yield* fileSystem.writeFileString(
+    script,
+    `const { execFileSync } = require("node:child_process");
+const { appendFileSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const git = (...args) => execFileSync("git", args, { stdio: ["ignore", "ignore", "inherit"] });
+const variable = (name) => process.env["CONCORDIA_" + name];
+const projectRoot = variable("PROJECT_ROOT");
+const projectPath = variable("WORKTREE_PROJECT_PATH");
+const branch = variable("WORKTREE_BRANCH");
+${body}`,
+  );
+  return `node "${script}"`;
+});
+const LAY_OUT_API = `mkdirSync(projectPath, { recursive: true });
+git("-C", join(projectRoot, "api"), "worktree", "add", "-q", "-b", branch, join(projectPath, "api"));`;
+// Restore runs a layout again, when the branch is already there.
+const LAY_OUT_PROJECT = `try {
+  git("worktree", "add", "-q", projectPath, branch);
+} catch {
+  git("worktree", "add", "-q", "-b", branch, projectPath);
+}`;
 
 const tracked = (...folders: ReadonlyArray<string>): ReadonlyArray<ProjectTrackedFolder> =>
   folders.map((folder) => ({ path: folder, name: folder.split(/[\\/]/).at(-1)! }));
@@ -445,14 +471,30 @@ it.live.each([
         const api = yield* repository(`shop/${apiName}`);
         const web = yield* repository("shop/web");
         // The project checks `api` out itself, copies its build cache and leaves `web` out.
+        const layout = yield* layoutScript(
+          tmp,
+          "layout",
+          `const named = (name) => process.env[${JSON.stringify(variables)} + name];
+const folder = named("WORKTREE_PROJECT_PATH");
+const [operation, apiName] = process.argv.slice(2);
+if (operation === "create") {
+  mkdirSync(join(folder, "cache"), { recursive: true });
+  // A plain project's folder is no worktree, even when the command leaves a \`.git\` there.
+  git("init", "-q", folder);
+  writeFileSync(join(folder, "chosen"), named("WORKTREE_REPOSITORIES"));
+  git("-C", join(named("PROJECT_ROOT"), apiName), "worktree", "add", "-q", "-b", named("WORKTREE_BRANCH"), join(folder, apiName), named("WORKTREE_BASE"));
+} else {
+  writeFileSync(join(named("PROJECT_ROOT"), "torn-down"), "");
+  // Cleanup never deletes files that exist only here, so the teardown clears its own.
+  for (const name of ["cache", "chosen", ".git"]) rmSync(join(folder, name), { recursive: true, force: true });
+}`,
+        );
         yield* fileSystem.writeFileString(
           path.join(shop, file),
           JSON.stringify({
             worktreeLayout: {
-              // A plain project's folder is no worktree, even when the command leaves a `.git` there.
-              create: `mkdir -p "$${variables}WORKTREE_PROJECT_PATH/cache" && git init -q "$${variables}WORKTREE_PROJECT_PATH" && printf %s "$${variables}WORKTREE_REPOSITORIES" > "$${variables}WORKTREE_PROJECT_PATH/chosen" && git -C "$${variables}PROJECT_ROOT/${apiName}" worktree add -q -b "$${variables}WORKTREE_BRANCH" "$${variables}WORKTREE_PROJECT_PATH/${apiName}" "$${variables}WORKTREE_BASE"`,
-              // Cleanup never deletes files that exist only here, so the teardown clears its own.
-              remove: `touch "$${variables}PROJECT_ROOT/torn-down" && rm -rf "$${variables}WORKTREE_PROJECT_PATH/cache" "$${variables}WORKTREE_PROJECT_PATH/chosen" "$${variables}WORKTREE_PROJECT_PATH/.git"`,
+              create: `${layout} create "${apiName}"`,
+              remove: `${layout} remove`,
             },
           }),
         );
@@ -568,8 +610,13 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
         path.join(shop, "concordia.json"),
         JSON.stringify({
           worktreeLayout: {
-            create: `mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git -C "$CONCORDIA_PROJECT_ROOT/api" worktree add -q -b "$CONCORDIA_WORKTREE_BRANCH" "$CONCORDIA_WORKTREE_PROJECT_PATH/api"`,
-            remove: `echo "$CONCORDIA_WORKTREE_ROOT" >> "${ran}"; rm -f "$CONCORDIA_WORKTREE_PROJECT_PATH/api/draft.txt"`,
+            create: yield* layoutScript(tmp, "create", LAY_OUT_API),
+            remove: yield* layoutScript(
+              tmp,
+              "remove",
+              `appendFileSync(${JSON.stringify(ran)}, variable("WORKTREE_ROOT") + "\\n");
+rmSync(join(projectPath, "api", "draft.txt"), { force: true });`,
+            ),
           },
         }),
       );
@@ -743,7 +790,7 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       const plain = path.join(tmp, "plain");
       yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
       const link = path.join(tmp, "link");
-      yield* fileSystem.symlink(plain, link);
+      yield* linkFolderTo(plain, link);
       state.otherProjectRoots = [link];
       assert.include((yield* remove(plain).pipe(Effect.flip)).message, "still used");
       assert.isTrue(yield* fileSystem.exists(plain));
@@ -777,8 +824,16 @@ it.live("leaves a project's layout commands out for a request that may not run t
         path.join(shop, "concordia.json"),
         JSON.stringify({
           worktreeLayout: {
-            create: `echo create >> "${ran}" && mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git -C "$CONCORDIA_PROJECT_ROOT/api" worktree add -q -b "$CONCORDIA_WORKTREE_BRANCH" "$CONCORDIA_WORKTREE_PROJECT_PATH/api"`,
-            remove: `echo remove >> "${ran}"`,
+            create: yield* layoutScript(
+              tmp,
+              "create",
+              `appendFileSync(${JSON.stringify(ran)}, "create\\n");\n${LAY_OUT_API}`,
+            ),
+            remove: yield* layoutScript(
+              tmp,
+              "remove",
+              `appendFileSync(${JSON.stringify(ran)}, "remove\\n");`,
+            ),
           },
         }),
       );
@@ -837,10 +892,12 @@ it.live(
         yield* run(web, "branch", "feature");
         state.workspaceRoot = shop;
         const taskFolders = yield* TaskFolders.TaskFolders;
-        const attempt = Effect.fnUntraced(function* (command: string) {
+        const attempt = Effect.fnUntraced(function* (name: string, script: string) {
           yield* fileSystem.writeFileString(
             path.join(shop, "concordia.json"),
-            JSON.stringify({ worktreeLayout: { create: command } }),
+            JSON.stringify({
+              worktreeLayout: { create: yield* layoutScript(tmp, name, script) },
+            }),
           );
           yield* approveLayoutCommands;
           const plan = yield* taskFolders.plan({ projectId, repositories: [{ path: api }] });
@@ -855,27 +912,31 @@ it.live(
             .pipe(Effect.flip);
         });
 
-        yield* attempt(
-          'mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git -C "$CONCORDIA_PROJECT_ROOT/api" worktree add -q -b "$CONCORDIA_WORKTREE_BRANCH" "$CONCORDIA_WORKTREE_PROJECT_PATH/api" && exit 1',
-        );
+        yield* attempt("fails", `${LAY_OUT_API}\nprocess.exitCode = 1;`);
         assert.equal(yield* worktreeCount(api), 1);
 
         // A clone has no worktree registration to remove, and no thread branch to rename.
         const refused = yield* attempt(
-          'mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git clone -q "$CONCORDIA_PROJECT_ROOT/api" "$CONCORDIA_WORKTREE_PROJECT_PATH/api"',
+          "clones",
+          `mkdirSync(projectPath, { recursive: true });
+git("clone", "-q", join(projectRoot, "api"), join(projectPath, "api"));`,
         );
         assert.include(refused.detail, "is not a Git worktree of");
 
         // The refused checkout's folder is deleted, so its registration must go too.
         const wrongBranch = yield* attempt(
-          'mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git -C "$CONCORDIA_PROJECT_ROOT/api" worktree add -q -b other "$CONCORDIA_WORKTREE_PROJECT_PATH/api"',
+          "wrong-branch",
+          LAY_OUT_API.replace("branch", '"other"'),
         );
         assert.include(wrongBranch.detail, "is not on the branch feature");
         assert.equal(yield* worktreeCount(api), 1);
 
         // A branch that was there before the command checked it out outlives the rollback.
         yield* attempt(
-          'mkdir -p "$CONCORDIA_WORKTREE_PROJECT_PATH" && git -C "$CONCORDIA_PROJECT_ROOT/web" worktree add -q "$CONCORDIA_WORKTREE_PROJECT_PATH/web" "$CONCORDIA_WORKTREE_BRANCH" && exit 1',
+          "existing-branch",
+          `mkdirSync(projectPath, { recursive: true });
+git("-C", join(projectRoot, "web"), "worktree", "add", "-q", join(projectPath, "web"), branch);
+process.exitCode = 1;`,
         );
         assert.equal(yield* worktreeCount(web), 1);
         assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
@@ -900,8 +961,11 @@ it.live.each([{ linked: false }])(
           path.join(mono, "concordia.json"),
           JSON.stringify({
             worktreeLayout: {
-              create:
-                '(git worktree add -q "$CONCORDIA_WORKTREE_PROJECT_PATH" "$CONCORDIA_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$CONCORDIA_WORKTREE_BRANCH" "$CONCORDIA_WORKTREE_PROJECT_PATH") && touch "$CONCORDIA_WORKTREE_PROJECT_PATH/prepared"',
+              create: yield* layoutScript(
+                tmp,
+                "create",
+                `${LAY_OUT_PROJECT}\nwriteFileSync(join(projectPath, "prepared"), "");`,
+              ),
             },
           }),
         );
@@ -1133,24 +1197,31 @@ it.live("deletes the branch it made when cancelled during a checkout hook", () =
       state.trackedFolders = tracked(api, app);
       // Unlocked, the registration no longer carries createWorktree's reason, so it cannot be
       // released and the branch cannot be deleted while the checkout still holds it.
-      const started = path.join(tmp, "hook-started");
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) =>
-            NodeChildProcess.execFile("mkfifo", [started], (error) =>
-              error ? reject(error) : resolve(),
-            ),
-          ),
+      let markStarted = () => {};
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const server = NodeHttp.createServer().once("connection", (socket) => {
+        socket.destroy();
+        markStarted();
+      });
+      const port = yield* Effect.acquireRelease(
+        Effect.callback<number>((resume) => {
+          server.listen(0, "127.0.0.1", () =>
+            resume(Effect.succeed((server.address() as NodeNet.AddressInfo).port)),
+          );
+        }),
+        () => Effect.sync(() => server.close()),
       );
       const hook = path.join(app, ".git", "hooks", "post-checkout");
       yield* fileSystem.writeFileString(
         hook,
-        `#!/bin/sh\ngit worktree unlock "$PWD"\necho started > "${started}"\nsleep 2\n`,
+        `#!/bin/sh\ngit worktree unlock "$PWD"\n"${process.execPath.replaceAll("\\", "/")}" -e 'require("node:net").connect(${port}, "127.0.0.1").on("error", () => {})'\nsleep 2\n`,
       );
       yield* fileSystem.chmod(hook, 0o755);
 
       const fiber = yield* create("feature", [{ path: api }, { path: app }]).pipe(Effect.forkChild);
-      yield* Effect.promise(() => NodeFSP.readFile(started, "utf8"));
+      yield* Effect.promise(() => started);
       yield* Fiber.interrupt(fiber);
 
       assert.equal(yield* run(app, "branch", "--list", "feature"), "");
@@ -1755,14 +1826,22 @@ const layoutProject = Effect.gen(function* () {
   const { fileSystem, path, tmp, run, repository } = yield* fixture;
   const project = yield* repository("project");
   const ran = (name: string) => fileSystem.exists(path.join(tmp, name));
+  const layout = yield* layoutScript(
+    tmp,
+    "layout",
+    `const [operation, marker] = process.argv.slice(2);
+writeFileSync(marker, "");
+if (operation === "create") {
+${LAY_OUT_PROJECT}
+}`,
+  );
   const writeLayout = (create: string, remove: string) =>
     fileSystem.writeFileString(
       path.join(project, "concordia.json"),
       JSON.stringify({
         worktreeLayout: {
-          // Restore runs it again, when the branch is already there.
-          create: `touch "${path.join(tmp, create)}" && (git worktree add -q "$CONCORDIA_WORKTREE_PROJECT_PATH" "$CONCORDIA_WORKTREE_BRANCH" 2>/dev/null || git worktree add -q -b "$CONCORDIA_WORKTREE_BRANCH" "$CONCORDIA_WORKTREE_PROJECT_PATH")`,
-          remove: `touch "${path.join(tmp, remove)}"`,
+          create: `${layout} create "${path.join(tmp, create)}"`,
+          remove: `${layout} remove "${path.join(tmp, remove)}"`,
         },
       }),
     );
@@ -2058,7 +2137,7 @@ it.effect("findWorktreeThreadIds matches threads that store a symlink alias of t
     const worktree = path.join(tmp, "feature");
     const alias = path.join(tmp, "feature-alias");
     yield* fileSystem.makeDirectory(worktree);
-    yield* fileSystem.symlink(worktree, alias);
+    yield* linkFolderTo(worktree, alias);
 
     const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
     const otherId = ThreadId.make("thread:worktree-other");

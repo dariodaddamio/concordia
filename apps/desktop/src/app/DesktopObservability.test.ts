@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { mainActivity } from "../telemetry/MainActivity.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
@@ -257,6 +258,37 @@ describe("DesktopObservability", () => {
       assert.equal(text.split("\n", 1)[0], "chec");
       assert.equal(new TextEncoder().encode(text).byteLength, 2 * (maxBufferedBytes - 1) + 4);
       assert.isFalse(text.includes("y"));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),
+    ),
+  );
+
+  it.effect("keeps only a span's name, channel and times for a hang record", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "concordia-desktop-observability-test-",
+      });
+
+      yield* Effect.logInfo("private log text").pipe(
+        Effect.andThen(Effect.annotateCurrentSpan({ channel: "desktop:example", text: "private" })),
+        Effect.withSpan("desktop-hang-record-test", { attributes: { path: "/home/user/private" } }),
+        Effect.provide(
+          DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironmentFor(baseDir))),
+        ),
+      );
+
+      const recorded = mainActivity
+        .read()
+        .find((activity) => activity.name === "desktop-hang-record-test");
+      assert.deepEqual(recorded, {
+        name: "desktop-hang-record-test",
+        channel: "desktop:example",
+        startedAt: 0,
+        endedAt: 0,
+        failed: false,
+      });
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),

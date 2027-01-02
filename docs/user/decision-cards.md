@@ -25,7 +25,7 @@ A card can also hold something to do or to look at.
 - **To do** shows a link to open or a command with **Copy**. Do it, choose **Done** and click **Answer**. Concordia never runs the command.
 - **To check** shows a draft, a video or a before and after beside the chat. Choose **Accept**, or type what to change.
 
-If no work waits for it, the card opens only when you go to it, from [When you have time](./needs-attention.md#when-you-have-time) or from its line in the chat. Click its top to put it back.
+If no work waits for it, the card opens only when you go to it, from [Your to-dos](./needs-attention.md#your-to-dos), from the line above the message box, or from its place in the chat. Click its top to put it back.
 
 ## Ask before you decide
 
@@ -40,6 +40,8 @@ Asking back works for Concordia's own cards and for Claude's questions, not for 
 ## Look at an answer again
 
 The chat shows each question with what you answered. **Options and context** opens the other options and everything the card had beside the chat.
+
+A line on the question says [what became of it](./needs-attention.md#what-became-of-your-answer), and offers **Try again** if the agent's turn broke off.
 
 ## When several questions wait
 

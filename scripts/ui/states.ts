@@ -32,6 +32,7 @@ import {
   ASK_BACK_CHATS,
   BOX_CHATS,
   SHOWCASE_CHATS,
+  TODO_CHATS,
   SHOWCASE_PICTURES,
   type ShowcaseChat,
 } from "./showcase/chats.ts";
@@ -523,6 +524,11 @@ export const STATES = {
     description:
       "two chats with things for the person: a pull request to merge that holds up work, and for when there is time a command to run, a letter to check and a decision",
     chats: playedChats(BOX_CHATS),
+  },
+  todos: {
+    description:
+      "four chats with eight things for the person, two of which hold up work. An answer to 'Whose name' keeps the agent at work, 'Ten percent' ends the turn, and done banners make it fail",
+    chats: playedChats(TODO_CHATS),
   },
   long: {
     description: "a finished chat with 2,000 rows, folded under 'Worked for'",

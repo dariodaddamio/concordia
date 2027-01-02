@@ -289,6 +289,10 @@ export const answeredRequestText = (request: UserInputRequest, copy = ENGLISH_CO
     copy,
   );
 
+/** The stored answers as a message to the agent, each below its question. */
+export const answeredRequestMessage = (request: UserInputRequest) =>
+  sentReplyParts(request).map(replyPartText).join("\n\n");
+
 /** The question cards among some items, for `questionReply`. */
 export const questionRequestsById = (
   items: Iterable<OrchestrationV2TurnItem>,

@@ -403,7 +403,9 @@ function QuestionCard({
                   onClick={context?.onToggle}
                 >
                   <ArrowLeftIcon aria-hidden className="rtl:rotate-180" />
-                  <T>Back to the question</T>
+                  <span className="[text-box:trim-both_cap_alphabetic]">
+                    <T>Back to the question</T>
+                  </span>
                 </Button>
               </div>
               {contextOver}
@@ -560,8 +562,13 @@ function ContextRow({ context }: { readonly context: QuestionContextAccess }) {
       }
     >
       <BookOpenTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="shrink-0 font-medium text-foreground">{gt`Context`}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="auto">
+      <span className="shrink-0 font-medium text-foreground [text-box:trim-both_cap_alphabetic]">
+        {gt`Context`}
+      </span>
+      <span
+        className="min-w-0 flex-1 truncate text-muted-foreground [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.5"
+        dir="auto"
+      >
         {titleLine}
       </span>
       <span className="grid shrink-0 justify-items-end font-medium text-foreground">
@@ -569,7 +576,9 @@ function ContextRow({ context }: { readonly context: QuestionContextAccess }) {
         {state(
           !shown,
           <>
-            {gt({ context: "verb, opens the context of a question" })`Show`}
+            <span className="[text-box:trim-both_cap_alphabetic]">
+              {gt({ context: "verb, opens the context of a question" })`Show`}
+            </span>
             <ArrowRightIcon aria-hidden className="size-4" />
           </>,
         )}
@@ -577,7 +586,9 @@ function ContextRow({ context }: { readonly context: QuestionContextAccess }) {
           shown,
           <>
             <ArrowLeftIcon aria-hidden className="size-4" />
-            {gt({ context: "verb, closes the context of a question" })`Hide`}
+            <span className="[text-box:trim-both_cap_alphabetic]">
+              {gt({ context: "verb, closes the context of a question" })`Hide`}
+            </span>
           </>,
         )}
       </span>

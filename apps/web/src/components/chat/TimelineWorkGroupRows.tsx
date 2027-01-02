@@ -360,6 +360,12 @@ function ExpandedWorkGroupEntries({
 
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
+/** Set from the baseline of the label before it, so its row needs `items-baseline`. */
+export function DisclosureChevron({ expanded }: { expanded: boolean }) {
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  return <Chevron className="relative top-[calc((1em-1cap)/2)] size-3.5 shrink-0" />;
+}
+
 export function WorkDisclosure({
   expanded,
   loading,
@@ -375,7 +381,6 @@ export function WorkDisclosure({
 }) {
   const gt = useGT();
   const count = agents?.running ?? 0;
-  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
     <button
       type="button"
@@ -383,7 +388,7 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="flex min-w-0 cursor-pointer select-none items-baseline gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
       <span>
         {label}
@@ -395,7 +400,7 @@ export function WorkDisclosure({
           </>
         ) : null}
       </span>
-      <Chevron className="size-3.5 shrink-0" />
+      <DisclosureChevron expanded={expanded} />
     </button>
   );
 }

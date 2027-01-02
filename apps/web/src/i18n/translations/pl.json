@@ -9844,6 +9844,7 @@
   "516ba3b741c07f77": "Nieprawidłowe dane wejściowe uruchomienia terminala",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "cf7018f75be49753": "To połączenie nie może zmieniać wątków ani projektów.",
+  "3763da1b484c39cd": "Zatrzymano na limicie użycia",
   "ee5cfaa820babd64": ["Wymaga uwagi (", ["shortcut"], ")"],
   "6299380f954608f7": "Nie udało się dotrzeć do tego środowiska. Spróbuj ponownie.",
   "8083855caa76e0e9": "Logowanie agenta",
@@ -10007,6 +10008,13 @@
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
   "d982aa7a55f924d6": [["minutes"], "m"],
   "288031dec53431e0": [["hours"], "h"],
+  "ba8d5d38bac36bdf": "Wysłano",
+  "4b7cb719d0892978": "Wysłano, czeka w kolejce",
+  "9e13ab10baece142": "W trakcie pracy",
+  "640891244d626372": "Zakończono: tura agenta dobiegła końca",
+  "0fed7a43caf2d2a8": "Niepowodzenie: tura agenta została przerwana",
+  "091eb5c051793d6e": "Zatrzymano przed końcem tury agenta",
+  "83076a3460d1fd37": "Wycofano, zanim dotarło do agenta",
   "6e20900eaa72e45d": ["Twoje pytanie zwrotne: „", ["text"], "”"],
   "bf109d7c6cf64ffe": "Zwiń",
   "dd7d7e9ef2bdd0b3": "Pokaż wszystko",
@@ -10745,8 +10753,9 @@
   "39aaa5d9fd739713": "Gumka",
   "ad422c0ee1a91555": "Kolor linii",
   "e1f48e1e3fde408a": "Nie udało się zapisać rysunku. Spróbuj ponownie lub anuluj.",
-  "ee09e48ce8cef603": ["Gdy znajdziesz czas: ", ["what"]],
+  "29f5e38bfdf1a5f4": ["Do zrobienia przez ciebie: ", ["what"]],
   "1431cc4ce1b0d58c": ["Odrzucone przez ciebie: ", ["what"]],
+  "6452e3e186587e25": "Nie udało się przywrócić karty",
   "ab3a37a9fc6f7e44": ["Już niepotrzebne: ", ["what"]],
   "5a69372f76477c3c": ["Zakończone samo: ", ["what"]],
   "c679e76bf8742e39": "Otwórz",
@@ -11033,6 +11042,18 @@
   ],
   "d951cb8c12ccd52e": "Otwórz w…",
   "88c91fd12cf0f7d7": "Wybierz edytor",
+  "d626f8354f2f18ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " zadanie dla ciebie w tym czacie"],
+        "few": [["count"], " zadania dla ciebie w tym czacie"],
+        "many": [["count"], " zadań dla ciebie w tym czacie"],
+        "other": [["count"], " zadania dla ciebie w tym czacie"]
+      }
+    ]
+  ],
   "d119af0197365a72": "Przełącz panel szczegółów wątku",
   "5299d19604e380fe": ["Przełącz szczegóły wątku (", ["shortcut"], ")"],
   "73fd2c2c93c2ee2d": "Przełącz szczegóły wątku",
@@ -12870,6 +12891,7 @@
   "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
   "181ef500511435cc": "Napisz, co zmienić",
   "022f41a4d57cfd40": "Nic na ciebie nie czeka",
+  "1cb94243e18fee03": "Agenci czekają na ciebie",
   "18f24ea56f085bd6": "Co się dzieje, gdy konto osiągnie limit?",
   "1f2a9d7c7c82288a": "Nic jeszcze nie wybrano. Czaty są kontynuowane na następnym koncie.",
   "88c87f7ef77da02f": "Oznacz wszystko jako obejrzane",
@@ -12888,6 +12910,7 @@
     ]
   ],
   "acd09d6d9fc1a4fe": "Oznacz jako obejrzane",
+  "a21d65dc47d0d8af": "Twoje odpowiedzi",
   "48a08556dfe98c25": [
     [
       "count",
@@ -12943,7 +12966,14 @@
   ],
   "fdc9eafdf083ea23": "Skomentuj i usuń etykietę",
   "bad12a2d8c3e3553": "Przez to połączenie nie możesz teraz pisać na GitHubie.",
-  "9d6b03b34e7962c9": "Gdy znajdziesz czas",
+  "3489ec8ca1102d0c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Twoje zadania"
+    },
+    " · żaden agent na nie nie czeka"
+  ],
   "6e96ce482c3d701e": "Odrzucone",
   "a400c4040bb2a105": "Zatwierdzenie",
   "cd510d9826cff631": "Pytanie",
@@ -24173,6 +24203,7 @@
   "f2c2d92538d121a6": "Niepowodzenie",
   "615d2fdc0a93bb24": "Obudzony",
   "3289313a9cc92802": "Gotowe",
+  "0338e25aebac8a47": "Do zrobienia",
   "e0869444409607c7": "Ostatnie wątki",
   "915c92ecde05b381": "Oczekujące",
   "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],

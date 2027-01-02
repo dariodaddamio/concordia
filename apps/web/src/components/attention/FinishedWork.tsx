@@ -11,6 +11,7 @@ import { CheckIcon, CircleCheckIcon, FilesIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { CAP_CENTERED } from "../../lib/capCentered";
 import { cn } from "../../lib/utils";
 import { useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -126,7 +127,9 @@ function FinishedChatRow({
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <SharedTooltipTrigger
-            render={<span dir="auto" className="truncate text-foreground text-sm" />}
+            render={
+              <span dir="auto" className={cn("truncate text-foreground text-sm", CAP_CENTERED)} />
+            }
             label={chat.title}
             side="bottom"
           >
