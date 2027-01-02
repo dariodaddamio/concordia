@@ -4281,7 +4281,7 @@ it.effect("SQL snapshot windows keep cards for pending requests and items for la
     yield* sql`UPDATE orchestration_v2_projection_runs
       SET payload_json = '{broken' WHERE run_id = 'run:pending-request-window:2'`;
     yield* sql`UPDATE orchestration_v2_projection_runs
-      SET payload_json = json_set(payload_json, '$.ordinal', 'three')
+      SET payload_json = json_set(payload_json, '$.userMessageId', 3)
       WHERE run_id = 'run:pending-request-window:3'`;
     assert.deepEqual(yield* answered, [answeredId]);
     for (const payload of [

@@ -114,13 +114,23 @@ export function useBesideChatActions() {
       const tab = showBrowserTabs?.[show.id];
       return surfaces.some(({ id }) => id === `browser:${tab?.tabId}`) ? tab : undefined;
     };
+    /** Shows a tab and closes the one it replaces, unless the user made that one their own. */
+    const replaceWith = (tabId: string) => {
+      const replaced = openTab();
+      // Before the new page takes the show's place, and with it the mark that the user kept this one.
+      const kept =
+        replaced !== undefined && isShowTabKept(readPanel().showBrowserTabs, replaced.tabId);
+      reveal(tabId);
+      if (replaced !== undefined && replaced.tabId !== tabId && !kept)
+        void closeShowPage(host, replaced.tabId);
+    };
     const shown = openTab();
     const pageUrl = reachableUrl(host, url);
     // Going back and forth between pages that both stay must not open a tab each time.
     const sameTabId =
       shown?.url === url ? shown.tabId : by === "user" ? openTabAt(host, pageUrl) : undefined;
     if (sameTabId !== undefined) {
-      reveal(sameTabId);
+      replaceWith(sameTabId);
       return true;
     }
 
@@ -132,13 +142,8 @@ export function useBesideChatActions() {
       background: true,
     });
     if (result._tag === "Failure") return false;
-    // Read again: the user can have worked in it while the new page opened.
-    const replaced = openTab();
-    // Before the new page takes the show's place, and with it the mark that the user kept this one.
-    const kept =
-      replaced !== undefined && isShowTabKept(readPanel().showBrowserTabs, replaced.tabId);
-    reveal(result.value.tabId);
-    if (replaced !== undefined && !kept) void closeShowPage(host, replaced.tabId);
+    // Reads the panel again: the user can have worked in the old page while the new one opened.
+    replaceWith(result.value.tabId);
     return true;
   };
 
