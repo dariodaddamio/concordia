@@ -4,6 +4,7 @@ import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { usePopupCollisionPadding } from "./collision-padding";
 import { usePortalContainer } from "./portal-container";
 
 const Autocomplete = AutocompletePrimitive.Root;
@@ -97,6 +98,7 @@ function AutocompletePopup({
         alignOffset={alignOffset}
         anchor={anchor}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
+        collisionPadding={usePopupCollisionPadding()}
         data-slot="autocomplete-positioner"
         side={side}
         sideOffset={sideOffset}

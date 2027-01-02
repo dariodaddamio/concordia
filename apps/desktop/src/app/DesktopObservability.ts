@@ -34,6 +34,7 @@ import { OtlpExporter, OtlpLogger, OtlpTracer } from "effect/observability";
 
 import desktopPackageJson from "../../package.json" with { type: "json" };
 
+import { withMainActivity } from "../telemetry/MainActivity.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -725,7 +726,7 @@ const layerTelemetry = Layer.unwrap(
           ...(delegate ? { delegate } : {}),
         });
 
-        return Layer.succeed(Tracer.Tracer, tracer);
+        return Layer.succeed(Tracer.Tracer, withMainActivity(tracer));
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher));
 

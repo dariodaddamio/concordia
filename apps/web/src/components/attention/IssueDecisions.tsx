@@ -16,6 +16,7 @@ import { CircleDotIcon, ExternalLinkIcon } from "lucide-react";
 import { useContext, useId, useState } from "react";
 
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { CAP_CENTERED } from "../../lib/capCentered";
 import { cn } from "../../lib/utils";
 import { useEnvironment } from "../../state/environments";
 import {
@@ -95,7 +96,7 @@ function IssueRow({
           className="mt-0.5 size-4 shrink-0 text-info"
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span dir="auto" className="text-foreground text-sm wrap-anywhere">
+          <span dir="auto" className={cn("text-foreground text-sm wrap-anywhere", CAP_CENTERED)}>
             {issue.title}
           </span>
           <span className="flex min-w-0 gap-1 text-muted-foreground text-xs">

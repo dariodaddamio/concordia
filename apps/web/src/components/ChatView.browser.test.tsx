@@ -1740,11 +1740,12 @@ it("the usage meter follows the chat's account by instance, with e-mails hidden"
   await meter("5-hour: 94% used").click();
   await expect.element(popup.getByText("94% used")).toBeVisible();
   await expect.element(popup.getByText("62% used")).not.toBeInTheDocument();
+  // Before the list grows, which moves this row from under the pointer.
+  await userEvent.hover(popup.getByText("94% used"));
+  await expect.element(page.getByText("Even use would be at 70% now")).toBeVisible();
   await popup.getByRole("button", { name: "Show all usage limits" }).click();
   await expect.element(popup.getByText("62% used")).toBeVisible();
   await expect.element(popup.getByText("#2", { exact: true })).toBeVisible();
-  await userEvent.hover(popup.getByText("94% used"));
-  await expect.element(page.getByText("Even use would be at 70% now")).toBeVisible();
   // Finished accounts show while another is still on its first check.
   await expect.element(popup.getByText("Checking…", { exact: true })).toBeVisible();
   expect(document.body.innerHTML).not.toContain("private.test");
@@ -2226,13 +2227,13 @@ const laterCommands = () =>
     ({ type }) => type === "runtime-request.respond" || type === "thread.later-item.restore",
   );
 
-it("lists what is for later without counting it, copies its command and takes Done", async () => {
+it("lists and counts the to-dos, copies its command and takes Done", async () => {
   using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const thread = threadForLater("later-list");
   await using _chat = await openChat(thread);
   // The bell's name holds its number, and the message box takes ordinary messages.
-  await userEvent.click(page.getByRole("button", { name: "Needs attention, nothing waits" }));
-  const group = page.getByRole("region", { name: "When you have time" });
+  await userEvent.click(page.getByRole("button", { name: "Needs attention, 2 items wait" }));
+  const group = page.getByRole("region", { name: /Your to-dos/ });
   await expect.element(group.getByText("Read the letter")).toBeVisible();
 
   // It names the host the browser opens, and copies no command with something nobody sees in it.
@@ -2262,7 +2263,11 @@ it("opens the card of a step for later only when asked, and a click on Done send
   await using _chat = await openChat(threadForLater("later-card"));
   const card = page.getByRole("region", { name: "To do" });
   await expect.element(card).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Open", exact: true }));
+  const line = page.getByText("2 to-dos for you in this chat");
+  await expect.element(line).toBeVisible();
+  // The row in the chat has the same button; the last one is at the message box.
+  await userEvent.click(page.getByRole("button", { name: "Open", exact: true }).last());
+  await expect.element(line).not.toBeInTheDocument();
   await expect.element(card.getByText(COMMAND_TO_COPY)).toBeVisible();
   await userEvent.click(card.getByRole("button", { name: "Done" }));
   await expect.element(card.getByRole("button", { name: "Done", pressed: true })).toBeVisible();

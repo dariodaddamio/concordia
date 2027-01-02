@@ -102,6 +102,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   questionAttachments: Schema.optionalKey(Schema.Boolean),
   /** Takes `[option, text]` for a single choice of an agent's own tool; send others one text. */
   optionWithTextAnswers: Schema.optionalKey(Schema.Boolean),
+  /** Takes `thread.answer.resend`. */
+  answerResend: Schema.optionalKey(Schema.Boolean),
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
       maxUploadBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

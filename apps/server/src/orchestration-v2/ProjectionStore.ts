@@ -20,6 +20,12 @@ import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@concordia/provider-core/server/ha
 import { openAttentionFlags, pendingRequestDetail } from "./attention.ts";
 import { decisionTurnItemId } from "./laterItems.ts";
 import {
+  answeredItems,
+  decodeAnsweredRows,
+  MAX_ANSWERED_ROWS,
+  MAX_ANSWERED_RUNS,
+} from "./answeredItems.ts";
+import {
   changedDocuments,
   decodeFinishedWorkRows,
   encodeFinishedWorkEntries,
@@ -100,6 +106,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ShellThreadStatus,
+  OrchestrationV2AnsweredItem,
   OrchestrationV2FinishedWork,
   OrchestrationV2ThreadShell,
   OrchestrationV2SkillUse,
@@ -1812,6 +1819,7 @@ type ShellThreadRow = {
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
   readonly finished_work_json: string | null;
+  readonly answered_json: string | null;
 };
 
 type ShellForkRow = {
@@ -2871,6 +2879,7 @@ type ShellThreadState = {
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
   readonly finishedWork: OrchestrationV2FinishedWork | undefined;
+  readonly answeredItems: ReadonlyArray<OrchestrationV2AnsweredItem>;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
 };
 
@@ -2994,6 +3003,7 @@ function shellFromState(input: {
       input.state.latestUserAuthoredMessageAt,
     ),
     ...(input.state.thread.laterItems?.length ? { laterItems: input.state.thread.laterItems } : {}),
+    ...(input.state.answeredItems.length === 0 ? {} : { answeredItems: input.state.answeredItems }),
     ...restartLossForShell(input.state.thread.restartLoss, input.state.latestRunId, [
       input.state.latestRunRequestedAt,
       input.state.latestRunStartedAt,
@@ -12706,6 +12716,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    const ANSWER_MESSAGE_ID = sql.literal("'async-answer:' || answered.runtime_request_id");
     const unseenFinishedWorkRows = sql`(
       SELECT json_group_array(json_object(
         'key', work.item_key, 'kind', work.kind, 'threadId', work.thread_id,
@@ -12724,6 +12735,101 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LIMIT ${sql.literal(String(MAX_FINISHED_WORK_ROWS))}
       ) AS work
     )`;
+
+    // Nothing for a chat at rest that the user has seen, which most are.
+    const answeredRows = sql`CASE WHEN EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+          INDEXED BY orchestration_v2_projection_runtime_requests_thread_status_idx
+        WHERE request.thread_id = t.thread_id AND request.status = 'resolved'
+          AND request.kind = 'user_input'
+      ) AND (
+        COALESCE(executed.status, '') <> 'completed'
+        OR executed.completed_at > json_extract(t.payload_json, '$.lastVisitedAt')
+        OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+            INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+          WHERE r.thread_id = t.thread_id
+            AND (r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              OR (r.status = 'cancelled'
+                AND r.completed_at > json_extract(t.payload_json, '$.lastVisitedAt')))
+        )
+      ) THEN json_object(
+        'answers', json((
+          SELECT json_group_array(json_object(
+            'requestId', answered.runtime_request_id,
+            'answeredAt', answered.resolved_at,
+            'channel', json_extract(answered.payload_json, '$.decisionDelivery.channel'),
+            'message', json((
+              SELECT json_object(
+                'runId', reply.run_id, 'createdBy',
+                CASE WHEN json_valid(reply.payload_json)
+                  THEN json_extract(reply.payload_json, '$.createdBy') END,
+                'unread', json(CASE WHEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items steer
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                  WHERE steer.thread_id = t.thread_id AND steer.type = 'user_message'
+                    AND steer.status = 'pending'
+                    AND CASE WHEN json_valid(steer.payload_json)
+                      THEN json_extract(steer.payload_json, '$.messageId') END = reply.message_id
+                ) THEN 'true' ELSE 'false' END)
+              )
+              FROM orchestration_v2_projection_messages reply
+              WHERE reply.thread_id = t.thread_id
+                AND (reply.message_id = ${ANSWER_MESSAGE_ID}
+                  OR (reply.message_id > ${ANSWER_MESSAGE_ID} || '#part:'
+                    AND reply.message_id < ${ANSWER_MESSAGE_ID} || '#part;'))
+              ORDER BY reply.created_at DESC, reply.message_id DESC
+              LIMIT 1
+            )),
+            'item', json((
+              SELECT json(asked.payload_json)
+              FROM orchestration_v2_projection_turn_items asked
+                INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+              WHERE asked.node_id = answered.node_id AND asked.thread_id = t.thread_id
+                AND asked.type = 'user_input_request'
+                AND CASE WHEN json_valid(asked.payload_json)
+                  THEN json_extract(asked.payload_json, '$.requestId') END = answered.runtime_request_id
+              ORDER BY asked.ordinal DESC
+              LIMIT 1
+            ))
+          ))
+          FROM (
+            SELECT * FROM orchestration_v2_projection_runtime_requests request
+              INDEXED BY orchestration_v2_projection_runtime_requests_thread_status_idx
+            WHERE request.thread_id = t.thread_id AND request.status = 'resolved'
+              AND request.kind = 'user_input' AND json_valid(request.payload_json)
+            ORDER BY request.resolved_at DESC, request.runtime_request_id DESC
+            LIMIT ${sql.literal(String(MAX_ANSWERED_ROWS))}
+          ) AS answered
+        )),
+        'runs', json((
+          SELECT json_group_array(json(recent.run))
+          FROM (
+            -- The patch adds the continuation that is set and leaves out the others.
+            SELECT json_patch(
+              json_object(
+                'id', r.run_id, 'ordinal', r.ordinal, 'status', r.status,
+                'userMessageId', json_extract(r.payload_json, '$.userMessageId'),
+                'startedAt', json_extract(r.payload_json, '$.startedAt'),
+                'completedAt', r.completed_at
+              ),
+              json_object(
+                'restartContinuationOfRunId',
+                json_extract(r.payload_json, '$.restartContinuationOfRunId'),
+                'manualContinuationOfRunId',
+                json_extract(r.payload_json, '$.manualContinuationOfRunId'),
+                'usageLimitContinuationOfRunId',
+                json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+              )
+            ) AS run
+            FROM orchestration_v2_projection_runs r
+              INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+            WHERE r.thread_id = t.thread_id AND json_valid(r.payload_json)
+            ORDER BY r.ordinal DESC
+            LIMIT ${sql.literal(String(MAX_ANSWERED_RUNS))}
+          ) AS recent
+        ))
+      ) END`;
 
     const selectShellThreadRows = (
       threadId?: ThreadId,
@@ -12892,7 +12998,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan,
-              ${awarenessOnly ? sql`NULL` : unseenFinishedWorkRows} AS finished_work_json
+              ${awarenessOnly ? sql`NULL` : unseenFinishedWorkRows} AS finished_work_json,
+              ${awarenessOnly ? sql`NULL` : answeredRows} AS answered_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -12916,7 +13023,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
-            LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
+            LEFT JOIN orchestration_v2_projection_runs executed ON executed.run_id = (
               SELECT candidate.run_id
               FROM orchestration_v2_projection_runs candidate
               WHERE candidate.thread_id = t.thread_id
@@ -12929,7 +13036,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
-            ) AND blocked.status = 'failed'
+            )
+            LEFT JOIN orchestration_v2_projection_runs blocked
+              ON blocked.run_id = executed.run_id AND executed.status = 'failed'
             WHERE t.deleted_at IS NULL${
               listedOnly
                 ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
@@ -13683,6 +13792,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return {
           thread,
           finishedWork,
+          answeredItems:
+            row.answered_json === null
+              ? []
+              : answeredItems(yield* decodeAnsweredRows(row.answered_json), thread),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,

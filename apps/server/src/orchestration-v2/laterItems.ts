@@ -3,6 +3,8 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2LaterItem,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2UserStep,
   type RunId,
@@ -30,6 +32,21 @@ export const openLaterItems = (thread: WithLaterItems) =>
 
 export const openLaterItem = (thread: WithLaterItems, requestId: RuntimeRequestId) =>
   openLaterItems(thread).find((item) => item.requestId === requestId);
+
+/** Whether a question can be answered, or else what became of it. `closed`: nothing says why. */
+export function questionState(
+  thread: WithLaterItems,
+  request: Pick<OrchestrationV2RuntimeRequest, "id" | "status">,
+  card: Pick<Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>, "later">,
+) {
+  // An item for later never is `pending`; the thread's list holds it while it can be answered.
+  if (request.status === "pending" || openLaterItem(thread, request.id) !== undefined) {
+    return "open";
+  }
+  // One that a repeated question replaced is stored as resolved, although nobody answered it.
+  if (card.later !== undefined && card.later !== "open") return card.later;
+  return request.status === "resolved" ? "answered" : "closed";
+}
 
 /** What the list shows of an item. The whole question stays on its card. */
 export function makeLaterItem(input: {

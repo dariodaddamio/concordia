@@ -1,8 +1,12 @@
 import {
+  type AnsweredEntry,
+  answerFailed,
   type AttentionItem,
+  deriveAnsweredEntries,
   deriveAttentionList,
   deriveLaterEntries,
   type LaterEntry,
+  withoutFailedAnswers,
 } from "@concordia/client-runtime/state/attention";
 import { arrayElementsEqual, threadKey } from "@concordia/client-runtime/state/entities";
 import { Atom } from "effect/reactivity";
@@ -15,7 +19,7 @@ import { environmentThreadShells } from "./threads";
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** Everything that waits for the user, across projects and machines. */
-export const attentionItemsAtom = Atom.make((get): ReadonlyArray<AttentionItem> => {
+const attentionItemsAtom = Atom.make((get): ReadonlyArray<AttentionItem> => {
   const now = Date.now();
   const { items, nextWakeAt } = deriveAttentionList(
     get(environmentThreadShells.quietThreadShellsAtom),
@@ -34,14 +38,30 @@ export const attentionItemsAtom = Atom.make((get): ReadonlyArray<AttentionItem> 
   Atom.withLabel("web-attention-items"),
 );
 
-/** What the user does when they have time. Never part of the count. */
+/** What the user has to do although no agent waits for it, dismissed ones too. */
 export const laterEntriesAtom = Atom.make((get) =>
   deriveLaterEntries(get(environmentThreadShells.quietThreadShellsAtom)),
 ).pipe(Atom.withEquality(arrayElementsEqual<LaterEntry>), Atom.withLabel("web-later-entries"));
 
+/** What the user answered, until they have seen its turn end. */
+export const answeredEntriesAtom = Atom.make((get) =>
+  deriveAnsweredEntries(get(environmentThreadShells.quietThreadShellsAtom)),
+).pipe(
+  Atom.withEquality(arrayElementsEqual<AnsweredEntry>),
+  Atom.withLabel("web-answered-entries"),
+);
+
+/** The list's own rows; a failed answer stands for the failed chat it is in. */
+export const attentionRowsAtom = Atom.make((get) =>
+  withoutFailedAnswers(get(attentionItemsAtom), get(answeredEntriesAtom)),
+).pipe(Atom.withEquality(arrayElementsEqual<AttentionItem>), Atom.withLabel("web-attention-rows"));
+
+/** Every open item of the list. The app icon shows the same number. */
 export const attentionCountAtom = Atom.make(
   (get) =>
-    get(attentionItemsAtom).length +
+    get(attentionRowsAtom).length +
+    get(laterEntriesAtom).filter(({ item }) => item.dismissedAt === undefined).length +
+    get(answeredEntriesAtom).filter(answerFailed).length +
     get(failedScheduledRunsAtom).length +
     get(issueDecisionsAtom("bell")).decisions.length +
     get(atLimitQuestionsAtom).length,

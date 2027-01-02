@@ -779,6 +779,33 @@ export const OrchestrationV2LaterItem = Schema.Struct({
 });
 export type OrchestrationV2LaterItem = typeof OrchestrationV2LaterItem.Type;
 
+/** What became of an answer, read from the message that carries it and that message's turn. */
+export const OrchestrationV2AnswerState = Schema.Literals([
+  /** On its way to the agent. */
+  "sent",
+  /** Waits behind other messages. */
+  "queued",
+  "working",
+  /** The turn is over, which says nothing about how well the work went. */
+  "ended",
+  "failed",
+  "stopped",
+  /** Taken back before the agent got it. */
+  "unsent",
+]);
+export type OrchestrationV2AnswerState = typeof OrchestrationV2AnswerState.Type;
+
+/** An answered question or step whose turn goes on, went wrong, or ended unseen. */
+export const OrchestrationV2AnsweredItem = Schema.Struct({
+  requestId: RuntimeRequestId,
+  kind: Schema.Literals(["decide", "do", "check"]),
+  prompt: Schema.String,
+  answeredAt: IsoDateTime,
+  state: OrchestrationV2AnswerState,
+  endedAt: Schema.optionalKey(IsoDateTime),
+});
+export type OrchestrationV2AnsweredItem = typeof OrchestrationV2AnsweredItem.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -3643,8 +3670,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** Flags the user has not closed. Absent when none, and from older servers. */
   attentionFlags: Schema.optional(Schema.Array(OrchestrationV2AttentionFlag)),
-  /** For when the user has time, dismissed ones too. They never count as waiting. */
+  /** For when the user has time, dismissed ones too. No agent waits for them. */
   laterItems: Schema.optional(Schema.Array(OrchestrationV2LaterItem)),
+  /** Newest first. Absent when there is none, and from older servers. */
+  answeredItems: Schema.optional(Schema.Array(OrchestrationV2AnsweredItem)),
   /** Absent once a later run started or the user closed it. */
   restartLoss: Schema.optional(Schema.NullOr(OrchestrationV2RestartLoss)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3742,6 +3771,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   attentionFlags: OrchestrationV2ThreadShell.fields.attentionFlags,
   laterItems: OrchestrationV2ThreadShell.fields.laterItems,
+  answeredItems: OrchestrationV2ThreadShell.fields.answeredItems,
   restartLoss: OrchestrationV2ThreadShell.fields.restartLoss,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   finishedWork: OrchestrationV2ThreadShell.fields.finishedWork,
@@ -4951,6 +4981,13 @@ export const OrchestrationV2Command = Schema.Union([
   /** Brings a dismissed item for later back. */
   Schema.Struct({
     type: Schema.Literal("thread.later-item.restore"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  }),
+  /** Sends an answer again whose turn failed, was stopped or never started. */
+  Schema.Struct({
+    type: Schema.Literal("thread.answer.resend"),
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,

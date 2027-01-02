@@ -1,6 +1,13 @@
 import { scopeThreadRef } from "@concordia/client-runtime/environment";
-import { type BesideChatShow, EnvironmentId, RunId, ThreadId } from "@concordia/contracts";
+import {
+  type BesideChatShow,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@concordia/contracts";
 import { BESIDE_CHAT_OUTPUT_KEY } from "@concordia/shared/besideChat";
+import * as DateTime from "effect/DateTime";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -123,16 +130,18 @@ describe("rightPanelStore", () => {
       const store = useRightPanelStore.getState();
       const row = (item: object) =>
         ({ visibility: "local", item }) as unknown as Parameters<typeof finishedShowIds>[0][number];
+      const shownAt = DateTime.makeUnsafe("2026-07-01T12:00:00.000Z");
       const call = (id: string) =>
         row({
           type: "dynamic_tool",
           status: "completed",
+          updatedAt: shownAt,
           toolName: "mcp__concordia__show_beside_chat",
           output: { [BESIDE_CHAT_OUTPUT_KEY]: show(id) },
         });
       const question = (status: string, answered = false) =>
         row({ type: "user_input_request", status, ...(answered ? { questionAnswer: {} } : {}) });
-      const finished = (...rows: ReturnType<typeof row>[]) => finishedShowIds(rows, panel());
+      const finished = (...rows: ReturnType<typeof row>[]) => finishedShowIds(rows, panel(), []);
 
       store.presentBeside(refA, show("mockup"));
       expect(finished(call("mockup"), question("pending"))).toEqual([]);
@@ -149,6 +158,14 @@ describe("rightPanelStore", () => {
       expect(finished(call("mockup"), message)).toEqual(["mockup"]);
       expect(finished(call("mockup"), message, call("mockup"))).toEqual([]);
       expect(finished(message)).toEqual([]);
+      // A message that waited in the queue says nothing about a page shown after it was written.
+      const waited = row({ type: "user_message", createdBy: "user", messageId: "waited" });
+      const written = (minutes: number) =>
+        finishedShowIds([call("mockup"), waited], panel(), [
+          { id: MessageId.make("waited"), createdAt: DateTime.add(shownAt, { minutes }) },
+        ]);
+      expect(written(-1)).toEqual([]);
+      expect(written(1)).toEqual(["mockup"]);
 
       store.retireShows(refA, ["mockup"]);
       expect(panel()).toMatchObject({ isOpen: false, surfaces: [] });
@@ -172,7 +189,9 @@ describe("rightPanelStore", () => {
       store.showBrowserTab(refA, "app", { ...page, tabId: "worked" }, "agent");
       store.keepShowBrowserTab(refA, "worked");
       expect(finished(call("app"), message)).toEqual([]);
-      expect(store.retireShows(refA, ["app", "mixed"])).toEqual([]);
+      // So does a page it shares with a show the user opened.
+      store.showBrowserTab(refA, "shared", { ...page, tabId: "worked" }, "agent");
+      expect(store.retireShows(refA, ["app", "mixed", "shared"])).toEqual([]);
       expect(panel().surfaces).toHaveLength(2);
     });
 

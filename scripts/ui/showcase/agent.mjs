@@ -26,7 +26,7 @@ export function stepsFor(prompt) {
   const { chats } = readJson(NodePath.join(home, "chats.json"));
   let found;
   for (const chat of chats) {
-    for (const turn of chat.turns) {
+    for (const turn of [...chat.turns, ...(chat.answers ?? [])]) {
       const at = prompt.lastIndexOf(turn.user);
       if (at >= 0 && (found === undefined || at > found.at)) found = { at, chat, turn };
     }

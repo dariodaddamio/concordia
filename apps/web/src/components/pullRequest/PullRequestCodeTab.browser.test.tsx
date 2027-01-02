@@ -363,7 +363,10 @@ async function expectFileHeaderShown(
 
 it("copies a repository path as it is, even one that looks like a Windows drive", async () => {
   const { tab } = setup({ paged: false });
-  const container = pagedContainer();
+  // No wider than the page: a click that is tried again scrolls the page sideways if it can, and
+  // that takes the path from under the pointer, which closes the tooltip.
+  const container = document.createElement("div");
+  container.className = "flex h-[500px] w-full";
   using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   await using screen = await render(
     <SharedTooltipProvider>

@@ -4,6 +4,8 @@ import { useGT } from "gt-react";
 import { CircleAlertIcon, RotateCwIcon } from "lucide-react";
 import { useState } from "react";
 
+import { CAP_CENTERED } from "../../lib/capCentered";
+import { cn } from "../../lib/utils";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useEnvironment } from "../../state/environments";
 import type { FailedScheduledRun } from "../../state/failedScheduledRuns";
@@ -71,7 +73,9 @@ function FailedRunRow({
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <SharedTooltipTrigger
-            render={<span dir="auto" className="truncate text-foreground text-sm" />}
+            render={
+              <span dir="auto" className={cn("truncate text-foreground text-sm", CAP_CENTERED)} />
+            }
             label={line}
             side="bottom"
           >

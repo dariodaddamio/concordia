@@ -6,6 +6,7 @@ import { ChevronDownIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { CAP_CENTERED } from "../../lib/capCentered";
 import { cn } from "../../lib/utils";
 import { laterEntriesAtom } from "../../state/attention";
 import { useEnvironment } from "../../state/environments";
@@ -19,7 +20,7 @@ import { QuestionChoice } from "./QuestionChoice";
 import { RowAction } from "./RowAction";
 import { useOpenLaterItem } from "./useOpenLaterItem";
 
-/** What no work waits for, below everything that does. */
+/** What the user has to do although no agent waits for it, below everything that holds up work. */
 export function LaterItems({
   showMachine,
   onOpened,
@@ -37,8 +38,11 @@ export function LaterItems({
   return (
     <section aria-labelledby={headingId} className="border-t border-border/60 p-1 first:border-t-0">
       <div className="flex min-h-8 items-center gap-2 ps-2.5 pe-1">
-        <h3 id={headingId} className="flex-1 truncate text-muted-foreground text-xs">
-          <T>When you have time</T>
+        <h3 id={headingId} className="min-w-0 flex-1 text-muted-foreground text-xs">
+          <T>
+            <span className="font-medium text-foreground">Your to-dos</span> · no agent waits for
+            these
+          </T>
         </h3>
         {dismissed.length === 0 ? null : (
           <Button
@@ -104,7 +108,7 @@ function LaterRow({
         >
           <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span dir="auto" className="text-foreground text-sm wrap-anywhere">
+            <span dir="auto" className={cn("text-foreground text-sm wrap-anywhere", CAP_CENTERED)}>
               {item.prompt}
             </span>
             <span className="flex min-w-0 gap-1 text-muted-foreground text-xs">

@@ -4,6 +4,8 @@ import { ArrowRightIcon } from "lucide-react";
 
 import { textDirection } from "~/textDirection";
 
+import { CAP_CENTERED } from "../../lib/capCentered";
+import { cn } from "../../lib/utils";
 import { BesideShowIcon } from "./BesideChatIcon";
 import { besideShowAddress } from "./besideChat.logic";
 import { useBesideChatActions } from "./useBesideChatActions";
@@ -34,7 +36,10 @@ export function BesideChatCard({
     >
       <BesideShowIcon show={show} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="truncate font-medium text-foreground" dir={textDirection(show.title)}>
+        <span
+          className={cn("truncate font-medium text-foreground", CAP_CENTERED)}
+          dir={textDirection(show.title)}
+        >
           {show.title}
         </span>
         {detail === null ? null : (
@@ -42,7 +47,9 @@ export function BesideChatCard({
         )}
       </span>
       <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground group-hover/page:text-foreground">
-        <T>Show beside the chat</T>
+        <span className={CAP_CENTERED}>
+          <T>Show beside the chat</T>
+        </span>
         <ArrowRightIcon aria-hidden className="size-3.5 rtl:rotate-180" />
       </span>
     </button>

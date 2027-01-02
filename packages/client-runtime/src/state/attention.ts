@@ -4,6 +4,7 @@ import {
   restartLossFlagId,
   type EnvironmentId,
   type MessageId,
+  type OrchestrationV2AnsweredItem,
   type OrchestrationV2LaterItem,
   type OrchestrationV2PendingRuntimeRequestSummary,
   type OrchestrationV2RestartLoss,
@@ -222,7 +223,7 @@ function compareItems(left: AttentionItem, right: AttentionItem): number {
   return waited || (left.key < right.key ? -1 : 1);
 }
 
-/** Something for when the user has time. It never counts as waiting. */
+/** Something for the user to do that no agent waits for. */
 export interface LaterEntry extends AttentionItemBase {
   readonly item: OrchestrationV2LaterItem;
 }
@@ -263,6 +264,70 @@ export function deriveLaterEntries(
     return dismissed ? -older : older;
   });
 }
+
+/** What the user answered and where that stands, until they have seen its turn end. */
+export interface AnsweredEntry extends AttentionItemBase {
+  readonly item: OrchestrationV2AnsweredItem;
+  /** The turn broke off because its account is used up; the chat's own row says when it goes on. */
+  readonly atLimit: boolean;
+}
+
+const NO_ANSWERED: ReadonlyArray<AnsweredEntry> = [];
+const answeredByShell = new WeakMap<EnvironmentThreadShell, ReadonlyArray<AnsweredEntry>>();
+
+function threadAnsweredEntries(thread: EnvironmentThreadShell): ReadonlyArray<AnsweredEntry> {
+  const { answeredItems } = thread.source;
+  if (answeredItems === undefined || cannotAnswer(thread)) return NO_ANSWERED;
+  const cached = answeredByShell.get(thread);
+  if (cached !== undefined) return cached;
+  const settled = thread.settledAt !== null || thread.settledOverride === "settled";
+  const entries = answeredItems
+    .filter(({ state }) => state !== "failed" || !settled)
+    .map((item) => ({
+      ...refOf(thread),
+      key: `${threadKey(refOf(thread))}:answered:${item.requestId}`,
+      projectId: thread.projectId,
+      title: thread.title,
+      since: item.endedAt ?? item.answeredAt,
+      item,
+      atLimit: item.state === "failed" && threadLimitWait(thread.source) !== null,
+    }));
+  answeredByShell.set(thread, entries);
+  return entries;
+}
+
+/** Whether an answer needs the user again: its turn failed, and nothing else brings it back. */
+export const answerFailed = ({ item, atLimit }: AnsweredEntry) =>
+  item.state === "failed" && !atLimit;
+
+/** The answers the user still has to hear about: failed ones first, then the last one given. */
+export function deriveAnsweredEntries(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlyArray<AnsweredEntry> {
+  return threads
+    .flatMap(threadAnsweredEntries)
+    .toSorted(
+      (left, right) =>
+        Number(answerFailed(right)) - Number(answerFailed(left)) ||
+        right.item.answeredAt.localeCompare(left.item.answeredAt) ||
+        left.key.localeCompare(right.key),
+    );
+}
+
+/** `items` without the failed chats that a failed answer already names. */
+export function withoutFailedAnswers(
+  items: ReadonlyArray<AttentionItem>,
+  answered: ReadonlyArray<AnsweredEntry>,
+): ReadonlyArray<AttentionItem> {
+  const named = new Set(answered.filter(answerFailed).map((entry) => threadKey(entry)));
+  return named.size === 0
+    ? items
+    : items.filter((item) => item.kind !== "failed" || !named.has(threadKey(item)));
+}
+
+/** Whether an agent cannot go on until the user acts. */
+export const blocksWork = ({ kind }: AttentionItem) =>
+  kind === "approval" || kind === "question" || kind === "action";
 
 export interface AttentionList {
   readonly items: ReadonlyArray<AttentionItem>;

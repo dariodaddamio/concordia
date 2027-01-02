@@ -8895,6 +8895,7 @@
   "516ba3b741c07f77": "Ungültige Eingabe zum Starten des Terminals",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "cf7018f75be49753": "Diese Verbindung kann keine Threads oder Projekte ändern.",
+  "3763da1b484c39cd": "Am Nutzungslimit gestoppt",
   "ee5cfaa820babd64": ["Erfordert Aufmerksamkeit (", ["shortcut"], ")"],
   "6299380f954608f7": "Diese Umgebung ist nicht erreichbar. Versuche es erneut.",
   "8083855caa76e0e9": "Agenten-Anmeldung",
@@ -9048,6 +9049,13 @@
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
   "d982aa7a55f924d6": [["minutes"], " Min."],
   "288031dec53431e0": [["hours"], " Std."],
+  "ba8d5d38bac36bdf": "Gesendet",
+  "4b7cb719d0892978": "Gesendet, wartet in der Warteschlange",
+  "9e13ab10baece142": "Wird bearbeitet",
+  "640891244d626372": "Fertig: Die Runde des Agenten ist zu Ende",
+  "0fed7a43caf2d2a8": "Fehlgeschlagen: Die Runde des Agenten ist abgebrochen",
+  "091eb5c051793d6e": "Gestoppt, bevor die Runde des Agenten zu Ende war",
+  "83076a3460d1fd37": "Zurückgenommen, bevor der Agent sie bekam",
   "6e20900eaa72e45d": ["Du hast zurückgefragt: „", ["text"], "“"],
   "bf109d7c6cf64ffe": "Einklappen",
   "dd7d7e9ef2bdd0b3": "Alles anzeigen",
@@ -9767,8 +9775,9 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
-  "ee09e48ce8cef603": ["Wenn du Zeit hast: ", ["what"]],
+  "29f5e38bfdf1a5f4": ["Zu tun für dich: ", ["what"]],
   "1431cc4ce1b0d58c": ["Von dir verworfen: ", ["what"]],
+  "6452e3e186587e25": "Die Karte konnte nicht zurückgeholt werden",
   "ab3a37a9fc6f7e44": ["Nicht mehr nötig: ", ["what"]],
   "5a69372f76477c3c": ["Von selbst erledigt: ", ["what"]],
   "c679e76bf8742e39": "Öffnen",
@@ -10052,6 +10061,16 @@
   ],
   "d951cb8c12ccd52e": "Öffnen in…",
   "88c91fd12cf0f7d7": "Editor wählen",
+  "d626f8354f2f18ac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Aufgabe für dich in diesem Chat"],
+        "other": [["count"], " Aufgaben für dich in diesem Chat"]
+      }
+    ]
+  ],
   "d119af0197365a72": "Thread-Detailpanel umschalten",
   "5299d19604e380fe": ["Thread-Details umschalten (", ["shortcut"], ")"],
   "73fd2c2c93c2ee2d": "Thread-Details umschalten",
@@ -11855,6 +11874,7 @@
   "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
   "181ef500511435cc": "Sagen, was sich ändern soll",
   "022f41a4d57cfd40": "Nichts wartet auf dich",
+  "1cb94243e18fee03": "Agenten warten auf dich",
   "18f24ea56f085bd6": "Was passiert, wenn ein Konto sein Limit erreicht?",
   "1f2a9d7c7c82288a": "Du hast noch nichts gewählt. Chats gehen mit deinem nächsten Konto weiter.",
   "88c87f7ef77da02f": "Alle als gesehen markieren",
@@ -11871,6 +11891,7 @@
     ]
   ],
   "acd09d6d9fc1a4fe": "Als gesehen markieren",
+  "a21d65dc47d0d8af": "Du hast geantwortet",
   "48a08556dfe98c25": [
     [
       "count",
@@ -11919,7 +11940,14 @@
   ],
   "fdc9eafdf083ea23": "Kommentieren und Label entfernen",
   "bad12a2d8c3e3553": "Über diese Verbindung kannst du gerade nicht auf GitHub schreiben.",
-  "9d6b03b34e7962c9": "Wenn du Zeit hast",
+  "3489ec8ca1102d0c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Deine Aufgaben"
+    },
+    " · kein Agent wartet darauf"
+  ],
   "6e96ce482c3d701e": "Verworfen",
   "a400c4040bb2a105": "Genehmigung",
   "cd510d9826cff631": "Frage",
@@ -22490,6 +22518,7 @@
   "f2c2d92538d121a6": "Fehlgeschlagen",
   "615d2fdc0a93bb24": "Aufgeweckt",
   "3289313a9cc92802": "Fertig",
+  "0338e25aebac8a47": "Zu tun",
   "e0869444409607c7": "Letzte Threads",
   "915c92ecde05b381": "Ausstehend",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],

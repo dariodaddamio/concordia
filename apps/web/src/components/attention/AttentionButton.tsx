@@ -5,6 +5,8 @@ import { useEffect, useId } from "react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { cn } from "../../lib/utils";
+import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
 import { attentionCountAtom } from "../../state/attention";
 import { finishedWorkCountAtom } from "../../state/finishedWork";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -14,7 +16,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AttentionList } from "./AttentionList";
 import { registerAttentionButton, setAttentionOpen, useAttentionStore } from "./attentionStore";
 
-/** How many things wait for the user, in any chat. Opens the list. */
+/** How many things the user has to do, in any chat. Filled while there are any. Opens the list. */
 export function AttentionButton() {
   const gt = useGT();
   const id = useId();
@@ -26,6 +28,8 @@ export function AttentionButton() {
     useAtomValue(primaryServerKeybindingsAtom),
     "attention.toggle",
   );
+  // The button is in the middle of the title bar, so a taller bar needs a wider gap to clear it.
+  const titlebarHeight = useNativeTitlebarHeight();
   const waits =
     count === 0
       ? gt`Needs attention, nothing waits`
@@ -56,33 +60,47 @@ export function AttentionButton() {
           render={
             <Button
               size="sm"
-              variant="ghost"
+              variant={count > 0 ? "default" : "ghost"}
               data-attention-button
               aria-label={finished === 0 ? waits : `${waits}. ${unseen}`}
             />
           }
         >
           <span className="relative flex">
-            <BellIcon aria-hidden className="size-4" />
-            {/* Gray and without a number: finished work asks for nothing, unlike the count. */}
+            <BellIcon aria-hidden className="size-4" fill={count > 0 ? "currentColor" : "none"} />
+            {/* Small and without a number: finished work asks for nothing, unlike the count. */}
             {finished > 0 ? (
               <span
                 data-finished-dot
-                className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-muted-foreground ring-2 ring-background transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none"
+                className={cn(
+                  "absolute -end-0.5 -top-0.5 size-1.5 rounded-full ring-2 transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
+                  count > 0
+                    ? "bg-primary-foreground ring-primary"
+                    : "bg-muted-foreground ring-background",
+                )}
               />
             ) : null}
           </span>
           {count > 0 ? (
             <span
               key={count}
-              className="text-xs font-semibold text-info-foreground tabular-nums transition-[opacity,scale] duration-200 ease-out starting:scale-75 starting:opacity-0 motion-reduce:transition-none"
+              className="text-sm font-semibold tabular-nums transition-[opacity,scale] duration-200 ease-out starting:scale-75 starting:opacity-0 motion-reduce:transition-none"
             >
               {count}
             </span>
           ) : null}
         </PopoverTrigger>
       </SharedTooltipTrigger>
-      <PopoverPopup side="bottom" align="end" width="lg" padding="none" touchBackdrop>
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        sideOffset={Math.max(4, titlebarHeight / 2 - 12)}
+        width="lg"
+        padding="none"
+        touchBackdrop
+        // A list too long for the room below the bell scrolls there, instead of moving beside it.
+        collisionAvoidance={{ fallbackAxisSide: "none" }}
+      >
         <PopoverTitle className="sr-only">{gt`Needs attention`}</PopoverTitle>
         <AttentionList onOpened={() => setAttentionOpen(id, false)} />
       </PopoverPopup>

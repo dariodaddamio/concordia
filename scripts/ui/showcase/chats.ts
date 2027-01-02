@@ -30,6 +30,8 @@ export interface ShowcaseStep {
   readonly context?: number;
   /** The account's limit ends the turn. */
   readonly limit?: true;
+  /** The program reports this error, which ends the turn. */
+  readonly fail?: string;
 }
 
 interface ShowcaseTurn {
@@ -54,6 +56,8 @@ export interface ShowcaseChat {
   /** The person has looked at the end of it, so nothing about it is new. */
   readonly seen?: true;
   readonly turns: ReadonlyArray<ShowcaseTurn>;
+  /** What the agent does once the person answered with these words. */
+  readonly answers?: ReadonlyArray<ShowcaseTurn>;
 }
 
 export const SHOWCASE_ACCOUNTS = {
@@ -147,7 +151,6 @@ Yes, you can go back, and it is **cheapest from the storage**: the files keep th
 
 The photo service keeps its crops under its own addresses. **Those stop working** on the day the contract ends.`;
 
-/** Questions that a person can ask back on: the agent answers and shows the card again. */
 const later = { when: "later" };
 /** Steps, checks and decisions that wait, and more of them for when there is time. */
 export const BOX_CHATS: ReadonlyArray<ShowcaseChat> = [
@@ -246,6 +249,188 @@ export const BOX_CHATS: ReadonlyArray<ShowcaseChat> = [
   },
 ];
 
+/** Eight things for the person. Each answer ends in its own way: at work, done, or failed. */
+export const TODO_CHATS: ReadonlyArray<ShowcaseChat> = [
+  {
+    title: "Fix the login form",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Fix the login form and get it ready to ship.",
+        steps: [
+          { say: "The form keeps the address now when the password is wrong. The tests pass." },
+          {
+            flags: [
+              {
+                kind: "do",
+                when: "now",
+                text: "Merge the login fix",
+                why: "The release starts from the main branch, so it waits for this. The checks passed.",
+                url: "https://github.com/acme/web/pull/212",
+                merge: true,
+              },
+              {
+                kind: "do",
+                ...later,
+                text: "Sign in to the package registry again",
+                why: "Your sign-in ends on Friday. Without it the next release cannot be published.",
+                command: "npm login --scope=@acme --registry=https://registry.example.com",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Write to the first customers",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "finished",
+    turns: [
+      {
+        user: "Draft the letter to our first customers.",
+        steps: [
+          {
+            flags: [
+              {
+                kind: "check",
+                ...later,
+                text: "Read the letter to our first customers",
+                why: "It goes to 214 people. Nothing is sent before you accept it.",
+              },
+            ],
+          },
+          {
+            ask: {
+              later: true,
+              questions: [
+                {
+                  id: "sender",
+                  header: "Sender",
+                  question: "Whose name should the letter carry?",
+                  options: [
+                    { label: "Sam", description: "Customers know the name from the parcels." },
+                    { label: "The Acme team", description: "It stays right when people change." },
+                  ],
+                },
+              ],
+            },
+          },
+          { say: "The letter is short and names one offer. I found 214 addresses." },
+        ],
+      },
+    ],
+    answers: [
+      {
+        user: "The Acme team",
+        steps: [
+          { say: "The letter carries the name of the team now. I check all 214 addresses." },
+          { run: { title: "Check the addresses", command: "npm run check:addresses" } },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Move the product photos",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "asks",
+    turns: [
+      {
+        user: "Releases are slow because of the photos. Where should they live?",
+        steps: [
+          { say: "Each release copies all 8,400 photos again." },
+          {
+            flags: [
+              {
+                kind: "do",
+                ...later,
+                text: "Delete the old photo folder",
+                why: "It takes 12 GB on your computer, and nothing reads it any more.",
+              },
+            ],
+          },
+          {
+            ask: {
+              questions: [
+                {
+                  id: "photos",
+                  header: "Photos",
+                  question: "Where should the product photos live?",
+                  options: [
+                    { label: "Storage with a cache", description: "14 euros a month." },
+                    { label: "Our own server", description: "Free, and three times slower." },
+                  ],
+                },
+              ],
+            },
+          },
+          { say: "I copy the photos there tonight." },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Prepare the spring sale",
+    project: "web",
+    account: "claudeWork",
+    model: OPUS,
+    ends: "finished",
+    turns: [
+      {
+        user: "Prepare the page for the spring sale.",
+        steps: [
+          {
+            ask: {
+              later: true,
+              questions: [
+                {
+                  id: "discount",
+                  header: "Discount",
+                  question: "How much should the spring sale take off?",
+                  options: [
+                    { label: "Ten percent", description: "What last year had." },
+                    { label: "Twenty percent", description: "More orders, less for each." },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            flags: [
+              {
+                kind: "do",
+                ...later,
+                text: "Order the banners for the shop window",
+                why: "The printer needs five days.",
+                url: "https://print.example.com/orders",
+              },
+            ],
+          },
+          { say: "The page is ready. It goes online with the sale." },
+        ],
+      },
+    ],
+    answers: [
+      {
+        user: "Ten percent",
+        steps: [{ say: "The page says ten percent now." }],
+      },
+      {
+        user: "Order the banners for the shop window",
+        steps: [{ fail: "The connection to the service was lost." }],
+      },
+    ],
+  },
+];
+
+/** Questions that a person can ask back on: the agent answers and shows the card again. */
 export const ASK_BACK_CHATS: ReadonlyArray<ShowcaseChat> = [
   {
     title: "Move the product photos",

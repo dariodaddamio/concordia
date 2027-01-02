@@ -8,19 +8,19 @@ import {
   type RunId,
 } from "@concordia/contracts";
 import { isContextOverflowMessage } from "@concordia/provider-core/server/handoffBudget";
+import { CONTEXT_OVERFLOW_RESEND_PREFIX } from "@concordia/shared/answerProgress";
 import { isSlashCommand } from "@concordia/shared/composerTrigger";
 import { latestRootProviderFailure } from "@concordia/shared/orchestrationV2ThreadError";
 import { classifyToolActivity } from "@concordia/shared/toolActivity";
 
 import { WORKSPACE_PREPARATION_INPUT } from "./threadHistoryPaging.ts";
 
-const RESEND_PREFIX = "message:context-overflow-resend:";
-
-export const overflowResendMessageId = (runId: RunId) => MessageId.make(`${RESEND_PREFIX}${runId}`);
+export const overflowResendMessageId = (runId: RunId) =>
+  MessageId.make(`${CONTEXT_OVERFLOW_RESEND_PREFIX}${runId}`);
 
 /** The server sent this run's message again after an overflow, which happens only once. */
 export const isOverflowResend = (run: Pick<OrchestrationV2Run, "userMessageId">) =>
-  run.userMessageId.startsWith(RESEND_PREFIX);
+  run.userMessageId.startsWith(CONTEXT_OVERFLOW_RESEND_PREFIX);
 
 export const CONTEXT_OVERFLOW_NOTICES: Record<
   OrchestrationV2ContextOverflowNotice["outcome"],

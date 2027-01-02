@@ -186,6 +186,24 @@ async function answer(message) {
   let said = "";
   for (const step of stepsFor(prompt)) {
     await sleep(STEP_MS);
+    if (step.fail !== undefined) {
+      emit({
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [step.fail],
+        duration_ms: 1,
+        duration_api_ms: 1,
+        num_turns: 1,
+        stop_reason: null,
+        total_cost_usd: 0,
+        usage: usage(),
+        modelUsage: {},
+        permission_denials: [],
+        user_message_uuid: message.uuid,
+      });
+      return;
+    }
     said = step.say ?? said;
     limited = await play(step);
     if (limited) break;

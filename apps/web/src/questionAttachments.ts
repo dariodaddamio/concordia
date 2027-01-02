@@ -147,6 +147,22 @@ export function choosePendingUserInput(
   useChosenUserInputRequest.setState({ [scopedThreadKey(threadRef)]: requestId });
 }
 
+/** The requests whose cards were closed in this window, newest last, by thread. */
+export const useClosedCards = create<Record<string, ReadonlyArray<RuntimeRequestId>>>(() => ({}));
+
+export function rememberClosedCard(threadRef: ScopedThreadRef, requestId: RuntimeRequestId): void {
+  forgetClosedCard(threadRef, requestId);
+  const key = scopedThreadKey(threadRef);
+  useClosedCards.setState((cards) => ({ [key]: [...(cards[key] ?? []), requestId] }));
+}
+
+export function forgetClosedCard(threadRef: ScopedThreadRef, requestId: RuntimeRequestId): void {
+  const key = scopedThreadKey(threadRef);
+  useClosedCards.setState((cards) => ({
+    [key]: (cards[key] ?? []).filter((id) => id !== requestId),
+  }));
+}
+
 /** Puts an item for later back into the list; its draft stays. */
 export function closeLaterItem(threadRef: ScopedThreadRef): void {
   useChosenUserInputRequest.setState(

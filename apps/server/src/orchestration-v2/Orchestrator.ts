@@ -19,6 +19,7 @@ import {
 } from "@concordia/shared/orchestrationV2ThreadError";
 import {
   decisionAnswerMessageId,
+  decisionAnswerRequestId,
   isDecisionReplyMessage,
   isListedThreadLineage,
   sameThreadGroup,
@@ -161,6 +162,7 @@ import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@concordia/shared/paletteSearch";
+import { answerMessages, answerProgress } from "@concordia/shared/answerProgress";
 import { isSlashCommand } from "@concordia/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -324,6 +326,7 @@ import { limitRecoveryCommand, UNKNOWN_RESET_HOLD_MS } from "./usageLimitRecover
 import { accountSwitchEnabled } from "@concordia/shared/accountSwitch";
 import { sameContextWindow } from "@concordia/shared/contextPressure";
 import {
+  answeredRequestMessage,
   answersForProvider,
   clarificationReplyFrame,
   formatQuestionReplyText,
@@ -915,6 +918,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
     case "thread.later-item.restore":
+    case "thread.answer.resend":
     case "later_item.put":
     case "later_item.withdraw":
     case "checkpoint.rollback":
@@ -8830,8 +8834,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { manualContinuationOfRunId: _resumes, ...message } = command;
     const unread = messages.find((candidate) => candidate.id === source.userMessageId);
     // The agent never saw it, so it goes out as it was written.
-    if (loss.turn === "cut" && neverStarted(source) && unread !== undefined)
-      return { ...message, text: unread.text, attachments: unread.attachments } as Command;
+    if (loss.turn === "cut" && neverStarted(source) && unread !== undefined) {
+      // It still is the answer to its question, so the question follows it.
+      const answered = decisionAnswerRequestId(unread.id);
+      return {
+        ...message,
+        ...(answered === undefined
+          ? {}
+          : {
+              messageId: decisionAnswerMessageId(
+                RuntimeRequestId.make(answered),
+                command.commandId,
+              ),
+            }),
+        text: unread.text,
+        attachments: unread.attachments,
+      } as Command;
+    }
     const text = restartLossPrompt(loss);
     return {
       ...message,
@@ -14417,7 +14436,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /** An answer joins the running turn when its provider can take one, and starts a turn otherwise. */
   const chatAnswerDispatchMode = Effect.fn("Orchestrator.chatAnswerDispatchMode")(function* (
-    command: RespondCommand,
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type"> & {
+      readonly threadId: ThreadId;
+    },
   ) {
     let dispatchMode: Extract<
       OrchestrationV2Command,
@@ -14689,6 +14710,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
           command.requestId,
         ) !== undefined;
+      if (later && command.createdBy === "agent") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Only the user answers an item for later. An agent can withdraw an item of its own that is outdated.",
+        });
+      }
       if (later && (command.decision === "cancel" || command.decision === "decline")) {
         return yield* closeLaterItem(command, events, command.requestId, "dismissed");
       }
@@ -15380,6 +15409,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     },
   );
+
+  /** Sends an answer again as it was written, in a turn of its own. */
+  const dispatchAnswerResend = Effect.fn("Orchestrator.dispatchAnswerResend")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.answer.resend" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { requestId, threadId } = command;
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const request = yield* projectionStore
+      .getRuntimeRequest(threadId, requestId)
+      .pipe(mapDispatchError(command));
+    const { item } = yield* projectionStore
+      .getRuntimeResponseContext(threadId, requestId)
+      .pipe(mapDispatchError(command));
+    if (
+      request?.status !== "resolved" ||
+      item?.type !== "user_input_request" ||
+      item.questionAnswer === undefined
+    ) {
+      return yield* refuse("This question has no answer to send again.");
+    }
+    const { runs, messages } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs", "messages"], { messageRoles: ["user"] })
+      .pipe(mapDispatchError(command));
+    const sent = answerMessages(messages).get(requestId);
+    const runId = sent === undefined ? item.runId : sent.runId;
+    const progress =
+      sent === undefined && request.decisionDelivery?.channel === "pending"
+        ? undefined
+        : answerProgress(runId, runs, false);
+    if (
+      progress?.state !== "failed" &&
+      progress?.state !== "stopped" &&
+      progress?.state !== "unsent"
+    ) {
+      return yield* refuse("This answer does not need to be sent again.");
+    }
+    const message = {
+      type: "message.dispatch" as const,
+      commandId: command.commandId,
+      threadId,
+      messageId: decisionAnswerMessageId(requestId, command.commandId),
+      text: sent?.text ?? answeredRequestMessage(item),
+      ...(sent?.decisionReplyUserRanges === undefined
+        ? {}
+        : { decisionReplyUserRanges: sent.decisionReplyUserRanges }),
+      attachments:
+        sent?.attachments ?? Object.values(item.questionAnswer.attachmentsByQuestionId).flat(),
+      createdBy: sent?.createdBy ?? ("user" as const),
+      creationSource: "server" as const,
+      dispatchMode: yield* chatAnswerDispatchMode(command),
+    };
+    yield* dispatchMessage(message, events, effects);
+    yield* recordSubagentFollowup(message, events).pipe(mapDispatchError(command));
+  });
 
   const dispatchAccountSwitch = Effect.fn("Orchestrator.dispatchAccountSwitch")(function* (
     command: Extract<
@@ -20854,6 +20944,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.later-item.restore":
         yield* dispatchLaterItemRestore(command, events);
+        break;
+      case "thread.answer.resend":
+        yield* dispatchAnswerResend(command, events, effects);
         break;
       case "later_item.put":
         yield* dispatchLaterItemPut(command, events, effects);

@@ -15,7 +15,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { WorkLogRow } from "./WorkLog";
 
-/** Where the agent left something for when the user has time, and the way to it from the chat. */
+/** Where the agent left the user a to-do, and the way to it from the chat. */
 export function LaterItemRow({
   item,
   state,
@@ -30,7 +30,7 @@ export function LaterItemRow({
   const what = item.questions.map(({ question }) => question).join(" / ");
   const label =
     state === "open"
-      ? gt`When you have time: ${{ what }}`
+      ? gt`Your to-do: ${{ what }}`
       : state === "dismissed"
         ? gt`You dismissed: ${{ what }}`
         : state === "withdrawn"

@@ -202,7 +202,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       <ConcordiaWordmark aria-hidden className="size-5 shrink-0" />
       <span
         className={cn(
-          "translate-y-px truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
           onBackdrop ? "text-white/70" : "text-muted-foreground",
         )}
       >

@@ -13,6 +13,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -149,7 +150,7 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
             modelSelection: shell.modelSelection,
             providerThreadId: null,
             userMessageId: MessageId.make(`msg:core:${index}`),
-            rootNodeId: null,
+            rootNodeId: NodeId.make(`node:core:${index}`),
             activeAttemptId: null,
             status: "running",
             requestedAt: shell.createdAt,
@@ -577,6 +578,71 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
               dispatched.push(command);
             }).pipe(Effect.andThen(real.dispatch(command))),
         }),
+      }),
+    ),
+  );
+});
+
+it.effect("tells an agent what became of an item for later", () => {
+  let threads: ThreadManagement.ThreadManagementService["Service"] | undefined;
+  const call = (args: Record<string, unknown>) =>
+    Effect.flatMap(McpServer.McpServer, (server) =>
+      server.callTool({ name: "pending_request", arguments: args }),
+    ).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+  const read = (requestId: string) =>
+    Effect.map(
+      call({ action: "read", requestId }),
+      (result) => declaredFailure(result)?.message ?? result.structuredContent,
+    );
+  return Effect.gen(function* () {
+    const { dispatch } = threads!;
+    const common = (name: string) => ({ commandId: CommandId.make(name), threadId });
+    const ids = ["open", "dismissed", "withdrawn"];
+    const questions = [
+      {
+        id: "name",
+        header: "Name",
+        question: "Which name?",
+        options: [{ label: "Prices", description: "Like the menu" }],
+      },
+    ];
+    for (const id of ids) {
+      yield* dispatch({
+        ...common(`put:${id}`),
+        type: "later_item.put",
+        runId: RunId.make("run:mcp-test"),
+        rootNodeId: NodeId.make("node:core:0"),
+        requestId: RuntimeRequestId.make(id),
+        questions,
+      });
+      expect(yield* read(id)).toMatchObject({ requestId: id, questions });
+    }
+    yield* dispatch({
+      ...common("dismiss"),
+      type: "thread.user-input.dismiss",
+      requestId: RuntimeRequestId.make("dismissed"),
+    });
+    yield* call({ action: "withdraw", requestId: "withdrawn" });
+
+    expect(yield* read("open")).toMatchObject({ questions });
+    expect(yield* read("dismissed")).toMatch(/user dismissed/);
+    expect(yield* read("withdrawn")).toMatch(/withdrew/);
+    expect((yield* call({ action: "list" })).structuredContent).toEqual({
+      requestIds: [],
+      later: [{ requestId: "open", text: "Which name?" }],
+      dismissed: [{ requestId: "dismissed", text: "Which name?" }],
+    });
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: (real) => {
+          threads = real;
+          return {};
+        },
       }),
     ),
   );

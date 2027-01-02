@@ -3375,7 +3375,7 @@ const make = Effect.gen(function* () {
         )
       : Effect.void;
 
-  /** Puts an item under "When you have time"; the calling turn goes on. */
+  /** Puts an item under "Your to-dos"; the calling turn goes on. */
   const listForLater = Effect.fn("OrchestratorMcpService.listForLater")(
     function* (input: {
       readonly scope: McpInvocationScope;

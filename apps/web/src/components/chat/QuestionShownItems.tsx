@@ -115,7 +115,7 @@ function ShownItem({
         </span>
         <Button size="sm" variant="outline" onClick={() => void openAddress(threadRef, item.url)}>
           <ExternalLinkIcon aria-hidden />
-          {gt`Open in browser`}
+          <span className="[text-box:trim-both_cap_alphabetic]">{gt`Open in browser`}</span>
         </Button>
       </div>
     );

@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
+import { whileWaitingForUser } from "../telemetry/MainActivity.ts";
+
 export class ElectronDialogPickFolderError extends Schema.TaggedError<ElectronDialogPickFolderError>()(
   "ElectronDialogPickFolderError",
   {
@@ -193,15 +195,17 @@ export const make = ElectronDialog.of({
   showMessageBoxSync: Effect.fn("ElectronDialog.showMessageBoxSync")(function (options, owner) {
     return Effect.try({
       try: () =>
-        owner === undefined
-          ? Electron.dialog.showMessageBoxSync(options)
-          : Electron.dialog.showMessageBoxSync(owner, options),
+        whileWaitingForUser(() =>
+          owner === undefined
+            ? Electron.dialog.showMessageBoxSync(options)
+            : Electron.dialog.showMessageBoxSync(owner, options),
+        ),
       catch: (cause) => showMessageBoxError(options, cause),
     });
   }),
   showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {
     return Effect.try({
-      try: () => Electron.dialog.showErrorBox(title, content),
+      try: () => whileWaitingForUser(() => Electron.dialog.showErrorBox(title, content)),
       catch: (cause) =>
         new ElectronDialogShowErrorBoxError({
           titleLength: title.length,

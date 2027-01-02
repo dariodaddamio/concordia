@@ -57,6 +57,7 @@ import {
   CloudIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  InboxIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -745,6 +746,7 @@ const TOP_STATUS_ICONS = {
   failed: CircleAlertFilledIcon,
   done: CircleCheckFilledIcon,
   woke: AlarmClockFilledIcon,
+  todo: InboxIcon,
 } as const;
 
 export function TopStatusIcon(props: {
@@ -767,6 +769,8 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    /** The thread left the user something to do that no agent waits for. */
+    readonly todo: boolean;
   },
 ) {
   return input.status === "preparing" || input.status === "working"
@@ -837,8 +841,19 @@ export function resolveThreadStatusPresentation(
                           icon: "done" as const,
                           className: "text-success-foreground",
                         }
-                      : null;
+                      : input.todo
+                        ? {
+                            label: gt({
+                              context: "thread status: the thread has an open item for the user",
+                            })`To-do`,
+                            icon: "todo" as const,
+                            className: "text-info-foreground",
+                          }
+                        : null;
 }
+
+export const hasOpenTodo = ({ source }: Pick<SidebarThreadSummary, "source">) =>
+  source.laterItems?.some(({ dismissedAt }) => dismissedAt === undefined) === true;
 
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
 export function resolveSidebarThreadStatus(
@@ -890,6 +905,7 @@ export function resolveSidebarThreadStatus(
             goal: thread.goal?.status === "active",
             woke: isWoke,
             unread: isUnread,
+            todo: hasOpenTodo(thread),
           });
   return { status, topStatus, isWoke, isUnread };
 }

@@ -85,8 +85,6 @@ import {
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
-  ChevronDownIcon,
-  ChevronRightIcon,
 } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
@@ -152,6 +150,7 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   WorkGroupSection,
   WorkingTimelineRow,
+  DisclosureChevron,
   WorkDisclosure,
   ThinkingTimelineRow,
   LiveWorkEntryTimelineRow,
@@ -2587,7 +2586,6 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
     ctx.onToggleAttemptFold(row.attemptId),
   );
   const reasonId = useId();
-  const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
 
   return (
     <div className="border-b border-border/60 pb-1 pe-0.5">
@@ -2602,10 +2600,10 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         aria-describedby={error ? undefined : reasonId}
         className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
+        <span className="flex min-w-0 items-baseline gap-1 wrap-anywhere">
           {row.label}
           {error ? ` · ${error}` : ""}
-          <Chevron className="size-3.5 shrink-0" />
+          <DisclosureChevron expanded={row.expanded} />
         </span>
         {error ? null : (
           <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">

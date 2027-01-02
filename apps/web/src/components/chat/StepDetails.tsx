@@ -46,7 +46,10 @@ export function StepDetails({
           rel="noopener noreferrer"
           className="inline-flex min-h-6 max-w-full min-w-0 items-center gap-1.5 text-foreground text-sm underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:min-h-11"
         >
-          <span className="min-w-0 wrap-anywhere" dir="ltr">
+          <span
+            className="min-w-0 wrap-anywhere [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.25"
+            dir="ltr"
+          >
             {address.replace(/^https?:\/\//u, "")}
           </span>
           <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0" />
@@ -80,7 +83,7 @@ function CommandToCopy({ command }: { readonly command: string }) {
           >
             {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
             {/* Both words keep their room, so the button stays as wide. */}
-            <span className="grid">
+            <span className="grid *:[text-box:trim-both_cap_alphabetic]">
               <span className={cn("col-start-1 row-start-1", isCopied && "invisible")}>
                 <T>Copy</T>
               </span>

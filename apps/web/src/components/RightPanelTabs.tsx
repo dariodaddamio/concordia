@@ -1810,7 +1810,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-1.5">
             <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
               <BookOpenTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{gt`Context`}</span>
+              <span className="truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.5">{gt`Context`}</span>
             </span>
             {tabBehindQuestion ? (
               <Button

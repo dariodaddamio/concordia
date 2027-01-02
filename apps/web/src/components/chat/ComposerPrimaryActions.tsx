@@ -381,22 +381,24 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           pendingInputMissing
         }
       >
-        {!pendingAction.isLastQuestion && !pendingAction.isResponding
-          ? gt({ context: "verb, goes to the next question" })`Next`
-          : pendingAction.explicitAnswer && !pendingAction.isResponding
-            ? pendingAction.answerCount !== undefined && pendingAction.answerCount > 1
-              ? gt`Send ${{ count: pendingAction.answerCount }} answers`
-              : pendingAction.answerCount === 1 && pendingAction.skippedCount
-                ? gt`Send 1 answer`
-                : gt`Answer`
-            : formatPendingPrimaryActionLabel(
-                {
-                  compact,
-                  isResponding: pendingAction.isResponding,
-                  questionIndex: pendingAction.questionIndex,
-                },
-                m,
-              )}
+        <span className="[text-box:trim-both_cap_alphabetic]">
+          {!pendingAction.isLastQuestion && !pendingAction.isResponding
+            ? gt({ context: "verb, goes to the next question" })`Next`
+            : pendingAction.explicitAnswer && !pendingAction.isResponding
+              ? pendingAction.answerCount !== undefined && pendingAction.answerCount > 1
+                ? gt`Send ${{ count: pendingAction.answerCount }} answers`
+                : pendingAction.answerCount === 1 && pendingAction.skippedCount
+                  ? gt`Send 1 answer`
+                  : gt`Answer`
+              : formatPendingPrimaryActionLabel(
+                  {
+                    compact,
+                    isResponding: pendingAction.isResponding,
+                    questionIndex: pendingAction.questionIndex,
+                  },
+                  m,
+                )}
+        </span>
         {pendingAction.explicitAnswer && !pendingAction.isResponding ? (
           <Kbd aria-hidden variant="on-action" className={cn("ms-1.5", shortcutClassName)}>
             Enter
@@ -435,9 +437,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               />
             }
           >
-            {pendingAction.skipped
-              ? gt({ context: "a question left open" })`Skipped`
-              : gt({ context: "verb, leaves a question open" })`Skip`}
+            <span className="[text-box:trim-both_cap_alphabetic]">
+              {pendingAction.skipped
+                ? gt({ context: "a question left open" })`Skipped`
+                : gt({ context: "verb, leaves a question open" })`Skip`}
+            </span>
             <Kbd aria-hidden className={shortcutClassName}>
               {isMacPlatform(navigator.platform) ? "⌥0" : "Alt+0"}
             </Kbd>
@@ -467,7 +471,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             }
           >
             <MessageCircleQuestionMarkIcon aria-hidden />
-            {gt`Ask`}
+            <span className="[text-box:trim-both_cap_alphabetic]">{gt`Ask`}</span>
             <Kbd aria-hidden className={shortcutClassName}>
               {isMacPlatform(navigator.platform) ? "⌘ Enter" : "Ctrl Enter"}
             </Kbd>

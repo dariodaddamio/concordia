@@ -664,7 +664,7 @@ export interface SentAnswer {
 }
 
 /** Closes the cards whose answers are on their way, as the server's own rows will. */
-function withSentAnswers(
+export function withSentAnswers(
   rows: TimelineEntriesInput["visibleTurnItems"],
   sentAnswers: TimelineEntriesInput["sentAnswers"],
 ): TimelineEntriesInput["visibleTurnItems"] {

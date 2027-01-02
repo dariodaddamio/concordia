@@ -11,7 +11,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveAttentionList } from "./attention.ts";
+import { deriveAnsweredEntries, deriveAttentionList, withoutFailedAnswers } from "./attention.ts";
 import { deriveFinishedWork, finishedWorkMarks } from "./finishedWork.ts";
 import { type PendingSubagentRequest, presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -143,6 +143,45 @@ describe("deriveAttentionList", () => {
     const snoozed = thread("snoozed", { ...asks(5), snoozedAt: at(1), snoozedUntil: wake });
     expect(deriveAttentionList([snoozed], NOW)).toEqual({ items: [], nextWakeAt: NOW + 60_000 });
     expect(deriveAttentionList([snoozed], NOW + 60_000).items).toHaveLength(1);
+  });
+});
+
+describe("deriveAnsweredEntries", () => {
+  const answered = (state: "working" | "failed") => ({
+    answeredItems: [
+      {
+        requestId: RuntimeRequestId.make("request"),
+        kind: "decide" as const,
+        prompt: "Which color?",
+        answeredAt: DateTime.formatIso(at(5)),
+        state,
+      },
+    ],
+  });
+
+  it("names a failed chat once, by its answer, and only until the chat is settled", () => {
+    const rows = (threads: ReadonlyArray<ReturnType<typeof thread>>) => {
+      const entries = deriveAnsweredEntries(threads);
+      return [
+        ...entries.map(({ title, item }) => `${item.state} ${title}`),
+        ...withoutFailedAnswers(deriveAttentionList(threads, NOW).items, entries).map(
+          ({ kind, title }) => `${kind} row ${title}`,
+        ),
+      ];
+    };
+    expect(
+      rows([
+        thread("works", answered("working")),
+        thread("answer failed", { ...failed(1), ...answered("failed") }),
+        thread("other failed", failed(1)),
+        thread("settled", {
+          ...failed(1),
+          ...answered("failed"),
+          settledOverride: "settled",
+          settledAt: at(0),
+        }),
+      ]),
+    ).toEqual(["failed answer failed", "working works", "failed row other failed"]);
   });
 });
 

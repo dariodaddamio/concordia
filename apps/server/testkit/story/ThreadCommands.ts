@@ -80,7 +80,11 @@ export const projectionOf = (
     .pipe(Effect.mapError((cause) => new StepFailed({ message: `${threadId}: ${cause.message}` })));
 
 const laterCommand = (
-  type: "later_item.withdraw" | "thread.user-input.dismiss" | "thread.later-item.restore",
+  type:
+    | "later_item.withdraw"
+    | "thread.user-input.dismiss"
+    | "thread.later-item.restore"
+    | "thread.answer.resend",
   threadId: ThreadId,
   requestId: string,
 ): CommandBuilder => ({
@@ -676,6 +680,8 @@ export const Thread = {
     laterCommand("later_item.withdraw", threadId, requestId),
   dismissQuestion: (threadId: ThreadId, requestId: string): CommandBuilder =>
     laterCommand("thread.user-input.dismiss", threadId, requestId),
+  resendAnswer: (threadId: ThreadId, requestId: string): CommandBuilder =>
+    laterCommand("thread.answer.resend", threadId, requestId),
   restoreLater: (threadId: ThreadId, requestId: string): CommandBuilder =>
     laterCommand("thread.later-item.restore", threadId, requestId),
 

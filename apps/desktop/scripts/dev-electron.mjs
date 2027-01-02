@@ -31,6 +31,7 @@ const requiredFiles = [
   "dist-electron/snapShot/GlobalShiftShortcutWorker.cjs",
   "dist-electron/snapShot/RegionSnapShotWorker.cjs",
   "dist-electron/snapShot/SnapShotAccessibilityWorker.cjs",
+  "dist-electron/telemetry/MainHangWorker.cjs",
   "../server/dist/bin.mjs",
   ...(builtClient ? ["../web/dist/index.html"] : []),
 ];
@@ -56,6 +57,7 @@ const watchedDirectories = [
       "SnapShotAccessibilityWorker.cjs",
     ]),
   },
+  { directory: "dist-electron/telemetry", files: new Set(["MainHangWorker.cjs"]) },
   { directory: "../server/dist", files: new Set(["bin.mjs"]) },
 ];
 const forcedShutdownTimeoutMs = 1_500;

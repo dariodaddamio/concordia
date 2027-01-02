@@ -12,7 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -332,6 +333,7 @@ const cleanupFixture = (
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
+    const path = yield* Path.Path;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
     const command = (cwd: string, args: string[]) =>
       git.execute({ operation: "cleanup-test", cwd, args });
@@ -339,11 +341,15 @@ const cleanupFixture = (
     yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
     yield* command(repo, ["config", "user.name", "Cleanup test"]);
     yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
-    yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
+    // Long enough to take up disk space: Windows keeps a smaller file inside its file table.
+    yield* fs.writeFileString(
+      `${repo}/.gitignore`,
+      `.env\ndist/\nnode_modules/\n# ${"x".repeat(4096)}\n`,
+    );
     yield* command(repo, ["add", "."]);
     yield* command(repo, ["commit", "-m", "initial"]);
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
-    const worktree = `${config.worktreesDir}/feature`;
+    const worktree = path.join(config.worktreesDir, "feature");
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
     let settings: import("@concordia/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
@@ -701,13 +707,40 @@ const cleanupTestLayer = GitVcsDriver.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+// A junction on Windows, where a normal account may not make symbolic links; elsewhere the type is ignored.
+const linkFolder = (original: string, link: string) =>
+  Effect.promise(() => NodeFSP.symlink(original, link, "junction"));
+/** Makes a folder Git cannot delete; the returned effect lets it go again. */
+const holdFolder = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if ((yield* HostProcess.Platform) !== "win32") {
+    yield* fs.chmod(folder, 0o555);
+    const release = fs.chmod(folder, 0o755);
+    yield* Effect.addFinalizer(() => Effect.ignore(release));
+    return release;
+  }
+  // Windows ignores a folder's mode, but keeps a folder that a process works in.
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const holder = yield* spawner.spawn(
+    ChildProcess.make(process.execPath, ["-e", "console.log('holding'); process.stdin.resume()"], {
+      cwd: folder,
+    }),
+  );
+  yield* holder.stdout.pipe(Stream.take(1), Stream.runDrain);
+  return holder.kill();
+});
 const annexWorktree = Effect.fnUntraced(function* (
   fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
   worktree: string,
 ) {
   const adminDir = (yield* fixture.command(worktree, ["rev-parse", "--absolute-git-dir"])).stdout;
   yield* fixture.fs.remove(`${worktree}/.git`);
-  yield* fixture.fs.symlink(adminDir.trim(), `${worktree}/.git`);
+  yield* linkFolder(adminDir.trim(), `${worktree}/.git`);
+  // Windows resolves the `..` in a relative common folder by its text, not through the link.
+  if ((yield* HostProcess.Platform) === "win32") {
+    const common = yield* fixture.command(fixture.repo, ["rev-parse", "--absolute-git-dir"]);
+    yield* fixture.fs.writeFileString(`${adminDir.trim()}/commondir`, common.stdout);
+  }
 });
 
 const runCleanupTest = <A, E>(
@@ -1123,13 +1156,15 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
         yield* cleanupFixture();
+      const path = yield* Path.Path;
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
-        const folder = `${repo}/dist/${name}`;
+        const folder = path.join(repo, "dist", name);
         yield* fs.makeDirectory(folder, { recursive: true });
         yield* command(folder, ["init", "-b", "main"]);
         yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
         yield* command(folder, ["config", "user.name", "Cleanup test"]);
         yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+        yield* fs.writeFileString(`${folder}/large.txt`, "x".repeat(4096));
         yield* command(folder, ["add", "."]);
         yield* command(folder, ["commit", "-m", "initial"]);
         return { name, path: folder };
@@ -1153,15 +1188,15 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         projectCommands: "permitted",
       });
       const root = taskFolder.root;
+      const apiCheckout = path.join(root, "dist", "api");
+      const webCheckout = path.join(root, "dist", "web");
       // Ignored links, as a package manager leaves them, to a folder outside of everything.
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "concordia-cleanup-outside-" });
       yield* fs.writeFileString(`${outside}/kept.txt`, "kept\n");
       yield* fs.writeFileString(`${web.path}/.git/info/exclude`, "node_modules/\n");
-      for (const checkout of [root, `${root}/dist/web`]) {
+      for (const checkout of [root, webCheckout]) {
         yield* fs.makeDirectory(`${checkout}/node_modules`);
-        yield* Effect.promise(() =>
-          NodeFSP.symlink(outside, `${checkout}/node_modules/linked`, "junction"),
-        );
+        yield* linkFolder(outside, `${checkout}/node_modules/linked`);
       }
       setTaskFolders(taskFolders);
       setThreads([
@@ -1169,7 +1204,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         shell({
           id: ThreadId.make("thread-recent-checkout"),
           branch: "task",
-          worktreePath: `${root}/dist/api`,
+          worktreePath: apiCheckout,
           lineage: {
             rootThreadId: ThreadId.make("thread-recent-checkout"),
             parentThreadId: null,
@@ -1184,10 +1219,10 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         outcome: "kept",
         reason: "Shared by 2 threads",
       });
-      expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
+      expect(yield* fs.exists(`${apiCheckout}/tracked.txt`)).toBe(true);
 
       // A nested worktree's uncommitted work must survive its thread's cleanup.
-      yield* fs.writeFileString(`${root}/dist/api/tracked.txt`, "uncommitted\n");
+      yield* fs.writeFileString(`${apiCheckout}/tracked.txt`, "uncommitted\n");
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
 
@@ -1201,21 +1236,19 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ).toEqual([
         { path: root, outcome: "kept", reason: "Holds a repository that was kept" },
         {
-          path: `${root}/dist/api`,
+          path: apiCheckout,
           outcome: "kept",
           reason: "Has uncommitted changes (1 file)",
         },
-        { path: `${root}/dist/web`, outcome: "removed", reason: expect.any(String) },
+        { path: webCheckout, outcome: "removed", reason: expect.any(String) },
       ]);
-      expect(
-        report.entries.find((entry) => entry.path === `${root}/dist/web`)?.bytes,
-      ).toBeGreaterThan(0);
-      expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
-      expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      expect(report.entries.find((entry) => entry.path === webCheckout)?.bytes).toBeGreaterThan(0);
+      expect(yield* fs.readFileString(`${apiCheckout}/tracked.txt`)).toBe("uncommitted\n");
+      expect(yield* fs.exists(webCheckout)).toBe(false);
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
-      const checkout = `${root}/dist/api`;
+      const checkout = apiCheckout;
       yield* command(checkout, ["checkout", "--", "tracked.txt"]);
       setPolicy("tracked-changes");
       yield* fs.writeFileString(`${checkout}/notes.txt`, "untracked\n");
@@ -1236,30 +1269,27 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       const stuck = `${adminDir}/scratch`;
       yield* fs.makeDirectory(stuck);
       yield* fs.writeFileString(`${stuck}/f`, "x\n");
-      yield* fs.chmod(stuck, 0o555);
-      yield* Effect.addFinalizer(() => fs.chmod(stuck, 0o755).pipe(Effect.ignore));
+      const release = yield* holdFolder(stuck);
       const second = yield* service.runNow;
 
       expect(second.entries.filter((entry) => entry.path?.startsWith(root))).toEqual(
-        [`${root}/dist/api`, root].map((path) =>
-          expect.objectContaining({ path, outcome: "kept" }),
-        ),
+        [apiCheckout, root].map((path) => expect.objectContaining({ path, outcome: "kept" })),
       );
-      expect(yield* fs.exists(`${root}/dist/api`)).toBe(false);
+      expect(yield* fs.exists(apiCheckout)).toBe(false);
       // The checkout is gone, so the folder goes and only the record keeps the metadata in view.
       expect(
         (yield* service.runNow).entries.filter((entry) => entry.path?.startsWith(root)),
       ).toEqual(
         [
-          { path: `${root}/dist/api`, outcome: "failed" },
+          { path: apiCheckout, outcome: "failed" },
           { path: root, outcome: "removed" },
         ].map((entry) => expect.objectContaining(entry)),
       );
       expect(yield* fs.exists(root)).toBe(false);
       expect(yield* fs.readFileString(`${outside}/kept.txt`)).toBe("kept\n");
-      yield* fs.chmod(stuck, 0o755);
+      yield* release;
       expect((yield* service.runNow).entries).toEqual([
-        expect.objectContaining({ path: `${root}/dist/api`, outcome: "removed" }),
+        expect.objectContaining({ path: apiCheckout, outcome: "removed" }),
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
@@ -1299,7 +1329,8 @@ it.live.each([
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
       yield* command(repo, ["push", "origin", "main"]);
-      const folder = `${repo}/dist/api`;
+      const path = yield* Path.Path;
+      const folder = path.join(repo, "dist", "api");
       yield* fs.makeDirectory(folder, { recursive: true });
       yield* command(folder, ["init", "-b", "main"]);
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
@@ -1416,7 +1447,8 @@ it.live.each([
         prefix: "cleanup-tracked-remote-",
       });
       yield* command(trackedRemote, ["init", "--bare", "-b", "main"]);
-      const folder = `${repo}/dist/api`;
+      const path = yield* Path.Path;
+      const folder = path.join(repo, "dist", "api");
       yield* fs.makeDirectory(folder, { recursive: true });
       yield* command(folder, ["init", "-b", "main"]);
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
@@ -1538,7 +1570,8 @@ const mergedTaskFolderWithNestedCheckout = (
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
-      const folder = `${repo}/nested`;
+      const path = yield* Path.Path;
+      const folder = path.join(repo, "nested");
       yield* fs.makeDirectory(folder, { recursive: true });
       yield* command(folder, ["init", "-b", "main"]);
       yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
@@ -2569,8 +2602,9 @@ describe("deleted thread worktrees", () => {
         worktreeOnDelete: true,
         worktreeKeepWhen: "tracked-changes",
       });
-      const scratchRoot = `${fixture.config.baseDir}/scratch`;
-      const folder = `${scratchRoot}/quiet-otter`;
+      const path = yield* Path.Path;
+      const scratchRoot = path.join(fixture.config.baseDir, "scratch");
+      const folder = path.join(scratchRoot, "quiet-otter");
       yield* fixture.fs.makeDirectory(folder, { recursive: true });
       yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
       fixture.setProjectRoots([scratchRoot]);
@@ -2639,7 +2673,12 @@ describe("orphan worktree reports", () => {
         Effect.gen(function* () {
           const fixture = yield* cleanupFixture();
           fixture.setThreads([]);
-          const orphan = `${fixture.config.worktreesDir}/${location === "nested" ? "repository/" : ""}orphan`;
+          const path = yield* Path.Path;
+          const orphan = path.join(
+            fixture.config.worktreesDir,
+            location === "nested" ? "repository" : "",
+            "orphan",
+          );
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "orphan", orphan]);
           if (location === "annexed") yield* annexWorktree(fixture, orphan);
           const sizes = yield* Effect.forEach(
@@ -2651,8 +2690,8 @@ describe("orphan worktree reports", () => {
           );
           const outside = yield* fixture.fs.makeTempDirectoryScoped();
           yield* fixture.fs.writeFileString(`${outside}/external`, "outside data");
-          yield* fixture.fs.symlink(outside, `${orphan}/linked-directory`);
-          yield* fixture.fs.symlink(`${outside}/missing`, `${orphan}/dangling-link`);
+          yield* linkFolder(outside, `${orphan}/linked-directory`);
+          yield* linkFolder(`${outside}/missing`, `${orphan}/dangling-link`);
           yield* fixture.fs.utimes(orphan, 1, 1);
           const report = yield* fixture.service.runNow;
           expect(report.entries).toEqual([
@@ -2709,7 +2748,8 @@ describe("orphan worktree reports", () => {
         }
         fixture.setThreads([]);
         yield* fixture.fs.utimes(fixture.worktree, 1, 1);
-        const orphan = `${fixture.config.worktreesDir}/repository/orphan`;
+        const path = yield* Path.Path;
+        const orphan = path.join(fixture.config.worktreesDir, "repository", "orphan");
         yield* fixture.fs.makeDirectory(orphan, { recursive: true });
         yield* fixture.fs.utimes(orphan, 1, 1);
         const report = yield* fixture.service.runNow;
@@ -2752,7 +2792,8 @@ describe("orphan worktree reports", () => {
           const customFolder = yield* fs.realPath(
             yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-real-worktrees-" }),
           );
-          const realWorktree = `${customFolder}/seeded`;
+          const path = yield* Path.Path;
+          const realWorktree = path.join(customFolder, "seeded");
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "seeded", realWorktree]);
           fixture.setSettings({ worktreesDirectory: customFolder });
           fixture.setThreads([
@@ -2863,11 +2904,12 @@ describe("storage cleanup reports and local file policies", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MS);
           const fixture = yield* cleanupFixture();
-          const outside = `${fixture.worktree.slice(0, fixture.worktree.lastIndexOf("/", fixture.worktree.lastIndexOf("/") - 1))}/outside`;
+          const path = yield* Path.Path;
+          const outside = path.join(fixture.config.worktreesDir, "..", "outside");
           const destination = `${outside}/destination`;
           const alias = `${outside}/alias`;
           yield* fixture.fs.makeDirectory(destination, { recursive: true });
-          yield* fixture.fs.symlink(destination, alias);
+          yield* linkFolder(destination, alias);
           yield* fixture.fs.makeDirectory(`${fixture.worktree}/src`);
           fixture.setThreads([
             shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
@@ -2889,7 +2931,7 @@ describe("storage cleanup reports and local file policies", () => {
                 if (!retargeted) {
                   retargeted = true;
                   yield* fixture.fs.rename(destination, `${outside}/moved`);
-                  yield* fixture.fs.symlink(`${fixture.worktree}/src`, destination);
+                  yield* linkFolder(`${fixture.worktree}/src`, destination);
                 }
                 return null;
               }).pipe(Effect.orDie),
@@ -2911,14 +2953,15 @@ describe("storage cleanup reports and local file policies", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MS);
           const fixture = yield* cleanupFixture();
-          const scratchRoot = `${fixture.config.baseDir}/scratch`;
-          const folder = `${scratchRoot}/quiet-otter`;
+          const path = yield* Path.Path;
+          const scratchRoot = path.join(fixture.config.baseDir, "scratch");
+          const folder = path.join(scratchRoot, "quiet-otter");
           const nestedProject = `${folder}/project`;
           const outside = `${fixture.config.baseDir}/outside-project`;
           const projectLink = `${fixture.config.baseDir}/linked-project`;
           yield* fixture.fs.makeDirectory(nestedProject, { recursive: true });
           yield* fixture.fs.makeDirectory(outside, { recursive: true });
-          yield* fixture.fs.symlink(outside, projectLink);
+          yield* linkFolder(outside, projectLink);
           fixture.setProjectRoots([scratchRoot, projectLink]);
           fixture.setStoredWorktreePaths([]);
           fixture.setPolicy("tracked-changes");
@@ -2934,7 +2977,7 @@ describe("storage cleanup reports and local file policies", () => {
               if (retargeted) return;
               retargeted = true;
               yield* fixture.fs.remove(projectLink);
-              yield* fixture.fs.symlink(nestedProject, projectLink);
+              yield* linkFolder(nestedProject, projectLink);
             }).pipe(Effect.orDie),
           );
           const report = yield* fixture.service.runNow;
@@ -2954,8 +2997,9 @@ describe("storage cleanup reports and local file policies", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
         const fixture = yield* cleanupFixture();
-        const scratchRoot = `${fixture.config.baseDir}/scratch`;
-        const folder = `${scratchRoot}/quiet-otter`;
+        const path = yield* Path.Path;
+        const scratchRoot = path.join(fixture.config.baseDir, "scratch");
+        const folder = path.join(scratchRoot, "quiet-otter");
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
         fixture.setProjectRoots([scratchRoot]);
@@ -3004,15 +3048,16 @@ describe("storage cleanup reports and local file policies", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MS);
           const fixture = yield* cleanupFixture();
-          const scratchRoot = `${fixture.config.baseDir}/scratch`;
-          const folder = `${scratchRoot}/quiet-otter`;
+          const path = yield* Path.Path;
+          const scratchRoot = path.join(fixture.config.baseDir, "scratch");
+          const folder = path.join(scratchRoot, "quiet-otter");
           yield* fixture.fs.makeDirectory(
             repository === undefined ? folder : `${folder}/${repository}`,
             { recursive: true },
           );
           yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
           // No thread owns this one, so it is listed and never removed.
-          const leftover = `${scratchRoot}/leftover`;
+          const leftover = path.join(scratchRoot, "leftover");
           yield* fixture.fs.makeDirectory(leftover);
           yield* fixture.fs.utimes(leftover, 1, 1);
           fixture.setProjectRoots([scratchRoot]);
@@ -3065,7 +3110,7 @@ describe("storage cleanup reports and local file policies", () => {
           let worktree = fixture.worktree;
           if (spelling === "symlinked parent") {
             const linkedParent = `${yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-link-" })}/worktrees`;
-            yield* fixture.fs.symlink(fixture.config.worktreesDir, linkedParent);
+            yield* linkFolder(fixture.config.worktreesDir, linkedParent);
             worktree = `${linkedParent}/feature`;
             fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
           }
@@ -3297,7 +3342,8 @@ describe("storage cleanup reports and local file policies", () => {
         );
         yield* fs.makeDirectory(`${fixture.worktree}/node_modules/pkg`, { recursive: true });
         yield* fs.writeFileString(`${fixture.worktree}/node_modules/pkg/index.js`, "export {};\n");
-        slowPath = `${yield* fs.realPath(fixture.worktree)}/node_modules`;
+        const path = yield* Path.Path;
+        slowPath = path.join(yield* fs.realPath(fixture.worktree), "node_modules");
         const run = yield* fixture.service.runNow.pipe(Effect.forkChild);
         yield* Deferred.await(walking);
         yield* TestClock.adjust("31 seconds");
@@ -3717,10 +3763,10 @@ describe("storage cleanup reports and local file policies", () => {
           const disk = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
           yield* fs.makeDirectory(`${disk}/real/logs`, { recursive: true });
           if (linked === "home") {
-            yield* fs.symlink(`${disk}/real`, `${disk}/home`);
+            yield* linkFolder(`${disk}/real`, `${disk}/home`);
           } else {
             yield* fs.makeDirectory(`${disk}/home`);
-            yield* fs.symlink(`${disk}/real/logs`, `${disk}/home/logs`);
+            yield* linkFolder(`${disk}/real/logs`, `${disk}/home/logs`);
           }
           yield* fs.writeFileString(`${disk}/real/logs/server.log.1`, "log");
           yield* fs.utimes(`${disk}/real/logs/server.log.1`, 1, 1);
@@ -3852,7 +3898,8 @@ describe("storage cleanup reports and local file policies", () => {
           );
           setPolicy("tracked-changes");
           const realWorktree = yield* fs.realPath(worktree);
-          hugeCacheDir = `${realWorktree}/dist/cache`;
+          const path = yield* Path.Path;
+          hugeCacheDir = path.join(realWorktree, "dist", "cache");
           yield* fs.makeDirectory(`${hugeCacheDir}/nested`, { recursive: true });
           yield* command(`${hugeCacheDir}/nested`, ["init", "-b", "main"]);
 

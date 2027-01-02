@@ -1,8 +1,9 @@
 import * as MacPermissions from "./permissions/MacPermissions.ts";
-import { handleStdioError } from "./app/stdioErrors.ts";
+import { handleStdioError, keepStdioFromBlocking } from "./app/stdioErrors.ts";
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", handleStdioError);
+  keepStdioFromBlocking(stream);
 }
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
@@ -69,6 +70,7 @@ import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
+import * as MainHangWatcher from "./telemetry/MainHangWatcher.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
 import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
@@ -159,6 +161,7 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopClockFormat.layer,
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
+  MainHangWatcher.layer,
   AppleSpeech.layer,
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 

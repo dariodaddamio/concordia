@@ -50,6 +50,8 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+import { useDismissedQuestionBannerItem } from "./chat/DismissedQuestionBanner";
+import { useOpenTodosBannerItem } from "./chat/OpenTodosBanner";
 import { useRestartLossBannerItem } from "./chat/RestartLossBanner";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -2687,8 +2689,11 @@ export default function ChatView(props: ChatViewProps) {
   useBesideChat({
     threadRef: isServerThread ? activeThreadRef : null,
     rows: serverVisibleTurnItems,
-    enabled: !shouldUsePlanSidebarSheet && !threadDetailLoading,
+    messages: serverProjection?.messages ?? EMPTY_MESSAGES,
+    enabled: !threadDetailLoading,
+    panelBeside: !shouldUsePlanSidebarSheet,
     question: activePendingUserInput,
+    sentAnswers: unconfirmedAnswers,
   });
   const pendingQuestionItem = serverProjection?.turnItems.findLast(
     (item) =>
@@ -3423,10 +3428,23 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef,
     activeThreadShell?.source.restartLoss,
   );
+  const dismissedQuestionBanner = useDismissedQuestionBannerItem(
+    activeThreadRef,
+    serverProjection?.thread,
+  );
+  // A card above the message box has the room to itself.
+  const openTodosBanner = useOpenTodosBannerItem(
+    activePendingUserInput === null && activePendingApproval === null ? activeThreadRef : null,
+    activeThreadShell?.source.laterItems,
+  );
   const rulesBannerItem = useRulesBanner(environmentId, activeProviderInstanceId);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
-    const reviewItems = pendingReviews.map(reviewBannerItem);
+    const reviewItems = [
+      ...pendingReviews.map(reviewBannerItem),
+      ...(dismissedQuestionBanner === null ? [] : [dismissedQuestionBanner]),
+      ...(openTodosBanner === null ? [] : [openTodosBanner]),
+    ];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??

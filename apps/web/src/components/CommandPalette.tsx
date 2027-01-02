@@ -2239,6 +2239,8 @@ function OpenCommandPaletteDialog(props: {
       "finished",
       "results",
       "unseen",
+      "to-do",
+      "todo",
     ],
     title: gt`Show what needs attention`,
     icon: <BellIcon className={ITEM_ICON_CLASS} />,

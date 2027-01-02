@@ -34,6 +34,8 @@ Open **Worked for** above a finished turn. It shows the time for getting ready, 
 
 **Settings → Advanced → Maintenance → Diagnostics** shows the latest failures, the slowest operations and the programs of the server. **Open logs folder** leads to the logs. In a terminal, `concordia trace summary --since 30m` shows the operations of the last 30 minutes.
 
+If the desktop app itself stopped responding, the logs folder has `main-hangs.ndjson`, with what the app was doing and for how long. Attach it to a bug report.
+
 If the whole computer is slow, see [What the computer is busy with](./computer-load.md).
 
 ## Export diagnostics to your own OpenTelemetry receiver

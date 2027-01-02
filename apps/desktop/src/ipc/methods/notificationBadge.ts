@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@concordia/shared/HostProcess";
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
+import { duringMainActivity } from "../../telemetry/MainActivity.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import { SET_NOTIFICATION_BADGE_CHANNEL } from "../channels.ts";
 
@@ -24,16 +25,18 @@ function applyNotificationBadge(
   { count, image, label = "" }: typeof NotificationBadge.Type,
 ): void {
   try {
-    if (platform === "win32") {
-      const overlay = image ? Electron.nativeImage.createFromDataURL(image) : null;
-      for (const window of Electron.BrowserWindow.getAllWindows()) {
-        if (!window.isDestroyed()) {
-          window.setOverlayIcon(overlay?.isEmpty() ? null : overlay, label);
+    duringMainActivity("desktop.notificationBadge.apply", () => {
+      if (platform === "win32") {
+        const overlay = image ? Electron.nativeImage.createFromDataURL(image) : null;
+        for (const window of Electron.BrowserWindow.getAllWindows()) {
+          if (!window.isDestroyed()) {
+            window.setOverlayIcon(overlay?.isEmpty() ? null : overlay, label);
+          }
         }
+      } else if (platform === "darwin" || platform === "linux") {
+        Electron.app.setBadgeCount(count);
       }
-    } else if (platform === "darwin" || platform === "linux") {
-      Electron.app.setBadgeCount(count);
-    }
+    });
   } catch (error) {
     Effect.runSync(Effect.logWarning("Could not update notification badge", error));
   }

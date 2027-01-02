@@ -5,6 +5,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
+import { usePopupCollisionPadding } from "./collision-padding";
 import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
@@ -59,6 +60,7 @@ function MenuPopup({
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
         className="z-[130] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
+        collisionPadding={usePopupCollisionPadding()}
         data-slot="menu-positioner"
         render={renderClosingPositioner}
         side={side}

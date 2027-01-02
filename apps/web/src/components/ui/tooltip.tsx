@@ -10,11 +10,8 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
-import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+import { usePopupCollisionPadding } from "./collision-padding";
 import { usePortalContainer } from "./portal-container";
-
-// Base UI's default, restated because a padding object zeroes the sides it omits.
-const COLLISION_PADDING = 5;
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -116,7 +113,7 @@ function TooltipPositioner({
   instantPosition = false,
   ...props
 }: TooltipPrimitive.Positioner.Props & { instantPosition?: boolean }) {
-  const titlebarHeight = useNativeTitlebarHeight();
+  const collisionPadding = usePopupCollisionPadding();
   const holdPositionOnExit = use(TooltipScrollContext)?.holdPositionOnExit;
   return (
     <TooltipPrimitive.Positioner
@@ -126,12 +123,7 @@ function TooltipPositioner({
         holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
         instantPosition && "transition-none",
       )}
-      collisionPadding={{
-        top: COLLISION_PADDING + titlebarHeight,
-        right: COLLISION_PADDING,
-        bottom: COLLISION_PADDING,
-        left: COLLISION_PADDING,
-      }}
+      collisionPadding={collisionPadding}
       data-slot="tooltip-positioner"
       {...props}
     />

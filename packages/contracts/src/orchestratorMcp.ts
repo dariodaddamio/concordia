@@ -1342,8 +1342,7 @@ export const OrchestratorMcpAskQuestionInput = Schema.Struct({
   ).check(Schema.isMaxLength(4)),
   clientRequestId: Schema.optionalKey(decisionQuestionId),
   later: Schema.optionalKey(Schema.Boolean).annotate({
-    description:
-      "true: no work waits for it. It goes under 'When you have time' and you go on at once.",
+    description: "true: no work waits for it. It goes under 'Your to-dos' and you go on at once.",
   }),
   replaces: Schema.optionalKey(RuntimeRequestId).annotate({
     description: "The requestId of an open item for later that this one updates.",

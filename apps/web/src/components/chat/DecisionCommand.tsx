@@ -258,7 +258,9 @@ export function DecisionCommand({
               onClick={() => void stop()}
             >
               <SquareIcon aria-hidden />
-              {gt({ context: "verb, ends a running command" })`Stop`}
+              <span className="[text-box:trim-both_cap_alphabetic]">
+                {gt({ context: "verb, ends a running command" })`Stop`}
+              </span>
             </Button>
           ) : (
             <Button
@@ -269,7 +271,9 @@ export function DecisionCommand({
               onClick={() => void run()}
             >
               <PlayIcon aria-hidden />
-              {ran === null ? gt({ context: "verb, runs a command" })`Run` : gt`Run again`}
+              <span className="[text-box:trim-both_cap_alphabetic]">
+                {ran === null ? gt({ context: "verb, runs a command" })`Run` : gt`Run again`}
+              </span>
             </Button>
           )}
           <Button
@@ -278,7 +282,9 @@ export function DecisionCommand({
             className="min-h-11 sm:min-h-0"
             onClick={() => copyToClipboard(visibleCommand, undefined)}
           >
-            {isCopied ? <T>Copied</T> : <T>Copy command</T>}
+            <span className="[text-box:trim-both_cap_alphabetic]">
+              {isCopied ? <T>Copied</T> : <T>Copy command</T>}
+            </span>
           </Button>
         </div>
       </div>
@@ -289,9 +295,11 @@ export function DecisionCommand({
           </p>
         ) : null}
         {running ? (
-          <p className="flex items-center gap-1.5 text-xs font-medium">
+          <p className="flex min-h-4 items-center gap-1.5 text-xs font-medium">
             <Spinner size="xs" aria-hidden />
-            {state.stopping ? gt`Stopping…` : gt`Running…`}
+            <span className="[text-box:trim-both_cap_alphabetic]">
+              {state.stopping ? gt`Stopping…` : gt`Running…`}
+            </span>
           </p>
         ) : null}
         {state.status === "error" ? (

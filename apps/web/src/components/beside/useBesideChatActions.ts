@@ -12,6 +12,7 @@ import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRunti
 import { ensureLocalApi } from "~/localApi";
 import { readThreadPreviewState, setActivePreviewTab } from "~/previewStateStore";
 import {
+  isShowTabKept,
   rightPanelHostRef,
   selectThreadRightPanelState,
   type ShownBy,
@@ -23,8 +24,8 @@ import { readEnvironmentScope } from "~/state/session";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { closePreviewSession } from "../preview/closePreviewSession";
 import { besideItemAddress, besideShowAddress } from "./besideChat.logic";
+import { closeShowPage } from "./closeShowPage";
 
 const canOpenBrowserTab = ({ environmentId }: ScopedThreadRef) =>
   isPreviewAvailableFor(environmentId) &&
@@ -35,10 +36,20 @@ const reachableUrl = ({ environmentId }: ScopedThreadRef, url: string) =>
     ? url
     : resolveDiscoveredServerUrl(environmentId, url);
 
+const openTabAt = (host: ScopedThreadRef, url: string) => {
+  const { sessions } = readThreadPreviewState(host);
+  const { surfaces } = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host);
+  return Object.values(sessions).find(
+    ({ tabId, navStatus }) =>
+      navStatus._tag !== "Idle" &&
+      URL.parse(navStatus.url)?.href === URL.parse(url)?.href &&
+      surfaces.some(({ id }) => id === `browser:${tabId}`),
+  )?.tabId;
+};
+
 /** Opens what agents show in the panel beside `threadRef`'s chat, or its parent's for a side chat. */
 export function useBesideChatActions() {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const closePreview = useAtomCommand(previewEnvironment.close, { reportFailure: false });
   const readVersions = useAtomCommand(orchestrationEnvironment.getBesideChatVersions, {
     reportFailure: false,
   });
@@ -75,7 +86,8 @@ export function useBesideChatActions() {
   };
 
   /**
-   * Loads a show's page in its one browser tab. A frame in the app cannot stand in for it: without
+   * Loads a show's page in its browser tab. A page the user brought back or worked in keeps its
+   * own tab, so another page opens next to it. A frame in the app cannot stand in for it: without
    * an origin of its own, which it must not get, a page cannot load its module scripts.
    */
   const openPage = async (
@@ -86,49 +98,48 @@ export function useBesideChatActions() {
   ): Promise<boolean> => {
     const host = rightPanelHostRef(threadRef);
     const panels = useRightPanelStore.getState();
-    const panel = selectThreadRightPanelState(panels.byThreadKey, host);
+    const readPanel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host);
+    const panel = readPanel();
     if (by === "agent" && panel.dismissedShowIds?.includes(show.id)) return true;
     const reveal = (tabId: string) => {
       panels.showBrowserTab(host, show.id, { tabId, url }, by);
-      const { activeSurfaceId } = selectThreadRightPanelState(
-        useRightPanelStore.getState().byThreadKey,
-        host,
-      );
-      if (activeSurfaceId !== `browser:${tabId}`) return;
+      if (readPanel().activeSurfaceId !== `browser:${tabId}`) return;
       setActivePreviewTab(host, tabId);
       const item = show.items.find((entry) => entry.kind === "web" && entry.url === url);
       if (item) markShownOnScreen(host.environmentId, window, isShownPage(host, show.id, item.id));
     };
-    const previous = panel.showBrowserTabs?.[show.id];
-    const previousOpen =
-      previous !== undefined &&
-      panel.surfaces.some((surface) => surface.id === `browser:${previous.tabId}`);
-    if (previousOpen && previous.url === url) {
-      reveal(previous.tabId);
+    const openTab = () => {
+      const { showBrowserTabs, surfaces } = readPanel();
+      const tab = showBrowserTabs?.[show.id];
+      return surfaces.some(({ id }) => id === `browser:${tab?.tabId}`) ? tab : undefined;
+    };
+    const shown = openTab();
+    const pageUrl = reachableUrl(host, url);
+    // Going back and forth between pages that both stay must not open a tab each time.
+    const sameTabId =
+      shown?.url === url ? shown.tabId : by === "user" ? openTabAt(host, pageUrl) : undefined;
+    if (sameTabId !== undefined) {
+      reveal(sameTabId);
       return true;
     }
 
     // In the background, so opening the tab does not count as the user's choice or take the focus.
     const result = await openUrlInPreview({
       threadRef: host,
-      url: reachableUrl(host, url),
+      url: pageUrl,
       openPreview,
       background: true,
     });
     if (result._tag === "Failure") return false;
+    // Read again: the user can have worked in it while the new page opened.
+    const replaced = openTab();
+    // Before the new page takes the show's place, and with it the mark that the user kept this one.
+    const kept =
+      replaced !== undefined && isShowTabKept(readPanel().showBrowserTabs, replaced.tabId);
     reveal(result.value.tabId);
-    if (previousOpen) closePage(host, previous.tabId);
+    if (replaced !== undefined && !kept) void closeShowPage(host, replaced.tabId);
     return true;
-  };
-
-  /** Ends the session of a page that left the panel. */
-  const closePage = (host: ScopedThreadRef, tabId: string) => {
-    void closePreviewSession({
-      closePreview,
-      snapshot: readThreadPreviewState(host).sessions[tabId] ?? null,
-      tabId,
-      threadRef: host,
-    });
   };
 
   /** An address inside a show, on the user's click. */
@@ -145,5 +156,5 @@ export function useBesideChatActions() {
     await ensureLocalApi().shell.openExternal(url);
   };
 
-  return { open, openPage, openAddress, closePage, readVersions };
+  return { open, openPage, openAddress, readVersions };
 }

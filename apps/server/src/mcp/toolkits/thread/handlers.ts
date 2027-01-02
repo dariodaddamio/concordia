@@ -20,7 +20,7 @@ import { topOfPinnedRunOrderKey } from "@concordia/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { openLaterItems } from "../../../orchestration-v2/laterItems.ts";
+import { openLaterItems, questionState } from "../../../orchestration-v2/laterItems.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
@@ -162,6 +162,13 @@ export function normalizeAnswerKeys(
   return changed ? normalized : answers;
 }
 
+const CLOSED_QUESTION = {
+  answered: "The user-input request was already answered.",
+  dismissed: "The user dismissed this question without answering it.",
+  withdrawn: "The agent that asked this withdrew or replaced it. It was not answered.",
+  done: "This step is done: its pull request was merged.",
+} as const;
+
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
@@ -178,13 +185,16 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
       code: "invalid_request",
       message: "The pending user-input request was not found.",
     });
-  if (request.status !== "pending")
+  const state = questionState(context.projection.thread, request, item);
+  if (state !== "open")
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
-        request.status === "resolved"
-          ? "The user-input request was already answered."
-          : `The user-input request is no longer pending (${request.status}).`,
+        state !== "closed"
+          ? CLOSED_QUESTION[state]
+          : request.later === true
+            ? "This item for later is no longer open."
+            : `The user-input request is no longer pending (${request.status}).`,
     });
   return { ...context, request, item };
 });
@@ -384,18 +394,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         if (input.action === "list") {
           const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const later = openLaterItems(projection.thread);
+          const dismissed = (projection.thread.laterItems ?? []).filter(
+            (item) => item.dismissedAt !== undefined,
+          );
+          const listed = ({ requestId, prompt }: (typeof later)[number]) => ({
+            requestId,
+            text: prompt,
+          });
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
               .map((request) => request.id),
-            ...(openLaterItems(projection.thread).length === 0
-              ? {}
-              : {
-                  later: openLaterItems(projection.thread).map((item) => ({
-                    requestId: item.requestId,
-                    text: item.prompt,
-                  })),
-                }),
+            ...(later.length === 0 ? {} : { later: later.map(listed) }),
+            ...(dismissed.length === 0 ? {} : { dismissed: dismissed.map(listed) }),
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
