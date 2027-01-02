@@ -1162,9 +1162,9 @@ describe("pullCurrentBranch", () => {
           },
         });
         yield* Effect.gen(function* () {
-          for (const blocker of blockers) {
-            yield* driver.statusDetailsRemote(blocker).pipe(Effect.forkChild);
-          }
+          const blocking = yield* Effect.forEach(blockers, (blocker) =>
+            driver.statusDetailsRemote(blocker).pipe(Effect.forkChild),
+          );
           yield* Deferred.await(blockersStarted);
           const status = yield* driver
             .statusDetailsRemote(cwd)
@@ -1177,6 +1177,9 @@ describe("pullCurrentBranch", () => {
           assert.isTrue(waiterSucceeded);
           assert.equal(refreshed.behindCount, 0);
           assert.equal(targetFetches, 0);
+          // Windows cannot delete a folder while a fetch still runs in it.
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.awaitAll(blocking);
         }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       }),
     ).pipe(Effect.provide(layerTest)),
