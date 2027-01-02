@@ -4268,7 +4268,7 @@ it.effect("SQL snapshot windows keep cards for pending requests and items for la
     // One answer or turn that cannot be read leaves the rest of the chat list as it was.
     const answeredId = request("question:resolved", NodeId.make("node"), "user_input").id;
     yield* sql`UPDATE orchestration_v2_projection_threads
-      SET payload_json = json_set(payload_json, '$.lastVisitedAt', '2000-01-01T00:00:00.000Z')
+      SET payload_json = json_set(payload_json, '$.lastVisitedAt', '1969-01-01T00:00:00.000Z')
       WHERE thread_id = ${threadId}`;
     yield* sql`UPDATE orchestration_v2_projection_turn_items
       SET payload_json = json_set(payload_json, '$.questionAnswer',
